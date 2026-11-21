@@ -132,7 +132,17 @@ var dividingCases = []vectorCase{
 		slots: keyed(50), rules: WheelRules{MinMs: 4_000, MaxMs: 4_000, Dividing: 4}, ticket: 37},
 }
 
-func init() { vectorCases = append(vectorCases, dividingCases...) }
+// hugeCases are pools where the rendered angle nears its float64 limit (wheel.go,
+// MaxWheelTotal): compare start/end/delta at ~1e-12 relative there, not ±1e-6°.
+var hugeCases = []vectorCase{
+	{name: "huge-pool", description: "T = 10^12: a slice of weight 1 wins; endDeg resolves it only at ~1e-12 relative precision",
+		slots: keyed(400_000_000_000, 599_999_999_999, 1), prev: "tiny-slice", rules: fixedMs(20_000), ticket: 999_999_999_999},
+}
+
+func init() {
+	vectorCases = append(vectorCases, dividingCases...)
+	vectorCases = append(vectorCases, hugeCases...)
+}
 
 var vectorSamples = []float64{0, 0.1, 0.25, 0.5, 0.75, 0.9, 0.999, 1}
 
@@ -249,9 +259,11 @@ func checkVector(t *testing.T, v wheelVector) {
 			t.Errorf("%s: rotation runs backwards between p=%v and p=%v", v.Name, v.Samples[k-1].P, v.Samples[k].P)
 		}
 	}
-	// At rest the wheel is turned clockwise by end; the position under the pointer is
-	// ((360 − end) mod 360)/360·T, which must be the stop position, inside the winner's segment.
-	under := int64(math.Floor(mod360(360-end) / 360 * float64(sp.Total)))
+	// At rest the wheel is turned clockwise by endDeg; the position under the pointer is
+	// ⌊((360 − endDeg) mod 360)/360·T⌋, which must be the stop position, inside the winner's
+	// segment. (Checked on endDeg: rotation(1) adds whole turns, which costs precision in
+	// pools of 10^12.)
+	under := int64(math.Floor(mod360(360-v.EndDeg) / 360 * float64(sp.Total)))
 	if under != v.StopPos {
 		t.Errorf("%s: pointer rests over position %d, want stopPos %d", v.Name, under, v.StopPos)
 	}
