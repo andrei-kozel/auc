@@ -27,6 +27,12 @@ export function trapTab(event: KeyboardEvent, root: HTMLElement): void {
     return
   }
   const active = document.activeElement
+  // Focus escaped (e.g. its element was removed): bring it back to the nearest end.
+  if (!active || !root.contains(active)) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+    return
+  }
   if (event.shiftKey && (active === first || active === root)) {
     event.preventDefault()
     last.focus()

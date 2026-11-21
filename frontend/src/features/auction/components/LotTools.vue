@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AModal, useToast } from '@/shared/ui'
 import { useAuctionStore } from '../store'
@@ -48,32 +48,52 @@ function seqRange(first: number, last: number): number[] {
 }
 
 async function clearAll() {
+  // The seqs below belong to this auction: an Undo must never reach another one.
+  const auctionId = store.current?.id
   const result = await clear.run('lots.clear', {})
+  // A failure is shown by useCommand; keep the dialog so the user can retry or cancel.
+  if (!result) return
   clearOpen.value = false
-  if (!result || result.firstSeq === 0) return
-  offerUndo(seqRange(result.firstSeq, result.seq))
+  if (!auctionId || result.firstSeq === 0) return
+  offerUndo(auctionId, seqRange(result.firstSeq, result.seq))
 }
+
+/** Countdown intervals still running (stopped when the board goes away). */
+const countdowns = new Map<ReturnType<typeof setInterval>, number>()
+
+onBeforeUnmount(() => {
+  for (const [timer, toastId] of countdowns) {
+    clearInterval(timer)
+    toast.dismiss(toastId)
+  }
+  countdowns.clear()
+})
 
 /**
  * The clear-all toast with Undo. Undo is rate-limited per auction: on a 429 the offer stays
  * (QA BUG-02) as a countdown toast; Undo clicked during the wait is sent when it ends.
  */
-function offerUndo(seqs: number[]) {
+function offerUndo(auctionId: string, seqs: number[]) {
   toast.show({
     message: t('tableTools.cleared'),
     actionLabel: t('tableTools.undo'),
     duration: 15000,
-    onAction: () => void sendUndo(seqs),
+    onAction: () => void sendUndo(auctionId, seqs),
   })
 }
 
-async function sendUndo(seqs: number[]) {
+async function sendUndo(auctionId: string, seqs: number[]) {
+  // Another auction is open now (the cleared one ended): its seqs mean nothing there.
+  if (store.current?.id !== auctionId) {
+    toast.show({ message: t('tableTools.undoGone'), tone: 'danger' })
+    return
+  }
   try {
     await store.send('undo', { seqs })
     toast.show({ message: t('tableTools.undone'), tone: 'success' })
   } catch (error) {
     if (isApiError(error, CodeRateLimited)) {
-      waitThenOfferUndo(seqs, error.retryAfter ?? 3)
+      waitThenOfferUndo(auctionId, seqs, error.retryAfter ?? 3)
       return
     }
     toast.show({
@@ -83,7 +103,7 @@ async function sendUndo(seqs: number[]) {
   }
 }
 
-function waitThenOfferUndo(seqs: number[], seconds: number) {
+function waitThenOfferUndo(auctionId: string, seqs: number[], seconds: number) {
   let left = Math.max(1, Math.ceil(seconds))
   let requested = false
   let timer: ReturnType<typeof setInterval> | undefined
@@ -96,31 +116,32 @@ function waitThenOfferUndo(seqs: number[], seconds: number) {
       requested = true
     },
   })
+  const stop = () => {
+    if (timer === undefined) return
+    clearInterval(timer)
+    countdowns.delete(timer)
+    timer = undefined
+  }
   timer = setInterval(() => {
     left -= 1
     if (left > 0) {
-      if (
-        !toast.update(id, { message: t('tableTools.undoWait', { seconds: left }) }) &&
-        !requested
-      ) {
-        clearInterval(timer)
-        timer = undefined
-      }
+      if (!toast.update(id, { message: t('tableTools.undoWait', { seconds: left }) }) && !requested)
+        stop()
       return
     }
-    clearInterval(timer)
-    timer = undefined
+    stop()
     if (requested) {
-      void sendUndo(seqs)
+      void sendUndo(auctionId, seqs)
       return
     }
     // Ready again: the same toast offers Undo for its normal lifetime.
     toast.update(id, {
       message: t('tableTools.undoReady'),
-      onAction: () => void sendUndo(seqs),
+      onAction: () => void sendUndo(auctionId, seqs),
       duration: 15000,
     })
   }, 1000)
+  countdowns.set(timer, id)
 }
 </script>
 

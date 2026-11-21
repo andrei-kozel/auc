@@ -140,7 +140,9 @@ function onPanelKeydown(event: KeyboardEvent) {
 }
 
 let frame = 0
-function onViewportChange() {
+function onViewportChange(event: Event) {
+  // Scrolling a list inside the panel does not move the trigger.
+  if (event.type === 'scroll' && panel.value?.contains(event.target as Node | null)) return
   if (frame) return
   frame = requestAnimationFrame(() => {
     frame = 0
@@ -162,6 +164,7 @@ watch(open, async (isOpen) => {
     placed.value = false
     listen(true)
     await nextTick()
+    if (!open.value) return // closed again before it rendered
     reposition()
     panel.value?.focus()
   } else {

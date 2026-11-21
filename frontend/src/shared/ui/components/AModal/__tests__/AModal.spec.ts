@@ -75,4 +75,24 @@ describe('AModal', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     wrapper.unmount()
   })
+
+  it('a persistent dialog ignores its close button, Escape and the scrim (H12)', async () => {
+    const Persistent = defineComponent({
+      components: { AModal },
+      setup: () => ({ open: ref(true) }),
+      template: `<AModal v-model:open="open" title="Saving" close-label="Close" persistent>
+        <p>busy</p></AModal>`,
+    })
+    const wrapper = mount(Persistent, { attachTo: document.body })
+    await flushPromises()
+    const button = document.querySelector('[data-test="modal-close"]') as HTMLButtonElement
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    button.click()
+    const dialog = document.querySelector('[role="dialog"]') as HTMLElement
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    ;(document.querySelector('.a-modal') as HTMLElement).click()
+    await flushPromises()
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    wrapper.unmount()
+  })
 })

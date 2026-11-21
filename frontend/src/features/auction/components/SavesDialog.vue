@@ -195,6 +195,7 @@ async function exportSave(save: SaveSummary) {
     :close-label="t('saves.close')"
     size="lg"
     icon="book"
+    :persistent="busy !== null || load.busy.value"
   >
     <div class="saves">
       <form class="saves__create" novalidate data-test="save-create" @submit.prevent="saveCurrent">

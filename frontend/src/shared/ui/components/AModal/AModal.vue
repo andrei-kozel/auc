@@ -17,7 +17,7 @@ const props = withDefaults(
     placement?: 'center' | 'end'
     icon?: IconName
     iconTone?: 'accent' | 'warning' | 'danger'
-    /** Prevent closing on scrim click / Escape (e.g. while saving). */
+    /** Prevent closing on scrim click, Escape or the close button (e.g. while saving). */
     persistent?: boolean
     /** Selector inside the dialog to focus first; defaults to the first focusable element. */
     initialFocus?: string
@@ -52,6 +52,11 @@ function close() {
   emit('close')
 }
 
+/** The header close button: like Escape, it waits while the dialog is persistent. */
+function onCloseButton() {
+  if (!props.persistent) close()
+}
+
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     if (!props.persistent) {
@@ -76,6 +81,8 @@ watch(
       lockScroll()
       locked = true
       await nextTick()
+      // Closed again before it rendered: the close branch already restored everything.
+      if (!open.value) return
       const root = panel.value
       if (!root) return
       const target =
@@ -129,7 +136,9 @@ onBeforeUnmount(() => {
               :label="closeLabel"
               variant="subtle"
               size="md"
-              @click="close"
+              :soft-disabled="persistent"
+              data-test="modal-close"
+              @click="onCloseButton"
             />
           </header>
           <p v-if="description" :id="descId" class="a-modal__description">{{ description }}</p>

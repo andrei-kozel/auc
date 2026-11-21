@@ -374,7 +374,13 @@ async function runImport() {
       </div>
 
       <div class="import__actions">
-        <AButton variant="ghost" @click="open = false">{{ t('tableTools.cancel') }}</AButton>
+        <AButton
+          variant="ghost"
+          :disabled="saving || command.busy.value"
+          data-test="import-cancel"
+          @click="open = false"
+          >{{ t('tableTools.cancel') }}</AButton
+        >
         <AButton
           :disabled="!canImport"
           :loading="saving || command.busy.value"

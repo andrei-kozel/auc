@@ -534,6 +534,7 @@ const en = {
     max: 'At most {max} custom types.',
   },
   tableTools: {
+    undoGone: 'That auction is no longer open, so the clear can’t be undone here.',
     undoReady: 'You can undo the clear now.',
     undoWait: 'Too many changes at once. Undo in {seconds} s.',
     label: 'Lot table tools',
