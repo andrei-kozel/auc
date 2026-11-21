@@ -376,12 +376,12 @@ function spinCurrentFlips(): OpsFixture {
       ev(61, 'BidPlaced', [
         { op: 'bid.add', where: 'l1', index: 1, bid: bid('b2', 1) },
         { op: 'lot.update', header: header(a2) },
-        { op: 'spin.current', current: false } as Op,
+        { op: 'spin.current', current: false },
       ]),
       ev(62, 'BidRemoved', [
         { op: 'bid.remove', bidId: 'b2' },
         { op: 'lot.update', header: header(a) },
-        { op: 'spin.current', current: true } as Op,
+        { op: 'spin.current', current: true },
       ]),
     ],
     after: state({ seq: 62, lots: [a], spin: spun }),

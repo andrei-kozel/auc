@@ -90,7 +90,8 @@ export function spinModel(spin: Spin, lotById?: (id: string) => Lot | undefined)
     const lot = slot.key && lotById ? lotById(slot.key) : undefined
     return {
       key: slot.key,
-      name: lot?.name ?? slot.name,
+      // Auction slots carry no names: the lot's current name, "" once it is deleted.
+      name: lot?.name ?? slot.name ?? '',
       weight: slot.weight,
       colour: colourOf(lot ? lot.number - 1 : index),
     }

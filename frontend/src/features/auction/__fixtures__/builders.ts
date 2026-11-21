@@ -132,7 +132,10 @@ export function spin(
 ): Spin {
   const slots = lots
     .filter((l) => l.effective > 0)
-    .map((l) => ({ key: l.id, name: l.name, weight: l.effective }))
+    // Auction slots carry no names (clients read the lot's); own-list slots (id "") do.
+    .map((l) =>
+      l.id ? { key: l.id, weight: l.effective } : { key: '', name: l.name, weight: l.effective },
+    )
   const weights = slots.map((s) => s.weight)
   const dividing = overrides.dividing ?? 1
   const segments = layoutSegments(weights, dividing)

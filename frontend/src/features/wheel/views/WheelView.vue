@@ -104,8 +104,8 @@ const spinning = computed(() => playback.phase.value === 'spinning')
 function winnerNameOf(spin: Spin): string {
   const slot = spin.slots[spin.winnerIndex]
   if (!slot) return ''
-  if (slot.key) return auction.lotById(slot.key)?.name ?? slot.name
-  return slot.name
+  if (slot.key) return auction.lotById(slot.key)?.name ?? ''
+  return slot.name ?? ''
 }
 
 // ── what the wheel shows ──
