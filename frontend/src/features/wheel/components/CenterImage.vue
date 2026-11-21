@@ -36,7 +36,9 @@ function isBuiltin(value: string | undefined): value is CenterImageBuiltin {
 }
 
 const url = computed(() =>
-  props.image.kind === 'url' && props.image.url?.startsWith('https://') ? props.image.url : '',
+  props.image.kind === 'url' && /^https:\/\//i.test(props.image.url ?? '')
+    ? (props.image.url ?? '')
+    : '',
 )
 const builtin = computed<CenterImageBuiltin | undefined>(() => {
   if (props.image.kind === 'none') return undefined

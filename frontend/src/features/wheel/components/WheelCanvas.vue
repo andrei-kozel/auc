@@ -81,22 +81,22 @@ function draw() {
   const turn = Math.PI * 2
   const top = -Math.PI / 2
   const many = model.segments.length > MaxLabelledSegments
-  for (const segment of model.segments) {
-    const slot = model.slots[segment.slot]
+  model.segments.forEach((segment, index) => {
+    const colour = model.colours[index] ?? 1
     const a0 = top + (segment.from / model.total) * turn
     const a1 = top + ((segment.from + segment.len) / model.total) * turn
     ctx.beginPath()
     ctx.moveTo(centre, centre)
     ctx.arc(centre, centre, radius, a0, a1)
     ctx.closePath()
-    ctx.fillStyle = fill[(slot?.colour ?? 1) - 1] ?? surface
+    ctx.fillStyle = fill[colour - 1] ?? surface
     ctx.fill()
     if (!many && model.segments.length > 1) {
       ctx.lineWidth = 2
       ctx.strokeStyle = surface
       ctx.stroke()
     }
-  }
+  })
 
   if (many) return
   const fontSize = Math.max(11, Math.min(15, cssSize / 40))
@@ -104,19 +104,19 @@ function draw() {
   ctx.textAlign = 'right'
   ctx.textBaseline = 'middle'
   const room = radius - hub - fontSize * 1.5
-  for (const segment of model.segments) {
-    if (segmentDeg(segment, model.total) < MinLabelDeg) continue
+  model.segments.forEach((segment, index) => {
+    if (segmentDeg(segment, model.total) < MinLabelDeg) return
     const slot = model.slots[segment.slot]
     const text = fitText(ctx, slot?.name || props.missingName, room)
-    if (!text) continue
+    if (!text) return
     const mid = top + ((segment.from + segment.len / 2) / model.total) * turn
     ctx.save()
     ctx.translate(centre, centre)
     ctx.rotate(mid)
-    ctx.fillStyle = ink[(slot?.colour ?? 1) - 1] ?? border
+    ctx.fillStyle = ink[(model.colours[index] ?? 1) - 1] ?? border
     ctx.fillText(text, radius - fontSize * 0.8, 0)
     ctx.restore()
-  }
+  })
 }
 
 /** At most one draw per animation frame, however many changes arrive. */

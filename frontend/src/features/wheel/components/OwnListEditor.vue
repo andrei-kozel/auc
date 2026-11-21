@@ -126,7 +126,12 @@ function addOne() {
   if (props.locked) return
   const name = cleanWheelName(newName.value)
   const amount = newAmount.value.trim() === '' ? 1 : parseAmount(newAmount.value)
-  if (!name || !validWheelAmount(amount) || room.value === 0) {
+  if (room.value === 0) {
+    // Enter in the fields submits even though the button is soft-disabled: say why.
+    addError.value = t('ownList.full', { max: fmt.num(MaxWheelItems) })
+    return
+  }
+  if (!name || !validWheelAmount(amount)) {
     addError.value = t('ownList.addInvalid', { max: fmt.num(MaxBidAmount) })
     return
   }
@@ -306,10 +311,21 @@ const status = computed(() => {
         inputmode="numeric"
         class="own__add-amount"
       />
-      <AButton type="submit" size="sm" icon-start="plus" :soft-disabled="room === 0 || locked">
+      <AButton
+        type="submit"
+        size="sm"
+        icon-start="plus"
+        :soft-disabled="locked"
+        :aria-describedby="room === 0 ? 'own-full' : undefined"
+      >
         {{ t('ownList.add') }}
       </AButton>
-      <p v-if="addError" class="own__error" role="alert">{{ addError }}</p>
+      <p v-if="room === 0" id="own-full" class="own__hint" data-test="own-full">
+        {{ t('ownList.full', { max: fmt.num(MaxWheelItems) }) }}
+      </p>
+      <p v-if="addError" class="own__error" role="alert" data-test="own-add-error">
+        {{ addError }}
+      </p>
     </form>
 
     <p v-if="items.length === 0" class="own__empty">{{ t('ownList.empty') }}</p>

@@ -504,4 +504,43 @@ describe('WheelView — review regressions', () => {
     await page().find('[data-test="own-ask-confirm"]').trigger('click')
     expect(useOwnWheelStore().items).toContainEqual({ name: 'Huge', amount: 1_000_000_000 })
   })
+
+  it('shows a neutral loading state, not the own list, until the auction is found (QA BUG-02)', async () => {
+    const fake = createFakeRealtime(() => clock)
+    setRealtimeClient(fake)
+    let answer!: (r: Response) => void
+    mockApi({
+      'GET /api/v1/auctions/current': () => new Promise<Response>((r) => (answer = r)),
+      'GET /api/v1/settings': () => json(200, defaultSettings()),
+      'GET /api/v1/wheel': () =>
+        json(200, { version: 1, items: [{ name: 'Alice', amount: 1 }], spin: null }),
+    })
+    const view = await mountView(WheelView, '/wheel', { me, attach: true })
+    mounted.push(view.wrapper)
+    await flushPromises()
+    expect(view.wrapper.find('[data-test="wheel-loading"]').exists()).toBe(true)
+    expect(view.wrapper.find('[data-test="own-list"]').exists()).toBe(false)
+    expect(view.wrapper.find('[data-test="wheel-subtitle"]').exists()).toBe(false)
+    const state = buildState({ seq: 10, lots })
+    answer(json(200, { auction: summaryOf(state) }))
+    await flushPromises()
+    fake.snapshot(state.auction.id, state)
+    await flushPromises()
+    expect(view.wrapper.find('[data-test="wheel-loading"]').exists()).toBe(false)
+    expect(view.wrapper.find('[data-test="wheel-subtitle"]').text()).toContain('3 lots')
+    expect(view.wrapper.find('[data-test="own-list"]').exists()).toBe(false)
+  })
+
+  it('says the own list is full when adding at 2,000 entries', async () => {
+    const full = Array.from({ length: 2000 }, (_, i) => ({ name: `p${i}`, amount: 1 }))
+    const { wrapper } = await mountWheel({
+      noAuction: true,
+      routes: { 'GET /api/v1/wheel': () => json(200, { version: 1, items: full, spin: null }) },
+    })
+    expect(wrapper.find('[data-test="own-full"]').text()).toContain('at most 2,000 entries')
+    await wrapper.find('[data-test="own-add"] input').setValue('One more')
+    await wrapper.find('[data-test="own-add"]').trigger('submit')
+    expect(wrapper.find('[data-test="own-add-error"]').text()).toContain('The list is full')
+    expect(useOwnWheelStore().items).toHaveLength(2000)
+  })
 })

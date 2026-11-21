@@ -66,8 +66,16 @@ const source = computed<Source>(() => {
     ? 'auction'
     : 'own'
 })
+/**
+ * The auction is still being looked up and the URL does not ask for the own list: show a
+ * neutral loading state, not the own list (QA BUG-02).
+ */
+const deciding = computed(
+  () => route.query.source !== 'own' && (auction.phase === 'idle' || auction.phase === 'loading'),
+)
 const sourceModel = computed<Source>({
-  get: () => (source.value === 'auction' && !hasAuction.value ? 'own' : source.value),
+  get: () =>
+    source.value === 'auction' && !hasAuction.value && !deciding.value ? 'own' : source.value,
   set: (value) => {
     // The debug flag is not carried along: it is for the page it was typed on.
     const { wheelDebug: _debug, ...query } = route.query
@@ -331,7 +339,9 @@ onBeforeUnmount(() => {
         </RouterLink>
         <div class="wheel__title">
           <h1 class="a-text-h1">{{ t('wheel.title') }}</h1>
-          <p class="wheel__subtitle a-num" data-test="wheel-subtitle">{{ subtitle }}</p>
+          <p v-if="!deciding" class="wheel__subtitle a-num" data-test="wheel-subtitle">
+            {{ subtitle }}
+          </p>
         </div>
         <ASegmented
           v-model="sourceModel"
@@ -375,7 +385,17 @@ onBeforeUnmount(() => {
         </template>
       </ABanner>
 
-      <div class="wheel__layout">
+      <section
+        v-if="deciding"
+        class="wheel__deciding"
+        aria-busy="true"
+        :aria-label="t('wheel.loading')"
+        data-test="wheel-loading"
+      >
+        <ASkeleton shape="circle" width="min(600px, 100%)" height="auto" class="wheel__skeleton" />
+        <ASkeleton shape="block" height="52px" width="200px" />
+      </section>
+      <div v-else class="wheel__layout">
         <section ref="stageCard" class="wheel__stage-card" :aria-label="t('wheel.title')">
           <div class="wheel__stage">
             <WheelCanvas ref="canvas" :model="model" :label="wheelLabel" missing-name="—" />
@@ -602,6 +622,20 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
+}
+
+.wheel__deciding {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-6);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.wheel__skeleton {
+  aspect-ratio: 1;
 }
 
 .wheel__loading {

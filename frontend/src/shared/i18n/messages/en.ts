@@ -817,6 +817,7 @@ const en = {
     copyClamped:
       '{n} lot has more than {max} points and is copied with {max}. | {n} lots have more than {max} points and are copied with {max}.',
     showMore: 'Show more ({shown} of {total} shown)',
+    full: 'The list is full: it holds at most {max} entries.',
     expires: 'Kept until {date}',
     total: '{items} · {total} total',
   },
