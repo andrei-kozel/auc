@@ -17,9 +17,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/google/uuid"
+
+	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
 	"auc/backend/internal/config"
+	"auc/backend/internal/engine"
 	"auc/backend/internal/httpapi"
+	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/jobs"
 	"auc/backend/internal/migrations"
 	"auc/backend/internal/platform/crypto"
@@ -27,6 +32,8 @@ import (
 	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/platform/obs"
 	"auc/backend/internal/realtime"
+	"auc/backend/internal/saves"
+	"auc/backend/internal/settings"
 )
 
 // App is one running process.
@@ -38,6 +45,7 @@ type App struct {
 	draining atomic.Bool
 
 	hub      *realtime.Hub
+	engine   *engine.Engine
 	worker   *river.Client[pgx.Tx]
 	servers  []*namedServer
 	bgCancel context.CancelFunc
@@ -133,12 +141,22 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		a.logger.Warn("TWITCH_CLIENT_ID/TWITCH_CLIENT_SECRET not set: login is unavailable")
 	}
 
+	newID := func() string { return uuid.Must(uuid.NewV7()).String() }
+	eng := engine.New(a.pool, a.logger, a.metrics, engine.Options{
+		InstanceID:      cfg.InstanceID,
+		Entitlements:    auction.Entitlements{MaxBids: cfg.MaxBidsPerAuction, MaxLots: cfg.MaxLotsPerAuction},
+		CheckInvariants: !cfg.IsProd(),
+		NewID:           newID,
+	})
+	eng.Start(bgCtx)
+	a.engine = eng
+
 	hub := realtime.NewHub(a.logger,
 		func(r *http.Request) (realtime.Principal, error) {
 			u, err := sessions.Lookup(r)
 			return realtime.Principal{UserID: u.ID}, err
 		},
-		nil, // no auctions yet: every subscription is not_found until M1-04
+		eng, // the engine serves subscriptions (m1-design §6.2)
 		realtime.Options{
 			OriginPatterns: originHosts(cfg.AllowedOrigins),
 			MaxConns:       cfg.WSMaxConns,
@@ -158,10 +176,19 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	go publicLimiter.Run(bgCtx)
 	go apiLimiter.Run(bgCtx)
 
+	settingsHandler := &settings.Handler{
+		Logger: a.logger, Store: settings.NewStore(a.pool),
+		OnChange: func(userID string, s dto.Settings) {
+			eng.SettingsChanged(userID, settings.TimerRules(s))
+			hub.PublishUser(userID, realtime.ServerMessage{Type: realtime.MsgSettings, Version: s.Version})
+		},
+	}
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Logger: a.logger, Config: cfg, Pool: a.pool, Auth: authHandler, Sessions: sessions,
 		WS: hub, Metrics: a.metrics, Draining: a.draining.Load,
 		PublicLimiter: publicLimiter, APILimiter: apiLimiter,
+		Engine: eng, Saves: saves.NewStore(a.pool, newID), Settings: settingsHandler,
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {
@@ -239,11 +266,12 @@ func (a *App) Serve(ctx context.Context, ready ...func()) error {
 	return runErr
 }
 
-// Drain shuts down in the order of ADR-0010:
+// Drain shuts down in the order of ADR-0010 (m1-design §4.8):
 //  1. /readyz reports 503 and the proxy stops sending new requests (wait DRAIN_DELAY);
-//  2. no new sockets; 3. auction actors snapshot and release leases (M1);
-//  4. sockets close with 1012 and a reconnect hint; 5. ingest listeners hand off (M3);
-//  6. workers stop fetching, finish or cancel running jobs; 7. HTTP servers shut down and
+//  2. auction actors stop activating, finish their batch, snapshot and release leases;
+//  3. sockets close with 1012 and a reconnect hint, so reconnecting clients find the lease
+//     free on the new colour; 4. ingest listeners hand off (M3);
+//  5. workers stop fetching, finish or cancel running jobs; 6. HTTP servers shut down and
 //     the pool closes.
 func (a *App) Drain(ctx context.Context) error {
 	var errs []error
@@ -264,6 +292,9 @@ func (a *App) Drain(ctx context.Context) error {
 			return ctx.Err()
 		}
 	})
+	if a.engine != nil {
+		step("auctions", a.engine.Drain)
+	}
 	if a.hub != nil {
 		step("websockets", a.hub.Drain)
 	}

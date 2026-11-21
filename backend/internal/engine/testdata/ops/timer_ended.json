@@ -1,0 +1,69 @@
+{
+  "name": "timer runs out (TimerEnded)",
+  "before": {
+    "seq": 3,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "running",
+      "endsAtMs": 1795262405000,
+      "remainingMs": 0,
+      "runMs": 0,
+      "runningSinceMs": 1795262400000
+    },
+    "lots": [],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  },
+  "events": [
+    {
+      "seq": 4,
+      "type": "TimerEnded",
+      "at": "2026-11-21T12:00:06Z",
+      "actor": {
+        "kind": "system"
+      },
+      "ops": [
+        {
+          "op": "timer",
+          "timer": {
+            "state": "stopped",
+            "remainingMs": 0,
+            "runMs": 5000
+          }
+        }
+      ]
+    }
+  ],
+  "after": {
+    "seq": 4,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 0,
+      "runMs": 5000
+    },
+    "lots": [],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  }
+}

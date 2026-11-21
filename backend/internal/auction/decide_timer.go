@@ -1,0 +1,175 @@
+package auction
+
+import "time"
+
+// Timer commands (M1-03, m1-design §2.5 "Timer semantics"). Decide computes the full new
+// timer; Apply only assigns it, so replay never reads a clock.
+
+const maxTimer = time.Duration(MaxTimerMs) * time.Millisecond
+
+func decideTimer(s *Auction, cmd Command, ctx DecideContext) ([]Payload, error) {
+	now, from := ctx.Now, s.Timer
+	running := from.State == TimerRunning
+	to := from
+	var reason TimerReason
+
+	switch c := cmd.(type) {
+	case StartTimer:
+		if running {
+			return nil, nil
+		}
+		rem := from.RemainingMs
+		if rem <= 0 {
+			rem = ctx.Rules.initialMs()
+		}
+		reason = TimerReasonStart
+		to = Timer{State: TimerRunning, EndsAt: now.Add(ms(rem)), RunMs: from.RunMs, RunningSince: now}
+
+	case PauseTimer:
+		if !running {
+			return nil, errorf(CodeConflict, "the timer is not running")
+		}
+		reason = TimerReasonPause
+		to = Timer{State: TimerPaused, RemainingMs: remainingAt(from, now), RunMs: from.RunMs + since(from.RunningSince, now)}
+
+	case ResetTimer:
+		run := from.RunMs
+		if running {
+			run += since(from.RunningSince, now)
+		}
+		reason = TimerReasonReset
+		to = Timer{State: TimerStopped, RemainingMs: ctx.Rules.initialMs(), RunMs: run}
+
+	case AddTime:
+		if c.DeltaMs == 0 || c.DeltaMs > MaxTimerMs || c.DeltaMs < -MaxTimerMs {
+			return nil, errorf(CodeInvalid, "deltaMs must be non-zero and within ±%d", MaxTimerMs)
+		}
+		reason = TimerReasonAdd
+		if running {
+			// A deadline at or before now makes the actor's timer fire at once.
+			to.EndsAt = capDeadline(from.EndsAt.Add(ms(c.DeltaMs)), now)
+		} else {
+			to.RemainingMs = min(max(from.RemainingMs+c.DeltaMs, 0), MaxTimerMs)
+		}
+
+	case SetTime:
+		if c.RemainingMs < 0 || c.RemainingMs > MaxTimerMs {
+			return nil, errorf(CodeInvalid, "remainingMs must be 0..%d", MaxTimerMs)
+		}
+		reason = TimerReasonSet
+		if running {
+			to.EndsAt = now.Add(ms(c.RemainingMs))
+		} else {
+			to.RemainingMs = c.RemainingMs
+		}
+
+	case expireTimer:
+		if !running || from.EndsAt.After(now) {
+			return nil, nil // the deadline moved; the actor re-arms its timer
+		}
+		to = Timer{State: TimerStopped, RunMs: from.RunMs + since(from.RunningSince, from.EndsAt)}
+		return []Payload{TimerEnded{EndsAt: from.EndsAt, From: from, To: to}}, nil
+
+	case restoreTimer:
+		reason = TimerReasonUndo
+		to = c.To
+
+	default:
+		return nil, errorf(CodeInvalid, "not a timer command: %T", cmd)
+	}
+	if to.Equal(from) {
+		return nil, nil
+	}
+	return []Payload{TimerChanged{Reason: reason, From: from, To: to}}, nil
+}
+
+func ms(v int64) time.Duration { return time.Duration(v) * time.Millisecond }
+
+// since is the whole milliseconds from a to b, never negative.
+func since(a, b time.Time) int64 { return max(b.Sub(a).Milliseconds(), 0) }
+
+// remainingAt is what a running timer shows at now, within 0..MaxTimerMs.
+func remainingAt(t Timer, now time.Time) int64 {
+	return min(since(now, t.EndsAt), MaxTimerMs)
+}
+
+// capDeadline keeps a running deadline at most 24 h ahead of now.
+func capDeadline(endsAt, now time.Time) time.Time {
+	if limit := now.Add(maxTimer); endsAt.After(limit) {
+		return limit
+	}
+	return endsAt
+}
+
+// autoExtend evaluates the auto-extend rules after a command's primary events (m1-design
+// §2.7). It fires only if the timer was running before the command and is not past its
+// deadline; it extends by the largest rule that fired, as one TimerChanged{extend} by the
+// system actor with no causation.
+func autoExtend(before Auction, cmd Command, events []Event, ctx DecideContext) (Event, bool) {
+	from, r, now := before.Timer, ctx.Rules, ctx.Now
+	if from.State != TimerRunning {
+		return Event{}, false
+	}
+	remaining := from.EndsAt.Sub(now)
+	if remaining <= 0 || (r.SkipAboveMs > 0 && remaining > ms(r.SkipAboveMs)) {
+		return Event{}, false
+	}
+
+	var ext int64
+	switch cmd.(type) {
+	case AddLot, CreateLotFromBid:
+		if addsLot(events) {
+			ext = max(ext, r.ExtendOnNewLotMs)
+		}
+	case AddPendingBid:
+		ext = max(ext, r.ExtendOnBidMs)
+	}
+	if r.ExtendOnLeaderChangeMs > ext && mayChangeLeader(cmd) && leaderChanged(before, events) {
+		ext = r.ExtendOnLeaderChangeMs
+	}
+	if ext <= 0 {
+		return Event{}, false
+	}
+	to := from
+	to.EndsAt = capDeadline(from.EndsAt.Add(ms(ext)), now)
+	if !to.EndsAt.After(from.EndsAt) {
+		return Event{}, false
+	}
+	ctx.Actor = Actor{Kind: ActorSystem}
+	last := events[len(events)-1].Seq
+	return newEvent(last+1, TimerChanged{Reason: TimerReasonExtend, From: from, To: to}, ctx), true
+}
+
+func addsLot(events []Event) bool {
+	for _, e := range events {
+		if e.Type == EventLotAdded {
+			return true
+		}
+	}
+	return false
+}
+
+// mayChangeLeader lists the commands for which the leader-change rule is evaluated: not
+// timer, auction, clear/replace or undo (m1-design §2.7), and not commands that cannot move
+// an amount between lots (to skip the scratch apply).
+func mayChangeLeader(cmd Command) bool {
+	switch cmd.(type) {
+	case AddLot, DeleteLot, AddCost, SetLotAmount, RemoveBid, PlacePendingBid, CreateLotFromBid,
+		SplitBid, MergeLots, LockLot:
+		return true
+	}
+	return false
+}
+
+// leaderChanged applies events to a scratch copy and reports whether a new unique leader
+// emerged (a tie or no leader never extends).
+func leaderChanged(before Auction, events []Event) bool {
+	after := before.Clone()
+	for _, e := range events {
+		if err := after.ApplyInPlace(e); err != nil {
+			return false
+		}
+	}
+	lead := Leader(after)
+	return lead != "" && lead != Leader(before)
+}

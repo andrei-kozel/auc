@@ -1,0 +1,248 @@
+{
+  "name": "merge two lots into a third",
+  "before": {
+    "seq": 9,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "A",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 100,
+        "effective": 100,
+        "bids": [
+          {
+            "id": "id-0002",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 100,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      },
+      {
+        "id": "id-0003",
+        "number": 2,
+        "name": "B",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 50,
+        "effective": 50,
+        "bids": [
+          {
+            "id": "id-0004",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 50,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      },
+      {
+        "id": "id-0005",
+        "number": 3,
+        "name": "C",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 35,
+        "effective": 35,
+        "bids": [
+          {
+            "id": "id-0006",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 30,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          },
+          {
+            "id": "id-0007",
+            "participantId": "p-viewer_one",
+            "nickname": "viewer_one",
+            "amount": 5,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  },
+  "events": [
+    {
+      "seq": 10,
+      "type": "LotsMerged",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": [
+        {
+          "op": "lot.remove",
+          "lotId": "id-0003"
+        },
+        {
+          "op": "lot.remove",
+          "lotId": "id-0005"
+        },
+        {
+          "op": "bid.add",
+          "where": "id-0001",
+          "index": 1,
+          "bid": {
+            "id": "id-0004",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 50,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        },
+        {
+          "op": "bid.add",
+          "where": "id-0001",
+          "index": 2,
+          "bid": {
+            "id": "id-0006",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 30,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        },
+        {
+          "op": "bid.add",
+          "where": "id-0001",
+          "index": 3,
+          "bid": {
+            "id": "id-0007",
+            "participantId": "p-viewer_one",
+            "nickname": "viewer_one",
+            "amount": 5,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        },
+        {
+          "op": "lot.update",
+          "header": {
+            "id": "id-0001",
+            "number": 1,
+            "name": "A",
+            "type": "games",
+            "links": [],
+            "pinned": false,
+            "total": 185,
+            "effective": 185
+          }
+        }
+      ]
+    }
+  ],
+  "after": {
+    "seq": 10,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "A",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 185,
+        "effective": 185,
+        "bids": [
+          {
+            "id": "id-0002",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 100,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          },
+          {
+            "id": "id-0004",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 50,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          },
+          {
+            "id": "id-0006",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 30,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          },
+          {
+            "id": "id-0007",
+            "participantId": "p-viewer_one",
+            "nickname": "viewer_one",
+            "amount": 5,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  }
+}

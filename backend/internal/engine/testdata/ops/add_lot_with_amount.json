@@ -17,7 +17,7 @@
     },
     "lots": [
       {
-        "id": "lot-1",
+        "id": "id-0001",
         "number": 1,
         "name": "Silksong",
         "type": "games",
@@ -27,7 +27,7 @@
         "effective": 100,
         "bids": [
           {
-            "id": "bid-1",
+            "id": "id-0002",
             "participantId": "p-streamer",
             "nickname": "Streamer",
             "amount": 100,
@@ -57,7 +57,7 @@
         {
           "op": "lot.add",
           "lot": {
-            "id": "lot-2",
+            "id": "id-0003",
             "number": 2,
             "name": "Hades II",
             "type": "games",
@@ -82,10 +82,10 @@
       "ops": [
         {
           "op": "bid.add",
-          "where": "lot-2",
+          "where": "id-0003",
           "index": 0,
           "bid": {
-            "id": "bid-2",
+            "id": "id-0004",
             "participantId": "p-streamer",
             "nickname": "Streamer",
             "amount": 50,
@@ -97,7 +97,7 @@
         {
           "op": "lot.update",
           "header": {
-            "id": "lot-2",
+            "id": "id-0003",
             "number": 2,
             "name": "Hades II",
             "type": "games",
@@ -127,7 +127,7 @@
     },
     "lots": [
       {
-        "id": "lot-1",
+        "id": "id-0001",
         "number": 1,
         "name": "Silksong",
         "type": "games",
@@ -137,7 +137,7 @@
         "effective": 100,
         "bids": [
           {
-            "id": "bid-1",
+            "id": "id-0002",
             "participantId": "p-streamer",
             "nickname": "Streamer",
             "amount": 100,
@@ -148,7 +148,7 @@
         ]
       },
       {
-        "id": "lot-2",
+        "id": "id-0003",
         "number": 2,
         "name": "Hades II",
         "type": "games",
@@ -158,7 +158,7 @@
         "effective": 50,
         "bids": [
           {
-            "id": "bid-2",
+            "id": "id-0004",
             "participantId": "p-streamer",
             "nickname": "Streamer",
             "amount": 50,

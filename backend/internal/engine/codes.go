@@ -1,0 +1,109 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"auc/backend/internal/auction"
+	"auc/backend/internal/httpapi/dto"
+)
+
+// ErrorCode maps an engine or domain error to its stable code (m1-design §4.9); nil is "ok".
+func ErrorCode(err error) string {
+	var (
+		conflict *ConflictError
+		live     *LiveAuctionExistsError
+	)
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.As(err, &conflict):
+		return dto.CodeConflict
+	case errors.As(err, &live):
+		return dto.CodeLiveAuctionExists
+	case errors.Is(err, ErrBadRequest):
+		return dto.CodeBadRequest
+	case errors.Is(err, ErrNotFound):
+		return dto.CodeAuctionNotFound
+	case errors.Is(err, ErrForbidden):
+		return dto.CodeForbidden
+	case errors.Is(err, ErrHandleRequired):
+		return dto.CodeHandleRequired
+	case errors.Is(err, ErrBusy):
+		return dto.CodeBusy
+	case errors.Is(err, ErrUnavailable), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return dto.CodeUnavailable
+	}
+	switch auction.CodeOf(err) {
+	case auction.CodeInvalid:
+		return dto.CodeInvalid
+	case auction.CodeUnknownCommand:
+		return dto.CodeUnknownCommand
+	case auction.CodeForbidden:
+		return dto.CodeForbidden
+	case auction.CodeNotFound:
+		return dto.CodeNotFound
+	case auction.CodeConflict:
+		return dto.CodeConflict
+	case auction.CodeLimit:
+		return dto.CodeLimit
+	case auction.CodeEnded:
+		return dto.CodeEnded
+	case auction.CodeNotInvertible:
+		return dto.CodeNotInvertible
+	case auction.CodeDependents:
+		return dto.CodeDependents
+	}
+	return dto.CodeInternal
+}
+
+// ErrorResponse returns the HTTP status and body for err (m1-design §4.9). The message of a
+// domain error is safe to show (it names ids, never personal data); internal errors get a
+// generic message and must be logged by the caller.
+func ErrorResponse(err error) (int, dto.ErrorBody) {
+	code := ErrorCode(err)
+	body := dto.ErrorBody{Code: code, Message: err.Error()}
+	var (
+		conflict *ConflictError
+		live     *LiveAuctionExistsError
+		dep      *auction.DependentsError
+		de       *auction.Error
+	)
+	if errors.As(err, &de) {
+		body.Message = de.Msg
+		body.Limit = de.Limit
+	}
+	status := http.StatusInternalServerError
+	switch code {
+	case dto.CodeInvalid, dto.CodeUnknownCommand, dto.CodeBadRequest:
+		status = http.StatusBadRequest
+	case dto.CodeAuctionNotFound:
+		status = http.StatusNotFound
+	case dto.CodeForbidden, dto.CodeHandleRequired:
+		status = http.StatusForbidden
+	case dto.CodeNotFound, dto.CodeLimit, dto.CodeEnded, dto.CodeNotInvertible, dto.CodeLiveAuctionExists:
+		status = http.StatusConflict
+	case dto.CodeConflict:
+		status = http.StatusConflict
+		if errors.As(err, &conflict) {
+			seq := conflict.Seq
+			body.Seq = &seq
+		}
+	case dto.CodeDependents:
+		status = http.StatusConflict
+		if errors.As(err, &dep) {
+			body.Seqs = dep.Seqs
+		}
+	case dto.CodeBusy, dto.CodeUnavailable:
+		status = http.StatusServiceUnavailable
+		body.Message = "try again"
+	default:
+		body.Message = "internal error"
+	}
+	if errors.As(err, &live) {
+		body.AuctionID = live.AuctionID
+		body.Message = "you already have a live auction"
+	}
+	return status, body
+}

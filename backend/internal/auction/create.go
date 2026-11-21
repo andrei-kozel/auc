@@ -83,3 +83,30 @@ func cleanText(what, s string, max int) (string, error) {
 	}
 	return s, nil
 }
+
+// --- auction settings (M1-09) -------------------------------------------------------------
+
+func decideRenameAuction(s *Auction, c RenameAuction) ([]Payload, error) {
+	name, err := cleanText("auction name", c.Name, MaxAuctionNameLength)
+	if err != nil {
+		return nil, err
+	}
+	if name == s.Name {
+		return nil, nil
+	}
+	return []Payload{AuctionRenamed{From: s.Name, To: name}}, nil
+}
+
+// decideSetAuctionType changes the auction's type. Existing lots keep their type (lot type
+// editing is M6); lots added later inherit the new one.
+func decideSetAuctionType(s *Auction, c SetAuctionType) ([]Payload, error) {
+	to, err := cleanType(c.Type, c.TypeLabel)
+	if err != nil {
+		return nil, err
+	}
+	from := AuctionType{Type: s.Type, TypeLabel: s.TypeLabel}
+	if to == from {
+		return nil, nil
+	}
+	return []Payload{AuctionTypeChanged{From: from, To: to}}, nil
+}
