@@ -132,7 +132,10 @@ func summaryDTO(r summaryRow) dto.AuctionSummary {
 		CreatedAt: r.CreatedAt, EndedAt: r.EndedAt, LotCount: r.LotCount, BidCount: r.BidCount, Total: r.Total,
 	}
 	if r.EndMethod != nil {
-		w := &dto.Winner{LotID: r.WinnerLotID, LotName: r.WinnerName, Method: *r.EndMethod}
+		w := &dto.Winner{
+			LotID: r.WinnerLotID, LotName: r.WinnerName, Method: *r.EndMethod, Effective: r.WinnerEffective,
+			PoolTotal: r.WinnerPool, AtOrBelow: r.WinnerAtOrBelow, SpinSeq: r.WinnerSpinSeq,
+		}
 		if r.WinnerTotal != nil {
 			w.Total = *r.WinnerTotal
 		}

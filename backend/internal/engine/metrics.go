@@ -18,6 +18,7 @@ type engineMetrics struct {
 	snapshots     prometheus.Counter
 	reloads       prometheus.Counter
 	brokenLoads   prometheus.Counter
+	spins         prometheus.Counter // auc_wheel_spins_total{wheel="auction"}
 }
 
 func newEngineMetrics(m *obs.Metrics) *engineMetrics {
@@ -57,6 +58,7 @@ func newEngineMetrics(m *obs.Metrics) *engineMetrics {
 			Name: "auc_actor_broken_loads_total", Help: "Auctions whose stored state failed to replay or check.",
 		}),
 	}
+	em.spins = m.WheelSpin(obs.WheelAuction) // m nil: a private counter
 	reg.MustRegister(em.actorsLive, em.mailboxDepth, em.batchSize, em.commitSeconds, em.commands,
 		em.leaseLost, em.snapshots, em.reloads, em.brokenLoads)
 	return em

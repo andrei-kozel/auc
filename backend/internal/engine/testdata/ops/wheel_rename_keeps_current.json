@@ -105,9 +105,28 @@
           "weight": 700
         }
       ],
-      "segments": [],
+      "segments": [
+        {
+          "slot": 0,
+          "piece": 0,
+          "from": 0,
+          "len": 100
+        },
+        {
+          "slot": 1,
+          "piece": 0,
+          "from": 100,
+          "len": 200
+        },
+        {
+          "slot": 2,
+          "piece": 0,
+          "from": 300,
+          "len": 700
+        }
+      ],
       "total": 1000,
-      "stopPos": 0,
+      "stopPos": 761,
       "winnerIndex": 2,
       "atOrBelow": 1000,
       "prevStopPos": 0,
@@ -163,9 +182,28 @@
                 "weight": 700
               }
             ],
-            "segments": [],
+            "segments": [
+              {
+                "slot": 0,
+                "piece": 0,
+                "from": 0,
+                "len": 100
+              },
+              {
+                "slot": 1,
+                "piece": 0,
+                "from": 100,
+                "len": 200
+              },
+              {
+                "slot": 2,
+                "piece": 0,
+                "from": 300,
+                "len": 700
+              }
+            ],
             "total": 1000,
-            "stopPos": 0,
+            "stopPos": 761,
             "winnerIndex": 2,
             "atOrBelow": 1000,
             "prevStopPos": 0,
@@ -284,9 +322,28 @@
           "weight": 700
         }
       ],
-      "segments": [],
+      "segments": [
+        {
+          "slot": 0,
+          "piece": 0,
+          "from": 0,
+          "len": 100
+        },
+        {
+          "slot": 1,
+          "piece": 0,
+          "from": 100,
+          "len": 200
+        },
+        {
+          "slot": 2,
+          "piece": 0,
+          "from": 300,
+          "len": 700
+        }
+      ],
       "total": 1000,
-      "stopPos": 0,
+      "stopPos": 761,
       "winnerIndex": 2,
       "atOrBelow": 1000,
       "prevStopPos": 0,

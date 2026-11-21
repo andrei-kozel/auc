@@ -54,6 +54,12 @@ type Options struct {
 	UndoCommands []string
 	UndoEvery    time.Duration // 1 s
 	UndoBurst    int           // 20
+	// SpinCommands (wheel.spin) have a bucket of their own per auction: SpinBurst at once,
+	// then one per SpinEvery (m2-design §4). With spin_in_progress this bounds spins to
+	// about one per spin duration. wheel.confirm is not limited.
+	SpinCommands []string
+	SpinEvery    time.Duration // 2 s
+	SpinBurst    int           // 3
 	Entitlements auction.Entitlements
 	// CheckInvariants runs auction.Check after every event (ENV=dev and tests); a violation
 	// is logged at error level and stops the actor.
@@ -91,6 +97,8 @@ func (o Options) withDefaults() Options {
 	def(&o.AcquireRetry, 3*time.Second)
 	def(&o.HeavyEvery, 3*time.Second)
 	def(&o.UndoEvery, time.Second)
+	def(&o.SpinEvery, 2*time.Second)
+	defInt(&o.SpinBurst, 3)
 	defInt(&o.UndoBurst, 20)
 	defInt(&o.Mailbox, 256)
 	defInt(&o.Control, 64)
@@ -106,6 +114,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.UndoCommands == nil {
 		o.UndoCommands = []string{auction.CmdUndo}
+	}
+	if o.SpinCommands == nil {
+		o.SpinCommands = []string{auction.CmdWheelSpin}
 	}
 	if o.Entitlements.MaxBids <= 0 {
 		o.Entitlements.MaxBids = auction.DefaultMaxBids
@@ -201,6 +212,8 @@ func (e *Engine) commit(ctx context.Context, b commitBatch) error {
 func (e *Engine) isHeavy(typ string) bool { return slices.Contains(e.opts.HeavyCommands, typ) }
 
 func (e *Engine) isUndo(typ string) bool { return slices.Contains(e.opts.UndoCommands, typ) }
+
+func (e *Engine) isSpin(typ string) bool { return slices.Contains(e.opts.SpinCommands, typ) }
 
 // Start runs the batched lease renewal until ctx is done or Drain is called.
 func (e *Engine) Start(ctx context.Context) {

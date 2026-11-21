@@ -77,6 +77,7 @@ type actor struct {
 	subs         map[*subscription]struct{}
 	heavy        *rate.Limiter // lots.clear / lots.replace per auction
 	undo         *rate.Limiter // undo per auction
+	spin         *rate.Limiter // wheel.spin per auction
 	undoCredits  int           // one per successful heavy command, for when undo is empty
 
 	mailbox chan *envelope
@@ -151,6 +152,7 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		timer:   time.NewTimer(time.Hour),
 		heavy:   rate.NewLimiter(rate.Every(e.opts.HeavyEvery), e.opts.HeavyBurst),
 		undo:    rate.NewLimiter(rate.Every(e.opts.UndoEvery), e.opts.UndoBurst),
+		spin:    rate.NewLimiter(rate.Every(e.opts.SpinEvery), e.opts.SpinBurst),
 	}
 	a.timer.Stop()
 	if err := a.load(ctx); err != nil {
@@ -551,6 +553,9 @@ fill:
 			return
 		}
 		for i, se := range stored {
+			if se.Event.Type == auction.EventWheelSpun {
+				e.m.spins.Inc()
+			}
 			live := lives[i]
 			if resets[i] {
 				live = nil // a resume across a reset gets a snapshot; keep the tail small
@@ -652,8 +657,8 @@ func (a *actor) maybeSnapshot() {
 
 func isReset(ops []dto.Op) bool { return len(ops) == 1 && ops[0].Op == dto.OpReset }
 
-// allow applies the per-auction limits of table-wide commands and undo (review finding 4,
-// QA BUG-02).
+// allow applies the per-auction limits of table-wide commands, undo (review finding 4,
+// QA BUG-02) and wheel spins (m2-design §4).
 // When refused it returns how long until the bucket has a token again.
 func (a *actor) allow(typ string) (time.Duration, bool) {
 	switch {
@@ -671,6 +676,11 @@ func (a *actor) allow(typ string) (time.Duration, bool) {
 			return 0, true
 		}
 		return nextToken(a.undo), false
+	case a.e.isSpin(typ):
+		if a.spin.Allow() {
+			return 0, true
+		}
+		return nextToken(a.spin), false
 	}
 	return 0, true
 }

@@ -59,6 +59,14 @@ func ErrorCode(err error) string {
 		return dto.CodeDependents
 	case auction.CodeQueueNotEmpty:
 		return dto.CodeQueueNotEmpty
+	case auction.CodeWheelEmpty:
+		return dto.CodeWheelEmpty
+	case auction.CodeSpinInProgress:
+		return dto.CodeSpinInProgress
+	case auction.CodeSpinStale:
+		return dto.CodeSpinStale
+	case auction.CodeTimerRunning:
+		return dto.CodeTimerRunning
 	}
 	return dto.CodeInternal
 }
@@ -98,7 +106,8 @@ func ErrorResponse(err error) (int, dto.ErrorBody) {
 		status = http.StatusNotFound
 	case dto.CodeForbidden, dto.CodeHandleRequired:
 		status = http.StatusForbidden
-	case dto.CodeNotFound, dto.CodeLimit, dto.CodeEnded, dto.CodeNotInvertible, dto.CodeLiveAuctionExists, dto.CodeQueueNotEmpty:
+	case dto.CodeNotFound, dto.CodeLimit, dto.CodeEnded, dto.CodeNotInvertible, dto.CodeLiveAuctionExists, dto.CodeQueueNotEmpty,
+		dto.CodeWheelEmpty, dto.CodeSpinInProgress, dto.CodeSpinStale, dto.CodeTimerRunning:
 		status = http.StatusConflict
 	case dto.CodeConflict:
 		status = http.StatusConflict
@@ -138,6 +147,6 @@ var genericMessage = map[string]string{
 	dto.CodeLiveAuctionExists: "you already have a live auction",
 	dto.CodeBusy:              "try again",
 	dto.CodeUnavailable:       "try again",
-	dto.CodeRateLimited:       "too many table-wide commands; wait a moment",
+	dto.CodeRateLimited:       "too many requests of this kind; wait a moment",
 	dto.CodeInternal:          "internal error",
 }
