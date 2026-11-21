@@ -295,4 +295,32 @@ describe('SettingsView', () => {
       'false',
     )
   })
+
+  it('Discard also resets a centre image address being typed (review)', async () => {
+    const url = 'https://cdn.example.com/hub.png'
+    const { requests } = mockApi({
+      'GET /api/v1/settings': () =>
+        json(200, {
+          ...defaultSettings(),
+          version: 3,
+          wheel: { ...defaultSettings().wheel, centerImage: { kind: 'url', url } },
+        }),
+      'PUT /api/v1/settings': (r) => json(200, { ...(r.body as object), version: 4 }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    const input = () => wrapper.get('[data-test="wheel-centre-url"]').element as HTMLInputElement
+    await wrapper.get('[data-test="wheel-centre-url"]').setValue('http://not-https')
+    await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('.settings__savebar button').trigger('click') // Discard
+    await flushPromises()
+    expect(input().value).toBe(url)
+    // Valid again: another change saves.
+    await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="settings-save"]').trigger('click')
+    await flushPromises()
+    expect(requests.some((r) => r.method === 'PUT')).toBe(true)
+  })
 })

@@ -6,7 +6,8 @@
 import {
   LotsFileFormat,
   LotsFileVersion,
-  MaxSavedLotAmount,
+  MaxBidAmount,
+  MaxBidsPerAuction,
   MaxLotNameLength,
   type Link,
   type LotsFile,
@@ -132,20 +133,38 @@ function cleanName(value: unknown): string | undefined {
   return name
 }
 
-/** A lot amount the server accepts in a saved table (it splits it into bids of ≤ MaxBidAmount). */
-function validAmount(value: number | undefined): value is number {
-  return (
-    value !== undefined && Number.isSafeInteger(value) && value >= 0 && value <= MaxSavedLotAmount
-  )
+/** What an import is checked against; the server checks the same again. */
+export interface ImportLimits {
+  /** The auction's bid cap (`limits.maxBids`); the default config's when unknown. */
+  maxBids?: number
+  /** Locked basis points already in the table the lots are added to (append). */
+  lockedBase?: number
 }
 
-function savedLot(value: unknown): { lot: SavedLot; droppedLinks: number } | ImportIssue['code'] {
+/**
+ * A lot amount the server accepts in a saved table: at most MaxBids × MaxBidAmount (domain
+ * ValidateSavedLots), since it is split into bids of at most MaxBidAmount.
+ */
+function validAmount(value: number | undefined, limits: ImportLimits = {}): value is number {
+  const max = (limits.maxBids ?? MaxBidsPerAuction) * MaxBidAmount
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0 && value <= max
+}
+
+/** Bid records the server creates for these lots: one per MaxBidAmount (or part) of each. */
+export function bidsNeeded(lots: readonly SavedLot[]): number {
+  return lots.reduce((n, lot) => n + Math.ceil(Math.max(0, lot.amount) / MaxBidAmount), 0)
+}
+
+function savedLot(
+  value: unknown,
+  limits: ImportLimits,
+): { lot: SavedLot; droppedLinks: number } | ImportIssue['code'] {
   if (typeof value !== 'object' || value === null) return 'shape'
   const raw = value as Record<string, unknown>
   const name = cleanName(raw.name)
   if (!name) return 'name'
   const amount = raw.amount === undefined ? 0 : raw.amount
-  if (typeof amount !== 'number' || !validAmount(amount)) return 'amount'
+  if (typeof amount !== 'number' || !validAmount(amount, limits)) return 'amount'
   const lot: SavedLot = { name, amount }
   let droppedLinks = 0
   if (typeof raw.type === 'string' && raw.type) lot.type = raw.type
@@ -169,7 +188,7 @@ function savedLot(value: unknown): { lot: SavedLot; droppedLinks: number } | Imp
 }
 
 /** Parses an exported `auc.lots` file. Unknown format or version → an issue, no lots. */
-export function parseLotsFile(text: string): ImportResult {
+export function parseLotsFile(text: string, limits: ImportLimits = {}): ImportResult {
   let data: unknown
   try {
     data = JSON.parse(text)
@@ -184,9 +203,9 @@ export function parseLotsFile(text: string): ImportResult {
   const lots: SavedLot[] = []
   const issues: ImportIssue[] = []
   /** Locked shares must add up to less than 100 % (10,000 bp), as the server checks. */
-  let lockedSum = 0
+  let lockedSum = limits.lockedBase ?? 0
   file.lots.forEach((value, index) => {
-    const parsed = savedLot(value)
+    const parsed = savedLot(value, limits)
     if (typeof parsed === 'string') {
       issues.push({ line: index + 1, code: parsed })
       return
@@ -241,7 +260,7 @@ function splitListLine(line: string): { name: string; amount: number | null | un
  * stays one name) worth 0. A line ending in a number that is not a valid amount is refused
  * rather than imported with the number in its name.
  */
-export function parseLotList(text: string): ImportResult {
+export function parseLotList(text: string, limits: ImportLimits = {}): ImportResult {
   const lots: SavedLot[] = []
   const issues: ImportIssue[] = []
   text.split(/\r?\n/).forEach((raw, index) => {
@@ -256,7 +275,7 @@ export function parseLotList(text: string): ImportResult {
     const amount = split.amount ?? 0
     const clean = cleanName(name)
     if (!clean) issues.push({ line: index + 1, code: 'name' })
-    else if (!validAmount(amount)) issues.push({ line: index + 1, code: 'amount' })
+    else if (!validAmount(amount, limits)) issues.push({ line: index + 1, code: 'amount' })
     else lots.push({ name: clean, amount })
   })
   if (lots.length === 0 && issues.length === 0) issues.push({ code: 'empty' })
@@ -338,7 +357,7 @@ export function looksLikeHeader(rows: string[][], costColumn: number | null): bo
  */
 export function csvToLots(
   rows: string[][],
-  options: { nameColumn: number; costColumn: number | null; header: boolean },
+  options: { nameColumn: number; costColumn: number | null; header: boolean } & ImportLimits,
 ): ImportResult {
   const lots: SavedLot[] = []
   const issues: ImportIssue[] = []
@@ -349,7 +368,7 @@ export function csvToLots(
     const rawCost = options.costColumn === null ? '' : (row[options.costColumn] ?? '').trim()
     const amount = rawCost === '' ? 0 : parseAmount(rawCost)
     if (!name) issues.push({ line: index + 1, code: 'name' })
-    else if (!validAmount(amount)) issues.push({ line: index + 1, code: 'amount' })
+    else if (!validAmount(amount, options)) issues.push({ line: index + 1, code: 'amount' })
     else lots.push({ name, amount })
   }
   if (lots.length === 0 && issues.length === 0) issues.push({ code: 'empty' })

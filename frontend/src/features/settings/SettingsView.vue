@@ -311,7 +311,11 @@ onMounted(reload)
 
             <section id="wheel" class="settings__card" aria-labelledby="settings-wheel">
               <h2 id="settings-wheel" class="settings__h2">{{ t('wheelSettings.title') }}</h2>
-              <WheelSection v-model="draft.wheel" @valid="(ok) => valid('wheel', ok)" />
+              <WheelSection
+                v-model="draft.wheel"
+                :reset-key="resetKey"
+                @valid="(ok) => valid('wheel', ok)"
+              />
             </section>
 
             <div

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AButton,
@@ -12,7 +12,7 @@ import {
   ATextarea,
   useToast,
 } from '@/shared/ui'
-import { MaxSaveNameLength } from '@/shared/api/contract'
+import { MaxBidsPerAuction, MaxSaveNameLength } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
@@ -20,6 +20,7 @@ import { useCommand } from '../useCommand'
 import { saveErrorMessage } from '../commandErrors'
 import { savesApi } from '../saves'
 import {
+  bidsNeeded,
   csvToLots,
   looksLikeHeader,
   parseCsv,
@@ -47,7 +48,9 @@ type Source = 'file' | 'list' | 'csv'
 type Destination = 'append' | 'replace' | 'save'
 
 const source = ref<Source>('file')
-const fileResult = shallowRef<ImportResult | null>(null)
+/** The chosen file's text (parsed against the destination's limits below). */
+const fileText = ref<string | null>(null)
+const fileTitle = ref('')
 const fileName = ref('')
 const list = ref('')
 const csvText = ref('')
@@ -71,7 +74,8 @@ const canTouchTable = computed(() => store.phase === 'live')
 watch(open, (isOpen) => {
   if (!isOpen) return
   source.value = 'file'
-  fileResult.value = null
+  fileText.value = null
+  fileTitle.value = ''
   fileName.value = ''
   list.value = ''
   csvText.value = ''
@@ -125,13 +129,22 @@ watch(csvRows, (rows) => {
   header.value = looksLikeHeader(rows, costIndex === -1 ? null : costIndex)
 })
 
+const appending = computed(() => destination.value === 'append')
+/** Checked against the live auction's caps; appended lots also count what is already there. */
+const importLimits = computed(() => ({
+  maxBids: store.live?.limits.maxBids,
+  lockedBase: appending.value
+    ? store.orderedLots.reduce((sum, lot) => sum + (lot.lockedBp ?? 0), 0)
+    : 0,
+}))
+
 const result = computed<ImportResult | null>(() => {
   switch (source.value) {
     case 'file':
-      return fileResult.value
+      return fileText.value === null ? null : parseLotsFile(fileText.value, importLimits.value)
     case 'list':
       return list.value.trim() && list.value.length <= MaxImportBytes
-        ? parseLotList(list.value)
+        ? parseLotList(list.value, importLimits.value)
         : null
     case 'csv':
       if (!csvRows.value.length) return null
@@ -139,6 +152,7 @@ const result = computed<ImportResult | null>(() => {
         nameColumn: Number(nameColumn.value),
         costColumn: costColumn.value === 'none' ? null : Number(costColumn.value),
         header: header.value,
+        ...importLimits.value,
       })
   }
   return null
@@ -147,13 +161,18 @@ const result = computed<ImportResult | null>(() => {
 const lots = computed(() => result.value?.lots ?? [])
 const total = computed(() => lots.value.reduce((s, lot) => s + lot.amount, 0))
 const maxLots = computed(() => store.live?.limits.maxLots ?? 2000)
-const tooMany = computed(() => lots.value.length > maxLots.value)
+const maxBids = computed(() => store.live?.limits.maxBids ?? MaxBidsPerAuction)
+const lotsAfter = computed(() => lots.value.length + (appending.value ? store.lotCount : 0))
+const bidsAfter = computed(() => bidsNeeded(lots.value) + (appending.value ? store.bidCount : 0))
+const tooMany = computed(() => lotsAfter.value > maxLots.value)
+const tooManyBids = computed(() => bidsAfter.value > maxBids.value)
 const shownIssues = computed(() => (result.value?.issues ?? []).slice(0, 5))
 const moreIssues = computed(() => Math.max(0, (result.value?.issues.length ?? 0) - 5))
 const canImport = computed(
   () =>
     lots.value.length > 0 &&
     !tooMany.value &&
+    !tooManyBids.value &&
     (destination.value !== 'save' || saveName.value.trim() !== '') &&
     (destination.value === 'save' || canTouchTable.value),
 )
@@ -176,10 +195,11 @@ async function readFile(event: Event, kind: 'file' | 'csv') {
   try {
     const text = await file.text()
     if (kind === 'file') {
-      fileResult.value = parseLotsFile(text)
+      fileText.value = text
       fileName.value = file.name
-      if (fileResult.value.name && !saveName.value)
-        saveName.value = truncate(fileResult.value.name, MaxSaveNameLength)
+      fileTitle.value = parseLotsFile(text).name ?? ''
+      if (fileTitle.value && !saveName.value)
+        saveName.value = truncate(fileTitle.value, MaxSaveNameLength)
     } else {
       columnsTouched.value = false
       csvText.value = text
@@ -219,10 +239,8 @@ async function runImport() {
     return
   }
   const sourceName =
-    truncate(
-      source.value === 'file' ? fileResult.value?.name || fileName.value : '',
-      MaxSaveNameLength,
-    ) || undefined
+    truncate(source.value === 'file' ? fileTitle.value || fileName.value : '', MaxSaveNameLength) ||
+    undefined
   const payload = {
     mode: destination.value,
     reason: 'import' as const,
@@ -359,8 +377,11 @@ async function runImport() {
             {{ fmt.count('moreProblems', moreIssues) }}
           </li>
         </ul>
-        <p v-if="tooMany" class="import__issue" role="alert">
-          {{ t('importLots.tooMany', { max: fmt.num(maxLots), count: fmt.num(lots.length) }) }}
+        <p v-if="tooMany" class="import__issue" role="alert" data-test="import-too-many">
+          {{ t('importLots.tooMany', { max: fmt.num(maxLots), count: fmt.num(lotsAfter) }) }}
+        </p>
+        <p v-if="tooManyBids" class="import__issue" role="alert" data-test="import-too-many-bids">
+          {{ t('importLots.tooManyBids', { max: fmt.num(maxBids), count: fmt.num(bidsAfter) }) }}
         </p>
       </section>
 

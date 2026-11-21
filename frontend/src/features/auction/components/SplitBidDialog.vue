@@ -150,6 +150,9 @@ const why = computed(() => {
       return mode.value === 'percent' && hideAmounts.value
         ? t('split.problems.sumPercent')
         : t('split.problems.sum', { total: fmt.amount(total.value, hideAmounts.value) })
+    case 'amount':
+      // "At least 1 pt" would tell a small bid apart while amounts are hidden.
+      return hideAmounts.value ? t('split.problems.amountHidden') : t('split.problems.amount')
     default:
       return t(`split.problems.${problem.value}`)
   }
@@ -162,10 +165,14 @@ function share(index: number): string {
   return t('split.share', { percent: fmt.pct((p / total.value) * 100) })
 }
 
-/** Assigned share of the bid in percent: the progress bar while amounts are hidden. */
-const assignedPercent = computed(() =>
-  total.value > 0 ? Math.min(100, Math.max(0, (assigned.value / total.value) * 100)) : 0,
+/**
+ * The percentages typed so far: the progress bar while amounts are hidden. Driven by what was
+ * typed, not by the points derived from it, whose rounding would hint at the bid amount.
+ */
+const typedPercent = computed(() =>
+  rows.value.reduce((sum, r) => sum + (parsePercent(r.value) ?? 0), 0),
 )
+const assignedPercent = computed(() => Math.min(100, Math.max(0, typedPercent.value)))
 
 function setMode(next: 'points' | 'percent') {
   if (next === mode.value) return
@@ -342,7 +349,7 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
           hideAmounts ? t('split.share', { percent: fmt.pct(assignedPercent) }) : undefined
         "
         :label="t('split.remaining')"
-        :tone="left < 0 ? 'danger' : 'accent'"
+        :tone="(hideAmounts ? typedPercent > 100 : left < 0) ? 'danger' : 'accent'"
         size="sm"
       />
 

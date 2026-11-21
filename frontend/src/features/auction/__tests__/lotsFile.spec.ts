@@ -5,6 +5,7 @@ import {
   looksLikeHeader,
   lotsFileName,
   parseCsv,
+  bidsNeeded,
   parseLotList,
   parseLotsFile,
   toLotsFile,
@@ -263,5 +264,30 @@ describe('import safety', () => {
     expect(parseLotList('Huge, 5 000 000 000').lots).toEqual([
       { name: 'Huge', amount: 5_000_000_000 },
     ])
+  })
+
+  it('checks against the auction’s bid cap and the locks already in the table (review)', () => {
+    const file = (lots: unknown[]) =>
+      JSON.stringify({ format: 'auc.lots', version: 1, name: 'x', auctionType: 'games', lots })
+    const capped = parseLotsFile(
+      file([
+        { name: 'A', amount: 100 * 1_000_000_000 },
+        { name: 'B', amount: 100 * 1_000_000_000 + 1 },
+      ]),
+      { maxBids: 100 },
+    )
+    expect(capped.lots.map((l) => l.name)).toEqual(['A'])
+    expect(capped.issues).toEqual([{ line: 2, code: 'amount' }])
+    const locks = parseLotsFile(file([{ name: 'A', amount: 1, lockedBp: 4000 }]), {
+      lockedBase: 6000,
+    })
+    expect(locks.lots[0]?.lockedBp).toBeUndefined()
+    expect(locks.issues).toEqual([{ line: 1, code: 'locked', warning: true }])
+    expect(
+      bidsNeeded([
+        { name: 'A', amount: 0 },
+        { name: 'B', amount: 2_500_000_000 },
+      ]),
+    ).toBe(3)
   })
 })

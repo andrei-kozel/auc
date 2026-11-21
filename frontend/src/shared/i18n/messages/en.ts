@@ -450,6 +450,7 @@ const en = {
       lot: 'Pick a lot for every row.',
       duplicate: 'Each lot can appear only once.',
       amount: 'Every row needs at least 1 pt.',
+      amountHidden: 'Every row needs a larger share.',
       sum: 'Rows must add up to {total} pts.',
       sumPercent: 'Rows must add up to 100%.',
     },
@@ -606,7 +607,9 @@ const en = {
     preview: 'Preview',
     previewSummary: '{lots} · {total} pts',
     previewMore: 'and {count} more',
-    tooMany: 'An auction holds at most {max} lots; this import has {count}.',
+    tooMany: 'An auction holds at most {max} lots; this would make {count}.',
+    tooManyBids:
+      'An auction holds at most {max} bids; these amounts would make {count} (one bid per 1,000,000,000 points or part).',
     issues: {
       link: 'Line {line}: a link that can’t be used was dropped (http(s) only, at most 10 per lot); the lot is kept.',
       locked:

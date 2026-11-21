@@ -5,7 +5,7 @@ import { deferred, json, lastOf, type RecordedRequest } from '@/__tests__/fetchM
 import type { SaveSummary } from '@/shared/api/contract'
 import { cleanup, commands, mountBoard } from './boardHarness'
 import { useAuctionStore } from '../store'
-import { meta, state } from '../__fixtures__/builders'
+import { bid, lot, meta, state } from '../__fixtures__/builders'
 
 afterEach(() => {
   cleanup()
@@ -402,6 +402,30 @@ describe('import and export', () => {
     input.dispatchEvent(new Event('change'))
     await vi.waitFor(() => expect(one('[data-test="import-issues"] li')).not.toBeNull())
     expect(one('[data-test="import-issues"] li')?.classList).toContain('import__issue--warning')
+  })
+
+  it('counts the table’s bids and locks when appending (review)', async () => {
+    const table = state({
+      seq: 4,
+      lots: [lot('a', 1, 'A', [bid('b1', 100), bid('b2', 100)], { lockedBp: 6000 })],
+      limits: { maxBids: 4, maxLots: 2000 },
+    })
+    const mounted = await mountBoard({ state: table })
+    await mounted.wrapper.get('[data-test="tools-import"]').trigger('click')
+    await flushPromises()
+    tab('Pasted list')
+    await flushPromises()
+    type(one<HTMLTextAreaElement>('textarea[data-test="import-list"]'), 'Big, 3 000 000 000')
+    await flushPromises()
+    // 3 bids for the new lot + 2 already in the table > 4.
+    expect(one('[data-test="import-too-many-bids"]')?.textContent).toContain('would make 5')
+    expect(one<HTMLButtonElement>('[data-test="import-submit"]')?.disabled).toBe(true)
+    all('[role="radio"]')
+      .find((r) => r.textContent?.trim() === 'Replace the table')
+      ?.click()
+    await flushPromises()
+    expect(one('[data-test="import-too-many-bids"]')).toBeNull()
+    expect(one<HTMLButtonElement>('[data-test="import-submit"]')?.disabled).toBe(false)
   })
 
   it('imports CSV with picked columns into a new save', async () => {

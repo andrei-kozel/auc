@@ -228,6 +228,21 @@ describe('SplitBidDialog', () => {
       })
     })
 
+    it('drives the progress bar from typed percentages; a too-small row says so neutrally (review)', async () => {
+      await openSplit('Game A / Game B', { amount: 7, settings: hidden })
+      const inputs = all<HTMLInputElement>('[data-test="split-row"] input')
+      setInput(inputs[0]!, '33')
+      setInput(inputs[1]!, '0.5')
+      await flushPromises()
+      // 33.5 % typed; points derived from 7 would be 2 + 0 = 28.57 %.
+      expect(one('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('33.5')
+      setInput(inputs[0]!, '99.5')
+      await flushPromises()
+      expect(one('[data-test="split-why"]')?.textContent?.trim()).toBe(
+        'Every row needs a larger share.',
+      )
+    })
+
     it('says rows must add up to 100% instead of naming the amount', async () => {
       await openSplit('Game A / Game B', { amount: 7, settings: hidden })
       const inputs = all<HTMLInputElement>('[data-test="split-row"] input')
