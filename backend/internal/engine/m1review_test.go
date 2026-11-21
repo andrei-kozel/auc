@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -10,9 +11,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/platform/db/dbtest"
 	"auc/backend/internal/realtime"
 	"auc/backend/internal/settings"
 )
@@ -523,5 +526,30 @@ func TestUndoCreditOnlyAfterCommit(t *testing.T) {
 	h.submit(e, id, cmdReq(auction.CmdLotsClear, auction.ClearLots{}))
 	if n := undoCredits(t, e, id); n != 1 {
 		t.Fatalf("%d undo credits after a clear, want 1", n)
+	}
+}
+
+// M12: a database failure outside the commit is 503 unavailable (retried by clients with the
+// same clientCmdId), not 500 internal; data errors stay internal.
+func TestDatabaseErrorsAreUnavailable(t *testing.T) {
+	pool := dbtest.New(t)
+	e := New(pool, testLogger(), nil, Options{InstanceID: "inst-1"})
+	pool.Close()
+	_, err := e.State(context.Background(), uuid.NewString(), uuid.NewString())
+	if status, body := ErrorResponse(err); status != 503 || body.Code != dto.CodeUnavailable {
+		t.Fatalf("State with the pool closed: %v → %d %+v", err, status, body)
+	}
+	for _, c := range []struct {
+		err  error
+		want int
+	}{
+		{fmt.Errorf("engine: load names: %w", &pgconn.PgError{Code: "08006"}), 503},
+		{fmt.Errorf("engine: x: %w", &pgconn.PgError{Code: "57014"}), 503},
+		{fmt.Errorf("engine: x: %w", &pgconn.PgError{Code: "23505"}), 500},
+		{errors.New("engine: decode snapshot: unexpected end of JSON input"), 500},
+	} {
+		if status, _ := ErrorResponse(c.err); status != c.want {
+			t.Errorf("%v → %d, want %d", c.err, status, c.want)
+		}
 	}
 }

@@ -6,12 +6,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/puddle/v2"
 )
 
 // Options tune the pool. Zero values get safe defaults.
@@ -96,6 +100,34 @@ func IsUniqueViolation(err error, constraint string) bool {
 		return false
 	}
 	return constraint == "" || pgErr.ConstraintName == constraint
+}
+
+// IsTransient reports whether err is a database failure a retry may cure: the connection
+// could not be made or was lost, the pool is closed (shutdown), the server is shutting down
+// or out of resources, a statement or lock timed out, or a serialization failure or
+// deadlock. Constraint violations, bad data and programming errors are not transient.
+func IsTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch c := pgErr.Code; {
+		case strings.HasPrefix(c, "08"), // connection exception
+			strings.HasPrefix(c, "53"),  // insufficient resources
+			strings.HasPrefix(c, "57P"), // admin/crash shutdown, cannot connect now
+			c == "57014",                // query_canceled: statement_timeout
+			c == "40001", c == "40P01",  // serialization failure, deadlock
+			c == "55P03": // lock_not_available: lock_timeout
+			return true
+		}
+		return false
+	}
+	var connErr *pgconn.ConnectError
+	var netErr net.Error
+	return errors.As(err, &connErr) || errors.As(err, &netErr) || pgconn.Timeout(err) ||
+		pgconn.SafeToRetry(err) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, puddle.ErrClosedPool)
 }
 
 // IsNoRows reports whether err means a query returned no row.
