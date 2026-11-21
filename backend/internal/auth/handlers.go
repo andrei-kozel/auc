@@ -32,6 +32,15 @@ type Handler struct {
 	OnSessionEnd func(sessionID string)
 	// OnUserLogout runs after all of a user's sessions end (logout everywhere).
 	OnUserLogout func(userID string)
+	// Now is the clock of the login state's expiry; nil is time.Now.
+	Now func() time.Time
+}
+
+func (h *Handler) now() time.Time {
+	if h.Now != nil {
+		return h.Now()
+	}
+	return time.Now()
 }
 
 const (
@@ -78,7 +87,7 @@ func (h *Handler) LoginStart(w http.ResponseWriter, r *http.Request) {
 	st := loginState{
 		State: randomToken(), Nonce: randomToken(), Verifier: oauth2.GenerateVerifier(),
 		ReturnTo: SafeReturnTo(r.URL.Query().Get("returnTo")),
-		Exp:      time.Now().Add(loginStateTTL).Unix(),
+		Exp:      h.now().Add(loginStateTTL).Unix(),
 	}
 	target, err := h.Provider.AuthCodeURL(r.Context(), st.State, st.Nonce, st.Verifier)
 	if err != nil {
@@ -143,23 +152,36 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	// A fresh session on every login; any session the browser had is ended (fixation).
 	// Revoke writes no cookie, so the response sets the session cookie exactly once.
-	if prevSession := h.Sessions.SessionID(r); prevSession != "" {
+	prevSession := h.Sessions.SessionID(r)
+	revoked := false
+	if prevSession != "" {
 		if err := h.Sessions.Revoke(r.Context(), r); err != nil {
 			// The new cookie replaces the old one in this browser either way; the old row
 			// expires on its own.
 			h.Logger.WarnContext(r.Context(), "login: end previous session", "err", err)
-		} else if h.OnSessionEnd != nil {
+		} else {
+			revoked = true
+		}
+	}
+	endPrevious := func() {
+		if prevSession != "" && h.OnSessionEnd != nil {
 			h.OnSessionEnd(prevSession)
 		}
 	}
 	if err := h.Sessions.Create(r.Context(), w, userID, r.UserAgent()); err != nil {
 		h.Logger.ErrorContext(r.Context(), "login: create session", "err", err)
-		if h.Sessions.SessionID(r) != "" {
-			h.Sessions.clearCookie(w) // the previous session is gone
+		if revoked {
+			// The previous session is gone: drop its cookie and its sockets. If the revoke
+			// failed too, the browser keeps a session that still works (M1 review L3).
+			h.Sessions.clearCookie(w)
+			endPrevious()
 		}
 		redirectLoginError(w, r, loginFailed)
 		return
 	}
+	// The browser now holds the new session: the old one's sockets close even if its row
+	// could not be revoked (they reconnect with the new cookie).
+	endPrevious()
 	h.Logger.InfoContext(r.Context(), "login", "user_id", userID, "provider", id.Provider, "new_user", created)
 	http.Redirect(w, r, st.ReturnTo, http.StatusSeeOther)
 }
@@ -174,7 +196,7 @@ func (h *Handler) readLoginState(r *http.Request) (loginState, error) {
 		return loginState{}, errBadState
 	}
 	var st loginState
-	if err := json.Unmarshal([]byte(raw), &st); err != nil || time.Now().Unix() > st.Exp {
+	if err := json.Unmarshal([]byte(raw), &st); err != nil || h.now().Unix() > st.Exp {
 		return loginState{}, errBadState
 	}
 	return st, nil
@@ -258,6 +280,9 @@ func (h *Handler) HandleAvailability(w http.ResponseWriter, r *http.Request) {
 	out := dto.HandleAvailability{Handle: handle, Available: true}
 	if p := CheckHandle(handle); p != HandleOK {
 		out.Available, out.Reason = false, string(p)
+		if p == HandleInvalid {
+			out.Handle = truncateRunes(handle, maxHandleEcho) // do not echo an unbounded path
+		}
 	} else {
 		taken, err := h.Store.HandleTaken(r.Context(), handle)
 		if err != nil {
@@ -270,6 +295,9 @@ func (h *Handler) HandleAvailability(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
+
+// maxHandleEcho bounds the handle echoed back for an invalid one (valid ones are ≤ 25).
+const maxHandleEcho = 32
 
 // ClaimHandle handles POST /api/v1/me/handle.
 func (h *Handler) ClaimHandle(w http.ResponseWriter, r *http.Request) {
@@ -313,7 +341,8 @@ func (h *Handler) ClaimHandle(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) PublicStreamer(w http.ResponseWriter, r *http.Request) {
 	raw := r.PathValue("handle")
 	handle := NormalizeHandle(raw)
-	if raw != handle || CheckHandle(handle) == HandleInvalid {
+	// Reserved handles cannot belong to anyone: answered without a query (M0 L3).
+	if raw != handle || CheckHandle(handle) != HandleOK {
 		publicCache(w, 30)
 		httpx.WriteError(w, http.StatusNotFound, dto.CodeNotFound, "no such streamer")
 		return
