@@ -1,0 +1,111 @@
+package httpx
+
+import (
+	"bufio"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"regexp"
+	"sync/atomic"
+	"time"
+)
+
+// AccessLogOptions tune AccessLog.
+type AccessLogOptions struct {
+	// SampleEvery logs one in N successful requests (errors are always logged). 0 or 1 logs
+	// all. Public routes are sampled; they can be very busy.
+	SampleEvery uint64
+	// OnDone, when set, receives every finished request (metrics).
+	OnDone func(r *http.Request, status int, d time.Duration)
+}
+
+// tokenLike matches path segments that may be secrets (invite tokens, OAuth codes): long runs
+// of base64url characters. Only unmatched routes log a raw path, and then redacted.
+var tokenLike = regexp.MustCompile(`[A-Za-z0-9_\-]{24,}`)
+
+// AccessLog writes one line per request. It logs the route pattern ("GET /api/v1/me"),
+// never the raw path or query string, so tokens in URLs never reach the logs; IPs are
+// truncated (ADR-0013).
+func AccessLog(logger *slog.Logger, opts AccessLogOptions) Middleware {
+	var n atomic.Uint64
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			rec := &statusRecorder{ResponseWriter: w}
+			next.ServeHTTP(rec, r)
+			d := time.Since(start)
+			status := rec.statusCode()
+			if opts.OnDone != nil {
+				opts.OnDone(r, status, d)
+			}
+			if rec.hijacked {
+				status = http.StatusSwitchingProtocols
+			}
+			if status < 400 && opts.SampleEvery > 1 && n.Add(1)%opts.SampleEvery != 0 {
+				return
+			}
+			route := r.Pattern
+			if route == "" {
+				route = r.Method + " " + tokenLike.ReplaceAllString(r.URL.Path, ":redacted")
+			}
+			level := slog.LevelInfo
+			if status >= 500 {
+				level = slog.LevelError
+			}
+			logger.LogAttrs(r.Context(), level, "http request",
+				slog.String("request_id", RequestID(r.Context())),
+				slog.String("route", route),
+				slog.Int("status", status),
+				slog.Int64("bytes", rec.bytes),
+				slog.Float64("duration_ms", float64(d.Microseconds())/1000),
+				slog.String("ip", TruncateIP(ClientIP(r.Context()))),
+			)
+		})
+	}
+}
+
+// statusRecorder captures the status and size. Unwrap lets http.ResponseController and the
+// WebSocket library reach the underlying writer's Hijack, Flush and deadline methods.
+type statusRecorder struct {
+	http.ResponseWriter
+	status   int
+	bytes    int64
+	hijacked bool
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	n, err := s.ResponseWriter.Write(b)
+	s.bytes += int64(n)
+	return n, err
+}
+
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// Hijack is implemented directly (not only via Unwrap) so the recorder knows the connection
+// was upgraded.
+func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := s.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("httpx: underlying ResponseWriter cannot hijack")
+	}
+	s.hijacked = true
+	return hj.Hijack()
+}
+
+func (s *statusRecorder) statusCode() int {
+	if s.status == 0 {
+		return http.StatusOK
+	}
+	return s.status
+}
