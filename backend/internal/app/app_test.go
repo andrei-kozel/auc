@@ -301,7 +301,7 @@ func TestEndToEndLoginHandleAndLogout(t *testing.T) {
 	}
 	data, _ := json.Marshal(realtime.ClientMessage{Type: realtime.MsgSubscribe, AuctionID: "auction-1"})
 	_ = ws.Write(context.Background(), websocket.MessageText, data)
-	if m := readWS(t, ws); m.Type != realtime.MsgError || m.Code != "not_found" {
+	if m := readWS(t, ws); m.Type != realtime.MsgError || m.Code != realtime.ErrCodeAuctionNotFound {
 		t.Fatalf("subscribe reply = %+v", m)
 	}
 

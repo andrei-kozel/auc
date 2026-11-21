@@ -13,7 +13,9 @@
 //   - Drain closes every socket with 1012 and a randomised reconnect hint so reconnects
 //     spread out (ADR-0010).
 //
-// Snapshot-on-subscribe and resume by seq arrive with the auction engine (M1-04).
+// Subscriptions are served by a Feed (the auction engine): the auction's actor sends the
+// first frame (a snapshot, or a replay of the events after afterSeq) and then one `events`
+// frame per commit batch, straight into the socket's queue (docs/architecture/m1-design.md §6).
 package realtime
 
 import (
@@ -42,14 +44,25 @@ type Principal struct {
 // Authenticator resolves the request's session. A non-nil error means 401.
 type Authenticator func(r *http.Request) (Principal, error)
 
-// Authorizer decides whether p may subscribe to an auction. Return ErrNotFound or
-// ErrForbidden; any other error is reported as unavailable.
-type Authorizer func(ctx context.Context, p Principal, auctionID string) error
+// Subscriber receives the frames of one subscription. Enqueue must not block: a socket that
+// cannot keep up is closed with 4008.
+type Subscriber interface {
+	Enqueue(msg []byte)
+}
 
-// Errors an Authorizer returns.
+// Feed serves auction subscriptions. Subscribe authorises p, sends the first frame to s
+// (snapshot or replay, §6.2) before it returns, and keeps sending every later batch until
+// cancel is called. cancel never blocks and may be called more than once. Errors are
+// ErrNotFound, ErrForbidden, ErrBusy or anything else (reported as unavailable).
+type Feed interface {
+	Subscribe(ctx context.Context, p Principal, auctionID string, afterSeq int64, s Subscriber) (cancel func(), err error)
+}
+
+// Errors a Feed returns.
 var (
 	ErrNotFound  = errors.New("realtime: auction not found")
 	ErrForbidden = errors.New("realtime: not allowed")
+	ErrBusy      = errors.New("realtime: busy")
 )
 
 // Options tune the hub. Zero values get the defaults in withDefaults.
@@ -102,30 +115,36 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
-// Hub tracks sockets and their auction subscriptions on this instance. Cross-instance
-// fan-out (Valkey pub/sub) arrives in Stage 2 (ADR-0006).
+// Hub tracks sockets on this instance; each auction's actor owns its own subscriber set.
+// Cross-instance fan-out (Valkey pub/sub) arrives in Stage 2 (ADR-0006).
 type Hub struct {
-	logger    *slog.Logger
-	authn     Authenticator
-	authz     Authorizer
-	opts      Options
-	draining  atomic.Bool
-	wg        sync.WaitGroup
-	mu        sync.RWMutex
-	conns     map[*conn]struct{}
-	byAuction map[string]map[*conn]struct{}
-	perIP     map[netip.Addr]int
+	logger   *slog.Logger
+	authn    Authenticator
+	feed     Feed
+	opts     Options
+	draining atomic.Bool
+	wg       sync.WaitGroup
+	mu       sync.RWMutex
+	conns    map[*conn]struct{}
+	perIP    map[netip.Addr]int
 }
 
-// NewHub creates a hub. authz may be nil, which refuses every subscription.
-func NewHub(logger *slog.Logger, authn Authenticator, authz Authorizer, opts Options) *Hub {
-	if authz == nil {
-		authz = func(context.Context, Principal, string) error { return ErrNotFound }
+// NewHub creates a hub. feed may be nil, which answers every subscription with
+// auction_not_found.
+func NewHub(logger *slog.Logger, authn Authenticator, feed Feed, opts Options) *Hub {
+	if feed == nil {
+		feed = noFeed{}
 	}
 	return &Hub{
-		logger: logger, authn: authn, authz: authz, opts: opts.withDefaults(),
-		conns: map[*conn]struct{}{}, byAuction: map[string]map[*conn]struct{}{}, perIP: map[netip.Addr]int{},
+		logger: logger, authn: authn, feed: feed, opts: opts.withDefaults(),
+		conns: map[*conn]struct{}{}, perIP: map[netip.Addr]int{},
 	}
+}
+
+type noFeed struct{}
+
+func (noFeed) Subscribe(context.Context, Principal, string, int64, Subscriber) (func(), error) {
+	return nil, ErrNotFound
 }
 
 // Conns returns the number of open sockets.
@@ -178,7 +197,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	c := &conn{
 		hub: h, ws: ws, principal: p, ip: ip,
-		send: make(chan []byte, h.opts.SendQueue), subs: map[string]struct{}{},
+		send: make(chan []byte, h.opts.SendQueue), subs: map[string]func(){},
 		ctx: ctx, cancel: cancel,
 		limiter: rate.NewLimiter(h.opts.MessageRate, h.opts.MessageBurst),
 	}
@@ -195,14 +214,15 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.readLoop()
 }
 
-// Publish sends an event to every socket subscribed to the auction. It never blocks: a socket
-// whose queue is full is closed with 4008 and resyncs.
-func (h *Hub) Publish(auctionID string, seq int64, event json.RawMessage) {
-	msg := mustJSON(ServerMessage{Type: MsgEvent, AuctionID: auctionID, Seq: seq, Event: event})
+// PublishUser sends a message to every socket of a user (the `settings` message).
+func (h *Hub) PublishUser(userID string, msg ServerMessage) {
+	data := mustJSON(msg)
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	for c := range h.byAuction[auctionID] {
-		c.enqueue(msg)
+	for c := range h.conns {
+		if c.principal.UserID == userID {
+			c.enqueue(data)
+		}
 	}
 }
 
@@ -291,11 +311,12 @@ func (h *Hub) register(c *conn) bool {
 
 func (h *Hub) unregister(c *conn) {
 	c.cancel()
+	for _, cancel := range c.subs { // subs belong to this (the reader) goroutine
+		cancel()
+	}
+	clear(c.subs)
 	h.mu.Lock()
 	delete(h.conns, c)
-	for id := range c.subs {
-		h.removeSubLocked(id, c)
-	}
 	h.releaseLocked(c.ip)
 	h.mu.Unlock()
 	_ = c.ws.CloseNow()
@@ -304,43 +325,6 @@ func (h *Hub) unregister(c *conn) {
 	}
 	h.wg.Done()
 }
-
-func (h *Hub) subscribe(c *conn, auctionID string) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if _, ok := c.subs[auctionID]; ok {
-		return nil
-	}
-	if len(c.subs) >= h.opts.MaxSubscriptions {
-		return errTooManySubs
-	}
-	c.subs[auctionID] = struct{}{}
-	set := h.byAuction[auctionID]
-	if set == nil {
-		set = map[*conn]struct{}{}
-		h.byAuction[auctionID] = set
-	}
-	set[c] = struct{}{}
-	return nil
-}
-
-func (h *Hub) unsubscribe(c *conn, auctionID string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	delete(c.subs, auctionID)
-	h.removeSubLocked(auctionID, c)
-}
-
-func (h *Hub) removeSubLocked(auctionID string, c *conn) {
-	if set := h.byAuction[auctionID]; set != nil {
-		delete(set, c)
-		if len(set) == 0 {
-			delete(h.byAuction, auctionID)
-		}
-	}
-}
-
-var errTooManySubs = errors.New("realtime: too many subscriptions")
 
 func mustJSON(v any) []byte {
 	b, err := json.Marshal(v)

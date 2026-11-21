@@ -1,0 +1,191 @@
+{
+  "name": "delete lot with queue bids",
+  "before": {
+    "seq": 10,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "lot-1",
+        "number": 1,
+        "name": "Silksong",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 350,
+        "effective": 350,
+        "bids": [
+          {
+            "id": "bid-q1",
+            "participantId": "p-viewer-one",
+            "nickname": "viewer_one",
+            "message": "silksong pls",
+            "amount": 300,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          },
+          {
+            "id": "bid-m1",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 50,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      },
+      {
+        "id": "lot-2",
+        "number": 2,
+        "name": "Hades II",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 200,
+        "effective": 200,
+        "bids": [
+          {
+            "id": "bid-m2",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 200,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [
+      {
+        "id": "bid-q0",
+        "participantId": "p-viewer-two",
+        "nickname": "viewer_two",
+        "message": "elden ring",
+        "amount": 100,
+        "source": "manual",
+        "fromQueue": true,
+        "createdAt": "2026-11-21T12:00:00Z",
+        "placedBy": "0193a000-0000-7000-8000-000000000001"
+      }
+    ],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  },
+  "events": [
+    {
+      "seq": 11,
+      "type": "LotDeleted",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": [
+        {
+          "op": "lot.remove",
+          "lotId": "lot-1"
+        },
+        {
+          "op": "bid.add",
+          "where": "pending",
+          "index": 1,
+          "bid": {
+            "id": "bid-q1",
+            "participantId": "p-viewer-one",
+            "nickname": "viewer_one",
+            "message": "silksong pls",
+            "amount": 300,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        }
+      ]
+    }
+  ],
+  "after": {
+    "seq": 11,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "lot-2",
+        "number": 2,
+        "name": "Hades II",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 200,
+        "effective": 200,
+        "bids": [
+          {
+            "id": "bid-m2",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 200,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [
+      {
+        "id": "bid-q0",
+        "participantId": "p-viewer-two",
+        "nickname": "viewer_two",
+        "message": "elden ring",
+        "amount": 100,
+        "source": "manual",
+        "fromQueue": true,
+        "createdAt": "2026-11-21T12:00:00Z",
+        "placedBy": "0193a000-0000-7000-8000-000000000001"
+      },
+      {
+        "id": "bid-q1",
+        "participantId": "p-viewer-one",
+        "nickname": "viewer_one",
+        "message": "silksong pls",
+        "amount": 300,
+        "source": "manual",
+        "fromQueue": true,
+        "createdAt": "2026-11-21T12:00:00Z",
+        "placedBy": "0193a000-0000-7000-8000-000000000001"
+      }
+    ],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  }
+}

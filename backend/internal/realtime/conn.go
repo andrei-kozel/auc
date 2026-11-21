@@ -21,16 +21,22 @@ type conn struct {
 	principal Principal
 	ip        netip.Addr
 	send      chan []byte
-	subs      map[string]struct{} // guarded by hub.mu
+	subs      map[string]func() // auction id → cancel; used only by the reader goroutine
 	ctx       context.Context
 	cancel    context.CancelFunc
 	limiter   *rate.Limiter
 	closeOnce sync.Once
 }
 
+// Enqueue implements Subscriber.
+func (c *conn) Enqueue(msg []byte) { c.enqueue(msg) }
+
 // enqueue queues a message without blocking. A full queue means the client is too slow:
-// close it with 4008 so it reloads its snapshot instead of growing our memory.
+// close it with 4008 so it resubscribes instead of growing our memory.
 func (c *conn) enqueue(msg []byte) {
+	if c.ctx.Err() != nil {
+		return // closed: the subscription is being cancelled
+	}
 	select {
 	case c.send <- msg:
 	default:
@@ -94,34 +100,44 @@ func (c *conn) readLoop() {
 func (c *conn) handle(msg ClientMessage) {
 	switch msg.Type {
 	case MsgSubscribe:
-		if msg.AuctionID == "" || len(msg.AuctionID) > 64 {
-			c.sendError(msg.AuctionID, "bad_request", "auctionId is required")
+		if msg.AuctionID == "" || len(msg.AuctionID) > 64 || msg.AfterSeq < 0 {
+			c.sendError(msg.AuctionID, ErrCodeBadRequest, "auctionId is required")
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
-		err := c.hub.authz(ctx, c.principal, msg.AuctionID)
-		cancel()
+		// A repeated subscribe replaces the old subscription (that is how a client resyncs).
+		if cancel, ok := c.subs[msg.AuctionID]; ok {
+			cancel()
+			delete(c.subs, msg.AuctionID)
+		}
+		if len(c.subs) >= c.hub.opts.MaxSubscriptions {
+			c.sendError(msg.AuctionID, ErrCodeRateLimited, "too many subscriptions")
+			return
+		}
+		ctx, cancelCtx := context.WithTimeout(c.ctx, 5*time.Second)
+		cancel, err := c.hub.feed.Subscribe(ctx, c.principal, msg.AuctionID, msg.AfterSeq, c)
+		cancelCtx()
 		switch {
+		case err == nil:
+			c.subs[msg.AuctionID] = cancel
 		case errors.Is(err, ErrNotFound):
-			c.sendError(msg.AuctionID, "not_found", "no such auction")
-			return
+			c.sendError(msg.AuctionID, ErrCodeAuctionNotFound, "no such auction")
 		case errors.Is(err, ErrForbidden):
-			c.sendError(msg.AuctionID, "forbidden", "not allowed")
-			return
-		case err != nil:
-			c.hub.logger.Warn("ws: authorize subscription", "err", err)
-			c.sendError(msg.AuctionID, "unavailable", "try again")
-			return
+			c.sendError(msg.AuctionID, ErrCodeForbidden, "not allowed")
+		case errors.Is(err, ErrBusy):
+			c.sendError(msg.AuctionID, ErrCodeBusy, "try again")
+		default:
+			if c.ctx.Err() == nil {
+				c.hub.logger.Warn("ws: subscribe", "err", err)
+			}
+			c.sendError(msg.AuctionID, ErrCodeUnavailable, "try again")
 		}
-		if err := c.hub.subscribe(c, msg.AuctionID); err != nil {
-			c.sendError(msg.AuctionID, "rate_limited", "too many subscriptions")
-			return
-		}
-		c.enqueue(mustJSON(ServerMessage{Type: MsgSubscribed, AuctionID: msg.AuctionID}))
 	case MsgUnsubscribe:
-		c.hub.unsubscribe(c, msg.AuctionID)
+		if cancel, ok := c.subs[msg.AuctionID]; ok {
+			cancel()
+			delete(c.subs, msg.AuctionID)
+		}
 	default:
-		c.sendError("", "bad_request", "unknown message type")
+		c.sendError("", ErrCodeBadRequest, "unknown message type")
 	}
 }
 

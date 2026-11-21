@@ -65,13 +65,13 @@ func TestPublicLotSettings(t *testing.T) {
 }
 
 func TestPrivilegedAmountsNeedPermission(t *testing.T) {
-	without := marshal(t, NewLot(sampleLot(), PrivilegedView{Names: names}))
+	without := marshal(t, NewLot(sampleLot(), 1500, PrivilegedView{Names: names}))
 	for _, banned := range []string{`"amount"`, "originalAmount", "EUR", "inbox-secret", "ext-secret", "redemption-secret"} {
 		if strings.Contains(without, banned) {
 			t.Errorf("privileged lot without View amounts contains %q: %s", banned, without)
 		}
 	}
-	with := NewLot(sampleLot(), PrivilegedView{ViewAmounts: true, Names: names})
+	with := NewLot(sampleLot(), 1500, PrivilegedView{ViewAmounts: true, Names: names})
 	if with.Bids[0].Amount == nil || *with.Bids[0].Amount != 1000 || with.Bids[0].Currency != "EUR" {
 		t.Errorf("amounts missing with View amounts: %+v", with.Bids[0])
 	}
@@ -81,7 +81,7 @@ func TestPrivilegedAmountsNeedPermission(t *testing.T) {
 }
 
 func TestErasedParticipantIsAnonymous(t *testing.T) {
-	lot := NewLot(sampleLot(), PrivilegedView{Names: NameMap{"p1": "viewer_one"}})
+	lot := NewLot(sampleLot(), 1500, PrivilegedView{Names: NameMap{"p1": "viewer_one"}})
 	if lot.Bids[1].Nickname != Anonymous {
 		t.Errorf("unknown participant nickname = %q, want %q", lot.Bids[1].Nickname, Anonymous)
 	}
