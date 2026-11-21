@@ -60,6 +60,15 @@ watch(choice, () => {
   seenSeq.value = store.live?.seq
 })
 
+// The chosen lot was deleted (or merged away) while the dialog was open: no radio would be
+// checked and Confirm would send a lot that no longer exists. Fall back to the top lot.
+watch(
+  () => choice.value !== none && !store.lotById(choice.value),
+  (gone) => {
+    if (gone && open.value) choice.value = top.value[0]?.id ?? none
+  },
+)
+
 function chanceText(lotId: string): string {
   // Chances reveal the standings too (QA BUG-12).
   if (hideAmounts.value) return maskedAmount

@@ -453,3 +453,156 @@ describe('hide amounts covers every dialog and label (M1 review H9)', () => {
     expect(data.get('text/plain')).toBe('night_owl_ru')
   })
 })
+
+describe('board state across auctions and endings (M1 review M28, L36)', () => {
+  const next: AuctionSummary = {
+    id: 'auc-2',
+    name: 'Saturday',
+    type: 'games',
+    typeLabel: '',
+    status: 'live',
+    createdAt: '2026-11-21T21:00:00Z',
+  }
+  const endedOp = (seq: number) => ({
+    seq,
+    type: 'AuctionEnded',
+    at: '',
+    actor: { kind: 'streamer' as const },
+    ops: [
+      {
+        op: 'auction' as const,
+        auction: meta({ status: 'ended', endedAt: '2026-11-21T20:00:00Z' }),
+      },
+    ],
+  })
+
+  it('a new auction closes dialogs, clears the search and the clear-all confirmation', async () => {
+    let calls = 0
+    const { wrapper, fake } = await mountBoard({
+      routes: {
+        'GET /api/v1/auctions/current': () => {
+          calls += 1
+          return calls === 1
+            ? json(200, {
+                auction: { ...next, id: 'auc-1', name: 'Friday games night' },
+              })
+            : json(200, { auction: next })
+        },
+      },
+    })
+    await wrapper.get('input[data-test="lot-search"]').setValue('elden')
+    await wrapper.get('[data-test="tools-clear"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-test="clear-confirm"]')).not.toBeNull()
+    emitAuctionAnnouncement({ auctionId: 'auc-2', status: 'live' })
+    await flushPromises()
+    expect(useAuctionStore().current?.id).toBe('auc-2')
+    expect(document.querySelector('[data-test="clear-confirm"]')).toBeNull()
+    const second = sampleState()
+    second.auction = meta({ id: 'auc-2', name: 'Saturday' })
+    fake.snapshot('auc-2', second)
+    await flushPromises()
+    expect((wrapper.get('input[data-test="lot-search"]').element as HTMLInputElement).value).toBe(
+      '',
+    )
+  })
+
+  it('a save name taken in another tab still offers the overwrite (M28)', async () => {
+    let lists = 0
+    const save = {
+      id: 's9',
+      kind: 'named',
+      name: 'Friday',
+      auctionType: 'games',
+      typeLabel: '',
+      lotCount: 1,
+      total: 1,
+      createdAt: '2026-11-21T18:00:00Z',
+      updatedAt: '2026-11-21T18:00:00Z',
+    }
+    const { wrapper } = await mountBoard({
+      routes: {
+        'GET /api/v1/saves': () => json(200, { items: (lists += 1) === 1 ? [] : [save] }),
+        'POST /api/v1/saves': () => json(409, { code: 'save_name_taken', message: 'x' }),
+      },
+    })
+    await wrapper.get('[data-test="tools-saves"]').trigger('click')
+    await flushPromises()
+    const input = document.querySelector<HTMLInputElement>('[data-test="save-create"] input')!
+    input.value = 'friday'
+    input.dispatchEvent(new Event('input'))
+    document
+      .querySelector('[data-test="save-create"]')
+      ?.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushPromises()
+    expect(document.querySelector('[data-test="save-overwrite-taken"]')?.textContent).toContain(
+      'Friday',
+    )
+  })
+
+  it('the import dialog forgets a too-big file when reopened (M28)', async () => {
+    const { wrapper } = await mountBoard()
+    await wrapper.get('[data-test="tools-import"]').trigger('click')
+    await flushPromises()
+    const input = document.querySelector<HTMLInputElement>('[data-test="import-file"]')!
+    const file = new File(['{}'], 'big.json')
+    Object.defineProperty(file, 'size', { value: 3 * 1024 * 1024 })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    input.dispatchEvent(new Event('change'))
+    await flushPromises()
+    expect(document.querySelector('[data-test="import-too-big"]')).not.toBeNull()
+    ;(document.querySelector('[data-test="modal-close"]') as HTMLButtonElement).click()
+    await flushPromises()
+    await wrapper.get('[data-test="tools-import"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-test="import-too-big"]')).toBeNull()
+  })
+
+  it('an ending closes inline rename and timer forms (L36)', async () => {
+    const { wrapper, fake } = await mountBoard()
+    await wrapper.get('[data-test="auction-rename"]').trigger('click')
+    await wrapper.findAll('[data-test="lot-rename"]')[0]!.trigger('click')
+    await wrapper.get('[data-test="timer-digits"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="auction-rename-form"]').exists()).toBe(true)
+    expect(wrapper.find('.lot-row__rename').exists()).toBe(true)
+    expect(wrapper.find('[data-test="timer-edit"]').exists()).toBe(true)
+    fake.events('auc-1', [endedOp(13)])
+    await flushPromises()
+    expect(wrapper.find('[data-test="auction-rename-form"]').exists()).toBe(false)
+    expect(wrapper.find('.lot-row__rename').exists()).toBe(false)
+    expect(wrapper.find('[data-test="timer-edit"]').exists()).toBe(false)
+  })
+
+  it('the timer field does not ask for a digits-only keyboard (L36)', async () => {
+    const { wrapper } = await mountBoard()
+    await wrapper.get('[data-test="timer-digits"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="timer-edit"] input').attributes('inputmode')).toBeUndefined()
+  })
+
+  it('Escape and Cancel give focus back to the control that opened the form (nit)', async () => {
+    const { wrapper } = await mountBoard()
+    document.body.append(wrapper.element)
+    await wrapper.get('[data-test="auction-rename"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="auction-rename-form"]').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="auction-rename"]').element)
+
+    await wrapper.findAll('[data-test="lot-rename"]')[0]!.trigger('click')
+    await flushPromises()
+    await wrapper.get('.lot-row__rename').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.findAll('[data-test="lot-rename"]')[0]!.element)
+
+    await wrapper.get('[data-test="timer-digits"]').trigger('click')
+    await flushPromises()
+    const cancel = wrapper
+      .findAll('[data-test="timer-edit"] button')
+      .find((b) => b.text() === 'Cancel')!
+    await cancel.trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="timer-digits"]').element)
+  })
+})

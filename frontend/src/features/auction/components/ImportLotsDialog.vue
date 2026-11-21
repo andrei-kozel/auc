@@ -77,6 +77,7 @@ watch(open, (isOpen) => {
   csvText.value = ''
   header.value = false
   readError.value = false
+  tooBig.value = false
   destination.value = canTouchTable.value ? 'append' : 'save'
   saveName.value = ''
 })

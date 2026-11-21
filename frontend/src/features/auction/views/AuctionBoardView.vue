@@ -88,6 +88,21 @@ const visible = computed(() =>
   }),
 )
 const sortedQueue = computed(() => store.sortedPending(display.value.queueSort))
+
+// Another auction replaced this one (announced from another tab): dialogs, the search and inline
+// edits belonged to the old table.
+watch(
+  () => store.current?.id,
+  (id, previous) => {
+    if (previous === undefined || id === previous) return
+    endOpen.value = false
+    bidsOpen.value = false
+    mergeOpen.value = false
+    splitOpen.value = false
+    search.value = ''
+    editingIds.value = new Set()
+  },
+)
 const winner = computed(() => store.live?.meta.winner)
 const winnerChance = computed(() => winnerChances(winner.value))
 

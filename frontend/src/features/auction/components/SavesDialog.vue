@@ -101,13 +101,19 @@ async function saveCurrent() {
     tried.value = false
     await refresh()
   } catch (error) {
-    if (isApiError(error, CodeSaveNameTaken))
-      taken.value =
-        saves.value.find(
-          (s) =>
-            s.kind === SaveKindNamed && s.name.toLocaleLowerCase() === trimmed.toLocaleLowerCase(),
-        ) ?? null
-    else fail(error)
+    if (!isApiError(error, CodeSaveNameTaken)) {
+      fail(error)
+      return
+    }
+    const named = () =>
+      saves.value.find(
+        (s) =>
+          s.kind === SaveKindNamed && s.name.toLocaleLowerCase() === trimmed.toLocaleLowerCase(),
+      ) ?? null
+    // Saved in another tab since the list was loaded: refresh it to offer the overwrite.
+    if (!named()) await refresh()
+    taken.value = named()
+    if (!taken.value) fail(error)
   } finally {
     busy.value = null
   }

@@ -16,7 +16,35 @@ const { toasts, dismiss, pause, resume } = useToast()
 
 function onAction(toast: { id: number; onAction?: () => void }) {
   toast.onAction?.()
-  dismiss(toast.id)
+  close(toast.id)
+}
+
+function close(id: number) {
+  holds.delete(id)
+  dismiss(id)
+}
+
+/** Why each toast is paused: the pointer is over it and/or focus is inside it. */
+const holds = new Map<number, { hover: boolean; focus: boolean }>()
+
+/** Pauses while hovered or focused; resumes only when neither is true any more. */
+function hold(id: number, reason: 'hover' | 'focus', on: boolean) {
+  const state = holds.get(id) ?? { hover: false, focus: false }
+  state[reason] = on
+  if (state.hover || state.focus) {
+    holds.set(id, state)
+    pause(id)
+  } else {
+    holds.delete(id)
+    resume(id)
+  }
+}
+
+function onFocusOut(id: number, event: FocusEvent) {
+  const toast = event.currentTarget as HTMLElement | null
+  // Focus moving between the toast's own buttons keeps it paused.
+  if (toast && event.relatedTarget instanceof Node && toast.contains(event.relatedTarget)) return
+  hold(id, 'focus', false)
 }
 </script>
 
@@ -33,11 +61,11 @@ function onAction(toast: { id: number; onAction?: () => void }) {
           :action-label="toast.actionLabel"
           :dismiss-label="dismissLabel"
           @action="onAction(toast)"
-          @dismiss="dismiss(toast.id)"
-          @mouseenter="pause(toast.id)"
-          @mouseleave="resume(toast.id)"
-          @focusin="pause(toast.id)"
-          @focusout="resume(toast.id)"
+          @dismiss="close(toast.id)"
+          @mouseenter="hold(toast.id, 'hover', true)"
+          @mouseleave="hold(toast.id, 'hover', false)"
+          @focusin="hold(toast.id, 'focus', true)"
+          @focusout="onFocusOut(toast.id, $event)"
         />
       </TransitionGroup>
     </div>
@@ -51,11 +79,11 @@ function onAction(toast: { id: number; onAction?: () => void }) {
           :action-label="toast.actionLabel"
           :dismiss-label="dismissLabel"
           @action="onAction(toast)"
-          @dismiss="dismiss(toast.id)"
-          @mouseenter="pause(toast.id)"
-          @mouseleave="resume(toast.id)"
-          @focusin="pause(toast.id)"
-          @focusout="resume(toast.id)"
+          @dismiss="close(toast.id)"
+          @mouseenter="hold(toast.id, 'hover', true)"
+          @mouseleave="hold(toast.id, 'hover', false)"
+          @focusin="hold(toast.id, 'focus', true)"
+          @focusout="onFocusOut(toast.id, $event)"
         />
       </TransitionGroup>
     </div>

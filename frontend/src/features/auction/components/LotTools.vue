@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AModal, useToast } from '@/shared/ui'
 import { useAuctionStore } from '../store'
@@ -23,6 +23,18 @@ const clear = useCommand()
 const savesOpen = ref(false)
 const importOpen = ref(false)
 const clearOpen = ref(false)
+
+// Another auction replaced the one these dialogs were opened for (ended here, a new one created
+// in another tab): close them, so a confirm meant for the old table never reaches the new one.
+watch(
+  () => store.current?.id,
+  (id, previous) => {
+    if (previous === undefined || id === previous) return
+    savesOpen.value = false
+    importOpen.value = false
+    clearOpen.value = false
+  },
+)
 
 function exportTable() {
   const live = store.live
