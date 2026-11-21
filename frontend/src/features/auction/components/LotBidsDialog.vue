@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AIconButton, AModal, ASourceBadge } from '@/shared/ui'
+import { AIconButton, AModal, ASourceBadge, useFocusRecovery } from '@/shared/ui'
 import type { Bid, Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { useCommand } from '../useCommand'
@@ -18,6 +18,16 @@ const open = defineModel<boolean>('open', { default: false })
 const { t } = useI18n()
 const fmt = useFormat()
 const { run, busy } = useCommand()
+
+const content = ref<HTMLElement>()
+// A removed row takes its focused button with it: keep focus in the dialog (the next row's
+// button, else the dialog itself) so Tab and Escape keep working (QA BUG-10).
+useFocusRecovery(
+  content,
+  'tr[data-test="lot-bid"]',
+  () => props.lot?.bids,
+  () => content.value?.closest<HTMLElement>('[role="dialog"]'),
+)
 
 const bids = computed<Bid[]>(() => props.lot?.bids ?? [])
 const sum = computed(() => bids.value.reduce((s, b) => s + (b.amount ?? 0), 0))
@@ -41,59 +51,61 @@ async function removeBid(bid: Bid) {
     size="lg"
     icon="users"
   >
-    <p v-if="bids.length === 0" class="lot-bids__empty">{{ t('lotBids.empty') }}</p>
-    <div v-else class="lot-bids">
-      <table class="lot-bids__table">
-        <thead>
-          <tr>
-            <th scope="col">{{ t('lotBids.colNickname') }}</th>
-            <th scope="col">{{ t('lotBids.colMessage') }}</th>
-            <th scope="col" class="lot-bids__num">{{ t('lotBids.colAmount') }}</th>
-            <th scope="col">{{ t('lotBids.colTime') }}</th>
-            <th v-if="!readonly" scope="col">
-              <span class="a-visually-hidden">{{ t('lotBids.colActions') }}</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="bid in bids" :key="bid.id" data-test="lot-bid">
-            <td>
-              <span class="lot-bids__who">
-                <strong>{{ bid.nickname }}</strong>
-                <ASourceBadge :source="bid.source" :label="sourceLabel(bid.source, t)" />
-              </span>
-            </td>
-            <td class="lot-bids__message">
-              <span v-if="bid.message">{{ bid.message }}</span>
-              <em v-else class="lot-bids__muted">{{ t('lotBids.noMessage') }}</em>
-            </td>
-            <td class="lot-bids__num a-num" :class="{ 'a-hidden-amount': hideAmounts }">
-              {{ bid.amount === undefined ? '' : fmt.num(bid.amount) }}
-            </td>
-            <td class="lot-bids__muted a-num">{{ fmt.time(bid.createdAt) }}</td>
-            <td v-if="!readonly" class="lot-bids__actions">
-              <AIconButton
-                icon="trash"
-                variant="ghost"
-                size="sm"
-                :label="t('lotBids.remove', { nickname: bid.nickname })"
-                :disabled="busy"
-                data-test="lot-bid-remove"
-                @click="removeBid(bid)"
-              />
-            </td>
-          </tr>
-        </tbody>
-        <tfoot>
-          <tr>
-            <th scope="row" colspan="2">{{ t('lotBids.sum') }}</th>
-            <td class="lot-bids__num a-num" :class="{ 'a-hidden-amount': hideAmounts }">
-              {{ fmt.num(sum) }}
-            </td>
-            <td :colspan="readonly ? 1 : 2" />
-          </tr>
-        </tfoot>
-      </table>
+    <div ref="content" class="lot-bids__content">
+      <p v-if="bids.length === 0" class="lot-bids__empty">{{ t('lotBids.empty') }}</p>
+      <div v-else class="lot-bids">
+        <table class="lot-bids__table">
+          <thead>
+            <tr>
+              <th scope="col">{{ t('lotBids.colNickname') }}</th>
+              <th scope="col">{{ t('lotBids.colMessage') }}</th>
+              <th scope="col" class="lot-bids__num">{{ t('lotBids.colAmount') }}</th>
+              <th scope="col">{{ t('lotBids.colTime') }}</th>
+              <th v-if="!readonly" scope="col">
+                <span class="a-visually-hidden">{{ t('lotBids.colActions') }}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="bid in bids" :key="bid.id" data-test="lot-bid">
+              <td>
+                <span class="lot-bids__who">
+                  <strong>{{ bid.nickname }}</strong>
+                  <ASourceBadge :source="bid.source" :label="sourceLabel(bid.source, t)" />
+                </span>
+              </td>
+              <td class="lot-bids__message">
+                <span v-if="bid.message">{{ bid.message }}</span>
+                <em v-else class="lot-bids__muted">{{ t('lotBids.noMessage') }}</em>
+              </td>
+              <td class="lot-bids__num a-num" :class="{ 'a-hidden-amount': hideAmounts }">
+                {{ bid.amount === undefined ? '' : fmt.num(bid.amount) }}
+              </td>
+              <td class="lot-bids__muted a-num">{{ fmt.time(bid.createdAt) }}</td>
+              <td v-if="!readonly" class="lot-bids__actions">
+                <AIconButton
+                  icon="trash"
+                  variant="ghost"
+                  size="sm"
+                  :label="t('lotBids.remove', { nickname: bid.nickname })"
+                  :disabled="busy"
+                  data-test="lot-bid-remove"
+                  @click="removeBid(bid)"
+                />
+              </td>
+            </tr>
+          </tbody>
+          <tfoot>
+            <tr>
+              <th scope="row" colspan="2">{{ t('lotBids.sum') }}</th>
+              <td class="lot-bids__num a-num" :class="{ 'a-hidden-amount': hideAmounts }">
+                {{ fmt.num(sum) }}
+              </td>
+              <td :colspan="readonly ? 1 : 2" />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
     </div>
   </AModal>
 </template>

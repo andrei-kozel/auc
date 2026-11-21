@@ -45,7 +45,17 @@ async function focusAdd() {
   form.value?.focus()
 }
 
-defineExpose({ focusAdd })
+/** Moves focus to the first queued bid (or the heading when the queue is empty). */
+function focusQueue() {
+  // After a dialog closes it returns focus to its opener first; move on after that.
+  setTimeout(() => {
+    const first = list.value?.querySelector<HTMLElement>('li button:not([disabled])')
+    ;(first ?? heading.value)?.focus()
+    heading.value?.scrollIntoView?.({ block: 'nearest' })
+  })
+}
+
+defineExpose({ focusAdd, focusQueue })
 </script>
 
 <template>

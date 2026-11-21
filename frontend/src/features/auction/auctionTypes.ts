@@ -22,6 +22,19 @@ export function auctionTypeLabel(
     : (type ?? '')
 }
 
+/**
+ * A lot's type label. Lots inherit the auction type (M1): a custom lot type takes the
+ * auction's stored label (QA BUG-06), never the raw id.
+ */
+export function lotTypeLabel(
+  lotType: string | undefined,
+  auction: { type: string; typeLabel: string } | undefined,
+  t: Translate,
+) {
+  const label = auction && lotType === auction.type ? auction.typeLabel : undefined
+  return auctionTypeLabel(lotType, label, t)
+}
+
 /** The lot-type colour key for AChip (custom types use "other"). */
 export function chipType(type: string | undefined): LotType {
   return isBuiltinType(type) ? type : 'other'

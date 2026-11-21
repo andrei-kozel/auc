@@ -118,6 +118,8 @@ export interface VisibleLotsOptions {
   search?: string
   pinning?: boolean
   lotSort?: LotSort | string
+  /** Lots shown even if the search does not match (e.g. a rename in progress). */
+  keep?: ReadonlySet<string>
 }
 
 /**
@@ -139,7 +141,9 @@ export function matchesSearch(lot: Lot, search: string): boolean {
  */
 export function visibleLots(lots: readonly Lot[], options: VisibleLotsOptions = {}): Lot[] {
   const filtered = options.search
-    ? lots.filter((lot) => matchesSearch(lot, options.search ?? ''))
+    ? lots.filter(
+        (lot) => matchesSearch(lot, options.search ?? '') || options.keep?.has(lot.id) === true,
+      )
     : [...lots]
   const byNumber = (a: Lot, b: Lot) => a.number - b.number
   const byAmount = (a: Lot, b: Lot) => b.effective - a.effective || byNumber(a, b)

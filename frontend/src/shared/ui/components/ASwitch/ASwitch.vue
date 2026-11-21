@@ -25,8 +25,8 @@ function toggle() {
 
 <template>
   <div class="a-switch" :class="{ 'a-switch--disabled': disabled }">
-    <span class="a-switch__text">
-      <span :id="labelId" class="a-switch__label" @click="toggle"
+    <span class="a-switch__text" @click="toggle">
+      <span :id="labelId" class="a-switch__label"
         ><slot>{{ label }}</slot></span
       >
       <span v-if="description" :id="descId" class="a-switch__description">{{ description }}</span>
@@ -62,7 +62,7 @@ function toggle() {
   min-width: 0;
 }
 
-.a-switch__label {
+.a-switch__text {
   cursor: pointer;
 }
 

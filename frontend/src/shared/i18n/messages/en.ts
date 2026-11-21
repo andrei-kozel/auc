@@ -168,6 +168,7 @@ const en = {
     connectionLabel: 'Live updates: {status}',
   },
   lots: {
+    amountNotNegative: 'Amount can’t be negative.',
     setAmountNegative:
       'The total can’t go below what viewers paid into this lot. Remove their bids instead.',
     adding: 'Sending…',
@@ -208,7 +209,7 @@ const en = {
     confirmDelete: 'Delete for good',
     deleteHint: 'Queue and viewer bids go back to the queue; your manual bids are removed.',
     amountInvalid: 'Enter a whole number.',
-    amountPositive: 'Enter at least 1.',
+    amountPositive: 'Amount must be positive.',
     amountTooLarge: 'At most {max}.',
     addForm: 'Add a lot',
     nameLabel: 'Lot name',
@@ -336,7 +337,7 @@ const en = {
   },
   ended: {
     winnerHidden: 'Winner: {name}.',
-    title: 'This auction has ended',
+    title: 'This auction has ended.',
     winner: 'Winner: {name} with {amount} pts.',
     noWinner: 'Ended without a winner.',
     readonly: 'The board is read-only now. Start a new auction to keep going.',
@@ -414,6 +415,7 @@ const en = {
     },
   },
   split: {
+    lotGone: 'This lot was deleted. Pick another one.',
     vanished: 'This bid was placed or deleted elsewhere.',
     title: 'Split bid',
     close: 'Close',
@@ -453,6 +455,9 @@ const en = {
     apply: 'Apply split',
   },
   endAuction: {
+    goToQueue: 'Go to the queue',
+    queueNotEmptyShort: 'Bids are still waiting in the queue: place or delete them first.',
+    queueNotEmpty: '{bids}: place or delete them first. Nothing carries over to the next auction.',
     title: 'End auction',
     description: 'Ending is final: the board becomes read-only and the auction moves to history.',
     close: 'Close',
@@ -658,6 +663,7 @@ const en = {
       'This auction has reached its limit of {max} lots. Merge or delete lots to add new ones.',
   },
   count: {
+    waitingBids: '{n} bid is still waiting in the queue | {n} bids are still waiting in the queue',
     lots: '{n} lot | {n} lots',
     bids: '{n} bid | {n} bids',
     bidRecords: '{n} bid record | {n} bid records',

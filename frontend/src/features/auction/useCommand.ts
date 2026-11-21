@@ -28,7 +28,11 @@ export function useCommand() {
   async function run<T extends CommandType>(
     type: T,
     payload: CommandPayloads[T],
-    options: SendOptions & { errors?: Record<string, string> } = {},
+    options: SendOptions & {
+      errors?: Record<string, string>
+      /** Called with the error before the toast (e.g. to update the dialog). */
+      onError?: (error: unknown) => void
+    } = {},
   ): Promise<CommandResult | undefined> {
     pending.value += 1
     let retrying: number | undefined
@@ -42,6 +46,7 @@ export function useCommand() {
         },
       })
     } catch (error) {
+      options.onError?.(error)
       const specific = isApiError(error) ? options.errors?.[error.code] : undefined
       const sessionEnded = isUnauthorized(error)
       toast.show({

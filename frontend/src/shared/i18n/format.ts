@@ -45,7 +45,8 @@ export function formatTime(value: string | number | Date, locale: string): strin
   return dateFormat(locale, { timeStyle: 'short' }).format(new Date(value))
 }
 
-export type CountKind = 'lots' | 'bids' | 'bidRecords' | 'contributors' | 'moreProblems'
+export type CountKind =
+  'lots' | 'bids' | 'bidRecords' | 'contributors' | 'moreProblems' | 'waitingBids'
 
 /** Locale-aware formatters bound to the current UI language. */
 export function useFormat() {

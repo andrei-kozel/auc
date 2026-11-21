@@ -48,6 +48,12 @@ const total = computed(() => props.bid?.amount ?? 0)
 const suggestion = computed<SplitRow[]>(() =>
   props.bid ? parseSplit(props.bid.message ?? '', total.value, props.lots) : [],
 )
+/** Lots that still exist: a lot deleted elsewhere makes its row invalid (QA BUG-11). */
+const knownLots = computed(() => new Set(props.lots.map((lot) => lot.id)))
+function liveLot(lotId: string): string | undefined {
+  return lotId && knownLots.value.has(lotId) ? lotId : undefined
+}
+
 const lotOptions = computed(() =>
   props.lots.map((lot) => ({ value: lot.id, label: `#${lot.number} ${lot.name}` })),
 )
@@ -96,7 +102,7 @@ const assigned = computed(() => points.value.reduce<number>((s, p) => s + (p ?? 
 const left = computed(() => total.value - assigned.value)
 const problem = computed(() =>
   splitProblem(
-    rows.value.map((r, i) => ({ lotId: r.lotId || undefined, amount: points.value[i] })),
+    rows.value.map((r, i) => ({ lotId: liveLot(r.lotId), amount: points.value[i] })),
     total.value,
   ),
 )
@@ -237,6 +243,7 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
             <ASelect
               :model-value="r.lotId || undefined"
               :options="lotOptions"
+              :error="r.lotId && !liveLot(r.lotId) ? t('split.lotGone') : undefined"
               :label="`${t('split.row', { n: i + 1 })}: ${t('split.lot')}`"
               hide-label
               :placeholder="t('split.chooseLot')"

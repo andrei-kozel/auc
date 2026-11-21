@@ -3,7 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AModal } from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
-import { CodeConflict } from '@/shared/api/generated/dto'
+import { CodeConflict, CodeQueueNotEmpty } from '@/shared/api/generated/dto'
+import { isApiError } from '@/shared/api/http'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { topLots } from '../derive'
@@ -14,6 +15,7 @@ import { useSettingsStore } from '@/features/settings/store'
  * winner. The server checks the winner still has the highest effective amount.
  */
 const open = defineModel<boolean>('open', { default: false })
+const emit = defineEmits<{ goToQueue: [] }>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -28,6 +30,18 @@ const choice = ref<string>(none)
 /** The auction seq the user was looking at when they chose; sent as expectSeq. */
 const seenSeq = ref<number | undefined>()
 const top = computed(() => topLots(store.orderedLots))
+/** Bids still in the queue: ending is refused until they are placed or deleted (product rule). */
+const waiting = computed(() => store.pending.length)
+/** The server's count from a queue_not_empty refusal (a bid arrived while this was open). */
+const refusedCount = ref(0)
+const blocked = computed(() => waiting.value > 0)
+const waitingCount = computed(() => Math.max(waiting.value, refusedCount.value))
+
+function goToQueue() {
+  open.value = false
+  emit('goToQueue')
+}
+
 /** The chosen lot if it is no longer on top (the user's choice is kept; the server decides). */
 const stale = computed(() => {
   if (choice.value === none || top.value.some((lot) => lot.id === choice.value)) return undefined
@@ -39,6 +53,7 @@ watch(open, (isOpen) => {
   if (!isOpen) return
   choice.value = top.value[0]?.id ?? none
   seenSeq.value = store.live?.seq
+  refusedCount.value = 0
 })
 
 watch(choice, () => {
@@ -51,11 +66,21 @@ function chanceText(lotId: string): string {
 }
 
 async function confirm() {
+  if (blocked.value) return
   const winnerLotId = choice.value === none ? null : choice.value
   const result = await run(
     'auction.end',
     { winnerLotId },
-    { expectSeq: seenSeq.value, errors: { [CodeConflict]: t('endAuction.conflict') } },
+    {
+      expectSeq: seenSeq.value,
+      errors: {
+        [CodeConflict]: t('endAuction.conflict'),
+        [CodeQueueNotEmpty]: t('endAuction.queueNotEmptyShort'),
+      },
+      onError: (error) => {
+        if (isApiError(error, CodeQueueNotEmpty)) refusedCount.value = error.count ?? 1
+      },
+    },
   )
   if (result) open.value = false
   // After a conflict the user has now seen the current board: the next confirm may go through.
@@ -74,6 +99,12 @@ async function confirm() {
     :persistent="busy"
   >
     <form class="end" data-test="end-auction-form" @submit.prevent="confirm">
+      <div v-if="blocked || refusedCount > 0" class="end__queue" role="alert" data-test="end-queue">
+        <p>{{ t('endAuction.queueNotEmpty', { bids: fmt.count('waitingBids', waitingCount) }) }}</p>
+        <AButton variant="secondary" size="sm" data-test="end-go-queue" @click="goToQueue">
+          {{ t('endAuction.goToQueue') }}
+        </AButton>
+      </div>
       <fieldset class="end__choices">
         <legend class="end__legend">{{ t('endAuction.winnerLegend') }}</legend>
         <p v-if="top.length > 1" class="end__note">{{ t('endAuction.tie') }}</p>
@@ -105,7 +136,13 @@ async function confirm() {
         <AButton variant="ghost" :disabled="busy" @click="open = false">{{
           t('endAuction.cancel')
         }}</AButton>
-        <AButton type="submit" variant="danger-solid" :loading="busy" data-test="end-confirm">
+        <AButton
+          type="submit"
+          variant="danger-solid"
+          :loading="busy"
+          :disabled="blocked"
+          data-test="end-confirm"
+        >
           {{ t('endAuction.confirm') }}
         </AButton>
       </div>
@@ -142,6 +179,22 @@ async function confirm() {
 
 .end__hint {
   display: block;
+}
+
+.end__queue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-weight: var(--font-weight-semibold);
+}
+
+.end__queue p {
+  flex: 1 1 220px;
 }
 
 .end__warning {

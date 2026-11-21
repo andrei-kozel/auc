@@ -205,6 +205,7 @@ async function applyType(close: () => void) {
     </div>
 
     <AStatusPill
+      v-if="store.isLive"
       :status="connection.status"
       :aria-label="t('topBar.connectionLabel', { status: connection.text })"
       data-test="connection-pill"

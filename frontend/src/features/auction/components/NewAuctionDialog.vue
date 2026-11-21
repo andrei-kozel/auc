@@ -73,8 +73,11 @@ async function submit() {
     open.value = false
     emit('created')
   } catch (error) {
-    if (isApiError(error, CodeLiveAuctionExists)) failure.value = 'liveExists'
-    else if (isApiError(error, CodeHandleRequired)) failure.value = 'handleRequired'
+    if (isApiError(error, CodeLiveAuctionExists)) {
+      failure.value = 'liveExists'
+      // Another tab created it: show it here too (QA BUG-07), behind the dialog.
+      void store.load().catch(() => {})
+    } else if (isApiError(error, CodeHandleRequired)) failure.value = 'handleRequired'
     else {
       failure.value = 'other'
       otherMessage.value = `${t('newAuction.failed')} ${apiErrorMessage(error, t)}`

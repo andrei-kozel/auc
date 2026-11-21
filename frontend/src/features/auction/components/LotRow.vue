@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AChip, AIcon, AIconButton, AInput, ATd, ATr } from '@/shared/ui'
 import { MaxLotNameLength, type Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { contributorsOf } from '../derive'
 import { useCommand } from '../useCommand'
-import { auctionTypeLabel, chipType } from '../auctionTypes'
+import { chipType, lotTypeLabel } from '../auctionTypes'
+import { useAuctionStore } from '../store'
 import { BidDragType } from '../amountInput'
 import { draggingBid } from '../dragState'
 import ContributorsPopover from './ContributorsPopover.vue'
@@ -25,7 +26,13 @@ const props = defineProps<{
   /** Highest chance on the board, to scale the bar. */
   maxChance: number
 }>()
-const emit = defineEmits<{ dropBid: [bidId: string]; bids: []; merge: [] }>()
+const emit = defineEmits<{
+  dropBid: [bidId: string]
+  bids: []
+  merge: []
+  /** An inline rename started or ended: the board keeps this row visible meanwhile. */
+  editing: [on: boolean]
+}>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -33,13 +40,21 @@ const rename = useCommand()
 const pin = useCommand()
 
 const editing = ref(false)
+watch(editing, (on) => emit('editing', on))
+onBeforeUnmount(() => {
+  if (editing.value) emit('editing', false)
+})
 const draft = ref('')
 const input = ref<InstanceType<typeof AInput>>()
 const dropping = ref(false)
 
 const contributors = computed(() => contributorsOf(props.lot))
-const typeText = computed(() => auctionTypeLabel(props.lot.type, undefined, t))
-const chanceText = computed(() => (props.chance === null ? '—' : `${fmt.pct(props.chance)}%`))
+const store = useAuctionStore()
+const typeText = computed(() => lotTypeLabel(props.lot.type, store.meta, t))
+// Hidden amounts also hide chances: they reveal the standings (QA BUG-12).
+const chanceText = computed(() =>
+  props.hideAmounts ? '•••' : props.chance === null ? '—' : `${fmt.pct(props.chance)}%`,
+)
 const barWidth = computed(() =>
   props.chance === null || props.maxChance <= 0
     ? 0
@@ -143,9 +158,13 @@ function onDrop(event: DragEvent) {
         <span v-if="leader" class="lot-row__leader" :title="t('lots.leader')">
           <AIcon name="crown" :size="16" :label="t('lots.leader')" />
         </span>
-        <span class="lot-row__title" data-test="lot-name" @dblclick="startRename">{{
-          lot.name
-        }}</span>
+        <span
+          class="lot-row__title"
+          :title="lot.name"
+          data-test="lot-name"
+          @dblclick="startRename"
+          >{{ lot.name }}</span
+        >
         <AIconButton
           v-if="!readonly"
           class="lot-row__edit"
@@ -175,7 +194,7 @@ function onDrop(event: DragEvent) {
     </ATd>
     <ATd v-if="showChances" class="lot-row__chance">
       <span class="lot-row__chance-value a-num" data-test="lot-chance">{{ chanceText }}</span>
-      <span class="lot-row__bar" aria-hidden="true">
+      <span v-if="!hideAmounts" class="lot-row__bar" aria-hidden="true">
         <span
           class="lot-row__bar-fill"
           :class="{ 'lot-row__bar-fill--leader': leader }"
@@ -232,7 +251,10 @@ function onDrop(event: DragEvent) {
   font-weight: var(--font-weight-semibold);
 }
 
+/* max-width 0: in an auto-layout table the name column takes the remaining width instead of
+   growing with a long unbroken name (QA BUG-08); the title shows the full name. */
 .lot-row__name-cell {
+  max-width: 0;
   min-width: 0;
 }
 
@@ -299,15 +321,16 @@ function onDrop(event: DragEvent) {
 }
 
 .lot-row__chance-value {
+  margin-right: var(--space-2);
   display: inline-block;
-  width: 56px;
+  width: 64px;
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);
 }
 
 .lot-row__bar {
   display: inline-block;
-  width: calc(100% - 64px);
+  width: calc(100% - 72px);
   height: 6px;
   overflow: hidden;
   border-radius: var(--radius-pill);

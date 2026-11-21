@@ -35,7 +35,16 @@ const { run, busy } = useCommand()
 const remaining = computed(() => remainingMs(props.timer, now.value))
 const seconds = computed(() => Math.ceil(remaining.value / 1000))
 const running = computed(() => props.timer.state === 'running')
-const timesUp = computed(() => running.value && remaining.value <= 0)
+/**
+ * Time's up: running at 0, or stopped at 0 after having run — TimerEnded arrives within
+ * milliseconds, so the stopped state must show it too (QA BUG-05). A reset restores the
+ * initial time, so it is never taken for expiry.
+ */
+const timesUp = computed(
+  () =>
+    (running.value && remaining.value <= 0) ||
+    (props.timer.state === 'stopped' && props.timer.remainingMs <= 0 && props.timer.runMs > 0),
+)
 const shown = computed(() => formatDuration(seconds.value))
 const total = computed(() => formatDuration(Math.floor(totalRunMs(props.timer, now.value) / 1000)))
 const progress = computed(() => {

@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { AButton, AIconButton, AInput, APopover } from '@/shared/ui'
 import type { Lot } from '@/shared/api/contract'
 import { useCommand } from '../useCommand'
+import { useFormat } from '@/shared/i18n/format'
 import { CodeConflict } from '@/shared/api/generated/dto'
 import { checkAmount } from '../amountInput'
 
@@ -12,6 +13,7 @@ const props = defineProps<{ lot: Lot }>()
 const emit = defineEmits<{ bids: []; merge: [] }>()
 
 const { t } = useI18n()
+const fmt = useFormat()
 const addCost = useCommand()
 const setAmount = useCommand()
 const remove = useCommand()
@@ -23,8 +25,8 @@ const costTried = ref(false)
 const totalTried = ref(false)
 const confirming = ref(false)
 
-const costCheck = computed(() => checkAmount(cost.value, t, { min: 1 }))
-const totalCheck = computed(() => checkAmount(total.value, t, { min: 0 }))
+const costCheck = computed(() => checkAmount(cost.value, t, { min: 1, num: fmt.num }))
+const totalCheck = computed(() => checkAmount(total.value, t, { min: 0, num: fmt.num }))
 
 watch(open, (isOpen) => {
   if (!isOpen) return

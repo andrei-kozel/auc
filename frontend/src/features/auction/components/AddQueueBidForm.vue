@@ -4,10 +4,12 @@ import { useI18n } from 'vue-i18n'
 import { AButton, AInput, ASpinner } from '@/shared/ui'
 import { MaxMessageLength, MaxNicknameLength } from '@/shared/api/contract'
 import { useCommand } from '../useCommand'
+import { useFormat } from '@/shared/i18n/format'
 import { checkAmount } from '../amountInput'
 
 /** Manual queue entry (M1-02): nickname, message, amount → `queue.add`. */
 const { t } = useI18n()
+const fmt = useFormat()
 const { run, busy } = useCommand()
 
 const nickname = ref('')
@@ -16,7 +18,7 @@ const amount = ref('')
 const tried = ref(false)
 const first = ref<InstanceType<typeof AInput>>()
 
-const amountCheck = computed(() => checkAmount(amount.value, t, { min: 1 }))
+const amountCheck = computed(() => checkAmount(amount.value, t, { min: 1, num: fmt.num }))
 
 async function submit() {
   tried.value = true

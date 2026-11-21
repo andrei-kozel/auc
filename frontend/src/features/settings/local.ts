@@ -79,6 +79,7 @@ function read(): Hotkeys {
 
 const hotkeys = ref<Hotkeys>({ ...defaultHotkeys })
 let loaded = false
+let listening = false
 
 function persist() {
   try {
@@ -92,6 +93,13 @@ export function useLocalSettings() {
   if (!loaded && typeof window !== 'undefined') {
     hotkeys.value = read()
     loaded = true
+    if (!listening) {
+      // Another tab of this browser rebound a key: follow it.
+      window.addEventListener('storage', (event) => {
+        if (event.key === STORAGE_KEY || event.key === null) hotkeys.value = read()
+      })
+      listening = true
+    }
   }
 
   /** Rebinds an action; a binding used by another action moves here (the other is cleared to its default if free). */

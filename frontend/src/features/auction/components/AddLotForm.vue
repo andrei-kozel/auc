@@ -4,10 +4,12 @@ import { useI18n } from 'vue-i18n'
 import { AButton, AInput, ASpinner } from '@/shared/ui'
 import { MaxLotNameLength } from '@/shared/api/contract'
 import { useCommand } from '../useCommand'
+import { useFormat } from '@/shared/i18n/format'
 import { checkAmount } from '../amountInput'
 
 /** "Add a lot" form above the lot table (design 1): name and optional starting amount. */
 const { t } = useI18n()
+const fmt = useFormat()
 const { run, busy } = useCommand()
 
 const name = ref('')
@@ -18,7 +20,7 @@ const nameInput = ref<InstanceType<typeof AInput>>()
 const nameError = computed(() =>
   submitted.value && !name.value.trim() ? t('lots.nameRequired') : undefined,
 )
-const amountCheck = computed(() => checkAmount(amount.value, t, { min: 0, empty: 0 }))
+const amountCheck = computed(() => checkAmount(amount.value, t, { min: 0, empty: 0, num: fmt.num }))
 const amountError = computed(() => (submitted.value ? amountCheck.value.error : undefined))
 
 async function submit() {

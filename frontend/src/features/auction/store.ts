@@ -9,6 +9,7 @@ import { api, ApiError } from '@/shared/api/http'
 import {
   backoffDelay,
   getRealtimeClient,
+  onAuctionAnnounced,
   type ConnectionStatus,
   type RealtimeError,
 } from '@/shared/api/ws'
@@ -104,6 +105,8 @@ export const useAuctionStore = defineStore('auction', () => {
     return map
   })
   const isLive = computed(() => phase.value === 'live')
+  /** The auction's meta (changes only on auction ops). */
+  const meta = computed(() => live.value?.meta)
 
   function lotById(lotId: string): Lot | undefined {
     return lotsById.value?.[lotId]
@@ -282,6 +285,14 @@ export const useAuctionStore = defineStore('auction', () => {
     phase.value = 'idle'
   }
 
+  // Another tab or browser created or ended an auction (QA BUG-07): a new live auction
+  // replaces whatever this tab shows (an ended board, or nothing).
+  onAuctionAnnounced(({ auctionId, status }) => {
+    if (status !== 'live' || auctionId === current.value?.id) return
+    if (phase.value === 'idle') return // not on the board
+    void load().catch(() => {})
+  })
+
   return {
     current,
     phase,
@@ -298,6 +309,7 @@ export const useAuctionStore = defineStore('auction', () => {
     lotById,
     pending,
     isLive,
+    meta,
     chance,
     contributors,
     visibleLots,

@@ -52,11 +52,21 @@ const timerPanel = ref<InstanceType<typeof TimerPanel>>()
 
 const display = computed(() => settingsStore.settings.display)
 const readonly = computed(() => store.phase !== 'live')
+/** Lots being renamed inline stay visible even if they stop matching the search. */
+const editingIds = ref<ReadonlySet<string>>(new Set())
+function setEditing(lotId: string, on: boolean) {
+  const next = new Set(editingIds.value)
+  if (on) next.add(lotId)
+  else next.delete(lotId)
+  editingIds.value = next
+}
+
 const visible = computed(() =>
   store.visibleLots({
     search: search.value,
     pinning: display.value.pinning,
     lotSort: display.value.lotSort,
+    keep: editingIds.value,
   }),
 )
 const sortedQueue = computed(() => store.sortedPending(display.value.queueSort))
@@ -191,7 +201,12 @@ onBeforeUnmount(() => {
           @end-auction="endOpen = true"
         />
 
-        <ABanner v-if="store.phase === 'ended'" tone="info" icon="trophy" data-test="board-ended">
+        <ABanner
+          v-if="store.phase === 'ended'"
+          :tone="winner?.lotName ? 'success' : 'info'"
+          :icon="winner?.lotName ? 'trophy' : 'flag'"
+          data-test="board-ended"
+        >
           <strong>{{ t('ended.title') }}</strong>
           {{
             winner?.lotName
@@ -270,6 +285,7 @@ onBeforeUnmount(() => {
               @drop-bid="dropBid"
               @bids="openBids"
               @merge="openMerge"
+              @editing="setEditing"
             />
             <AEmptyState
               v-else-if="search.trim()"
@@ -323,7 +339,7 @@ onBeforeUnmount(() => {
           :hide-amounts="display.hideAmounts"
           :readonly="readonly"
         />
-        <EndAuctionDialog v-model:open="endOpen" />
+        <EndAuctionDialog v-model:open="endOpen" @go-to-queue="queue?.focusQueue()" />
         <SplitBidDialog
           v-model:open="splitOpen"
           :bid="store.pending.find((b) => b.id === splitBidId)"

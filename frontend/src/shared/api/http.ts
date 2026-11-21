@@ -23,6 +23,8 @@ export interface ApiErrorDetails {
   auctionId?: string
   /** limit: which limit ("bids", "lots", "saves"). */
   limit?: string
+  /** queue_not_empty: how many bids are still waiting. */
+  count?: number
 }
 
 /**
@@ -35,6 +37,7 @@ export class ApiError extends Error {
   readonly seqs?: number[]
   readonly auctionId?: string
   readonly limit?: string
+  readonly count?: number
 
   constructor(
     /** HTTP status; 0 when there was no response. */
@@ -50,6 +53,7 @@ export class ApiError extends Error {
     if (details.seqs !== undefined) this.seqs = details.seqs
     if (details.auctionId !== undefined) this.auctionId = details.auctionId
     if (details.limit !== undefined) this.limit = details.limit
+    if (details.count !== undefined) this.count = details.count
   }
 }
 
@@ -114,6 +118,7 @@ function detailsOf(body: ErrorBodyWithDetails): ApiErrorDetails {
   if (Array.isArray(body.seqs)) details.seqs = body.seqs.filter((s) => typeof s === 'number')
   if (typeof body.auctionId === 'string' && body.auctionId) details.auctionId = body.auctionId
   if (typeof body.limit === 'string' && body.limit) details.limit = body.limit
+  if (typeof body.count === 'number') details.count = body.count
   return details
 }
 

@@ -848,4 +848,15 @@ describe('realtime client', () => {
       expect(last().closedWith).toBeUndefined()
     })
   })
+
+  it('passes auction announcements (created or ended in any tab) to onAuctionAnnounced', () => {
+    const onAuctionAnnounced = vi.fn<(a: { auctionId: string; status: string }) => void>()
+    const { client, last } = setup({ onAuctionAnnounced })
+    client.subscribe('a1', subscriber())
+    last().open()
+    last().receive({ type: 'auction', auctionId: 'a2', status: 'live' })
+    last().receive({ type: 'auction', auctionId: 'a2' }) // no status: ignored
+    expect(onAuctionAnnounced).toHaveBeenCalledTimes(1)
+    expect(onAuctionAnnounced).toHaveBeenCalledWith({ auctionId: 'a2', status: 'live' })
+  })
 })

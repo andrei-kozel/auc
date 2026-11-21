@@ -21,6 +21,7 @@ import {
   CloseResync,
   CloseServiceRestart,
   CloseUnauthorized,
+  MsgAuction,
   MsgError,
   MsgHello,
   MsgSubscribe,
@@ -63,6 +64,12 @@ export interface AuctionSubscriber {
   onForbidden?(): void
 }
 
+/** An `auction` user message: one of the user's auctions went live or ended. */
+export interface AuctionAnnouncement {
+  auctionId: string
+  status: 'live' | 'ended' | string
+}
+
 /** Any message the server sends (M1 protocol, §6.1). */
 export interface LiveServerMessage {
   type: string
@@ -73,6 +80,7 @@ export interface LiveServerMessage {
   state?: AuctionState
   events?: LiveEvent[]
   version?: number
+  status?: string
   code?: string
   message?: string
 }
@@ -129,6 +137,8 @@ export interface RealtimeClientOptions {
   onError?: (error: RealtimeError) => void
   /** The user's server settings changed (`settings` message): refetch them. */
   onSettingsChanged?: (version: number) => void
+  /** One of the user's auctions was created or ended (`auction` message, from any tab). */
+  onAuctionAnnounced?: (announcement: AuctionAnnouncement) => void
   /** Where exceptions thrown by subscriber callbacks go. Default: `reportError`. */
   reportError?: (error: unknown) => void
 }
@@ -598,6 +608,12 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
       case MsgEvents:
         if (sub && Array.isArray(message.events)) deliver(sub, message.events)
         return
+      case MsgAuction:
+        if (message.auctionId && message.status && options.onAuctionAnnounced) {
+          const announcement = { auctionId: message.auctionId, status: message.status }
+          safely(() => options.onAuctionAnnounced?.(announcement))
+        }
+        return
       case MsgSettings:
         if (typeof message.version === 'number' && options.onSettingsChanged) {
           const version = message.version
@@ -728,6 +744,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 
 let shared: RealtimeClient | undefined
 const settingsListeners = new Set<(version: number) => void>()
+const auctionListeners = new Set<(announcement: AuctionAnnouncement) => void>()
 const unauthorizedListeners = new Set<() => void>()
 
 /** The tab's realtime client (created on first use; it connects only when something subscribes). */
@@ -739,6 +756,7 @@ export function getRealtimeClient(): RealtimeClient {
     onSettingsChanged: (version) => {
       for (const listener of settingsListeners) listener(version)
     },
+    onAuctionAnnounced: emitAuctionAnnouncement,
   })
   return shared
 }
@@ -769,4 +787,20 @@ export function setRealtimeClient(client: RealtimeClient | undefined): void {
 export function onSettingsChanged(listener: (version: number) => void): () => void {
   settingsListeners.add(listener)
   return () => settingsListeners.delete(listener)
+}
+
+/** Passes an `auction` user message to every listener (the shared client calls this). */
+export function emitAuctionAnnouncement(announcement: AuctionAnnouncement): void {
+  for (const listener of auctionListeners) listener(announcement)
+}
+
+/**
+ * Calls `listener` when one of the user's auctions is created or ended (any tab or browser).
+ * Returns the function that removes it.
+ */
+export function onAuctionAnnounced(
+  listener: (announcement: AuctionAnnouncement) => void,
+): () => void {
+  auctionListeners.add(listener)
+  return () => auctionListeners.delete(listener)
 }

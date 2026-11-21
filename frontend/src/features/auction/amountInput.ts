@@ -12,14 +12,16 @@ export interface AmountCheck {
 export function checkAmount(
   text: string,
   t: Translate,
-  options: { min?: number; empty?: number } = {},
+  options: { min?: number; empty?: number; num?: (value: number) => string } = {},
 ): AmountCheck {
   if (text.trim() === '' && options.empty !== undefined) return { value: options.empty }
   const value = parseAmount(text)
   if (value === undefined) return { error: t('lots.amountInvalid') }
   const min = options.min ?? 1
-  if (value < min) return { error: min === 1 ? t('lots.amountPositive') : t('lots.amountInvalid') }
-  if (value > MaxBidAmount) return { error: t('lots.amountTooLarge', { max: MaxBidAmount }) }
+  if (value < min)
+    return { error: min >= 1 ? t('lots.amountPositive') : t('lots.amountNotNegative') }
+  if (value > MaxBidAmount)
+    return { error: t('lots.amountTooLarge', { max: (options.num ?? String)(MaxBidAmount) }) }
   return { value }
 }
 

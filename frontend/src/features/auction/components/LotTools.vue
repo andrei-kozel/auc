@@ -126,7 +126,9 @@ function waitThenOfferUndo(seqs: number[], seconds: number) {
 
 <template>
   <div class="tools" role="group" :aria-label="t('tableTools.label')">
+    <!-- An ended board is read-only: no saves (load) or import; export stays. -->
     <AButton
+      v-if="store.isLive"
       variant="ghost"
       size="sm"
       icon-start="book"
@@ -136,6 +138,7 @@ function waitThenOfferUndo(seqs: number[], seconds: number) {
       {{ t('tableTools.saves') }}
     </AButton>
     <AButton
+      v-if="store.isLive"
       variant="ghost"
       size="sm"
       icon-start="plus"

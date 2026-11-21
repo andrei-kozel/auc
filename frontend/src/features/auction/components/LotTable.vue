@@ -17,6 +17,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   dropBid: [lotId: string, bidId: string]
+  editing: [lotId: string, on: boolean]
   bids: [lotId: string]
   merge: [lotId: string]
 }>()
@@ -125,6 +126,7 @@ watch(virtual, (on) => {
         @drop-bid="(bidId) => emit('dropBid', lot.id, bidId)"
         @bids="emit('bids', lot.id)"
         @merge="emit('merge', lot.id)"
+        @editing="(on) => emit('editing', lot.id, on)"
       />
       <tr v-if="padBottom > 0" aria-hidden="true" class="lot-table__pad">
         <td :colspan="columns" :style="{ height: `${padBottom}px` }" />

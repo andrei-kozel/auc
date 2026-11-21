@@ -9,7 +9,7 @@ import { CodeNotFound } from '@/shared/api/generated/dto'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useFormat } from '@/shared/i18n/format'
 import AppShell from '@/features/shell/AppShell.vue'
-import { auctionTypeLabel, chipType } from '@/features/auction/auctionTypes'
+import { auctionTypeLabel, chipType, lotTypeLabel } from '@/features/auction/auctionTypes'
 import { chanceOf, sumEffective, tableOf, visibleLots } from '@/features/auction/derive'
 import { downloadText, lotsFileName, toLotsFile } from '@/features/auction/lotsFile'
 
@@ -129,7 +129,12 @@ function chanceText(lot: Lot): string {
             }}</AButton>
           </template>
         </ABanner>
-        <ABanner v-else tone="success" icon="trophy" data-test="result-winner">
+        <ABanner
+          v-else
+          :tone="winner?.lotName ? 'success' : 'info'"
+          :icon="winner?.lotName ? 'trophy' : 'flag'"
+          data-test="result-winner"
+        >
           {{
             winner?.lotName
               ? t('history.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
@@ -174,10 +179,10 @@ function chanceText(lot: Lot): string {
               >
                 <ATd muted numeric>{{ index + 1 }}</ATd>
                 <ATd muted numeric>#{{ lot.number }}</ATd>
-                <ATd>{{ lot.name }}</ATd>
+                <ATd class="result__name">{{ lot.name }}</ATd>
                 <ATd
                   ><AChip :type="chipType(lot.type)">{{
-                    auctionTypeLabel(lot.type, undefined, t)
+                    lotTypeLabel(lot.type, meta, t)
                   }}</AChip></ATd
                 >
                 <ATd numeric>{{ fmt.num(lot.total) }}</ATd>
@@ -235,6 +240,10 @@ function chanceText(lot: Lot): string {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+}
+
+.result__name {
+  overflow-wrap: anywhere;
 }
 
 .result__h2 {

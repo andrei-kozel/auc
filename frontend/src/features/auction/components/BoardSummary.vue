@@ -75,9 +75,10 @@ const leader = computed(() => {
       data-test="summary-lots"
     />
     <AKpi
+      v-if="store.isLive"
       :label="t('summary.leading')"
       :value="leader.name"
-      :delta="leader.detail"
+      :delta="hideAmounts ? undefined : leader.detail"
       delta-tone="neutral"
       accent
       data-test="summary-leader"
