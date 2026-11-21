@@ -316,8 +316,15 @@ func AuctionSlots(s Auction) []WheelSlot {
 
 // SpinCurrent reports whether the auction's latest spin may still be confirmed: the auction
 // is live and its slots (keys and weights, in order) equal AuctionSlots now.
+//
+// Staleness is derived, never stored: renaming or pinning a lot keeps a spin current; any
+// change of an effective amount, a lot with weight > 0 added or removed, or a lock change
+// makes it stale; an undo that restores the exact weights makes it current again.
 func SpinCurrent(s Auction) bool {
-	return false // M2-05
+	return s.Spin != nil && s.Status == StatusLive &&
+		slices.EqualFunc(s.Spin.Slots, AuctionSlots(s), func(a, b WheelSlot) bool {
+			return a.Key == b.Key && a.Weight == b.Weight
+		})
 }
 
 // ValidateWheelItems cleans an own wheel list: names follow the lot-name rules, 1 ≤ amount ≤

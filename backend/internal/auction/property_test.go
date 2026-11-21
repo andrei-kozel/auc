@@ -322,7 +322,7 @@ func (g *generator) command() (Actor, Command) {
 		switch {
 		case sp == nil:
 			return streamer, WheelConfirm{SpinSeq: 1 + r.Int64N(g.h.state.Seq)}
-		case g.withEnd && r.IntN(4) == 0:
+		case g.withEnd && r.IntN(2) == 0:
 			return streamer, WheelConfirm{SpinSeq: sp.Seq}
 		default:
 			return streamer, WheelConfirm{SpinSeq: sp.Seq + 1 + r.Int64N(3)} // never the latest
@@ -352,17 +352,23 @@ func newGenerator(t testing.TB, seed uint64) *generator {
 // carry a domain error code and leave the state alone.
 func TestPropertyRandomCommands(t *testing.T) {
 	var mu sync.Mutex
-	spins := map[Code]int{} // outcome of wheel.spin: "" = spun
-	t.Run("seeds", func(t *testing.T) { randomCommandSeeds(t, &mu, spins) })
+	spins := map[Code]int{}    // outcome of wheel.spin: "" = spun
+	confirms := map[Code]int{} // outcome of wheel.confirm: "" = ended
+	t.Run("seeds", func(t *testing.T) { randomCommandSeeds(t, &mu, spins, confirms) })
 	for _, c := range []Code{"", CodeTimerRunning, CodeQueueNotEmpty, CodeSpinInProgress, CodeWheelEmpty} {
 		if spins[c] == 0 {
 			t.Errorf("wheel.spin never ended with %q in the random runs; widen the generator", c)
 		}
 	}
-	t.Logf("wheel.spin outcomes: %v", spins)
+	for _, c := range []Code{"", CodeQueueNotEmpty, CodeSpinStale} {
+		if confirms[c] == 0 {
+			t.Errorf("wheel.confirm never ended with %q in the random runs; widen the generator", c)
+		}
+	}
+	t.Logf("wheel.spin outcomes: %v; wheel.confirm outcomes: %v", spins, confirms)
 }
 
-func randomCommandSeeds(t *testing.T, mu *sync.Mutex, spins map[Code]int) {
+func randomCommandSeeds(t *testing.T, mu *sync.Mutex, spins, confirms map[Code]int) {
 	for seed := range uint64(150) {
 		t.Run(fmt.Sprint("seed-", seed), func(t *testing.T) {
 			t.Parallel()
@@ -380,6 +386,12 @@ func randomCommandSeeds(t *testing.T, mu *sync.Mutex, spins map[Code]int) {
 					spins[CodeOf(err)]++
 					mu.Unlock()
 				}
+				if c, confirming := cmd.(WheelConfirm); confirming && before.Status == StatusLive {
+					checkConfirmOutcome(t, before, g.h.state, c, err)
+					mu.Lock()
+					confirms[CodeOf(err)]++
+					mu.Unlock()
+				}
 				if _, ending := cmd.(EndAuction); ending && before.Status == StatusLive && len(before.Pending) > 0 {
 					var de *Error
 					if !errors.As(err, &de) || de.Code != CodeQueueNotEmpty || de.Count != len(before.Pending) {
@@ -395,11 +407,31 @@ func randomCommandSeeds(t *testing.T, mu *sync.Mutex, spins map[Code]int) {
 					}
 				}
 			}
-			// Ending needs an empty queue: drain it, then end (refused ends are above).
+			// Ending needs an empty queue: drain it, then end (refused ends are above). Every
+			// other seed ends by the wheel: spin unless the latest spin is current, confirm.
 			if g.h.state.Status == StatusLive {
 				for len(g.h.state.Pending) > 0 {
 					g.h.do(streamer, DeletePendingBid{BidID: g.h.state.Pending[0].ID})
 				}
+				if seed%2 == 0 && len(AuctionSlots(g.h.state)) > 0 {
+					if g.h.state.Timer.State == TimerRunning {
+						g.h.do(streamer, PauseTimer{})
+					}
+					if !SpinCurrent(g.h.state) {
+						if sp := g.h.state.Spin; sp != nil && g.h.now.Before(sp.EndsAt()) {
+							g.h.now = sp.EndsAt()
+						}
+						g.h.do(streamer, WheelSpin{})
+					}
+					before, c := g.h.state.Clone(), WheelConfirm{SpinSeq: g.h.state.Spin.Seq}
+					_, err := g.h.try(streamer, c)
+					checkConfirmOutcome(t, before, g.h.state, c, err)
+					mu.Lock()
+					confirms[CodeOf(err)]++
+					mu.Unlock()
+				}
+			}
+			if g.h.state.Status == StatusLive {
 				end := EndAuction{}
 				if lead := Leader(g.h.state); lead != "" {
 					end.WinnerLotID = &lead
@@ -446,6 +478,33 @@ func checkSpinOutcome(t *testing.T, before, after Auction, now time.Time, events
 	w2 := func(s Auction) Auction { s = s.Clone(); s.Spin, s.Seq = nil, 0; return s }
 	if !reflect.DeepEqual(w2(before), w2(after)) {
 		t.Fatalf("wheel.spin changed more than the spin (W2)")
+	}
+}
+
+// checkConfirmOutcome asserts what wheel.confirm must do in state before: the refusal the
+// rules give, in their order, or the end with the spin's winner.
+func checkConfirmOutcome(t *testing.T, before, after Auction, c WheelConfirm, err error) {
+	t.Helper()
+	var want Code
+	switch {
+	case c.SpinSeq <= 0:
+		want = CodeInvalid
+	case len(before.Pending) > 0:
+		want = CodeQueueNotEmpty
+	case before.Spin == nil || before.Spin.Seq != c.SpinSeq || !SpinCurrent(before):
+		want = CodeSpinStale
+	}
+	if CodeOf(err) != want {
+		t.Fatalf("wheel.confirm %d: err = %v, want %q", c.SpinSeq, err, want)
+	}
+	if want != "" {
+		return
+	}
+	sp := before.Spin
+	w := after.Winner
+	if after.Status != StatusEnded || w == nil || w.Method != EndWheel || w.LotID != sp.Slots[sp.WinnerIndex].Key ||
+		w.SpinSeq != sp.Seq || w.PoolTotal != sp.Total || w.Effective != sp.Slots[sp.WinnerIndex].Weight {
+		t.Fatalf("confirm of spin %+v ended with %+v", sp, w)
 	}
 }
 

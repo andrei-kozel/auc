@@ -27,8 +27,32 @@ func decideWheelSpin(s *Auction, _ WheelSpin, ctx DecideContext) ([]Payload, err
 	return []Payload{WheelSpun{Spin: spin}}, nil
 }
 
+// decideWheelConfirm ends the auction with the winner of the spin c names. It checks, in
+// order: spinSeq is a seq (invalid), the queue is empty (queue_not_empty with the count), the
+// spin is the latest (spin_stale) and still current, i.e. the wheel has not changed since
+// it was drawn (spin_stale). It is allowed before EndsAt: another tab may have revealed it.
+// A running timer is stopped, as by auction.end.
 func decideWheelConfirm(s *Auction, c WheelConfirm, ctx DecideContext) ([]Payload, error) {
-	return nil, errorf(CodeInvalid, "not implemented") // M2-05
+	if c.SpinSeq <= 0 {
+		return nil, errorf(CodeInvalid, "spinSeq must be the seq of a spin")
+	}
+	if err := checkQueueEmpty(s); err != nil {
+		return nil, err
+	}
+	sp := s.Spin
+	if sp == nil || sp.Seq != c.SpinSeq {
+		return nil, errorf(CodeSpinStale, "spin %d is not the latest spin", c.SpinSeq)
+	}
+	if !SpinCurrent(*s) {
+		return nil, errorf(CodeSpinStale, "the lots changed since spin %d", c.SpinSeq)
+	}
+	slot := sp.Slots[sp.WinnerIndex]
+	lot, _ := s.Lot(slot.Key) // exists: the spin is current
+	winner := Winner{
+		LotID: lot.ID, LotName: lot.Name, Total: lot.Total, Effective: slot.Weight, Method: EndWheel,
+		PoolTotal: sp.Total, AtOrBelow: sp.AtOrBelow, SpinSeq: sp.Seq,
+	}
+	return []Payload{AuctionEnded{Winner: winner, TimerFrom: s.Timer, TimerTo: stoppedAt(s.Timer, ctx)}}, nil
 }
 
 // checkQueueEmpty refuses while bids wait in the queue (product rule 2026-11-21): ending and
