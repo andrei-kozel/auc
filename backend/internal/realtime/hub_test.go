@@ -197,7 +197,9 @@ func errorCode(t *testing.T, resp *http.Response) string {
 		return ""
 	}
 	var body struct{ Code string }
-	_ = json.NewDecoder(resp.Body).Decode(&body)
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Errorf("error body: %v", err)
+	}
 	return body.Code
 }
 
@@ -720,5 +722,28 @@ func TestSocketClosesWhenItsSessionEnds(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("socket outlived its session")
+	}
+}
+
+// M1 review L12: a large frame (a snapshot) is not refused just because a small frame such
+// as hello is still queued.
+func TestOversizedFrameBehindASmallOne(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := &conn{hub: &Hub{opts: Options{SendQueueBytes: 1 << 10}}, send: make(chan []byte, 4), ctx: ctx, cancel: cancel}
+	c.enqueue(make([]byte, 65))     // hello
+	c.enqueue(make([]byte, 64<<10)) // a snapshot far above the 1 KiB budget
+	if c.closing.Load() || len(c.send) != 2 {
+		t.Fatalf("closing %v, %d queued; want both frames queued", c.closing.Load(), len(c.send))
+	}
+}
+
+// Realtime nit: a negative afterSeq gets its own message, with the auction id.
+func TestNegativeAfterSeqIsNamed(t *testing.T) {
+	f := newFixture(t, Options{}, nil)
+	c := f.mustDial(t, "u1")
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1", AfterSeq: -1})
+	if m := read(t, c); m.Type != MsgError || m.Code != ErrCodeBadRequest || m.AuctionID != "auction-1" || !strings.Contains(m.Message, "afterSeq") {
+		t.Fatalf("got %+v", m)
 	}
 }
