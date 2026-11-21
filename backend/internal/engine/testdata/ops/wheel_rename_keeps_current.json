@@ -134,7 +134,7 @@
       "startAtMs": 1795262400500,
       "durationMs": 12000,
       "dividing": 1,
-      "current": false
+      "current": true
     }
   },
   "events": [
@@ -211,7 +211,7 @@
             "startAtMs": 1795262400500,
             "durationMs": 12000,
             "dividing": 1,
-            "current": false
+            "current": true
           }
         }
       ]
@@ -351,7 +351,7 @@
       "startAtMs": 1795262400500,
       "durationMs": 12000,
       "dividing": 1,
-      "current": false
+      "current": true
     }
   }
 }

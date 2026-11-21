@@ -92,7 +92,7 @@ func TestWheelSpinReachesEverySubscriber(t *testing.T) {
 		t.Fatalf("spin result = %+v, want one event after seq %d", res, before.Seq)
 	}
 	after := h.state(e, id)
-	if after.Spin == nil || after.Spin.Seq != res.Seq || after.Spin.Total != 1000 || len(after.Spin.Slots) != 3 {
+	if after.Spin == nil || after.Spin.Seq != res.Seq || !after.Spin.Current || after.Spin.Total != 1000 || len(after.Spin.Slots) != 3 {
 		t.Fatalf("spin in state = %+v", after.Spin)
 	}
 	if after.Spin.Slots[1].Name != "Hades II" || after.Spin.Slots[1].Weight != 200 || len(after.Spin.Segments) == 0 {
@@ -268,5 +268,102 @@ func TestWheelRulesReachTheActor(t *testing.T) {
 	// Every slot has a share of at least 10 %, so each is divided into 4 pieces.
 	if len(sp.Segments) != 3*4 {
 		t.Fatalf("segments = %+v, want 12", sp.Segments)
+	}
+}
+
+// Confirming ends the auction with method wheel and the spin's winner and chances, in the
+// state and in the history row; stale spins and queued bids are refused (m2-design §2.2).
+func TestWheelConfirm(t *testing.T) {
+	h := newHarness(t)
+	clock := &testClock{}
+	e := h.engine("inst-1", func(o *Options) { o.Now = clock.now; o.Random = seededRandom(7); o.SpinBurst = 100 })
+	ctx := context.Background()
+	id := h.wheelAuction(e)
+	confirm := func(seq int64) error {
+		_, err := e.Submit(ctx, h.user, id, cmdReq(auction.CmdWheelConfirm, auction.WheelConfirm{SpinSeq: seq}))
+		return err
+	}
+	wantCode(t, "confirm without a spin", confirm(1), 409, dto.CodeSpinStale)
+
+	first := h.submit(e, id, cmdReq(auction.CmdWheelSpin, auction.WheelSpin{})).Seq
+	clock.past(h.state(e, id).Spin)
+	second := h.submit(e, id, cmdReq(auction.CmdWheelSpin, auction.WheelSpin{})).Seq
+	wantCode(t, "confirm of an older spin", confirm(first), 409, dto.CodeSpinStale)
+
+	// A lot change makes the spin stale (spin op current=false); its undo makes it current.
+	sub := newSink()
+	cancel, err := e.Subscribe(ctx, realtime.Principal{UserID: h.user}, id, 0, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	st := h.state(e, id)
+	cost := h.submit(e, id, cmdReq(auction.CmdLotAddCost, auction.AddCost{LotID: st.Lots[0].ID, Amount: 50}))
+	if sp := h.state(e, id).Spin; sp.Current {
+		t.Fatal("spin still current after a lot change")
+	}
+	wantCode(t, "confirm after a lot change", confirm(second), 409, dto.CodeSpinStale)
+	h.submit(e, id, cmdReq(auction.CmdUndo, auction.Undo{Seqs: []int64{cost.Seq}}))
+	if sp := h.state(e, id).Spin; !sp.Current {
+		t.Fatal("spin not current after the undo restored the weights")
+	}
+	frames := sub.waitFor(t, "current flips", func(f []realtime.ServerMessage) bool { return len(spinOps(f)) >= 2 })
+	if ops := spinOps(frames); ops[0].Current || !ops[len(ops)-1].Current {
+		t.Fatalf("spin ops current = %v … %v, want false … true", ops[0].Current, ops[len(ops)-1].Current)
+	}
+
+	// Queued bids block confirming.
+	h.submit(e, id, cmdReq(auction.CmdQueueAdd, map[string]any{"nickname": "viewer", "message": "", "amount": 5}))
+	body := wantCode(t, "confirm with a queued bid", confirm(second), 409, dto.CodeQueueNotEmpty)
+	if body.Count == nil || *body.Count != 1 {
+		t.Fatalf("count = %v", body.Count)
+	}
+	st = h.state(e, id)
+	h.submit(e, id, cmdReq(auction.CmdQueueDelete, auction.DeletePendingBid{BidID: st.Pending[0].ID}))
+
+	sp := h.state(e, id).Spin
+	if err := confirm(second); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	end := h.state(e, id)
+	w := end.Auction.Winner
+	slot := sp.Slots[sp.WinnerIndex]
+	if end.Auction.Status != "ended" || w == nil || w.Method != "wheel" || w.LotID != slot.Key || w.LotName != slot.Name ||
+		w.Effective != slot.Weight || w.PoolTotal != sp.Total || w.AtOrBelow != sp.AtOrBelow || w.SpinSeq != second {
+		t.Fatalf("winner = %+v, spin %+v", w, sp)
+	}
+	if end.Spin == nil || end.Spin.ID != sp.ID {
+		t.Fatalf("final state spin = %+v", end.Spin)
+	}
+	list, err := e.List(ctx, h.user, "", 10)
+	if err != nil || len(list.Items) != 1 {
+		t.Fatalf("history = %+v, %v", list, err)
+	}
+	if hw := list.Items[0].Winner; hw == nil || *hw != *w {
+		t.Fatalf("history winner = %+v, want %+v", hw, w)
+	}
+	var method string
+	var pool, atOrBelow, spinSeq, eff int64
+	if err := h.pool.QueryRow(ctx, `SELECT end_method, winner_pool, winner_at_or_below, winner_spin_seq, winner_effective FROM auctions WHERE id = $1`, id).
+		Scan(&method, &pool, &atOrBelow, &spinSeq, &eff); err != nil || method != "wheel" || pool != sp.Total || atOrBelow != sp.AtOrBelow || spinSeq != second || eff != slot.Weight {
+		t.Fatalf("auctions row = %s %d %d %d %d (%v)", method, pool, atOrBelow, spinSeq, eff, err)
+	}
+	_, err = e.Submit(ctx, h.user, id, cmdReq(auction.CmdWheelSpin, auction.WheelSpin{}))
+	wantCode(t, "spin after the end", err, 409, dto.CodeEnded)
+}
+
+// From M2 a top-bid ending records the pool too, so history shows a chance for every method.
+func TestTopBidEndRecordsThePool(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("inst-1")
+	id := h.wheelAuction(e)
+	top := h.state(e, id).Lots[2].ID
+	h.submit(e, id, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{WinnerLotID: &top}))
+	list, err := e.List(context.Background(), h.user, "", 10)
+	if err != nil || len(list.Items) != 1 || list.Items[0].Winner == nil {
+		t.Fatalf("history = %+v, %v", list, err)
+	}
+	if w := list.Items[0].Winner; w.Method != "topBid" || w.Effective != 700 || w.PoolTotal != 1000 || w.AtOrBelow != 1000 || w.SpinSeq != 0 {
+		t.Fatalf("top-bid winner = %+v", w)
 	}
 }

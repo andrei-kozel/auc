@@ -93,7 +93,9 @@
               "lotName": "Silksong",
               "total": 300,
               "effective": 300,
-              "method": "topBid"
+              "method": "topBid",
+              "poolTotal": 400,
+              "atOrBelow": 400
             }
           }
         },
@@ -123,7 +125,9 @@
         "lotName": "Silksong",
         "total": 300,
         "effective": 300,
-        "method": "topBid"
+        "method": "topBid",
+        "poolTotal": 400,
+        "atOrBelow": 400
       }
     },
     "timer": {

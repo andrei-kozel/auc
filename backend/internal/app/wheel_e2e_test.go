@@ -118,6 +118,26 @@ func TestEndToEndAuctionWheelSpin(t *testing.T) {
 	if v := decode[dto.VerifyResult](t, e.do("GET", "/api/v1/auctions/"+id+"/verify", nil, false)); !v.OK {
 		t.Fatalf("verify = %+v", v)
 	}
+
+	// Confirm (not rate limited, allowed before the spin stops): the auction ends with the
+	// spin's winner, method wheel, and both chances in the history row.
+	sp := client.Spin
+	resp = cmd(auction.CmdWheelConfirm, auction.WheelConfirm{SpinSeq: sp.Seq})
+	wantStatus(t, resp, http.StatusOK)
+	readUntil(t, ws, "end", func(m realtime.ServerMessage) bool {
+		if m.Type == realtime.MsgEvents {
+			fold(t, &client, m)
+		}
+		return client.Auction.Status == "ended"
+	})
+	winner := client.Auction.Winner
+	if winner == nil || winner.Method != "wheel" || winner.LotID != sp.Slots[sp.WinnerIndex].Key || winner.PoolTotal != 1000 || winner.SpinSeq != sp.Seq {
+		t.Fatalf("winner = %+v, spin %+v", winner, sp)
+	}
+	list := decode[dto.AuctionList](t, e.do("GET", "/api/v1/auctions?status=ended", nil, false))
+	if len(list.Items) != 1 || list.Items[0].Winner == nil || *list.Items[0].Winner != *winner {
+		t.Fatalf("history = %+v, want winner %+v", list.Items, winner)
+	}
 }
 
 // TestEndToEndOwnWheel: the own list over HTTP, its version conflict, the spin reaching
