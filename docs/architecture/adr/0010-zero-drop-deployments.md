@@ -65,3 +65,13 @@ old version must tolerate unknown fields until the deploy completes.
 - Every subsystem must implement `Drain(ctx)`; this is part of the definition of done.
 - Requires a deploy script (or CI job) that performs the colour switch and health checks; covered in
   `roadmap.md` Stage 1.
+
+## Revised 2026-11-21 (M2)
+
+Was: "the old version must tolerate unknown fields until the deploy completes". Unknown *fields*
+are tolerated, but an unknown **event type** makes the old binary refuse to load that auction, so a
+rollback after the new type was written would strand live auctions. Rule added: **a new event
+type ships in two deploys** — first a release that can read and apply it with the commands that
+write it switched off, then the release (or config flip) that writes it. For M2 the switch is
+`WHEEL_ENABLED` ([`m2-design.md`](../m2-design.md) §4): `false` on the first production deploy,
+`true` on the next.

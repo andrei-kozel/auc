@@ -109,3 +109,19 @@ Was: every user-visible event is either invertible or `final`. Changed for M1
   `Invert` because undoing an undo is refused (as the domain already does).
 - Viewer messages are written to `bid_texts` in the same transaction as the event that creates the
   bid; parts of a split bid share the original's message through `splitGroupId`.
+
+## Revised 2026-11-21 (M2)
+
+Refined for the wheel ([`m2-design.md`](../m2-design.md) §2):
+
+- **`WheelSpun` is a user fact that is not undoable and not final.** It touches only the wheel
+  (`wheel:`), so it is never a dependent of lot events and never blocks their undo or rollback. A
+  re-spin replaces the latest spin; nothing reverses a spin.
+- **Randomness is injected, not read:** `DecideContext.Random` (crypto in production, seeded in
+  tests) draws the ticket and the duration; both are stored in the payload, so replay never
+  re-draws (as this ADR already requires).
+- **Derived validity instead of invalidation events:** a spin may confirm the winner only while the
+  current wheel slots equal the spin's slots. No event marks a spin stale; an undo that restores the
+  exact weights makes it confirmable again.
+- `AuctionEnded.winner` gains optional fields (`poolTotal`, `atOrBelow`, `spinSeq`) without a
+  version bump: they are `omitempty`, so M1 events decode unchanged.

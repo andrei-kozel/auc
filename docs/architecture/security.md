@@ -163,7 +163,7 @@ rather than *try to hide data*:
   for sandbox and live; `ENV=prod` refuses sandbox keys.
 - **Donation spam with tiny amounts:** streamer setting "minimum amount for a bid" and "minimum
   amount for AI"; below threshold → pending queue without AI.
-- **Headers:** CSP (`default-src 'self'`, `connect-src` for our API/WS, `img-src` for catalogue CDNs,
+- **Headers:** CSP (`default-src 'self'`, `connect-src` for our API/WS, `img-src 'self' data: https:` — catalogue images and, from M2, the wheel centre image, which a streamer may hot-link from any https host and which only privileged clients render; no image proxy for now,
   `script-src`/`frame-src` additionally for Paddle.js **only on the plan page**), HSTS,
   `X-Content-Type-Options`, `Referrer-Policy: strict-origin-when-cross-origin`,
   `frame-ancestors 'none'`.

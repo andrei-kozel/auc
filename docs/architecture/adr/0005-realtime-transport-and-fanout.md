@@ -136,3 +136,14 @@ Changed for M1 ([`m1-design.md`](../m1-design.md) §6):
 - **Resync** is a re-subscribe without `afterSeq` (the server sends a snapshot), not a REST call.
 - Each live auction's actor owns its subscriber set in M1; the hub keeps sockets, limits and
   per-socket subscriptions. Cross-instance fan-out (Stage 2) is unchanged in principle.
+
+## Revised 2026-11-21 (M2)
+
+Added for the wheel ([`m2-design.md`](../m2-design.md) §7):
+
+- The auction state carries the latest spin; a `spin` op replaces it (new spin, or its
+  `current` flag flipping after a lot change). Snapshots include it, so a tab that subscribes or
+  resumes mid-spin animates from the current progress using `startAtMs` on the server clock.
+- Spins on the streamer's own wheel list are not auction events: they are pushed with a user-level
+  message `wheel{version, spin?}` to every socket of the streamer (no subscription), and late tabs
+  read the latest spin from `GET /api/v1/wheel`.
