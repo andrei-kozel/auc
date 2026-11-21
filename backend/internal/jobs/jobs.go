@@ -15,6 +15,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"auc/backend/internal/auth"
+	"auc/backend/internal/wheel"
 )
 
 // SessionCleanupArgs deletes expired sessions (retention, ADR-0013 §3).
@@ -38,17 +39,42 @@ func (w *sessionCleanupWorker) Work(ctx context.Context, _ *river.Job[SessionCle
 	return nil
 }
 
+// WheelExpireArgs deletes own wheel lists 30 days after their last change or spin
+// (m2-design §5, §11 item 3; the names may be viewer nicknames). Reads already treat an
+// expired list as absent; this removes the rows nobody read again.
+type WheelExpireArgs struct{}
+
+// Kind implements river.JobArgs.
+func (WheelExpireArgs) Kind() string { return "wheel.expire" }
+
+type wheelExpireWorker struct {
+	river.WorkerDefaults[WheelExpireArgs]
+	store  *wheel.Store
+	logger *slog.Logger
+}
+
+func (w *wheelExpireWorker) Work(ctx context.Context, _ *river.Job[WheelExpireArgs]) error {
+	n, err := w.store.DeleteExpired(ctx)
+	if err != nil {
+		return err
+	}
+	w.logger.InfoContext(ctx, "expired wheel lists deleted", "count", n)
+	return nil
+}
+
 // Deps are what the workers need.
 type Deps struct {
-	Pool      *pgxpool.Pool
-	Logger    *slog.Logger
-	AuthStore *auth.Store
+	Pool       *pgxpool.Pool
+	Logger     *slog.Logger
+	AuthStore  *auth.Store
+	WheelStore *wheel.Store
 }
 
 // NewWorkerClient returns a River client that runs jobs and periodic schedules.
 func NewWorkerClient(d Deps) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &sessionCleanupWorker{store: d.AuthStore, logger: d.Logger})
+	river.AddWorker(workers, &wheelExpireWorker{store: d.WheelStore, logger: d.Logger})
 
 	client, err := river.NewClient(riverpgxv5.New(d.Pool), &river.Config{
 		Logger:     d.Logger,
@@ -60,6 +86,11 @@ func NewWorkerClient(d Deps) (*river.Client[pgx.Tx], error) {
 				river.PeriodicInterval(6*time.Hour),
 				func() (river.JobArgs, *river.InsertOpts) { return SessionCleanupArgs{}, nil },
 				&river.PeriodicJobOpts{ID: "auth.session_cleanup", RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(24*time.Hour),
+				func() (river.JobArgs, *river.InsertOpts) { return WheelExpireArgs{}, nil },
+				&river.PeriodicJobOpts{ID: "wheel.expire", RunOnStart: true},
 			),
 		},
 	})

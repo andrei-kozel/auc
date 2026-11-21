@@ -28,10 +28,12 @@ import (
 	"auc/backend/internal/platform/obs"
 	"auc/backend/internal/saves"
 	"auc/backend/internal/settings"
+	"auc/backend/internal/wheel"
 )
 
-// bigBodyBytes is the body limit of the commands and saves routes (lots.replace and saves
-// carry up to 2,000 lots); every other /api/v1 route keeps MAX_BODY_BYTES.
+// bigBodyBytes is the body limit of the commands, saves and own wheel list routes
+// (lots.replace, saves and the list carry up to 2,000 rows); every other /api/v1 route keeps
+// MAX_BODY_BYTES.
 const bigBodyBytes = 1 << 20
 
 // Deps are the collaborators the router needs. Pool may be nil in tests of a single group.
@@ -51,6 +53,8 @@ type Deps struct {
 	Engine   *engine.Engine
 	Saves    *saves.Store
 	Settings *settings.Handler
+	// Wheel serves the own wheel list (M2); nil leaves it unmounted.
+	Wheel *wheel.Handler
 }
 
 // NewRouter returns the public HTTP handler.
@@ -144,6 +148,14 @@ func NewRouter(d Deps) http.Handler {
 	if d.Settings != nil {
 		v1.Handle("GET /api/v1/settings", user(http.HandlerFunc(d.Settings.Get)))
 		v1.Handle("PUT /api/v1/settings", user(http.HandlerFunc(d.Settings.Put)))
+	}
+	if d.Wheel != nil {
+		v1.Handle("GET /api/v1/wheel", user(http.HandlerFunc(d.Wheel.Get)))
+		v1.Handle("POST /api/v1/wheel/spin", user(http.HandlerFunc(d.Wheel.Spin)))
+		// The whole list (≤ 2,000 items) in one body: the 1 MiB chain.
+		big := http.NewServeMux()
+		big.Handle("PUT /api/v1/wheel", user(http.HandlerFunc(d.Wheel.Put)))
+		root.Handle("PUT /api/v1/wheel", chainWithBody(httpx.InnerRoute(big), d.Sessions.Attach, bigBodyBytes))
 	}
 
 	if d.WS != nil {

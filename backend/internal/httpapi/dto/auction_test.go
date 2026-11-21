@@ -209,3 +209,21 @@ func TestBuildersDoNotAliasDomainState(t *testing.T) {
 		t.Errorf("OriginalAmount follows the domain value: %v", lot.Bids[0].OriginalAmount)
 	}
 }
+
+func TestNewSpinResolvesSlotNames(t *testing.T) {
+	at := time.Date(2026, 11, 21, 12, 0, 0, 500_000_000, time.UTC)
+	auc := auction.Spin{ID: "s1", Seq: 9, Total: 30, Ticket: 25, WinnerIndex: 1, AtOrBelow: 30, Dividing: 1, StartAt: at, DurationMs: 5000,
+		Slots: []auction.WheelSlot{{Key: "lot-a", Weight: 10}, {Key: "lot-gone", Weight: 20}}}
+	got := NewSpin(auc, map[string]string{"lot-a": "Silksong"}, true)
+	if got.Slots[0].Name != "Silksong" || got.Slots[1].Name != "" || got.Seq != 9 || !got.Current || got.StartAtMs != at.UnixMilli() {
+		t.Fatalf("auction spin = %+v", got)
+	}
+	if got.Segments == nil || len(got.Segments) != len(auc.Segments()) || got.StopPos != auc.StopPos() {
+		t.Fatalf("layout = %+v stop %d, want %+v stop %d", got.Segments, got.StopPos, auc.Segments(), auc.StopPos())
+	}
+	own := auction.Spin{ID: "s2", Total: 3, Ticket: 0, Dividing: 1, StartAt: at, DurationMs: 5000,
+		Slots: []auction.WheelSlot{{Name: "Alice", Weight: 3}}}
+	if o := NewSpin(own, nil, false); o.Slots[0].Name != "Alice" || o.Slots[0].Key != "" || o.Current {
+		t.Fatalf("own spin = %+v", o)
+	}
+}

@@ -34,6 +34,7 @@ import (
 	"auc/backend/internal/realtime"
 	"auc/backend/internal/saves"
 	"auc/backend/internal/settings"
+	"auc/backend/internal/wheel"
 )
 
 // App is one running process.
@@ -112,7 +113,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		}
 	}
 	if cfg.Has(config.RoleWorker) {
-		w, err := jobs.NewWorkerClient(jobs.Deps{Pool: pool, Logger: logger, AuthStore: authStore})
+		w, err := jobs.NewWorkerClient(jobs.Deps{Pool: pool, Logger: logger, AuthStore: authStore,
+			WheelStore: wheel.NewStore(pool, wheel.Options{})})
 		if err != nil {
 			a.closeAll()
 			return nil, err
@@ -216,19 +218,28 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	go publicLimiter.Run(bgCtx)
 	go apiLimiter.Run(bgCtx)
 
+	settingsStore := settings.NewStore(a.pool)
 	settingsHandler := &settings.Handler{
-		Logger: a.logger, Store: settings.NewStore(a.pool),
+		Logger: a.logger, Store: settingsStore,
 		OnChange: func(userID string, s dto.Settings) {
 			eng.SettingsChanged(userID, s.Version, settings.TimerRules(s), settings.WheelRules(s))
 			hub.PublishUser(userID, realtime.ServerMessage{Type: realtime.MsgSettings, Version: s.Version})
 		},
 	}
 
+	wheelHandler := wheel.NewHandler(a.logger,
+		wheel.NewStore(a.pool, wheel.Options{NewID: newID, Spins: a.metrics.WheelSpin(obs.WheelOwn)}),
+		settingsStore,
+		func(userID string, version int, spin *dto.Spin) {
+			hub.PublishUser(userID, realtime.ServerMessage{Type: realtime.MsgWheel, Version: version, Spin: spin})
+		})
+	go wheelHandler.Run(bgCtx)
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Logger: a.logger, Config: cfg, Pool: a.pool, Auth: authHandler, Sessions: sessions,
 		WS: hub, Metrics: a.metrics, Draining: a.draining.Load,
 		PublicLimiter: publicLimiter, APILimiter: apiLimiter,
-		Engine: eng, Saves: saves.NewStore(a.pool, newID), Settings: settingsHandler,
+		Engine: eng, Saves: saves.NewStore(a.pool, newID), Settings: settingsHandler, Wheel: wheelHandler,
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {
