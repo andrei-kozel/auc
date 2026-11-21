@@ -27,12 +27,11 @@ export function remainingMs(
 
 /** Total time the timer has run (ms) at `serverNow`. */
 export function totalRunMs(
-  timer: { state: string; runMs: number; runningSinceMs?: number },
+  timer: { state: string; runMs: number; runningSinceMs?: number; endsAtMs?: number },
   serverNow: number,
 ): number {
-  const running =
-    timer.state === 'running' && timer.runningSinceMs !== undefined
-      ? Math.max(0, serverNow - timer.runningSinceMs)
-      : 0
-  return timer.runMs + running
+  if (timer.state !== 'running' || timer.runningSinceMs === undefined) return timer.runMs
+  // A running timer stops counting at its deadline, even before TimerEnded arrives.
+  const until = timer.endsAtMs === undefined ? serverNow : Math.min(serverNow, timer.endsAtMs)
+  return timer.runMs + Math.max(0, until - timer.runningSinceMs)
 }

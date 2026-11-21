@@ -24,6 +24,10 @@ describe('timer maths', () => {
     expect(remainingMs({ state: 'paused', remainingMs: 5_000 }, 99_999)).toBe(5_000)
     expect(totalRunMs({ state: 'running', runMs: 1_000, runningSinceMs: 2_000 }, 5_000)).toBe(4_000)
     expect(totalRunMs({ state: 'paused', runMs: 1_000 }, 5_000)).toBe(1_000)
+    // Past the deadline the run time stops growing (before TimerEnded arrives).
+    expect(
+      totalRunMs({ state: 'running', runMs: 1_000, runningSinceMs: 2_000, endsAtMs: 4_000 }, 9_000),
+    ).toBe(3_000)
   })
 })
 

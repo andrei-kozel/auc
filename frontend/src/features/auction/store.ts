@@ -6,7 +6,12 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import { api, ApiError } from '@/shared/api/http'
-import { getRealtimeClient, type ConnectionStatus, type RealtimeError } from '@/shared/api/ws'
+import {
+  backoffDelay,
+  getRealtimeClient,
+  type ConnectionStatus,
+  type RealtimeError,
+} from '@/shared/api/ws'
 import type {
   AuctionState,
   AuctionSummary,
@@ -30,7 +35,13 @@ export type AuctionPhase = 'idle' | 'loading' | 'none' | 'live' | 'ended' | 'err
 
 /** Subscription errors worth retrying (the server was draining or busy). */
 const transientCodes = new Set(['unavailable', 'busy', 'rate_limited'])
-export const resubscribeDelayMs = { value: 1500 }
+/** Minimum wait before re-subscribing after a transient error (backoff with jitter is added). */
+export const resubscribeDelayMs = { value: 1000 }
+
+function reportError(error: unknown): void {
+  if (typeof globalThis.reportError === 'function') globalThis.reportError(error)
+  else console.error(error)
+}
 
 function summaryOf(state: LiveAuction): AuctionSummary {
   const { meta } = state
@@ -57,6 +68,8 @@ export const useAuctionStore = defineStore('auction', () => {
 
   let stopFollowing: (() => void) | null = null
   let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let retryAttempt = 0
+  let loadGeneration = 0
   /** Bumped on every follow/leave so late callbacks of an old subscription are ignored. */
   let generation = 0
 
@@ -122,8 +135,9 @@ export const useAuctionStore = defineStore('auction', () => {
     try {
       live.value = applyOps(live.value, events)
     } catch (error) {
-      if (!(error instanceof OpsGapError)) throw error
-      // The client and the socket disagree on the seq: start over from a snapshot.
+      // A gap, or ops this client cannot apply: never keep a state that may be wrong. Start over
+      // from a fresh snapshot (and report anything that is not a plain gap).
+      if (!(error instanceof OpsGapError)) reportError(error)
       resubscribe(false)
       return
     }
@@ -136,12 +150,16 @@ export const useAuctionStore = defineStore('auction', () => {
     current.value = summaryOf(state)
     phase.value = state.meta.status === 'ended' ? 'ended' : 'live'
     failure.value = null
+    retryAttempt = 0
   }
 
   function onRealtimeError(error: RealtimeError): void {
     if (transientCodes.has(error.code)) {
       clearTimeout(retryTimer)
-      retryTimer = setTimeout(() => resubscribe(true), resubscribeDelayMs.value)
+      // Exponential backoff with full jitter, like the socket's own reconnects.
+      const delay = resubscribeDelayMs.value + backoffDelay(retryAttempt)
+      retryAttempt += 1
+      retryTimer = setTimeout(() => resubscribe(true), delay)
       return
     }
     failure.value = error
@@ -202,10 +220,13 @@ export const useAuctionStore = defineStore('auction', () => {
   // ── actions ──
   /** Finds the streamer's live auction (GET /auctions/current) and follows it. */
   async function load(): Promise<void> {
+    const mine = ++loadGeneration
     phase.value = 'loading'
     failure.value = null
     try {
       const result = await api.get<CurrentAuction>('/api/v1/auctions/current')
+      // The user left (or loaded again) while this request was out: drop its answer.
+      if (mine !== loadGeneration) return
       if (result?.auction) follow(result.auction)
       else {
         unsubscribe()
@@ -214,6 +235,7 @@ export const useAuctionStore = defineStore('auction', () => {
         phase.value = 'none'
       }
     } catch (error) {
+      if (mine !== loadGeneration) return
       failure.value = error instanceof ApiError ? error : null
       phase.value = 'error'
       throw error
@@ -240,6 +262,8 @@ export const useAuctionStore = defineStore('auction', () => {
 
   /** Stops following (leaving the board). */
   function leave(): void {
+    loadGeneration += 1
+    retryAttempt = 0
     unsubscribe()
     current.value = null
     live.value = null

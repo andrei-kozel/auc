@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { setRealtimeClient } from '@/shared/api/ws'
-import { json, mockApi } from '@/__tests__/fetchMock'
+import { deferred, json, mockApi, mockFetch } from '@/__tests__/fetchMock'
 import { useAuctionStore } from '../store'
 import { createFakeRealtime, type FakeRealtimeClient } from '../__fixtures__/fakeRealtime'
 import { bid, header, lot, meta, state } from '../__fixtures__/builders'
@@ -178,5 +178,64 @@ describe('auction store', () => {
       { participantId: 'p2', nickname: 'two', amount: 50, bids: 1 },
     ])
     expect(store.bidCount).toBe(5)
+  })
+
+  it('re-subscribes for a snapshot when ops cannot be applied (not only on gaps)', async () => {
+    const report = vi.fn<(error: unknown) => void>()
+    vi.stubGlobal('reportError', report)
+    mockApi({ 'GET /api/v1/auctions/current': () => json(200, { auction: summary }) })
+    const store = useAuctionStore()
+    await store.load()
+    fake.snapshot('auc-1', state({ seq: 3 }))
+    const broken = { id: 'x', bids: 5 } as unknown as ReturnType<typeof lot>
+    fake.events('auc-1', [
+      {
+        seq: 4,
+        type: 'X',
+        at: '',
+        actor: { kind: 'system' },
+        ops: [{ op: 'lot.add', lot: broken }],
+      },
+    ])
+    expect(report).toHaveBeenCalled()
+    expect(fake.log).toEqual([
+      { auctionId: 'auc-1', afterSeq: undefined },
+      { auctionId: 'auc-1', afterSeq: undefined },
+    ])
+    expect(store.live?.seq).toBe(3)
+  })
+
+  it('does not follow an auction when the user left before load() answered', async () => {
+    const answer = deferred<Response>()
+    mockFetch(() => answer.promise)
+    const store = useAuctionStore()
+    const loading = store.load()
+    store.leave()
+    answer.resolve(json(200, { auction: summary }))
+    await loading
+    expect(fake.subscriptions.size).toBe(0)
+    expect(store.phase).toBe('idle')
+  })
+
+  it('backs off between transient re-subscribes', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0.999)
+    mockApi({ 'GET /api/v1/auctions/current': () => json(200, { auction: summary }) })
+    const store = useAuctionStore()
+    await store.load()
+    fake.snapshot('auc-1', state({ seq: 7 }))
+    const waits: number[] = []
+    for (let i = 0; i < 4; i++) {
+      const before = fake.log.length
+      fake.error('auc-1', { code: 'unavailable', message: 'x' })
+      let waited = 0
+      while (fake.log.length === before) {
+        await vi.advanceTimersByTimeAsync(100)
+        waited += 100
+      }
+      waits.push(waited)
+    }
+    expect(waits[3]).toBeGreaterThan(waits[0]!)
+    vi.restoreAllMocks()
   })
 })

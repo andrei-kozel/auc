@@ -30,13 +30,15 @@ describe('applyOps', () => {
     expect(toState(after)).toEqual(fixture.after)
   })
 
-  it.runIf(golden.length > 0).each(golden.map((f) => [f.name, f] as const))(
-    'golden: %s',
-    (_name, fixture) => {
-      const after = applyOps(fromState(fixture.before), fixture.events)
-      expect(toState(after)).toEqual(fixture.after)
-    },
-  )
+  it('finds the backend golden fixtures', () => {
+    // A missing directory must fail, not silently skip the contract test.
+    expect(golden.length).toBeGreaterThan(0)
+  })
+
+  it.each(golden.map((f) => [f.name, f] as const))('golden: %s', (_name, fixture) => {
+    const after = applyOps(fromState(fixture.before), fixture.events)
+    expect(toState(after)).toEqual(fixture.after)
+  })
 
   it('applies a batch one event at a time with the same result', () => {
     for (const fixture of opsScenarios) {
