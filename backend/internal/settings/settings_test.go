@@ -284,3 +284,16 @@ func TestPutWithoutWheelKeepsTheStoredWheel(t *testing.T) {
 		t.Fatalf("stale put without wheel: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// QA M2 BUG-04: the scheme is case-insensitive but stored lowercase, so clients can match "https://".
+func TestCenterImageURLSchemeIsStoredLowercase(t *testing.T) {
+	s := Defaults()
+	s.Wheel.CenterImage.Kind = dto.CenterImageURL
+	s.Wheel.CenterImage.URL = "HTTPS://Example.com/Img.PNG"
+	if err := Validate(&s); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if got, want := s.Wheel.CenterImage.URL, "https://Example.com/Img.PNG"; got != want {
+		t.Fatalf("URL = %q, want %q", got, want)
+	}
+}

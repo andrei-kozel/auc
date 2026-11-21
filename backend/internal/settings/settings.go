@@ -179,6 +179,9 @@ func validateWheel(w *dto.WheelSettings) []string {
 	if ci.URL != "" {
 		if msg := CheckImageURL(ci.URL); msg != "" {
 			p = append(p, "wheel.centerImage.url "+msg)
+		} else if i := strings.IndexByte(ci.URL, ':'); i >= 0 {
+			// The scheme is case-insensitive; store it lowercase so clients can match "https://".
+			ci.URL = "https" + ci.URL[i:]
 		}
 	}
 	return p

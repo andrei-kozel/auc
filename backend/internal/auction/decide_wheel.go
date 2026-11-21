@@ -59,7 +59,15 @@ func decideWheelConfirm(s *Auction, c WheelConfirm, ctx DecideContext) ([]Payloa
 // spinning need every bid placed or deleted first.
 func checkQueueEmpty(s *Auction) error {
 	if n := len(s.Pending); n > 0 {
-		return &Error{Code: CodeQueueNotEmpty, Count: n, Msg: fmt.Sprintf("%d bids are still in the queue", n)}
+		return &Error{Code: CodeQueueNotEmpty, Count: n, Msg: queueMessage(n)}
 	}
 	return nil
+}
+
+// queueMessage is the English refusal text; clients show their own translated, pluralised text.
+func queueMessage(n int) string {
+	if n == 1 {
+		return "1 bid is still in the queue"
+	}
+	return fmt.Sprintf("%d bids are still in the queue", n)
 }
