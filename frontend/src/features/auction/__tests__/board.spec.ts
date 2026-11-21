@@ -134,6 +134,24 @@ describe('auction board', () => {
     ])
   })
 
+  it('unlocking sends lockedBp: null on the wire (the key is required, strict decode)', async () => {
+    const locked = state({
+      seq: 3,
+      lots: [lot('a', 1, 'A', [bid('b1', 100)], { lockedBp: 2500 })],
+    })
+    const { wrapper, api } = await mountBoard({ state: locked })
+    await wrapper.get('[data-test="lot-lock"]').trigger('click')
+    await page().get('[data-test="lock-unlock"]').trigger('click')
+    await flushPromises()
+    const sent = api.requests.find((r) => r.url.endsWith('/commands'))?.body as {
+      type: string
+      payload: Record<string, unknown>
+    }
+    expect(sent.type).toBe('lot.lock')
+    expect(Object.keys(sent.payload).sort()).toEqual(['lockedBp', 'lotId'])
+    expect(sent.payload.lockedBp).toBeNull()
+  })
+
   it('refuses a lock whose sum would reach 100 %', async () => {
     const locked = state({
       seq: 3,

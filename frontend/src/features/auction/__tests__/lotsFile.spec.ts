@@ -228,4 +228,29 @@ describe('import safety', () => {
       { line: 2, code: 'link', warning: true },
     ])
   })
+
+  it('a lot above one bid’s maximum survives export → import, up to MaxBids × MaxBidAmount', () => {
+    const big = 10_000 * 1_000_000_000
+    const file = toLotsFile(
+      {
+        name: 'Big',
+        auctionType: 'games',
+        lots: [
+          { name: 'Huge', amount: big },
+          { name: 'Large', amount: 5_000_000_000 },
+        ],
+      },
+      now,
+    )
+    const result = parseLotsFile(JSON.stringify(file))
+    expect(result.issues).toEqual([])
+    expect(result.lots.map((l) => l.amount)).toEqual([big, 5_000_000_000])
+    const over = parseLotsFile(
+      JSON.stringify({ ...file, lots: [{ name: 'Too much', amount: big + 1 }] }),
+    )
+    expect(over.issues).toEqual([{ line: 1, code: 'amount' }])
+    expect(parseLotList('Huge, 5 000 000 000').lots).toEqual([
+      { name: 'Huge', amount: 5_000_000_000 },
+    ])
+  })
 })

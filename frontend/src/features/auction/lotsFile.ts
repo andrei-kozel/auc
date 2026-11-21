@@ -6,7 +6,7 @@
 import {
   LotsFileFormat,
   LotsFileVersion,
-  MaxBidAmount,
+  MaxSavedLotAmount,
   MaxLotNameLength,
   type Link,
   type LotsFile,
@@ -132,8 +132,11 @@ function cleanName(value: unknown): string | undefined {
   return name
 }
 
+/** A lot amount the server accepts in a saved table (it splits it into bids of ≤ MaxBidAmount). */
 function validAmount(value: number | undefined): value is number {
-  return value !== undefined && Number.isSafeInteger(value) && value >= 0 && value <= MaxBidAmount
+  return (
+    value !== undefined && Number.isSafeInteger(value) && value >= 0 && value <= MaxSavedLotAmount
+  )
 }
 
 function savedLot(value: unknown): { lot: SavedLot; droppedLinks: number } | ImportIssue['code'] {
