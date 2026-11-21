@@ -18,8 +18,6 @@ func Invert(e Event) ([]Command, error) {
 		return []Command{RenameLot{LotID: p.LotID, Name: p.From}}, nil
 	case LotDeleted:
 		return []Command{restoreLot{Lot: p.Lot, Index: p.Index, Returned: p.ReturnedBidIDs}}, nil
-	case LotRestored:
-		return []Command{DeleteLot{LotID: p.Lot.ID}}, nil
 	case LotPinned:
 		return []Command{PinLot{LotID: p.LotID, Pinned: p.From}}, nil
 	case LotLockChanged:
@@ -153,7 +151,11 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 		}
 	}
 	for _, seq := range targets {
-		if err := canUndo(bySeq[seq], ctx.Actor); err != nil {
+		var next *Event
+		if e, ok := bySeq[seq+1]; ok {
+			next = &e
+		}
+		if err := canUndo(bySeq[seq], next, ctx.Actor); err != nil {
 			return nil, err
 		}
 	}
@@ -202,10 +204,11 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	return out, nil
 }
 
-// canUndo applies ADR-0004: undoing your own event needs the original permission; undoing
-// someone else's also needs Undo others. DecideUndo has checked that e is invertible.
-func canUndo(e Event, actor Actor) error {
-	need, ok := eventPermission[e.Type]
+// canUndo applies ADR-0004: undoing your own event needs the permission of the original
+// action (undoPermission); undoing someone else's also needs Undo others. DecideUndo has
+// checked that e is invertible. next is the event after e in the log, or nil.
+func canUndo(e Event, next *Event, actor Actor) error {
+	need, ok := undoPermission(e, next)
 	if !ok {
 		return errorf(CodeNotInvertible, "%s cannot be undone", e.Type)
 	}
@@ -213,7 +216,7 @@ func canUndo(e Event, actor Actor) error {
 		need |= PermUndoOthers
 	}
 	if !actor.Permissions.Has(need) {
-		return errorf(CodeForbidden, "undoing event %d needs permission %b", e.Seq, need)
+		return errorf(CodeForbidden, "undoing event %d needs the permissions %s", e.Seq, need&^actor.Permissions)
 	}
 	return nil
 }

@@ -134,13 +134,16 @@ func (expireTimer) permission() Permission  { return 0 } // system; nothing to c
 // EndsAt has passed; otherwise no events.
 func ExpireTimerCommand() Command { return expireTimer{} }
 
-// eventPermission is the permission needed to undo your own event of that type
-// (ADR-0004: "Undoing your own events needs the permission of the original action").
+// eventPermission is the permission of the command that produced an event of that type, for
+// undoing your own event (ADR-0004: "Undoing your own events needs the permission of the
+// original action"). Types missing here cannot be undone. Two types come from more than one
+// command and are refined by undoPermission: LotAdded (lot.add or queue.createLot) and
+// LotsReplaced (lots.clear or lots.replace in either mode). Undo-only events (LotRestored,
+// SplitReverted, MergeReverted) are never targets and are not listed.
 var eventPermission = map[EventType]Permission{
 	EventLotAdded:           PermEditLots,
 	EventLotRenamed:         PermEditLots,
 	EventLotDeleted:         PermDelete,
-	EventLotRestored:        PermDelete,
 	EventLotPinned:          PermEditLots,
 	EventLotLockChanged:     PermChangeAmounts,
 	EventBidPlaced:          PermChangeAmounts,
@@ -153,6 +156,49 @@ var eventPermission = map[EventType]Permission{
 	EventTimerChanged:       PermTimer,
 	EventAuctionRenamed:     PermEditSettings,
 	EventAuctionTypeChanged: PermEditSettings,
+}
+
+// undoPermission is the permission of the action that produced e (ADR-0004). next is the
+// event after e in the log, nil when e is the last one. ok is false for events that cannot
+// be undone.
+//
+//   - LotAdded: queue.createLot (Place bids) when the same command moved a pending bid into
+//     the new lot (next is that BidMoved); lot.add (Edit lots) otherwise. A lot.add's lot
+//     cannot receive a queue.place in the same batch: its id is drawn by the server.
+//   - LotsReplaced: lots.clear (Delete); lots.replace{replace} (Edit lots, Change amounts,
+//     Delete) when it removed lots; lots.replace{append} (Edit lots, Change amounts)
+//     otherwise. A replace into an empty table removes nothing and is undone like an append.
+func undoPermission(e Event, next *Event) (Permission, bool) {
+	need, ok := eventPermission[e.Type]
+	if !ok {
+		return 0, false
+	}
+	switch p := e.Payload.(type) {
+	case LotAdded:
+		if next != nil && createdFromBid(e, p, *next) {
+			return CreateLotFromBid{}.permission(), true
+		}
+		return AddLot{}.permission(), true
+	case LotsReplaced:
+		switch {
+		case p.Reason == ReplaceReasonClear:
+			return ClearLots{}.permission(), true
+		case len(p.Removed) > 0:
+			return ReplaceLots{Mode: ReplaceModeReplace}.permission(), true
+		default:
+			return ReplaceLots{Mode: ReplaceModeAppend}.permission(), true
+		}
+	}
+	return need, true
+}
+
+// createdFromBid reports whether next is the BidMoved of the queue.createLot that produced
+// added: the next event of the same command (same actor and time, no causation) moving a
+// pending bid to the new lot.
+func createdFromBid(added Event, p LotAdded, next Event) bool {
+	m, ok := next.Payload.(BidMoved)
+	return ok && next.Seq == added.Seq+1 && next.Causation == 0 && next.Actor == added.Actor &&
+		next.At.Equal(added.At) && m.From.LotID == "" && m.To.LotID == p.Lot.ID
 }
 
 // --- decoding ---------------------------------------------------------------------------

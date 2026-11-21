@@ -534,9 +534,6 @@ func TestPropertyUndoNewestCommand(t *testing.T) {
 	undone := map[EventType]int{}
 	t.Run("seeds", func(t *testing.T) { undoNewestSeeds(t, &mu, undone) })
 	for typ := range eventPermission {
-		if typ == EventLotRestored {
-			continue // LotRestored is only produced by undo
-		}
 		if undone[typ] == 0 {
 			t.Errorf("no %s was undone by the random runs; widen the generator", typ)
 		}
