@@ -1,0 +1,22 @@
+const BASE = 'http://return-to.invalid'
+const MAX_LENGTH = 2048
+
+/**
+ * Returns `value` when it is a safe in-app path to go back to after login or onboarding,
+ * otherwise `fallback`. Safe means: a string starting with exactly one `/`, no backslashes,
+ * whitespace or control characters (browsers strip or rewrite those, which can turn
+ * `/\evil.com` or `/\t/evil.com` into a protocol-relative URL), and it resolves to our own
+ * origin. Query arrays (`?returnTo=a&returnTo=b`) use their first value.
+ */
+export function sanitizeReturnTo(value: unknown, fallback = '/'): string {
+  const raw = Array.isArray(value) ? value[0] : value
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_LENGTH) return fallback
+  if (!raw.startsWith('/') || raw.startsWith('//')) return fallback
+  if (/[\\\s\p{Cc}]/u.test(raw)) return fallback
+  try {
+    if (new URL(raw, BASE).origin !== BASE) return fallback
+  } catch {
+    return fallback
+  }
+  return raw
+}

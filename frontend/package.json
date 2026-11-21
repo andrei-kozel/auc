@@ -10,14 +10,16 @@
     "test:unit": "vitest",
     "build-only": "vite build",
     "type-check": "vue-tsc --build",
-    "lint": "run-s \"lint:*\"",
+    "lint": "run-s lint:oxlint lint:eslint",
     "lint:oxlint": "oxlint . --fix",
     "lint:eslint": "eslint . --fix --cache",
+    "lint:ci": "oxlint . --deny-warnings && eslint . --max-warnings 0",
     "format": "prettier --write --experimental-cli src/"
   },
   "dependencies": {
     "pinia": "^4.0.3",
     "vue": "^3.5.42",
+    "vue-i18n": "^11.4.23",
     "vue-router": "^5.3.1"
   },
   "devDependencies": {
