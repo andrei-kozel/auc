@@ -7,9 +7,6 @@ func notImplemented(what string) ([]Payload, error) {
 	return nil, errorf(CodeInvalid, "%s: not implemented", what)
 }
 
-func decideTimer(*Auction, Command, DecideContext) ([]Payload, error) {
-	return notImplemented("timer")
-}
 func decideSplitBid(*Auction, SplitBid, DecideContext) ([]Payload, error) {
 	return notImplemented(CmdQueueSplit)
 }
@@ -38,5 +35,4 @@ func decideReplaceLotsInverse(*Auction, replaceLots, DecideContext) ([]Payload, 
 	return notImplemented("replaceLots")
 }
 
-func autosaveOf(Auction, Command) []SavedLot                            { return nil }
-func autoExtend(Auction, Command, []Event, DecideContext) (Event, bool) { return Event{}, false }
+func autosaveOf(Auction, Command) []SavedLot { return nil }

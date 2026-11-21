@@ -404,7 +404,7 @@ func undoNewestSeeds(t *testing.T, mu *sync.Mutex, undone map[EventType]int) {
 
 // notYetUndoable lists event types whose commands land in later stories.
 var notYetUndoable = map[EventType]bool{
-	EventTimerChanged: true, EventBidSplit: true, EventLotsMerged: true, EventLotLockChanged: true,
+	EventBidSplit: true, EventLotsMerged: true, EventLotLockChanged: true,
 	EventAuctionRenamed: true, EventAuctionTypeChanged: true, EventLotsReplaced: true,
 }
 

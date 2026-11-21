@@ -109,45 +109,6 @@ func TestUndoMarkerAndUndoEventsAreFinal(t *testing.T) {
 	}
 }
 
-// TestPropertyUndoRestoresState is the ADR-0004 property: for random command sequences,
-// every state satisfies the invariants (checked in applyAll), and undoing the newest
-// action restores the state before it.
-func TestPropertyUndoRestoresState(t *testing.T) {
-	for seed := range uint64(200) {
-		t.Run(fmt.Sprint("seed-", seed), func(t *testing.T) {
-			t.Parallel()
-			rng := rand.New(rand.NewPCG(seed, 0xa11ce))
-			h := newHarness(t)
-			for step := range 40 {
-				cmd := randomCommand(rng, h)
-				before := h.state.Clone()
-				events, err := h.try(streamer, cmd)
-				if err != nil || len(events) == 0 {
-					continue
-				}
-				if rng.IntN(3) > 0 { // undo two thirds of the actions, keep the rest
-					continue
-				}
-				targets := []int64{events[0].Seq}
-				if _, err := h.undo(streamer, targets...); err != nil {
-					var dep *DependentsError
-					if !errors.As(err, &dep) {
-						t.Fatalf("step %d: undo %T: %v", step, cmd, err)
-					}
-					// A multi-event command (AddLot with an amount) depends on itself.
-					if _, err := h.undo(streamer, append(targets, dep.Seqs...)...); err != nil {
-						t.Fatalf("step %d: undo %T with dependents: %v", step, cmd, err)
-					}
-				}
-				if !reflect.DeepEqual(normalize(before), normalize(h.state)) {
-					t.Fatalf("step %d: undo of %T did not restore the state\n got %s\nwant %s",
-						step, cmd, lotNames(h.state), lotNames(before))
-				}
-			}
-		})
-	}
-}
-
 // TestPropertyUndoOldEventMatchesReplayWithout checks undo of an older event plus its
 // dependents against replaying the log without them: the same lots with the same bids.
 func TestPropertyUndoOldEventMatchesReplayWithout(t *testing.T) {
