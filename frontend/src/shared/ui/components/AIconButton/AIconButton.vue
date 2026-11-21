@@ -30,7 +30,13 @@ const emit = defineEmits<{ click: [event: MouseEvent] }>()
 const iconSizes: Record<IconButtonSize, number> = { sm: 14, md: 16, lg: 18, xl: 20 }
 
 function onClick(event: MouseEvent) {
-  if (!props.disabled && !props.softDisabled) emit('click', event)
+  if (props.disabled || props.softDisabled) {
+    // A soft-disabled type="submit" button must not submit its form either.
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    return
+  }
+  emit('click', event)
 }
 </script>
 

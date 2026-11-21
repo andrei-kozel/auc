@@ -6,24 +6,53 @@ const focusable =
 /**
  * Keeps keyboard focus in a list when the focused item disappears (placed, deleted, moved by
  * someone else): focus goes to the item now at the same position (or the last one), else to
- * `fallback`. Focus that left the list on purpose is never moved.
+ * `fallback`. Focus that left the list on purpose is never moved, and is forgotten.
+ *
+ * `stillListed(item)` says whether a removed item's entry still exists (a windowed list unmounts
+ * rows that scroll out of view); such an item did not disappear, so focus is not moved.
  */
 export function useFocusRecovery(
   container: Ref<HTMLElement | undefined | null>,
   itemSelector: string,
   changes: WatchSource,
   fallback?: () => HTMLElement | undefined | null,
+  stillListed?: (item: Element) => boolean,
 ) {
   let lastFocused: Element | null = null
+  let lastItem: Element | null = null
   let lastIndex = -1
+  let leaveTimer: ReturnType<typeof setTimeout> | undefined
+
+  function forget() {
+    lastFocused = null
+    lastItem = null
+  }
 
   function onFocusIn(event: FocusEvent) {
     const root = container.value
     const target = event.target as Element | null
     const item = target?.closest(itemSelector)
-    if (!root || !item || !root.contains(item)) return
+    if (!root || !target || !item || !root.contains(item)) {
+      // Focus moved to something outside the list: that was on purpose.
+      if (lastFocused?.isConnected) forget()
+      return
+    }
     lastFocused = target
+    lastItem = item
     lastIndex = [...root.querySelectorAll(itemSelector)].indexOf(item)
+  }
+
+  function onFocusOut(event: FocusEvent) {
+    const target = event.target as Element | null
+    if (!target || target !== lastFocused || event.relatedTarget) return
+    // Focus went to the page itself: a click on empty space, or the element is being removed
+    // (some browsers fire blur during removal). Decide once the DOM has settled: an element still
+    // in the document was left on purpose.
+    clearTimeout(leaveTimer)
+    leaveTimer = setTimeout(() => {
+      if (lastFocused === target && target.isConnected && !target.contains(document.activeElement))
+        forget()
+    }, 0)
   }
 
   watch(
@@ -34,15 +63,26 @@ export function useFocusRecovery(
       if (!root || !lastFocused || lastFocused.isConnected) return
       const active = document.activeElement
       if (active && active !== document.body && active.isConnected) return
+      if (lastItem && stillListed?.(lastItem)) {
+        forget()
+        return
+      }
       const items = root.querySelectorAll<HTMLElement>(itemSelector)
       const item = items[Math.min(lastIndex, items.length - 1)]
       const next = item?.querySelector<HTMLElement>(focusable) ?? fallback?.()
-      lastFocused = null
+      forget()
       next?.focus()
     },
     { flush: 'post' },
   )
 
-  onMounted(() => document.addEventListener('focusin', onFocusIn))
-  onBeforeUnmount(() => document.removeEventListener('focusin', onFocusIn))
+  onMounted(() => {
+    document.addEventListener('focusin', onFocusIn)
+    document.addEventListener('focusout', onFocusOut)
+  })
+  onBeforeUnmount(() => {
+    clearTimeout(leaveTimer)
+    document.removeEventListener('focusin', onFocusIn)
+    document.removeEventListener('focusout', onFocusOut)
+  })
 }
