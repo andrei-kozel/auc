@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -233,5 +234,21 @@ func TestInternalRouter(t *testing.T) {
 	f.do("GET", "/internal/x")
 	if body := scrape(t, f.metrics); strings.Contains(body, `group="internal"`) || !strings.Contains(body, `group="other"`) {
 		t.Errorf("public /internal probe counted as internal:\n%s", body)
+	}
+}
+
+// TestAccessLogNamesTheInnerRoute (QA BUG-15): routes behind the /api/v1 group's
+// middleware are logged by their own pattern, not as "/api/v1/".
+func TestAccessLogNamesTheInnerRoute(t *testing.T) {
+	f := newRouterFixture(t, nil)
+	f.do("GET", "/api/v1/me") // 401 without a session, still a matched route
+	var routes []string
+	for _, l := range f.logs.lines(t) {
+		if r, ok := l["route"].(string); ok {
+			routes = append(routes, r)
+		}
+	}
+	if !slices.Contains(routes, "GET /api/v1/me") {
+		t.Fatalf("routes logged = %v, want GET /api/v1/me", routes)
 	}
 }

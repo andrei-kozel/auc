@@ -37,6 +37,7 @@ type ctxKey int
 const (
 	keyRequestID ctxKey = iota
 	keyClientIP
+	keyRoute // *string filled by InnerRoute
 )
 
 // RequestID returns the id assigned by WithRequestID, or "".

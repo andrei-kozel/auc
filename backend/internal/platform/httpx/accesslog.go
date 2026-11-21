@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -32,6 +33,8 @@ func AccessLog(logger *slog.Logger, opts AccessLogOptions) Middleware {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			rec := &statusRecorder{ResponseWriter: w}
+			inner := new(string)
+			r = r.WithContext(context.WithValue(r.Context(), keyRoute, inner))
 			next.ServeHTTP(rec, r)
 			d := time.Since(start)
 			status := rec.statusCode()
@@ -45,6 +48,9 @@ func AccessLog(logger *slog.Logger, opts AccessLogOptions) Middleware {
 				return
 			}
 			route := r.Pattern
+			if *inner != "" {
+				route = *inner // the pattern of a nested mux (see InnerRoute)
+			}
 			if route == "" {
 				route = logMethod(r.Method) + " " + unmatchedRoute
 			}
@@ -117,4 +123,17 @@ func logMethod(m string) string {
 		return m
 	}
 	return "OTHER"
+}
+
+// InnerRoute wraps a nested ServeMux so the access log names the route it matched
+// ("POST /api/v1/auctions/{id}/commands") instead of the outer mux's prefix pattern.
+// Middleware between the two muxes copies the request (WithContext), so the outer
+// request never sees the inner pattern by itself.
+func InnerRoute(mux http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r) // ServeMux sets r.Pattern on the request it is given
+		if holder, ok := r.Context().Value(keyRoute).(*string); ok && r.Pattern != "" {
+			*holder = r.Pattern
+		}
+	})
 }

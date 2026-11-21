@@ -85,7 +85,7 @@ func NewRouter(d Deps) http.Handler {
 	public := http.NewServeMux()
 	public.HandleFunc("GET /api/public/s/{handle}", d.Auth.PublicStreamer)
 	public.HandleFunc("/api/public/", notFound)
-	root.Handle("/api/public/", httpx.Chain(public,
+	root.Handle("/api/public/", httpx.Chain(httpx.InnerRoute(public),
 		httpx.RateLimit(d.PublicLimiter),
 		httpx.MaxBytes(1<<10),
 		publicTimeout,
@@ -111,7 +111,7 @@ func NewRouter(d Deps) http.Handler {
 	v1.Handle("POST /api/v1/me/handle", user(http.HandlerFunc(d.Auth.ClaimHandle)))
 	v1.Handle("GET /api/v1/handles/{handle}", user(http.HandlerFunc(d.Auth.HandleAvailability)))
 	v1.HandleFunc("/api/v1/", notFound)
-	root.Handle("/api/v1/", v1Chain(v1, d.Sessions.Attach))
+	root.Handle("/api/v1/", v1Chain(httpx.InnerRoute(v1), d.Sessions.Attach))
 	// Auth lifecycle endpoints: the same chain, but they never extend the session they are
 	// about to replace or end, so each response sets the session cookie at most once.
 	root.Handle("GET /api/v1/auth/{provider}/callback", v1Chain(http.HandlerFunc(d.Auth.Callback), d.Sessions.AttachNoTouch))
@@ -136,7 +136,7 @@ func NewRouter(d Deps) http.Handler {
 		big.Handle("POST /api/v1/auctions/{id}/commands", uf(h.command))
 		big.Handle("POST /api/v1/saves", uf(h.createSave))
 		big.Handle("PUT /api/v1/saves/{id}", uf(h.overwriteSave))
-		bigChain := chainWithBody(big, d.Sessions.Attach, bigBodyBytes)
+		bigChain := chainWithBody(httpx.InnerRoute(big), d.Sessions.Attach, bigBodyBytes)
 		root.Handle("POST /api/v1/auctions/{id}/commands", bigChain)
 		root.Handle("POST /api/v1/saves", bigChain)
 		root.Handle("PUT /api/v1/saves/{id}", bigChain)
@@ -153,7 +153,7 @@ func NewRouter(d Deps) http.Handler {
 	// Webhooks: signature-verified by each provider adapter; raw body; no cookies.
 	webhooks := http.NewServeMux()
 	webhooks.HandleFunc("/webhooks/", notFound)
-	root.Handle("/webhooks/", httpx.Chain(webhooks, httpx.MaxBytes(256<<10)))
+	root.Handle("/webhooks/", httpx.Chain(httpx.InnerRoute(webhooks), httpx.MaxBytes(256<<10)))
 
 	// Everything else is a 404, rate limited like the public group so unknown paths cannot
 	// be used to flood the logs or the process.
