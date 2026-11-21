@@ -4,7 +4,8 @@ package auction
 // filled by the server are `json:"-"`. tygo turns this file into
 // frontend/src/shared/api/generated/commands.ts, so it holds only types and constants.
 
-// Wire command types, the `type` of a CommandRequest.
+// Wire command types: the `type` of a CommandRequest.
+
 const (
 	CmdLotAdd         = "lot.add"
 	CmdLotRename      = "lot.rename"

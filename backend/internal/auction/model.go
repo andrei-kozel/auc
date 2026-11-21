@@ -149,10 +149,6 @@ type Lot struct {
 	LockedBP *int   `json:"lockedBp,omitempty"` // basis points 1..9999 (25.5 % = 2550); nil = unlocked
 	Bids     []Bid  `json:"bids"`
 	Total    int64  `json:"total"` // cached sum of Bids, maintained by Apply
-
-	// Deprecated: always nil. Kept only so httpapi/dto compiles while it moves to LockedBP;
-	// removed once nothing reads it.
-	LockedPercent *float64 `json:"-"`
 }
 
 // Sum recomputes the total from the bid records. Apply keeps Total equal to it; tests and
