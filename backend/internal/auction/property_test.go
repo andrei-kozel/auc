@@ -423,3 +423,60 @@ func jsonRoundTrip(t testing.TB, e Event) Event {
 	}
 	return back
 }
+
+// TestPropertyTouchesComplete is the M1-04 property the engine's diff relies on: for random
+// commands (and their undo), every lot or bid whose value or location changes is in the
+// event's touches, and so are the auction fields and the timer. applyAll runs checkTouches
+// after every event; this test drives it with the full generator, including the end.
+func TestPropertyTouchesComplete(t *testing.T) {
+	for seed := range uint64(100) {
+		t.Run(fmt.Sprint("seed-", seed), func(t *testing.T) {
+			t.Parallel()
+			g := newGenerator(t, seed+1000)
+			g.withEnd = seed%4 == 0
+			for range 100 {
+				g.maybeInject()
+				actor, cmd := g.command()
+				events, err := g.h.try(actor, cmd)
+				if err != nil || len(events) == 0 || g.rng.IntN(4) != 0 {
+					continue
+				}
+				// Undo whatever can be undone, so inverse events are checked too.
+				_, _ = g.h.undo(streamer, events[0].Seq)
+			}
+		})
+	}
+}
+
+// touchlessPayload wraps a payload and reports no touches, to prove checkTouches notices.
+type touchlessPayload struct{ Payload }
+
+func (touchlessPayload) Touches() []EntityRef { return nil }
+
+func TestCheckTouchesCatchesMissingTouches(t *testing.T) {
+	h := newHarness(t)
+	lot := h.addLot("A", 10)
+	h.do(streamer, AddPendingBid{Nickname: "v", Amount: 5})
+	h.do(streamer, StartTimer{})
+	cases := map[string]Payload{
+		"lot header":  LotRenamed{LotID: lot.ID, From: "A", To: "B"},
+		"bid in lot":  BidRemoved{LotID: lot.ID, Bid: h.state.Lots[0].Bids[0], Index: 0},
+		"pending bid": BidRemoved{Bid: h.state.Pending[0], Index: 0},
+		"auction":     AuctionRenamed{From: "Test", To: "X"},
+		"timer":       TimerChanged{Reason: TimerReasonPause, From: h.state.Timer, To: Timer{State: TimerPaused, RemainingMs: 1}},
+	}
+	for name, p := range cases {
+		e := Event{Seq: h.state.Seq + 1, Type: p.EventType(), Payload: p}
+		after, err := Apply(h.state, e)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := checkTouches(h.state, after, e); err != nil {
+			t.Fatalf("%s: real touches rejected: %v", name, err)
+		}
+		e.Payload = touchlessPayload{p}
+		if err := checkTouches(h.state, after, e); err == nil {
+			t.Errorf("%s: missing touches not detected", name)
+		}
+	}
+}
