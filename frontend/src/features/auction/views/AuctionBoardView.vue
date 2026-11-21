@@ -22,6 +22,7 @@ import LotBidsDialog from '../components/LotBidsDialog.vue'
 import MergeLotsDialog from '../components/MergeLotsDialog.vue'
 import SplitBidDialog from '../components/SplitBidDialog.vue'
 import EndAuctionDialog from '../components/EndAuctionDialog.vue'
+import LotTools from '../components/LotTools.vue'
 import { useCommand } from '../useCommand'
 import { useFormat } from '@/shared/i18n/format'
 import { commandErrorMessage } from '../commandErrors'
@@ -215,6 +216,8 @@ onBeforeUnmount(() => {
                 />
               </div>
             </div>
+
+            <LotTools />
 
             <AddLotForm v-if="!readonly" ref="addLotForm" />
 

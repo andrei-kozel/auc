@@ -1,0 +1,279 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { useToast } from '@/shared/ui'
+import { json, lastOf, type RecordedRequest } from '@/__tests__/fetchMock'
+import type { SaveSummary } from '@/shared/api/contract'
+import { cleanup, commands, mountBoard } from './boardHarness'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  useToast().clearAll()
+})
+
+function one<T extends Element = HTMLElement>(selector: string): T | null {
+  return document.querySelector<T>(selector)
+}
+
+function all<T extends Element = HTMLElement>(selector: string): T[] {
+  return [...document.querySelectorAll<T>(selector)]
+}
+
+function type(el: HTMLInputElement | HTMLTextAreaElement | null, value: string) {
+  if (!el) throw new Error('no element')
+  el.value = value
+  el.dispatchEvent(new Event('input'))
+}
+
+const summary = (id: string, name: string, kind = 'named'): SaveSummary => ({
+  id,
+  kind,
+  name,
+  auctionType: 'games',
+  typeLabel: '',
+  lotCount: 2,
+  total: 300,
+  createdAt: '2026-11-21T18:00:00Z',
+  updatedAt: '2026-11-21T18:00:00Z',
+})
+
+const writes = (requests: RecordedRequest[]) =>
+  requests
+    .filter((r) => r.url.startsWith('/api/v1/saves') && r.method !== 'GET')
+    .map((r) => ({ method: r.method, url: r.url, body: r.body }))
+
+describe('clear all', () => {
+  it('asks first, clears, and undoes the clear from the toast', async () => {
+    let seq = 12
+    const { wrapper, api } = await mountBoard({
+      routes: {
+        'POST /api/v1/auctions/auc-1/commands': () => {
+          seq += 1
+          return json(200, { seq, firstSeq: seq })
+        },
+      },
+    })
+    await wrapper.get('[data-test="tools-clear"]').trigger('click')
+    await flushPromises()
+    one('[data-test="clear-confirm"]')?.click()
+    await flushPromises()
+    const toast = lastOf(useToast().toasts)
+    expect(toast).toMatchObject({ message: 'All lots cleared.', actionLabel: 'Undo' })
+    toast?.onAction?.()
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      { type: 'lots.clear', payload: {} },
+      { type: 'undo', payload: { seqs: [13] } },
+    ])
+    expect(lastOf(useToast().toasts)?.message).toBe('The lots are back.')
+  })
+})
+
+describe('saves', () => {
+  async function openSaves(routes: NonNullable<Parameters<typeof mountBoard>[0]>['routes'] = {}) {
+    const mounted = await mountBoard({
+      routes: {
+        'GET /api/v1/saves': () =>
+          json(200, {
+            items: [
+              summary('s1', 'Friday'),
+              summary('auto', 'Autosave', 'autosave'),
+              summary('safe', 'Thursday', 'safety'),
+            ],
+          }),
+        'GET /api/v1/saves/s1': () =>
+          json(200, {
+            ...summary('s1', 'Friday'),
+            lots: [
+              { name: 'A', amount: 100 },
+              { name: 'B', amount: 200 },
+            ],
+          }),
+        ...routes,
+      },
+    })
+    await mounted.wrapper.get('[data-test="tools-saves"]').trigger('click')
+    await flushPromises()
+    return mounted
+  }
+
+  it('lists named saves, the autosave and the safety copy (read-only slots)', async () => {
+    await openSaves()
+    const items = all('[data-test="save-item"]')
+    expect(items.map((i) => i.querySelector('strong')?.textContent)).toEqual([
+      'Friday',
+      'Autosave',
+      'Thursday',
+    ])
+    expect(items[0]?.querySelector('[data-test="save-delete"]')).not.toBeNull()
+    expect(items[1]?.querySelector('[data-test="save-delete"]')).toBeNull()
+    expect(items[2]?.querySelector('[data-test="save-overwrite"]')).toBeNull()
+  })
+
+  it('saves the current table; a taken name offers overwrite', async () => {
+    let posts = 0
+    const { api } = await openSaves({
+      'POST /api/v1/saves': () => {
+        posts += 1
+        return json(409, { code: 'save_name_taken', message: 'x' })
+      },
+      'PUT /api/v1/saves/s1': () => json(200, { ...summary('s1', 'Friday'), lots: [] }),
+    })
+    type(one<HTMLInputElement>('[data-test="save-create"] input'), 'friday')
+    one('[data-test="save-create"]')?.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushPromises()
+    expect(posts).toBe(1)
+    expect(document.body.textContent).toContain('A save with this name exists.')
+    one('[data-test="save-overwrite-taken"]')?.click()
+    await flushPromises()
+    expect(writes(api.requests)).toEqual([
+      { method: 'POST', url: '/api/v1/saves', body: { name: 'friday', fromAuctionId: 'auc-1' } },
+      { method: 'PUT', url: '/api/v1/saves/s1', body: { name: 'Friday', fromAuctionId: 'auc-1' } },
+    ])
+  })
+
+  it('loads a save as one lots.replace (replace or append)', async () => {
+    const { api } = await openSaves()
+    one('[data-test="save-load"]')?.click()
+    await flushPromises()
+    one('[data-test="save-load-replace"]')?.click()
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      {
+        type: 'lots.replace',
+        payload: {
+          mode: 'replace',
+          reason: 'load',
+          sourceName: 'Friday',
+          lots: [
+            { name: 'A', amount: 100 },
+            { name: 'B', amount: 200 },
+          ],
+        },
+      },
+    ])
+  })
+
+  it('deletes after a confirmation', async () => {
+    const { api } = await openSaves({
+      'DELETE /api/v1/saves/s1': () => new Response(null, { status: 204 }),
+    })
+    one('[data-test="save-delete"]')?.click()
+    await flushPromises()
+    expect(writes(api.requests)).toEqual([])
+    one('[data-test="save-delete"]')?.click()
+    await flushPromises()
+    expect(writes(api.requests).map((w) => `${w.method} ${w.url}`)).toEqual([
+      'DELETE /api/v1/saves/s1',
+    ])
+  })
+})
+
+describe('import and export', () => {
+  async function openImport(routes: NonNullable<Parameters<typeof mountBoard>[0]>['routes'] = {}) {
+    const mounted = await mountBoard({ routes })
+    await mounted.wrapper.get('[data-test="tools-import"]').trigger('click')
+    await flushPromises()
+    return mounted
+  }
+
+  function tab(label: string) {
+    all('[role="tab"]')
+      .find((t) => t.textContent?.trim() === label)
+      ?.click()
+  }
+
+  it('imports a pasted list into the table', async () => {
+    const { api } = await openImport()
+    tab('Pasted list')
+    await flushPromises()
+    type(
+      one<HTMLTextAreaElement>('textarea[data-test="import-list"]'),
+      'Elden Ring, 1 500\nHades II',
+    )
+    await flushPromises()
+    expect(one('[data-test="import-preview"]')?.textContent).toContain('2 lots · 1,500 pts')
+    one('[data-test="import-submit"]')?.click()
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      {
+        type: 'lots.replace',
+        payload: {
+          mode: 'append',
+          reason: 'import',
+          lots: [
+            { name: 'Elden Ring', amount: 1500 },
+            { name: 'Hades II', amount: 0 },
+          ],
+        },
+      },
+    ])
+  })
+
+  it('imports CSV with picked columns into a new save', async () => {
+    const { api } = await openImport({
+      'POST /api/v1/saves': () => json(201, { ...summary('s9', 'From CSV'), lots: [] }),
+    })
+    tab('CSV')
+    await flushPromises()
+    type(
+      one<HTMLTextAreaElement>('textarea[data-test="import-csv"]'),
+      'id;title;points\n1;Elden Ring;9 000\n2;Frieren;300\n',
+    )
+    await flushPromises()
+    expect(one<HTMLSelectElement>('select[data-test="import-name-column"]')?.value).toBe('1')
+    expect(one<HTMLSelectElement>('select[data-test="import-cost-column"]')?.value).toBe('2')
+    expect(
+      one<HTMLInputElement>('[data-test="import-header"] input, input[data-test="import-header"]')
+        ?.checked,
+    ).toBe(true)
+    all('[role="radio"]')
+      .find((r) => r.textContent?.trim() === 'Keep as a save')
+      ?.click()
+    await flushPromises()
+    type(one<HTMLInputElement>('input[data-test="import-save-name"]'), 'From CSV')
+    await flushPromises()
+    one('[data-test="import-submit"]')?.click()
+    await flushPromises()
+    expect(writes(api.requests)).toEqual([
+      {
+        method: 'POST',
+        url: '/api/v1/saves',
+        body: {
+          name: 'From CSV',
+          lots: [
+            { name: 'Elden Ring', amount: 9000 },
+            { name: 'Frieren', amount: 300 },
+          ],
+        },
+      },
+    ])
+  })
+
+  it('exports the table as an auc.lots file that imports back identically', async () => {
+    const blobs: Blob[] = []
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: (blob: Blob) => {
+        blobs.push(blob)
+        return 'blob:x'
+      },
+      revokeObjectURL: () => {},
+    })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const { wrapper } = await mountBoard()
+    await wrapper.get('[data-test="tools-export"]').trigger('click')
+    const text = await blobs[0]!.text()
+    const file = JSON.parse(text)
+    expect(file).toMatchObject({
+      format: 'auc.lots',
+      version: 1,
+      name: 'Friday games night',
+      auctionType: 'games',
+    })
+    expect(file.lots).toHaveLength(4)
+    const { parseLotsFile } = await import('../lotsFile')
+    expect(parseLotsFile(text).lots).toEqual(file.lots)
+  })
+})

@@ -10,7 +10,8 @@ import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useFormat } from '@/shared/i18n/format'
 import AppShell from '@/features/shell/AppShell.vue'
 import { auctionTypeLabel, chipType } from '@/features/auction/auctionTypes'
-import { chanceOf, sumEffective, visibleLots } from '@/features/auction/derive'
+import { chanceOf, sumEffective, tableOf, visibleLots } from '@/features/auction/derive'
+import { downloadText, lotsFileName, toLotsFile } from '@/features/auction/lotsFile'
 
 /** /history/:id — the final, read-only table of one auction (M1-08). */
 const props = defineProps<{ id: string }>()
@@ -55,6 +56,18 @@ watch(
   (id) => void load(id),
   { immediate: true },
 )
+
+function exportLots() {
+  const auction = meta.value
+  if (!auction || !state.value) return
+  const file = toLotsFile({
+    name: auction.name,
+    auctionType: auction.type,
+    typeLabel: auction.typeLabel,
+    lots: tableOf(state.value.lots),
+  })
+  downloadText(lotsFileName(auction.name), JSON.stringify(file, null, 2))
+}
 
 function chanceText(lot: Lot): string {
   const chance = chanceOf(lot, sum.value)
@@ -123,7 +136,18 @@ function chanceText(lot: Lot): string {
         </ABanner>
 
         <section class="result__card" aria-labelledby="result-lots">
-          <h2 id="result-lots" class="result__h2">{{ t('history.lotsTitle') }}</h2>
+          <div class="result__head">
+            <h2 id="result-lots" class="result__h2">{{ t('history.lotsTitle') }}</h2>
+            <AButton
+              variant="secondary"
+              size="sm"
+              icon-start="external-link"
+              data-test="result-export"
+              @click="exportLots"
+            >
+              {{ t('history.export') }}
+            </AButton>
+          </div>
           <ATable
             :caption="t('history.tableCaption', { name: meta.name })"
             hide-caption
@@ -202,6 +226,13 @@ function chanceText(lot: Lot): string {
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-1);
+}
+
+.result__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
 }
 
 .result__h2 {
