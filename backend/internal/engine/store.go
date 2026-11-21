@@ -30,6 +30,7 @@ type auctionRow struct {
 type storedEvent struct {
 	Event       auction.Event
 	ClientCmdID string
+	UserID      string // who submitted the command (client_user_id); "" when unknown
 	Data        []byte // the event as JSON when already encoded (the actor encodes once)
 	size        int    // bytes of the stored JSON, for the tail's memory budget
 }
@@ -144,21 +145,21 @@ func (s *store) eachEvent(ctx context.Context, id string, afterSeq, upTo int64, 
 		upTo = 1<<63 - 1
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT data, COALESCE(client_cmd_id, '') FROM auction_events
+		SELECT data, COALESCE(client_cmd_id, ''), COALESCE(client_user_id::text, '') FROM auction_events
 		 WHERE auction_id = $1 AND seq > $2 AND seq <= $3 ORDER BY seq`, id, afterSeq, upTo)
 	if err != nil {
 		return fmt.Errorf("engine: load events: %w", err)
 	}
 	var (
-		raw   []byte
-		cmdID string
+		raw           []byte
+		cmdID, userID string
 	)
-	_, err = pgx.ForEachRow(rows, []any{&raw, &cmdID}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&raw, &cmdID, &userID}, func() error {
 		var e auction.Event
 		if err := json.Unmarshal(raw, &e); err != nil {
 			return fmt.Errorf("decode event: %w", err)
 		}
-		return fn(storedEvent{Event: e, ClientCmdID: cmdID, size: len(raw)})
+		return fn(storedEvent{Event: e, ClientCmdID: cmdID, UserID: userID, size: len(raw)})
 	})
 	if err != nil {
 		return fmt.Errorf("engine: load events: %w", err)
@@ -327,11 +328,15 @@ func insertEvents(ctx context.Context, tx pgx.Tx, auctionID string, events []sto
 		for j, r := range touches {
 			refs[j] = r.String()
 		}
+		var user *string
+		if se.ClientCmdID != "" {
+			user = nullIfEmpty(se.UserID)
+		}
 		rows[i] = []any{auctionID, e.Seq, string(e.Type), e.At, string(e.Actor.Kind),
-			nullIfEmpty(e.Actor.ID), nullIfZero(e.Causation), nullIfEmpty(se.ClientCmdID), refs, data}
+			nullIfEmpty(e.Actor.ID), nullIfZero(e.Causation), nullIfEmpty(se.ClientCmdID), user, refs, data}
 	}
 	_, err := tx.CopyFrom(ctx, pgx.Identifier{"auction_events"},
-		[]string{"auction_id", "seq", "type", "at", "actor_kind", "actor_id", "causation", "client_cmd_id", "touches", "data"},
+		[]string{"auction_id", "seq", "type", "at", "actor_kind", "actor_id", "causation", "client_cmd_id", "client_user_id", "touches", "data"},
 		pgx.CopyFromRows(rows))
 	if err != nil {
 		return fmt.Errorf("insert events: %w", err)

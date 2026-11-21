@@ -2,11 +2,14 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"auc/backend/internal/auction"
+	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/realtime"
+	"auc/backend/internal/settings"
 )
 
 // Tests for the M1 code review's engine findings (docs/reviews/m1-code-review.md).
@@ -118,5 +121,99 @@ func TestTailBids(t *testing.T) {
 	}
 	if len(got) != 3 || !got["1"] || !got["2"] || !got["3"] {
 		t.Fatalf("bids found: %v", got)
+	}
+}
+
+// H4.2: an idempotency hit is not stored again, so it neither extends its own TTL nor holds
+// back the expiry of the entries behind it.
+func TestIdemHitDoesNotExtendTheTTL(t *testing.T) {
+	h := newHarness(t)
+	clock := &testClock{}
+	e := h.engine("inst-1", func(o *Options) { o.Now = clock.now })
+	id := h.create(e, "Idem TTL", "games")
+	first := cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "first"})
+	res := h.submit(e, id, first)
+	clock.add(time.Minute)
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "second"}))
+	clock.add(4 * time.Minute)
+	if again := h.submit(e, id, first); again != res { // a hit at +5 min
+		t.Fatalf("retry within the TTL = %+v, want %+v", again, res)
+	}
+	clock.add(6*time.Minute + time.Second) // +11 min: both entries are past the TTL
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "third"}))
+	a, _, err := e.get(context.Background(), id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := -1
+	if err := a.query(context.Background(), func(a *actor) { n = len(a.idem.entries) }); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("%d idempotency entries after the TTL, want 1 (the hit kept older ones alive)", n)
+	}
+}
+
+// H4.1 (by design, m1-design §4.4): an error is the answer to that clientCmdId for the TTL,
+// a rate limit included; the client retries with a new id.
+func TestIdemRemembersErrors(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("inst-1", func(o *Options) { o.HeavyBurst, o.HeavyEvery = 1, time.Hour })
+	id := h.create(e, "Idem errors", "games")
+	h.submit(e, id, cmdReq(auction.CmdLotsClear, auction.ClearLots{}))
+	limited := cmdReq(auction.CmdLotsClear, auction.ClearLots{})
+	for range 2 {
+		if _, err := e.Submit(context.Background(), h.user, id, limited); !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("clear past the budget: %v", err)
+		}
+	}
+}
+
+// H4.3: after a restart, retrying a command that also emitted system events (auto-extend)
+// returns its whole result, not a part keyed under the system actor.
+func TestRetryAfterRestartIncludesSystemEvents(t *testing.T) {
+	h := newHarness(t)
+	sett := settings.Defaults()
+	sett.Timer.InitialMs = 10_000 // below the extension, so a new lot extends
+	sett.Timer.ExtendOnNewLot = dto.ExtendRule{Enabled: true, Ms: 30_000}
+	if _, err := settings.NewStore(h.pool).Put(context.Background(), h.user, sett); err != nil {
+		t.Fatal(err)
+	}
+	e1 := h.engine("inst-1")
+	id := h.create(e1, "Extend", "games")
+	h.submit(e1, id, cmdReq(auction.CmdTimerStart, auction.StartTimer{}))
+	req := cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "extends"})
+	first := h.submit(e1, id, req)
+	if first.Seq == first.FirstSeq {
+		t.Fatalf("lot.add did not auto-extend: %+v", first)
+	}
+	var systemActor int
+	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM auction_events
+		WHERE auction_id = $1 AND seq = $2 AND actor_id IS NULL AND client_user_id = $3`, id, first.Seq, h.user).Scan(&systemActor); err != nil || systemActor != 1 {
+		t.Fatalf("the auto-extend event is not stored with its submitter (%d, %v)", systemActor, err)
+	}
+	e2 := New(h.pool, testLogger(), nil, Options{InstanceID: "inst-1", CheckInvariants: true}) // crash restart
+	if again := h.submit(e2, id, req); again != first {
+		t.Fatalf("retry after restart = %+v, want %+v", again, first)
+	}
+	if n := len(h.state(e2, id).Lots); n != 1 {
+		t.Fatalf("%d lots after the retry, want 1", n)
+	}
+}
+
+// M5: a queue.add retried after it reached MaxBids returns its result, not limit (the
+// precheck no longer runs before the idempotency map).
+func TestQueueAddRetryAtMaxBids(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("inst-1", func(o *Options) { o.Entitlements.MaxBids = 2 })
+	id := h.create(e, "Max bids", "games")
+	h.submit(e, id, cmdReq(auction.CmdQueueAdd, map[string]any{"nickname": "a", "message": "", "amount": 1}))
+	last := cmdReq(auction.CmdQueueAdd, map[string]any{"nickname": "b", "message": "", "amount": 1})
+	res := h.submit(e, id, last)
+	if again := h.submit(e, id, last); again != res {
+		t.Fatalf("retry at MaxBids = %+v, want %+v", again, res)
+	}
+	if _, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdQueueAdd, map[string]any{"nickname": "c", "message": "", "amount": 1})); auction.CodeOf(err) != auction.CodeLimit {
+		t.Fatalf("a new queue.add past MaxBids: %v", err)
 	}
 }

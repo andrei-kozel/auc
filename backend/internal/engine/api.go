@@ -168,7 +168,7 @@ func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.C
 		// Commands that create participants are validated against the current state first,
 		// so a rejected command leaves no participant row behind (review finding 9).
 		if refs := auction.ParticipantRefs(cmd); len(refs) > 0 && !prechecked {
-			err := e.precheck(ctx, a, userID, cmd, len(refs))
+			err := e.precheck(ctx, a, userID, req.ClientCmdID, cmd, len(refs))
 			if errors.Is(err, errActorGone) {
 				continue
 			}
@@ -223,15 +223,24 @@ type selfParticipant struct {
 const placeholderParticipant = "00000000-0000-7000-8000-000000000000"
 
 // precheck decides cmd against the current state with placeholder participants and
-// discards the result; it only reports whether the command would be rejected.
-func (e *Engine) precheck(ctx context.Context, a *actor, userID string, cmd auction.Command, refs int) error {
+// discards the result; it only reports whether the command would be rejected. A retry of a
+// command the actor already answered (idempotency hit) is not prechecked: the actor returns
+// the original answer, even when the state has moved on, e.g. to MaxBids (M1 review M5).
+func (e *Engine) precheck(ctx context.Context, a *actor, userID, clientCmdID string, cmd auction.Command, refs int) error {
 	ids := make([]string, refs)
 	for i := range ids {
 		ids[i] = placeholderParticipant
 	}
 	probe := auction.BindParticipants(cmd, ids)
-	var derr error
+	var (
+		derr error
+		seq  int64
+	)
 	err := a.query(ctx, func(a *actor) {
+		seq = a.state.Seq
+		if _, hit := a.idem.get(userID, clientCmdID, e.now()); hit {
+			return
+		}
 		_, derr = auction.DecideCommand(a.state, probe, auction.DecideContext{
 			Now: e.now(), Actor: streamerActor(userID), Entitlements: e.opts.Entitlements, Rules: a.rules,
 			ActorParticipantID: placeholderParticipant, NewID: e.opts.NewID,
@@ -240,6 +249,9 @@ func (e *Engine) precheck(ctx context.Context, a *actor, userID string, cmd auct
 	})
 	if err != nil {
 		return err
+	}
+	if auction.CodeOf(derr) == auction.CodeConflict {
+		return &ConflictError{Seq: seq, Err: derr} // with the seq, like the actor's answer
 	}
 	return derr
 }

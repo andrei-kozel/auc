@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,8 +30,9 @@ type envelope struct {
 	reply              chan reply        // nil for system commands
 	system             bool
 
-	res reply // filled while the batch runs
-	dup *envelope
+	res      reply // filled while the batch runs
+	dup      *envelope
+	fromIdem bool // res came from the idempotency map: not stored again (M1 review H4.2)
 }
 
 type reply struct {
@@ -229,6 +231,9 @@ func (a *actor) load(ctx context.Context) error {
 	t := newTail(e.opts.TailSize, e.opts.TailBytes, e.opts.TailMinKeep)
 	m := newIdem(e.opts.IdemTTL, e.opts.IdemMax)
 	cutoff := e.opts.Now().Add(-e.opts.IdemTTL)
+	// A command's events are consecutive and share its client_cmd_id; all of them are seeded
+	// under the user who submitted it, including events attributed to the system (H4.3).
+	var groupCmd, groupUser string
 	for _, se := range stored {
 		var live json.RawMessage
 		if se.Event.Seq > base.Seq {
@@ -243,8 +248,16 @@ func (a *actor) load(ctx context.Context) error {
 			}
 		}
 		t.append(se.Event, live, se.size)
+		if se.ClientCmdID != groupCmd {
+			groupCmd, groupUser = se.ClientCmdID, ""
+		}
+		if groupUser == "" {
+			groupUser = se.Event.Actor.ID // for rows from before client_user_id
+		}
 		if se.ClientCmdID != "" && se.Event.At.After(cutoff) {
-			m.seed(se.Event.Actor.ID, se.ClientCmdID, se.Event.Seq, se.Event.At)
+			// client_user_id when stored; else the first actor of the command's events,
+			// else the streamer (the only submitter in M1).
+			m.seed(cmp.Or(se.UserID, groupUser, a.streamerID), se.ClientCmdID, se.Event.Seq, se.Event.At)
 		}
 	}
 	if state.Status != auction.StatusLive {
@@ -438,6 +451,7 @@ fill:
 		if env.clientCmdID != "" {
 			if hit, ok := a.idem.get(env.userID, env.clientCmdID, now); ok {
 				env.res = reply{res: hit.result, err: hit.err}
+				env.fromIdem = true
 				continue
 			}
 			k := idemKey{env.userID, env.clientCmdID}
@@ -500,7 +514,7 @@ fill:
 			if err != nil {
 				panic(err) // domain events always marshal
 			}
-			stored = append(stored, storedEvent{Event: ev, ClientCmdID: env.clientCmdID, Data: data, size: len(data)})
+			stored = append(stored, storedEvent{Event: ev, ClientCmdID: env.clientCmdID, UserID: env.userID, Data: data, size: len(data)})
 			lives = append(lives, live)
 			resets = append(resets, isReset(ops))
 			log = append(log, ev)
@@ -580,7 +594,9 @@ fill:
 	for _, env := range envs {
 		if env.dup != nil {
 			env.res = env.dup.res
-		} else if env.clientCmdID != "" {
+		} else if env.clientCmdID != "" && !env.fromIdem {
+			// Errors are cached too, by design (m1-design §4.4): a retry with the same
+			// clientCmdId gets the same answer for IdemTTL; a new attempt needs a new id.
 			a.idem.put(env.userID, env.clientCmdID, idemEntry{result: env.res.res, err: env.res.err, at: now})
 		}
 		a.answer(env, env.res)
