@@ -1,0 +1,90 @@
+{
+  "name": "wrap-around",
+  "description": "end angle below the start angle: the extra turn fraction wraps (mod 360)",
+  "spin": {
+    "id": "spin-wrap-around",
+    "slots": [
+      {
+        "key": "lot-a",
+        "weight": 100
+      },
+      {
+        "key": "lot-b",
+        "weight": 200
+      },
+      {
+        "key": "lot-c",
+        "weight": 700
+      }
+    ],
+    "total": 1000,
+    "ticket": 999,
+    "winnerIndex": 2,
+    "atOrBelow": 1000,
+    "dividing": 1,
+    "prevStopPos": 50,
+    "prevTotal": 1000,
+    "startAt": "2026-11-21T18:32:00.75Z",
+    "durationMs": 6000
+  },
+  "startAtMs": 1795285920750,
+  "segments": [
+    {
+      "slot": 0,
+      "piece": 0,
+      "from": 0,
+      "len": 100
+    },
+    {
+      "slot": 1,
+      "piece": 0,
+      "from": 100,
+      "len": 200
+    },
+    {
+      "slot": 2,
+      "piece": 0,
+      "from": 300,
+      "len": 700
+    }
+  ],
+  "stopPos": 999,
+  "startDeg": 341.82,
+  "endDeg": 0.18000000000000682,
+  "turns": 4,
+  "deltaDeg": 1458.3600000000001,
+  "samples": [
+    {
+      "p": 0,
+      "rotationDeg": 341.82
+    },
+    {
+      "p": 0.1,
+      "rotationDeg": 737.0355599999999
+    },
+    {
+      "p": 0.25,
+      "rotationDeg": 1184.934375
+    },
+    {
+      "p": 0.5,
+      "rotationDeg": 1617.885
+    },
+    {
+      "p": 0.75,
+      "rotationDeg": 1777.393125
+    },
+    {
+      "p": 0.9,
+      "rotationDeg": 1798.72164
+    },
+    {
+      "p": 0.999,
+      "rotationDeg": 1800.17999854164
+    },
+    {
+      "p": 1,
+      "rotationDeg": 1800.18
+    }
+  ]
+}

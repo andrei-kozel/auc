@@ -1,0 +1,100 @@
+{
+  "name": "minimum-turns",
+  "description": "1,000 ms → round(0.67) = 1, raised to the minimum of 2 turns",
+  "spin": {
+    "id": "spin-minimum-turns",
+    "slots": [
+      {
+        "key": "lot-a",
+        "weight": 1
+      },
+      {
+        "key": "lot-b",
+        "weight": 2
+      },
+      {
+        "key": "lot-c",
+        "weight": 3
+      },
+      {
+        "key": "lot-d",
+        "weight": 4
+      }
+    ],
+    "total": 10,
+    "ticket": 2,
+    "winnerIndex": 1,
+    "atOrBelow": 3,
+    "dividing": 1,
+    "prevStopPos": 7,
+    "prevTotal": 10,
+    "startAt": "2026-11-21T18:36:00.75Z",
+    "durationMs": 1000
+  },
+  "startAtMs": 1795286160750,
+  "segments": [
+    {
+      "slot": 0,
+      "piece": 0,
+      "from": 0,
+      "len": 1
+    },
+    {
+      "slot": 1,
+      "piece": 0,
+      "from": 1,
+      "len": 2
+    },
+    {
+      "slot": 2,
+      "piece": 0,
+      "from": 3,
+      "len": 3
+    },
+    {
+      "slot": 3,
+      "piece": 0,
+      "from": 6,
+      "len": 4
+    }
+  ],
+  "stopPos": 2,
+  "startDeg": 90,
+  "endDeg": 270,
+  "turns": 2,
+  "deltaDeg": 900,
+  "samples": [
+    {
+      "p": 0,
+      "rotationDeg": 90
+    },
+    {
+      "p": 0.1,
+      "rotationDeg": 333.8999999999999
+    },
+    {
+      "p": 0.25,
+      "rotationDeg": 610.3125
+    },
+    {
+      "p": 0.5,
+      "rotationDeg": 877.5
+    },
+    {
+      "p": 0.75,
+      "rotationDeg": 975.9375
+    },
+    {
+      "p": 0.9,
+      "rotationDeg": 989.1
+    },
+    {
+      "p": 0.999,
+      "rotationDeg": 989.9999991000001
+    },
+    {
+      "p": 1,
+      "rotationDeg": 990
+    }
+  ]
+}

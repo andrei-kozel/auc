@@ -73,14 +73,52 @@ func (s Spin) EndsAt() time.Time {
 	return s.StartAt.Add(time.Duration(s.DurationMs) * time.Millisecond)
 }
 
-// Segments returns the wheel layout of the spin (m2-design §2.3).
+// Segments returns the wheel layout of the spin (m2-design §2.3): segments in drawing
+// order, tiling [0, Total). Without dividing they are the slots in order.
 func (s Spin) Segments() []Segment {
-	return nil // M2-02/M2-03
+	return layout(s.Slots, s.Dividing)
 }
 
-// StopPos returns the wheel position the pointer stops at (m2-design §2.3).
+// StopPos returns the wheel position the pointer stops at (m2-design §2.3): the ticket's
+// offset o inside the winning slot, mapped into the piece of that slot that holds o. It is
+// 0 for a spin that is not valid (see Check).
 func (s Spin) StopPos() int64 {
-	return 0 // M2-02
+	if len(s.Slots) == 0 || s.Ticket < 0 || s.Ticket >= s.Total {
+		return 0
+	}
+	return stopPosIn(s.Segments(), s.Slots, s.Ticket)
+}
+
+// layout lays the slots out as segments. Dividing arrives with M2-03.
+func layout(slots []WheelSlot, _ int) []Segment {
+	out := make([]Segment, 0, len(slots))
+	var from int64
+	for i, sl := range slots {
+		out = append(out, Segment{Slot: i, From: from, Len: sl.Weight})
+		from += sl.Weight
+	}
+	return out
+}
+
+// stopPosIn maps ticket to its wheel position in segs: the winning slot's pieces appear in
+// segs in piece order and cover consecutive slot-local offsets, so the offset is walked
+// through them.
+func stopPosIn(segs []Segment, slots []WheelSlot, ticket int64) int64 {
+	win, o := 0, ticket
+	for win < len(slots)-1 && o >= slots[win].Weight {
+		o -= slots[win].Weight
+		win++
+	}
+	for _, sg := range segs {
+		if sg.Slot != win {
+			continue
+		}
+		if o < sg.Len {
+			return sg.From + o
+		}
+		o -= sg.Len
+	}
+	return 0 // unreachable for a valid spin
 }
 
 // DrawSpin draws a spin over slots: ticket = random(Total); duration = MinMs +

@@ -295,3 +295,103 @@ func TestRandomFromRangeAndErrors(t *testing.T) {
 type failingReader struct{ err error }
 
 func (f failingReader) Read([]byte) (int, error) { return 0, f.err }
+
+// mappingWeightSets are the §10.1 item 1 weight sets (T ≤ 20,000): weights of 1, one
+// dominant slot, slots on both sides of the 10 % dividing threshold, weights below the
+// dividing count, a single slot, and a seeded random set.
+func mappingWeightSets() map[string][]int64 {
+	sets := map[string][]int64{
+		"ones":           {1, 1, 1},
+		"one slot":       {37},
+		"one to twenty":  {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20},
+		"dominant":       {19_000, 1, 1, 1, 997},
+		"at threshold":   {1_000, 1_000, 1_000, 5, 7, 3_000, 1, 2_987, 1_000},
+		"alternating":    {1, 9_999, 1, 9_999},
+		"below dividing": {5, 3, 7, 2, 1},
+	}
+	rng := rand.New(rand.NewPCG(10, 1))
+	random := make([]int64, 30)
+	for i := range random {
+		random[i] = 1 + rng.Int64N(600)
+	}
+	sets["random"] = random
+	return sets
+}
+
+// TestFairnessExactMapping enumerates every ticket of every weight set for every dividing
+// 1..8: each slot wins exactly w_i tickets, every ticket stops inside a segment of its
+// winning slot, tickets map one-to-one onto wheel positions, segments tile [0, T) and each
+// slot's pieces sum to its weight. This catches off-by-one and layout bugs that a
+// statistical test cannot.
+func TestFairnessExactMapping(t *testing.T) {
+	for name, weights := range mappingWeightSets() {
+		slots := make([]WheelSlot, len(weights))
+		var total int64
+		for i, w := range weights {
+			slots[i] = WheelSlot{Key: fmt.Sprint("s", i), Weight: w}
+			total += w
+		}
+		for d := 1; d <= MaxDividing; d++ {
+			segs := Spin{Slots: slots, Total: total, Dividing: d}.Segments()
+			if err := checkTiling(segs, weights); err != nil {
+				t.Fatalf("%s, d=%d: %v", name, d, err)
+			}
+			owner := make([]int, total) // wheel position -> slot
+			for _, sg := range segs {
+				for p := sg.From; p < sg.From+sg.Len; p++ {
+					owner[p] = sg.Slot
+				}
+			}
+			wins := make([]int64, len(weights))
+			hit := make([]bool, total)
+			for ticket := range total {
+				win, err := PickWinner(weights, uint64(ticket))
+				if err != nil {
+					t.Fatal(err)
+				}
+				wins[win]++
+				pos := stopPosIn(segs, slots, ticket)
+				if pos < 0 || pos >= total || owner[pos] != win || hit[pos] {
+					t.Fatalf("%s, d=%d: ticket %d (slot %d) stops at %d (owner %d, hit before %v)",
+						name, d, ticket, win, pos, owner[min(max(pos, 0), total-1)], hit[min(max(pos, 0), total-1)])
+				}
+				hit[pos] = true
+				// The production path, sampled: DrawSpin with this ticket, then StopPos.
+				if ticket%97 == 0 || ticket == total-1 {
+					src := &scripted{values: []int64{ticket}}
+					sp, err := DrawSpin(slots, nil, WheelRules{MinMs: MinSpinMs, MaxMs: MinSpinMs, Dividing: d}, t0, src.draw, func() string { return "x" })
+					if err != nil || sp.WinnerIndex != win || sp.StopPos() != pos {
+						t.Fatalf("%s, d=%d: DrawSpin(ticket %d) = winner %d stop %d (%v), want %d, %d",
+							name, d, ticket, sp.WinnerIndex, sp.StopPos(), err, win, pos)
+					}
+				}
+			}
+			if !slices.Equal(wins, weights) {
+				t.Fatalf("%s, d=%d: wins per slot %v, want the weights %v", name, d, wins, weights)
+			}
+		}
+	}
+}
+
+// checkTiling verifies that segments tile [0, Σw) in order with positive lengths, that each
+// slot's pieces are numbered 0, 1, … in drawing order and sum to its weight.
+func checkTiling(segs []Segment, weights []int64) error {
+	var at int64
+	sums := make([]int64, len(weights))
+	next := make([]int, len(weights))
+	for k, sg := range segs {
+		if sg.From != at || sg.Len <= 0 {
+			return fmt.Errorf("segment %d = %+v, want from %d with len > 0", k, sg, at)
+		}
+		if sg.Slot < 0 || sg.Slot >= len(weights) || sg.Piece != next[sg.Slot] {
+			return fmt.Errorf("segment %d = %+v: slot out of range or piece out of order", k, sg)
+		}
+		next[sg.Slot]++
+		sums[sg.Slot] += sg.Len
+		at += sg.Len
+	}
+	if !slices.Equal(sums, weights) {
+		return fmt.Errorf("per-slot lengths %v, want %v", sums, weights)
+	}
+	return nil
+}
