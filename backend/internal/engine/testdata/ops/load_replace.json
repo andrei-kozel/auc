@@ -151,7 +151,7 @@
             "source": "manual",
             "fromQueue": true,
             "createdAt": "2026-11-21T12:00:00Z",
-            "placedBy": "0193a000-0000-7000-8000-000000000001"
+            "placedBy": ""
           }
         }
       ]
@@ -228,7 +228,7 @@
         "source": "manual",
         "fromQueue": true,
         "createdAt": "2026-11-21T12:00:00Z",
-        "placedBy": "0193a000-0000-7000-8000-000000000001"
+        "placedBy": ""
       }
     ],
     "limits": {
