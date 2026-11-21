@@ -890,7 +890,7 @@ const clockListeners = new Set<() => void>()
 export function getRealtimeClient(): RealtimeClient {
   shared ??= createRealtimeClient({
     onUnauthorized: () => notify(unauthorizedListeners),
-    onSettingsChanged: (version) => notify(settingsListeners, version),
+    onSettingsChanged: emitSettingsChanged,
     onAuctionAnnounced: emitAuctionAnnouncement,
     onWheel: emitWheelMessage,
     onOpen: () => notify(openListeners),
@@ -916,6 +916,11 @@ export function onRealtimeUnauthorized(listener: () => void): () => void {
 /** Replaces the tab's client (tests, the dev fake). Pass undefined to go back to the default. */
 export function setRealtimeClient(client: RealtimeClient | undefined): void {
   shared = client
+}
+
+/** Passes a `settings` user message to every listener (the shared client calls this). */
+export function emitSettingsChanged(version: number): void {
+  notify(settingsListeners, version)
 }
 
 /**

@@ -385,6 +385,8 @@ const en = {
     unsaved: 'You have unsaved changes.',
     conflict:
       'Your settings were changed in another tab or browser. The newer version is loaded; make your change again.',
+    conflictKept:
+      'Your settings were changed in another tab or browser before you saved. Your edits are kept: keep them or use the new settings.',
     fixErrors: 'Fix the highlighted fields first.',
     durationInvalid: 'Type a time like 1:30 or 1:02:03.',
     durationRange: 'Between {min} and {max}.',

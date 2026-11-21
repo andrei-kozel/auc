@@ -1,10 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
 import { json, lastOf, mockApi } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
 import type { Me } from '@/shared/api/generated/dto'
 import SettingsView from '../SettingsView.vue'
+import { emitSettingsChanged, setRealtimeClient } from '@/shared/api/ws'
+import {
+  createFakeRealtime,
+  type FakeRealtimeClient,
+} from '@/features/auction/__fixtures__/fakeRealtime'
 import { defaultSettings, useSettingsStore } from '../store'
 
 const me: Me = {
@@ -12,7 +17,15 @@ const me: Me = {
   streamer: { handle: 'carlic_live' },
 }
 
+let fake: FakeRealtimeClient
+
+beforeEach(() => {
+  fake = createFakeRealtime()
+  setRealtimeClient(fake)
+})
+
 afterEach(() => {
+  setRealtimeClient(undefined)
   vi.unstubAllGlobals()
   useToast().clearAll()
   document.body.innerHTML = ''
@@ -125,7 +138,12 @@ describe('SettingsView', () => {
     await wrapper.get('[data-test="settings-save"]').trigger('click')
     await flushPromises()
     expect(lastOf(useToast().toasts)?.message).toContain('changed in another tab')
-    expect(wrapper.find('[data-test="settings-save"]').exists()).toBe(false)
+    // The edits are kept and the user chooses (QA BUG-C).
+    expect(wrapper.find('[data-test="settings-remote"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="settings-pinning"] button').attributes('aria-checked')).toBe(
+      'false',
+    )
+    expect(wrapper.find('[data-test="settings-save"]').exists()).toBe(true)
   })
 
   it('adds, renames and deletes custom auction types', async () => {
@@ -322,5 +340,47 @@ describe('SettingsView', () => {
     await wrapper.get('[data-test="settings-save"]').trigger('click')
     await flushPromises()
     expect(requests.some((r) => r.method === 'PUT')).toBe(true)
+  })
+
+  describe('changes from another tab arrive here (QA BUG-C)', () => {
+    it('holds the realtime connection while the page is open', async () => {
+      mockApi({ 'GET /api/v1/settings': () => json(200, defaultSettings()) })
+      const { wrapper } = await mountView(SettingsView, '/settings', { me })
+      await flushPromises()
+      expect(fake.holds).toBe(1)
+      wrapper.unmount()
+      expect(fake.holds).toBe(0)
+    })
+
+    it('an untouched form follows a settings message; an edited one shows the choice', async () => {
+      let version = 1
+      mockApi({
+        'GET /api/v1/settings': () =>
+          json(200, {
+            ...defaultSettings(),
+            version,
+            timer: { ...defaultSettings().timer, stepMs: version * 30_000 },
+          }),
+      })
+      const { wrapper } = await mountView(SettingsView, '/settings', { me })
+      await flushPromises()
+      const step = () =>
+        (wrapper.get('input[data-test="settings-step"]').element as HTMLInputElement).value
+      expect(step()).toBe('0:30')
+      version = 2
+      emitSettingsChanged(2)
+      await flushPromises()
+      expect(step()).toBe('1:00')
+      expect(wrapper.find('[data-test="settings-remote"]').exists()).toBe(false)
+
+      await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+      version = 3
+      emitSettingsChanged(3)
+      await flushPromises()
+      expect(wrapper.find('[data-test="settings-remote"]').exists()).toBe(true)
+      expect(wrapper.get('[data-test="settings-pinning"] button').attributes('aria-checked')).toBe(
+        'false',
+      )
+    })
   })
 })

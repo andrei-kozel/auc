@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ABanner, AButton, ASelect, ASkeleton, ASwitch, useToast } from '@/shared/ui'
 import { MaxTimerMs, type Settings } from '@/shared/api/contract'
@@ -7,6 +7,7 @@ import AppShell from '@/features/shell/AppShell.vue'
 import { commandErrorMessage } from '@/features/auction/commandErrors'
 import { useFormat } from '@/shared/i18n/format'
 import { SettingsConflictError, useSettingsStore } from './store'
+import { getRealtimeClient, onRealtimeOpen } from '@/shared/api/ws'
 import DurationField from './components/DurationField.vue'
 import SettingRow from './components/SettingRow.vue'
 import AuctionTypesSection from './components/AuctionTypesSection.vue'
@@ -115,9 +116,10 @@ async function save() {
     toast.show({ message: t('settings.saved'), tone: 'success' })
   } catch (error) {
     if (error instanceof SettingsConflictError) {
-      replaceDraft(store.settings)
-      remoteChanged.value = false
-      toast.show({ message: t('settings.conflict'), tone: 'danger', duration: 10000 })
+      // Another tab saved first (the store now holds its version): keep the user's edits and let
+      // them choose, as when the change arrives over the socket (QA BUG-C).
+      remoteChanged.value = JSON.stringify(draft.value) !== JSON.stringify(store.settings)
+      toast.show({ message: t('settings.conflictKept'), tone: 'danger', duration: 10000 })
     } else {
       toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
     }
@@ -133,7 +135,24 @@ function reload() {
   void store.load().catch(() => {})
 }
 
-onMounted(reload)
+/**
+ * Settings saved in another tab or browser arrive as a `settings` user message; this page holds
+ * the socket open for them (it follows no auction) and refetches after a reconnect, which may
+ * have missed one.
+ */
+let releaseSocket: (() => void) | undefined
+let stopOpen: (() => void) | undefined
+
+onMounted(() => {
+  reload()
+  releaseSocket = getRealtimeClient().hold()
+  stopOpen = onRealtimeOpen(reload)
+})
+
+onBeforeUnmount(() => {
+  releaseSocket?.()
+  stopOpen?.()
+})
 </script>
 
 <template>

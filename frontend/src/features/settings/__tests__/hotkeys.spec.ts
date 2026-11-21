@@ -14,6 +14,8 @@ import {
 import { defaultSettings } from '../store'
 import SettingsView from '../SettingsView.vue'
 import { cleanup, commands, mountBoard } from '@/features/auction/__tests__/boardHarness'
+import { setRealtimeClient } from '@/shared/api/ws'
+import { createFakeRealtime } from '@/features/auction/__fixtures__/fakeRealtime'
 
 const me: Me = {
   user: { id: 'u-1', displayName: 'Carlic', role: 'user' },
@@ -21,6 +23,7 @@ const me: Me = {
 }
 
 beforeEach(() => {
+  setRealtimeClient(createFakeRealtime())
   stubLocalStorage()
   resetLocalSettingsCache()
 })
