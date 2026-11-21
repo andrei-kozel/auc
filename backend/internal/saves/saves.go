@@ -10,8 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -48,59 +46,42 @@ type Content struct {
 	Lots                   []auction.SavedLot
 }
 
-// CleanName trims and validates a save name.
+// CleanName collapses whitespace and validates a save name with the auction's text rules
+// (no NUL, C0/C1 controls or bidi overrides, not invisible-only; m1-design §12).
 func CleanName(raw string) (string, error) {
-	name := strings.Join(strings.Fields(raw), " ")
-	if n := utf8.RuneCountInString(name); n == 0 || n > MaxNameLength || !utf8.ValidString(name) {
-		return "", invalid("name must be 1 to %d characters", MaxNameLength)
-	}
-	if strings.ContainsFunc(name, unicode.IsControl) {
-		return "", invalid("name contains control characters")
+	name, err := auction.CleanText("save name", strings.Join(strings.Fields(raw), " "), MaxNameLength)
+	if err != nil {
+		return "", invalid("%s", domainMessage(err))
 	}
 	return name, nil
 }
 
-// ValidateLots checks an imported table against the bounds lots.replace applies on load, so
-// a save that is accepted can be loaded (m1-design §2.5). Names are trimmed in place.
-func ValidateLots(lots []auction.SavedLot, maxLots int) error {
-	if len(lots) == 0 {
-		return invalid("a save needs at least one lot")
-	}
-	if len(lots) > maxLots {
-		return invalid("a save holds at most %d lots", maxLots)
-	}
-	var lockSum int
-	for i := range lots {
-		l := &lots[i]
-		l.Name = strings.TrimSpace(l.Name)
-		if n := utf8.RuneCountInString(l.Name); n == 0 || n > auction.MaxLotNameLength || !utf8.ValidString(l.Name) {
-			return invalid("lots[%d].name must be 1 to %d characters", i, auction.MaxLotNameLength)
-		}
-		if l.Amount < 0 || l.Amount > auction.MaxBidAmount {
-			return invalid("lots[%d].amount must be between 0 and %d", i, auction.MaxBidAmount)
-		}
-		if len(l.Type) > 50 {
-			return invalid("lots[%d].type is too long", i)
-		}
-		if len(l.Links) > auction.MaxLinksPerLot {
-			return invalid("lots[%d] has more than %d links", i, auction.MaxLinksPerLot)
-		}
-		for j, link := range l.Links {
-			if link.Kind == "" || link.URL == "" || len(link.URL) > auction.MaxLinkURLLen || len(link.Kind) > 50 {
-				return invalid("lots[%d].links[%d] is invalid", i, j)
+// maxTypeLength bounds SavedLot.Type, which a load ignores but the save stores.
+const maxTypeLength = 50
+
+// ValidateLots checks a table with exactly the rules lots.replace applies when it is loaded
+// into an empty auction (auction.ValidateSavedLots), so a save that is accepted can be
+// loaded: names and links by the domain's text and link rules, amounts up to MaxBids ×
+// MaxBidAmount (a lot above MaxBidAmount loads as several bids). It returns the cleaned
+// lots. Errors: *InvalidError, or the domain's *auction.Error (CodeInvalid, CodeLimit).
+func ValidateLots(lots []auction.SavedLot, ent auction.Entitlements) ([]auction.SavedLot, error) {
+	for i, l := range lots {
+		// Type is stored, not loaded: it only has to be storable text.
+		if l.Type != "" {
+			if _, err := auction.CleanText(fmt.Sprintf("lot %d type", i+1), l.Type, maxTypeLength); err != nil {
+				return nil, invalid("%s", domainMessage(err))
 			}
 		}
-		if l.LockedBP != nil {
-			if *l.LockedBP < 1 || *l.LockedBP >= auction.MaxBP {
-				return invalid("lots[%d].lockedBp must be between 1 and %d", i, auction.MaxBP-1)
-			}
-			lockSum += *l.LockedBP
-		}
 	}
-	if lockSum >= auction.MaxBP {
-		return invalid("locked lots add up to 100 %% or more")
+	return auction.ValidateSavedLots(lots, ent)
+}
+
+func domainMessage(err error) string {
+	var de *auction.Error
+	if errors.As(err, &de) {
+		return de.Msg
 	}
-	return nil
+	return err.Error()
 }
 
 // Store is the SQL behind saves.
@@ -145,22 +126,35 @@ func (s *Store) List(ctx context.Context, streamerID string) (dto.SaveList, erro
 	return out, nil
 }
 
+// querier is a pool or a transaction.
+type querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // Get returns one of the streamer's saves with its lots.
 func (s *Store) Get(ctx context.Context, streamerID, id string) (dto.Save, error) {
 	if !validID(id) {
 		return dto.Save{}, ErrNotFound
 	}
+	out, err := get(ctx, s.pool, streamerID, id)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return dto.Save{}, fmt.Errorf("saves: get: %w", err)
+	}
+	return out, err
+}
+
+func get(ctx context.Context, q querier, streamerID, id string) (dto.Save, error) {
 	var raw []byte
-	sum, err := scanSummary(s.pool.QueryRow(ctx, `SELECT `+columns+`, lots FROM saves WHERE id = $1 AND streamer_id = $2`, id, streamerID), &raw)
+	sum, err := scanSummary(q.QueryRow(ctx, `SELECT `+columns+`, lots FROM saves WHERE id = $1 AND streamer_id = $2`, id, streamerID), &raw)
 	if db.IsNoRows(err) {
 		return dto.Save{}, ErrNotFound
 	}
 	if err != nil {
-		return dto.Save{}, fmt.Errorf("saves: get: %w", err)
+		return dto.Save{}, err
 	}
 	out := dto.Save{SaveSummary: sum}
 	if err := json.Unmarshal(raw, &out.Lots); err != nil {
-		return dto.Save{}, fmt.Errorf("saves: decode lots: %w", err)
+		return dto.Save{}, fmt.Errorf("decode lots: %w", err)
 	}
 	if out.Lots == nil {
 		out.Lots = []auction.SavedLot{}
@@ -168,10 +162,11 @@ func (s *Store) Get(ctx context.Context, streamerID, id string) (dto.Save, error
 	return out, nil
 }
 
-// Create stores a new named save.
+// Create stores a new named save and returns it as written: it is read back inside the
+// transaction, so a concurrent delete or overwrite cannot change the answer (M1 review L16).
 func (s *Store) Create(ctx context.Context, streamerID, name string, c Content) (dto.Save, error) {
 	newID := s.newID()
-	var id string
+	var out dto.Save
 	err := s.tx(ctx, streamerID, func(tx pgx.Tx) error {
 		var n int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM saves WHERE streamer_id = $1 AND kind = 'named'`, streamerID).Scan(&n); err != nil {
@@ -181,37 +176,41 @@ func (s *Store) Create(ctx context.Context, streamerID, name string, c Content) 
 			return ErrLimit
 		}
 		lots, total := encode(c.Lots)
-		return tx.QueryRow(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO saves (id, streamer_id, kind, name, auction_type, type_label, lots, lot_count, total)
-			VALUES ($1, $2, 'named', $3, $4, $5, $6, $7, $8) RETURNING id::text`,
-			newID, streamerID, name, c.AuctionType, c.TypeLabel, lots, len(c.Lots), total).Scan(&id)
+			VALUES ($1, $2, 'named', $3, $4, $5, $6, $7, $8)`,
+			newID, streamerID, name, c.AuctionType, c.TypeLabel, lots, len(c.Lots), total); err != nil {
+			return err
+		}
+		var err error
+		out, err = get(ctx, tx, streamerID, newID)
+		return err
 	})
-	if err != nil {
-		return dto.Save{}, err
-	}
-	return s.Get(ctx, streamerID, id)
+	return out, err
 }
 
 // Overwrite replaces a named save's name and content; the old content goes to the safety
-// slot in the same transaction.
+// slot in the same transaction, which also reads the result back (L16).
 func (s *Store) Overwrite(ctx context.Context, streamerID, id, name string, c Content) (dto.Save, error) {
 	if !validID(id) {
 		return dto.Save{}, ErrNotFound
 	}
+	var out dto.Save
 	err := s.tx(ctx, streamerID, func(tx pgx.Tx) error {
 		if err := toSafety(ctx, tx, s.newID(), streamerID, id); err != nil {
 			return err
 		}
 		lots, total := encode(c.Lots)
-		_, err := tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			UPDATE saves SET name = $3, auction_type = $4, type_label = $5, lots = $6, lot_count = $7, total = $8, updated_at = now()
-			 WHERE id = $1 AND streamer_id = $2`, id, streamerID, name, c.AuctionType, c.TypeLabel, lots, len(c.Lots), total)
+			 WHERE id = $1 AND streamer_id = $2`, id, streamerID, name, c.AuctionType, c.TypeLabel, lots, len(c.Lots), total); err != nil {
+			return err
+		}
+		var err error
+		out, err = get(ctx, tx, streamerID, id)
 		return err
 	})
-	if err != nil {
-		return dto.Save{}, err
-	}
-	return s.Get(ctx, streamerID, id)
+	return out, err
 }
 
 // Delete removes a named save; its content goes to the safety slot.

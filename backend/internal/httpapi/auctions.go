@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
 	"auc/backend/internal/engine"
 	"auc/backend/internal/httpapi/dto"
@@ -18,10 +19,10 @@ import (
 
 // auctionHandlers serve /api/v1/auctions and /api/v1/saves (docs/architecture/m1-design.md §5).
 type auctionHandlers struct {
-	logger  *slog.Logger
-	engine  *engine.Engine
-	saves   *saves.Store
-	maxLots int
+	logger *slog.Logger
+	engine *engine.Engine
+	saves  *saves.Store
+	ent    auction.Entitlements // the bounds a save is checked against (those of lots.replace)
 
 	verifyMu    sync.Mutex
 	verifyLast  map[string]time.Time // user → last verify, for the 1 per 10 s limit
@@ -171,8 +172,15 @@ func (h *auctionHandlers) verify(w http.ResponseWriter, r *http.Request, uid str
 // --- saves (§8.2) -------------------------------------------------------------------------
 
 func (h *auctionHandlers) writeSaveError(w http.ResponseWriter, r *http.Request, err error) {
-	var inv *saves.InvalidError
+	var (
+		inv *saves.InvalidError
+		de  *auction.Error
+	)
 	switch {
+	case errors.As(err, &de):
+		// The domain's checks of the table (auction.ValidateSavedLots): 400 invalid, or 409
+		// limit with "lots"/"bids", as lots.replace answers.
+		h.writeEngineError(w, r, err)
 	case errors.As(err, &inv):
 		httpx.WriteError(w, http.StatusBadRequest, dto.CodeInvalid, inv.Msg)
 	case errors.Is(err, saves.ErrNotFound):
@@ -239,10 +247,12 @@ func (h *auctionHandlers) saveContent(w http.ResponseWriter, r *http.Request, ui
 		}
 		c = saves.Content{AuctionType: sum.Type, TypeLabel: sum.TypeLabel, Lots: table}
 	}
-	if err := saves.ValidateLots(c.Lots, h.maxLots); err != nil {
+	lots, err := saves.ValidateLots(c.Lots, h.ent)
+	if err != nil {
 		h.writeSaveError(w, r, err)
 		return "", saves.Content{}, false
 	}
+	c.Lots = lots
 	return name, c, true
 }
 

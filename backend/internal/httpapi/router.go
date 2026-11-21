@@ -20,6 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
 	"auc/backend/internal/config"
 	"auc/backend/internal/engine"
@@ -131,7 +132,8 @@ func NewRouter(d Deps) http.Handler {
 
 	if d.Engine != nil || d.Saves != nil {
 		h := &auctionHandlers{logger: d.Logger, engine: d.Engine, saves: d.Saves,
-			maxLots: cfg.MaxLotsPerAuction, verifyLast: map[string]time.Time{}}
+			ent:        auction.Entitlements{MaxBids: cfg.MaxBidsPerAuction, MaxLots: cfg.MaxLotsPerAuction},
+			verifyLast: map[string]time.Time{}}
 		// Bodies of up to 1 MiB, in their own chain (the group default stays MAX_BODY_BYTES).
 		big := http.NewServeMux()
 		bigChain := chainWithBody(httpx.InnerRoute(big), d.Sessions.Attach, bigBody)

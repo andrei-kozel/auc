@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"auc/backend/internal/auction"
 	"auc/backend/internal/config"
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/db/dbtest"
@@ -115,5 +116,47 @@ func TestDrainWithExpiredContextStopsWorkers(t *testing.T) {
 	case <-a.worker.Stopped():
 	default:
 		t.Fatal("Drain returned before the worker had stopped")
+	}
+}
+
+// M1 review H7 over HTTP: unsafe links and NUL are 400 invalid (not stored, not a 503), a
+// table above the lot limit is the limit error lots.replace gives, and a lot above
+// MaxBidAmount is a valid save.
+func TestSavesValidateLikeLoad(t *testing.T) {
+	e := startApp(t)
+	e.login("/")
+	wantStatus(t, e.do("POST", "/api/v1/me/handle", dto.ClaimHandleRequest{Handle: "saves_rules"}, true), http.StatusCreated)
+	save := func(lots []auction.SavedLot) *http.Response {
+		return e.do("POST", "/api/v1/saves", dto.SaveWriteRequest{Name: "Rules", Lots: lots}, true)
+	}
+	for name, lots := range map[string][]auction.SavedLot{
+		"javascript link": {{Name: "a", Links: []auction.Link{{Kind: "xss", URL: "javascript:alert(1)"}}}},
+		"NUL in name":     {{Name: "a\x00b"}},
+		"NUL in type":     {{Name: "a", Type: "\x00"}},
+		"bidi in name":    {{Name: "‮ab"}},
+	} {
+		resp := save(lots)
+		wantStatus(t, resp, http.StatusBadRequest)
+		if body := decode[dto.ErrorBody](t, resp); body.Code != dto.CodeInvalid {
+			t.Errorf("%s: %+v", name, body)
+		}
+	}
+	resp := e.do("POST", "/api/v1/saves", dto.SaveWriteRequest{Name: "a\x00", Lots: []auction.SavedLot{{Name: "a"}}}, true)
+	wantStatus(t, resp, http.StatusBadRequest)
+
+	tooMany := make([]auction.SavedLot, config.DefaultMaxLotsPerAuction+1)
+	for i := range tooMany {
+		tooMany[i].Name = "lot"
+	}
+	resp = save(tooMany)
+	wantStatus(t, resp, http.StatusConflict)
+	if body := decode[dto.ErrorBody](t, resp); body.Code != dto.CodeLimit || body.Limit != dto.LimitLots {
+		t.Errorf("too many lots: %+v", body)
+	}
+
+	resp = save([]auction.SavedLot{{Name: "Big", Amount: 3*auction.MaxBidAmount + 1}})
+	wantStatus(t, resp, http.StatusCreated)
+	if s := decode[dto.Save](t, resp); s.Total != 3*auction.MaxBidAmount+1 || s.Lots[0].Name != "Big" {
+		t.Errorf("big save: %+v", s)
 	}
 }
