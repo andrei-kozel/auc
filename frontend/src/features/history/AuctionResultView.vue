@@ -7,8 +7,9 @@ import { api, isApiError } from '@/shared/api/http'
 import { CodeAuctionNotFound, type AuctionState, type Lot } from '@/shared/api/contract'
 import { CodeNotFound } from '@/shared/api/generated/dto'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
-import { useFormat } from '@/shared/i18n/format'
+import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import AppShell from '@/features/shell/AppShell.vue'
+import { useSettingsStore } from '@/features/settings/store'
 import { auctionTypeLabel, chipType, lotTypeLabel } from '@/features/auction/auctionTypes'
 import { chanceOf, sumEffective, tableOf, visibleLots } from '@/features/auction/derive'
 import { downloadText, lotsFileName, toLotsFile } from '@/features/auction/lotsFile'
@@ -20,6 +21,15 @@ const props = defineProps<{ id: string }>()
 const { t } = useI18n()
 const fmt = useFormat()
 const router = useRouter()
+const settingsStore = useSettingsStore()
+/**
+ * Hide amounts covers history too (product owner): amounts and chances are masked while the
+ * setting is on, and until the settings are known, so a blind auction never flashes its numbers.
+ */
+const hideAmounts = computed(
+  () => settingsStore.status !== 'ready' || settingsStore.settings.display.hideAmounts,
+)
+void settingsStore.ensureLoaded().catch(() => {})
 
 const state = shallowRef<AuctionState | null>(null)
 const status = ref<'loading' | 'ready' | 'error'>('loading')
@@ -94,6 +104,7 @@ function exportLots() {
 }
 
 function chanceText(lot: Lot): string {
+  if (hideAmounts.value) return maskedAmount
   const chance = chanceOf(lot, sum.value)
   return chance === null ? '—' : `${fmt.pct(chance)}%`
 }
@@ -142,7 +153,7 @@ function chanceText(lot: Lot): string {
               t('history.counts', {
                 lots: fmt.count('lots', lots.length),
                 bids: fmt.count('bids', bidCount),
-                total: fmt.num(total),
+                total: fmt.amount(total, hideAmounts),
               })
             }}
           </p>
@@ -164,14 +175,17 @@ function chanceText(lot: Lot): string {
         >
           {{
             winner?.lotName
-              ? t('history.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
+              ? hideAmounts
+                ? t('history.winnerHidden', { name: winner.lotName })
+                : t('history.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
               : t('history.noWinner')
           }}
           <template v-if="winner?.lotName" #meta>
             <span data-test="result-method">{{
               winner.method === 'wheel' ? t('history.methodWheel') : t('history.methodTopBid')
             }}</span>
-            <template v-if="chances">
+            <!-- Chances reveal the standings: hidden with the amounts. -->
+            <template v-if="!hideAmounts && chances">
               ·
               <span class="a-num" data-test="result-chance">{{
                 t('history.chance', { chance: fmt.pct(chances.chance) })
@@ -181,7 +195,7 @@ function chanceText(lot: Lot): string {
                 t('history.atOrBelow', { chance: fmt.pct(chances.atOrBelow) })
               }}</span>
             </template>
-            <template v-else> · {{ t('history.chanceUnknown') }}</template>
+            <template v-else-if="!hideAmounts"> · {{ t('history.chanceUnknown') }}</template>
           </template>
         </ABanner>
 
@@ -229,8 +243,12 @@ function chanceText(lot: Lot): string {
                     lotTypeLabel(lot.type, meta, t)
                   }}</AChip></ATd
                 >
-                <ATd numeric>{{ fmt.num(lot.total) }}</ATd>
-                <ATd numeric>{{ chanceText(lot) }}</ATd>
+                <ATd numeric
+                  ><span :class="{ 'a-hidden-amount': hideAmounts }" data-test="result-total">{{
+                    fmt.amount(lot.total, hideAmounts)
+                  }}</span></ATd
+                >
+                <ATd numeric data-test="result-chance-cell">{{ chanceText(lot) }}</ATd>
               </ATr>
             </tbody>
           </ATable>

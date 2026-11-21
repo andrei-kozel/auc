@@ -488,6 +488,7 @@ const ru: MessageSchema = {
     listLabel: 'Завершённые аукционы',
     endedAt: 'Завершён {date}',
     winner: 'Победитель: {name} · {amount} б.',
+    winnerHidden: 'Победитель: {name}',
     noWinner: 'Без победителя',
     counts: '{lots} · {bids} · {total} б.',
     loadMoreFailed: 'Не удалось загрузить ещё аукционы.',

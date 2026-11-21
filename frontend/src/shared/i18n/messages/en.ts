@@ -487,6 +487,7 @@ const en = {
     listLabel: 'Ended auctions',
     endedAt: 'Ended {date}',
     winner: 'Winner: {name} · {amount} pts',
+    winnerHidden: 'Winner: {name}',
     noWinner: 'No winner',
     counts: '{lots} · {bids} · {total} pts',
     loadMoreFailed: 'Couldn’t load more auctions.',
