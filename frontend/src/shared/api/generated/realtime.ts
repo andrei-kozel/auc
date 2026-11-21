@@ -37,6 +37,11 @@ export const MsgSettings = "settings"; // the user's settings changed: refetch t
  */
 export const MsgAuction = "auction"; // one of the user's auctions was created or ended: auctionId, status
 /**
+ * MsgWheel: the user's own wheel list changed (version > local → refetch it) and/or a new
+ * own spin was drawn (spin.id ≠ local → play it). Sent to all the user's sockets.
+ */
+export const MsgWheel = "wheel";
+/**
  * Error codes in `error` messages.
  */
 export const ErrCodeBadRequest = "bad_request";
@@ -116,9 +121,13 @@ export interface ServerMessage {
    */
   events?: dto.LiveEvent[];
   /**
-   * settings
+   * settings; wheel (the own list's version)
    */
   version?: number /* int */;
+  /**
+   * wheel: a new own spin
+   */
+  spin?: dto.Spin;
   /**
    * auction (with auctionId): "live" when created, "ended" when it ended
    */

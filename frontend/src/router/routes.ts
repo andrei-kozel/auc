@@ -8,6 +8,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresStreamer: true },
   },
   {
+    path: '/wheel',
+    name: 'wheel',
+    component: () => import('@/features/wheel/views/WheelView.vue'),
+    meta: { requiresStreamer: true },
+  },
+  {
     path: '/account',
     name: 'account',
     component: () => import('@/features/account/AccountView.vue'),

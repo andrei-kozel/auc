@@ -1,7 +1,12 @@
 import { isApiError } from '@/shared/api/http'
 import { isUnreachable } from './commands'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
-import { CodeForbidden, CodeNotFound, CodeConflict } from '@/shared/api/generated/dto'
+import {
+  CodeForbidden,
+  CodeNotFound,
+  CodeConflict,
+  CodeQueueNotEmpty,
+} from '@/shared/api/generated/dto'
 import {
   CodeBusy,
   CodeDependents,
@@ -10,6 +15,10 @@ import {
   CodeHandleRequired,
   CodeLimit,
   CodeNotInvertible,
+  CodeSpinInProgress,
+  CodeSpinStale,
+  CodeTimerRunning,
+  CodeWheelEmpty,
   MaxNamedSaves,
   type Limits,
 } from '@/shared/api/contract'
@@ -56,6 +65,16 @@ export function commandErrorMessage(
       return t('commandErrors.handleRequired')
     case 'no_auction':
       return t('commandErrors.noAuction')
+    case CodeWheelEmpty:
+      return t('commandErrors.wheelEmpty')
+    case CodeSpinInProgress:
+      return t('commandErrors.spinInProgress')
+    case CodeSpinStale:
+      return t('commandErrors.spinStale')
+    case CodeTimerRunning:
+      return t('commandErrors.timerRunning')
+    case CodeQueueNotEmpty:
+      return t('commandErrors.queueNotEmpty')
     default:
       return apiErrorMessage(error, t)
   }

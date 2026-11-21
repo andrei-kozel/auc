@@ -35,10 +35,28 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 // Put handles PUT /api/v1/settings.
 func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 	u, _ := auth.UserFrom(r.Context())
-	var in dto.Settings
-	if err := httpx.DecodeJSON(r, &in); err != nil {
+	// Wheel is a pointer here so a body without it (a client from before M2) keeps the stored
+	// wheel settings instead of failing validation or resetting them.
+	var body struct {
+		dto.Settings
+		Wheel *dto.WheelSettings `json:"wheel"`
+	}
+	if err := httpx.DecodeJSON(r, &body); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, dto.CodeBadRequest, "invalid JSON body")
 		return
+	}
+	in := body.Settings
+	if body.Wheel != nil {
+		in.Wheel = *body.Wheel
+	} else {
+		// The wheel of the stored version: if that is not in.Version, Put refuses anyway.
+		cur, err := h.Store.Get(r.Context(), u.ID)
+		if err != nil {
+			h.Logger.ErrorContext(r.Context(), "settings: put", "err", err, "request_id", httpx.RequestID(r.Context()))
+			httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
+			return
+		}
+		in.Wheel = cur.Wheel
 	}
 	out, err := h.Store.Put(r.Context(), u.ID, in)
 	var (

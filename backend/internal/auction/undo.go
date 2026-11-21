@@ -202,10 +202,12 @@ func canUndo(e Event, actor Actor) error {
 	return nil
 }
 
-// isFact reports system facts that cannot be undone but do not block undo of other events
-// either (ADR-0004, revised 2026-11-21): they are never dependents.
+// isFact reports facts that cannot be undone but do not block undo of other events either
+// (ADR-0004, revised 2026-11-21 and for M2): they are never dependents. WheelSpun touches
+// only the wheel, so it could not be one anyway; listing it keeps that true if it ever
+// touches more.
 func isFact(t EventType) bool {
-	return t == EventAuctionCreated || t == EventTimerEnded
+	return t == EventAuctionCreated || t == EventTimerEnded || t == EventWheelSpun
 }
 
 // checkLog verifies that log is gap-free, in seq order and that every event has a payload.

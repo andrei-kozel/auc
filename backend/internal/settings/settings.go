@@ -9,9 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,7 +32,17 @@ const (
 	maxStepMs        = int64(time.Hour / time.Millisecond)
 	maxExtendMs      = int64(10 * time.Minute / time.Millisecond)
 	minMs            = int64(time.Second / time.Millisecond)
+
+	// Wheel (m2-design §7.2); the same bounds as auction.MinSpinMs/MaxSpinMs/MaxDividing.
+	minSpinMs         = int64(1_000)
+	maxSpinMs         = int64(60_000)
+	maxDividing       = 8
+	maxCenterImageURL = 2048
 )
+
+// CenterImageBuiltins are the ids of the built-in centre images; the frontend has one
+// image per id.
+var CenterImageBuiltins = []string{"logo", "star", "crown", "gift", "trophy", "dice"}
 
 var customTypeID = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
 
@@ -66,6 +79,11 @@ func Defaults() dto.Settings {
 			QueueSort: "oldest", LotSort: "amount",
 		},
 		AuctionTypes: []dto.CustomAuctionType{},
+		Wheel: dto.WheelSettings{
+			Duration:    dto.WheelDuration{Mode: dto.WheelDurationFixed, FixedMs: 12_000, MinMs: 8_000, MaxMs: 16_000},
+			Dividing:    1,
+			CenterImage: dto.CenterImage{Kind: dto.CenterImageBuiltin, Builtin: "logo"},
+		},
 	}
 }
 
@@ -115,6 +133,7 @@ func Validate(s *dto.Settings) error {
 			p = append(p, fmt.Sprintf("auctionTypes[%d].name must be 1 to %d characters", i, MaxTypeNameRunes))
 		}
 	}
+	p = append(p, validateWheel(&s.Wheel)...)
 	if s.Version < 0 {
 		p = append(p, "version must not be negative")
 	}
@@ -122,6 +141,78 @@ func Validate(s *dto.Settings) error {
 		return &InvalidError{Problems: p}
 	}
 	return nil
+}
+
+// validateWheel checks the wheel section (m2-design §7.2) and returns its problems.
+func validateWheel(w *dto.WheelSettings) []string {
+	var p []string
+	rng := func(name string, v, lo, hi int64) {
+		if v < lo || v > hi {
+			p = append(p, fmt.Sprintf("%s must be between %d and %d", name, lo, hi))
+		}
+	}
+	d := w.Duration
+	switch d.Mode {
+	case dto.WheelDurationFixed, dto.WheelDurationRandom:
+	default:
+		p = append(p, "wheel.duration.mode must be fixed or random")
+	}
+	rng("wheel.duration.fixedMs", d.FixedMs, minSpinMs, maxSpinMs)
+	rng("wheel.duration.minMs", d.MinMs, minSpinMs, maxSpinMs)
+	rng("wheel.duration.maxMs", d.MaxMs, max(minSpinMs, d.MinMs), maxSpinMs)
+	rng("wheel.dividing", int64(w.Dividing), 1, maxDividing)
+	ci := &w.CenterImage
+	switch ci.Kind {
+	case dto.CenterImageNone, dto.CenterImageBuiltin, dto.CenterImageURL:
+	default:
+		p = append(p, "wheel.centerImage.kind must be none, builtin or url")
+	}
+	if ci.Kind == dto.CenterImageBuiltin && ci.Builtin == "" {
+		ci.Builtin = "logo"
+	}
+	if ci.Builtin != "" && !slices.Contains(CenterImageBuiltins, ci.Builtin) {
+		p = append(p, "wheel.centerImage.builtin must be one of "+strings.Join(CenterImageBuiltins, ", "))
+	}
+	if ci.Kind == dto.CenterImageURL && ci.URL == "" {
+		p = append(p, "wheel.centerImage.url is required for kind url")
+	}
+	if ci.URL != "" {
+		if msg := CheckImageURL(ci.URL); msg != "" {
+			p = append(p, "wheel.centerImage.url "+msg)
+		} else if i := strings.IndexByte(ci.URL, ':'); i >= 0 {
+			// The scheme is case-insensitive; store it lowercase so clients can match "https://".
+			ci.URL = "https" + ci.URL[i:]
+		}
+	}
+	return p
+}
+
+// CheckImageURL validates a centre image URL and returns why it is refused, or "". The
+// server never fetches it (no SSRF surface); the rules keep it a plain https link that a
+// browser loads as an image: parsed, scheme https, a host, no userinfo, at most 2,048
+// characters, no whitespace, control or invisible format characters (m2-design §7.2).
+func CheckImageURL(raw string) string {
+	if len(raw) > maxCenterImageURL {
+		return fmt.Sprintf("must be at most %d characters", maxCenterImageURL)
+	}
+	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	}) {
+		return "must not contain whitespace or control characters"
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "is not a valid URL"
+	}
+	switch {
+	case !strings.EqualFold(u.Scheme, "https"):
+		return "must start with https://"
+	case u.Opaque != "" || u.Host == "" || u.Hostname() == "":
+		return "must name a host"
+	case u.User != nil:
+		return "must not contain a user name or password"
+	}
+	return ""
 }
 
 // TimerRules maps the settings to the rules the auction actor applies; a disabled rule is 0.
@@ -139,6 +230,17 @@ func TimerRules(s dto.Settings) auction.TimerRules {
 		ExtendOnBidMs:          rule(s.Timer.ExtendOnBid),
 		SkipAboveMs:            s.Timer.SkipAboveMs,
 	}
+}
+
+// WheelRules maps the wheel settings to the rules a spin is drawn with: a fixed duration is
+// MinMs == MaxMs.
+func WheelRules(s dto.Settings) auction.WheelRules {
+	d := s.Wheel.Duration
+	r := auction.WheelRules{MinMs: d.FixedMs, MaxMs: d.FixedMs, Dividing: s.Wheel.Dividing}
+	if d.Mode == dto.WheelDurationRandom {
+		r.MinMs, r.MaxMs = d.MinMs, d.MaxMs
+	}
+	return r
 }
 
 // CustomTypeLabel returns the name of custom type id ("custom:<id>" without the prefix).
@@ -231,8 +333,9 @@ type storedSettings struct {
 	Timer        dto.TimerSettings       `json:"timer"`
 	Display      dto.DisplaySettings     `json:"display"`
 	AuctionTypes []dto.CustomAuctionType `json:"auctionTypes"`
+	Wheel        dto.WheelSettings       `json:"wheel"`
 }
 
 func stored(s dto.Settings) storedSettings {
-	return storedSettings{Timer: s.Timer, Display: s.Display, AuctionTypes: s.AuctionTypes}
+	return storedSettings{Timer: s.Timer, Display: s.Display, AuctionTypes: s.AuctionTypes, Wheel: s.Wheel}
 }

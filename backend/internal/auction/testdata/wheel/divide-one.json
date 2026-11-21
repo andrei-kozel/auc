@@ -1,0 +1,148 @@
+{
+  "name": "divide-one",
+  "description": "dividing 4: the 70 % slot is cut into 4 spread pieces, the 5 % slots stay whole; ticket 400 stops in piece 2",
+  "spin": {
+    "id": "spin-divide-one",
+    "slots": [
+      {
+        "key": "lot-a",
+        "weight": 700
+      },
+      {
+        "key": "lot-b",
+        "weight": 50
+      },
+      {
+        "key": "lot-c",
+        "weight": 50
+      },
+      {
+        "key": "lot-d",
+        "weight": 50
+      },
+      {
+        "key": "lot-e",
+        "weight": 50
+      },
+      {
+        "key": "lot-f",
+        "weight": 50
+      },
+      {
+        "key": "lot-g",
+        "weight": 50
+      }
+    ],
+    "total": 1000,
+    "ticket": 400,
+    "winnerIndex": 0,
+    "atOrBelow": 1000,
+    "dividing": 4,
+    "prevStopPos": 5,
+    "prevTotal": 16,
+    "startAt": "2026-11-21T18:38:00.75Z",
+    "durationMs": 12000
+  },
+  "startAtMs": 1795286280750,
+  "segments": [
+    {
+      "slot": 0,
+      "piece": 0,
+      "from": 0,
+      "len": 175
+    },
+    {
+      "slot": 1,
+      "piece": 0,
+      "from": 175,
+      "len": 50
+    },
+    {
+      "slot": 5,
+      "piece": 0,
+      "from": 225,
+      "len": 50
+    },
+    {
+      "slot": 0,
+      "piece": 1,
+      "from": 275,
+      "len": 175
+    },
+    {
+      "slot": 2,
+      "piece": 0,
+      "from": 450,
+      "len": 50
+    },
+    {
+      "slot": 6,
+      "piece": 0,
+      "from": 500,
+      "len": 50
+    },
+    {
+      "slot": 0,
+      "piece": 2,
+      "from": 550,
+      "len": 175
+    },
+    {
+      "slot": 3,
+      "piece": 0,
+      "from": 725,
+      "len": 50
+    },
+    {
+      "slot": 0,
+      "piece": 3,
+      "from": 775,
+      "len": 175
+    },
+    {
+      "slot": 4,
+      "piece": 0,
+      "from": 950,
+      "len": 50
+    }
+  ],
+  "stopPos": 600,
+  "startDeg": 236.25,
+  "endDeg": 143.82,
+  "turns": 8,
+  "deltaDeg": 3147.57,
+  "samples": [
+    {
+      "p": 0,
+      "rotationDeg": 236.25
+    },
+    {
+      "p": 0.1,
+      "rotationDeg": 1089.2414699999997
+    },
+    {
+      "p": 0.25,
+      "rotationDeg": 2055.9389062500004
+    },
+    {
+      "p": 0.5,
+      "rotationDeg": 2990.37375
+    },
+    {
+      "p": 0.75,
+      "rotationDeg": 3334.63921875
+    },
+    {
+      "p": 0.9,
+      "rotationDeg": 3380.67243
+    },
+    {
+      "p": 0.999,
+      "rotationDeg": 3383.8199968524304
+    },
+    {
+      "p": 1,
+      "rotationDeg": 3383.82
+    }
+  ]
+}

@@ -129,15 +129,25 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"Bid":          {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId"},
 		"LotHeader":    {LotHeader{}, "id number name type links pinned lockedBp total effective"},
 		"Lot":          {Lot{}, "LotHeader bids"},
-		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits"},
+		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits spin"},
 		"AuctionMeta":  {AuctionMeta{}, "id name type typeLabel status createdAt endedAt winner"},
-		"Winner":       {Winner{}, "lotId lotName total effective method"},
+		"Winner":       {Winner{}, "lotId lotName total effective method poolTotal atOrBelow spinSeq"},
 		"Timer":        {Timer{}, "state endsAtMs remainingMs runMs runningSinceMs"},
 		"LiveEvent":    {LiveEvent{}, "seq type at actor causation ops"},
 		"EventActor":   {EventActor{}, "kind id"},
-		"Op":           {Op{}, "op auction timer lot header lotId lotIds where index bid bidId names state"},
-		"PublicLot":    {PublicLot{}, "number name type links total contributors"},
-		"SaveSummary":  {SaveSummary{}, "id kind name auctionType typeLabel lotCount total createdAt updatedAt"},
+		"Op":           {Op{}, "op auction timer lot header lotId lotIds where index bid bidId names state spin current"},
+		// Spins carry lot names and weights (auction wheel) or the streamer's own list
+		// (own wheel); never bids, participants or messages.
+		"Spin":           {Spin{}, "id seq slots segments total stopPos winnerIndex atOrBelow prevStopPos prevTotal startAtMs durationMs dividing current"},
+		"WheelSlot":      {WheelSlot{}, "key name weight"},
+		"WheelSegment":   {WheelSegment{}, "slot piece from len"},
+		"OwnWheel":       {OwnWheel{}, "version items spin expiresAt"},
+		"OwnWheelWrite":  {OwnWheelWrite{}, "version items"},
+		"OwnSpinRequest": {OwnSpinRequest{}, "version clientSpinId"},
+		"WheelSettings":  {WheelSettings{}, "duration dividing centerImage"},
+		"CenterImage":    {CenterImage{}, "kind builtin url"},
+		"PublicLot":      {PublicLot{}, "number name type links total contributors"},
+		"SaveSummary":    {SaveSummary{}, "id kind name auctionType typeLabel lotCount total createdAt updatedAt"},
 	}
 	for name, c := range cases {
 		typ := reflect.TypeOf(c.v)
@@ -197,5 +207,26 @@ func TestBuildersDoNotAliasDomainState(t *testing.T) {
 	}
 	if lot.Bids[0].OriginalAmount == nil || *lot.Bids[0].OriginalAmount != 5 {
 		t.Errorf("OriginalAmount follows the domain value: %v", lot.Bids[0].OriginalAmount)
+	}
+}
+
+func TestNewSpinKeepsTheDomainSlots(t *testing.T) {
+	at := time.Date(2026, 11, 21, 12, 0, 0, 500_000_000, time.UTC)
+	auc := auction.Spin{ID: "s1", Seq: 9, Total: 30, Ticket: 25, WinnerIndex: 1, AtOrBelow: 30, Dividing: 1, StartAt: at, DurationMs: 5000,
+		Slots: []auction.WheelSlot{{Key: "lot-a", Weight: 10}, {Key: "lot-b", Weight: 20}}}
+	got := NewSpin(auc, true)
+	if got.Slots[0].Key != "lot-a" || got.Slots[0].Name != "" || got.Seq != 9 || !got.Current || got.StartAtMs != at.UnixMilli() {
+		t.Fatalf("auction spin = %+v", got)
+	}
+	if js := marshal(t, got.Slots[0]); js != `{"key":"lot-a","weight":10}` {
+		t.Fatalf("auction slot JSON = %s (no names on the auction wheel)", js)
+	}
+	if got.Segments == nil || len(got.Segments) != len(auc.Segments()) || got.StopPos != auc.StopPos() {
+		t.Fatalf("layout = %+v stop %d, want %+v stop %d", got.Segments, got.StopPos, auc.Segments(), auc.StopPos())
+	}
+	own := auction.Spin{ID: "s2", Total: 3, Ticket: 0, Dividing: 1, StartAt: at, DurationMs: 5000,
+		Slots: []auction.WheelSlot{{Name: "Alice", Weight: 3}}}
+	if o := NewSpin(own, false); o.Slots[0].Name != "Alice" || o.Slots[0].Key != "" || o.Current {
+		t.Fatalf("own spin = %+v", o)
 	}
 }

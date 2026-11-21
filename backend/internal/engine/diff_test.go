@@ -15,12 +15,14 @@ import (
 // mem runs commands through the same Decide → differ path as the actor, without a
 // database, and keeps a client copy folded from the ops (the reference applyOps).
 type mem struct {
-	t      *testing.T
+	t      testing.TB
 	state  auction.Auction
 	v      *view
 	d      *differ
 	log    []auction.Event
 	rules  auction.TimerRules
+	wheel  auction.WheelRules
+	random func(n int64) (int64, error) // seeded: fixtures are reproducible
 	now    time.Time
 	nextID int
 	client dto.AuctionState
@@ -28,12 +30,14 @@ type mem struct {
 	self   string // the user's manual participant
 }
 
-func newMem(t *testing.T, ents auction.Entitlements) *mem {
+func newMem(t testing.TB, ents auction.Entitlements) *mem {
 	t.Helper()
 	m := &mem{
 		t: t, now: time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC),
 		user: "0193a000-0000-7000-8000-000000000001", self: "p-streamer",
-		rules: auction.TimerRules{InitialMs: 600_000},
+		rules:  auction.TimerRules{InitialMs: 600_000},
+		wheel:  auction.WheelRules{MinMs: 12_000, MaxMs: 12_000, Dividing: 1},
+		random: auction.RandomFrom(rand.NewChaCha8([32]byte{'a', 'u', 'c'})),
 	}
 	m.v = &view{names: map[string]string{m.self: "Streamer"}, texts: map[string]string{},
 		limits: dto.Limits{MaxBids: max(ents.MaxBids, auction.DefaultMaxBids), MaxLots: max(ents.MaxLots, auction.DefaultMaxLots)}}
@@ -58,7 +62,7 @@ func (m *mem) newID() string {
 func (m *mem) ctx() auction.DecideContext {
 	return auction.DecideContext{
 		Now: m.now, Actor: streamerActor(m.user), Rules: m.rules, ActorParticipantID: m.self,
-		Log: m.log, NewID: m.newID,
+		Log: m.log, NewID: m.newID, Wheel: m.wheel, Random: m.random,
 	}
 }
 

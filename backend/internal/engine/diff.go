@@ -12,7 +12,7 @@ import (
 const maxOps = 500
 
 // differ turns each applied event into ops by comparing the state with a cached copy of what
-// every client holds (lot order, lot headers, bid id lists, meta, timer). It has no
+// every client holds (lot order, lot headers, bid id lists, meta, timer, spin). It has no
 // knowledge of event types (rule R4): lot additions, removals and header changes come from
 // the caches; touches only tell it which bid records may have changed in place.
 // Owned by one actor goroutine.
@@ -24,6 +24,12 @@ type differ struct {
 	pending []string                 // pending bid ids, as the client has them
 	meta    dto.AuctionMeta
 	timer   dto.Timer
+	// The auction wheel's latest spin as the client has it: which spin, and its current
+	// flag. The spin itself is sent once (op spin); afterwards only current flips.
+	spinID      string
+	spinSeq     int64
+	spinCurrent bool
+	hasSpin     bool
 
 	// fallbacks counts events sent as a reset because the generic diff could not express
 	// them (e.g. bids reordered inside a list); exposed for tests.
@@ -50,6 +56,10 @@ func (d *differ) resetTo(s *auction.Auction) {
 	d.pending = bidIDs(s.Pending)
 	d.meta = meta(s)
 	d.timer = timerDTO(s.Timer)
+	d.hasSpin = s.Spin != nil
+	if d.hasSpin {
+		d.spinID, d.spinSeq, d.spinCurrent = s.Spin.ID, s.Spin.Seq, spinCurrent(s, eff)
+	}
 }
 
 // touchedBids returns the records of the bids an event touches, found in s.
@@ -251,6 +261,26 @@ func (d *differ) ops(s *auction.Auction, touches []auction.EntityRef, before, af
 	ids := lotIDs(s.Lots)
 	if !slices.Equal(clientOrder, ids) {
 		ops = append(ops, dto.Op{Op: dto.OpLotOrder, LotIDs: ids})
+	}
+
+	// spin last: the whole spin only when a new one was drawn; otherwise only its current
+	// flag, which any event may flip (an amount change makes the spin stale; an undo can make
+	// it current again). Nothing is built or allocated when nothing changed.
+	switch {
+	case s.Spin == nil:
+		if d.hasSpin {
+			ops = append(ops, dto.Op{Op: dto.OpSpin}) // spin absent: null
+			d.hasSpin = false
+		}
+	case !d.hasSpin || s.Spin.ID != d.spinID || s.Spin.Seq != d.spinSeq:
+		sp := spinDTO(s, eff)
+		ops = append(ops, dto.Op{Op: dto.OpSpin, Spin: sp})
+		d.hasSpin, d.spinID, d.spinSeq, d.spinCurrent = true, sp.ID, sp.Seq, sp.Current
+	default:
+		if cur := spinCurrent(s, eff); cur != d.spinCurrent {
+			ops = append(ops, dto.Op{Op: dto.OpSpinCurrent, Current: &cur})
+			d.spinCurrent = cur
+		}
 	}
 
 	// The caches now hold what the client holds after these ops.

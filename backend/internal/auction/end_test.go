@@ -34,7 +34,7 @@ func TestEndAuctionByTopBid(t *testing.T) {
 	if len(d.Events) != 1 || !IsFinal(e.Type) {
 		t.Fatalf("events = %+v", d.Events)
 	}
-	wantWinner := Winner{LotID: b.ID, LotName: "B", Total: 300, Effective: 300, Method: EndTopBid}
+	wantWinner := Winner{LotID: b.ID, LotName: "B", Total: 300, Effective: 300, Method: EndTopBid, PoolTotal: 405, AtOrBelow: 405}
 	if h.state.Status != StatusEnded || *h.state.Winner != wantWinner || !h.state.EndedAt.Equal(h.now) {
 		t.Fatalf("state = %+v winner %+v", h.state, h.state.Winner)
 	}

@@ -1,9 +1,6 @@
 package auction
 
-import (
-	"fmt"
-	"slices"
-)
+import "slices"
 
 // Ending an auction (M1-08). AuctionEnded is final: nothing before it can be undone and the
 // auction accepts no further commands.
@@ -11,8 +8,8 @@ import (
 // decideEndAuction refuses to end while bids are pending (product rule 2026-11-21): nothing
 // carries over to the next auction, so the streamer places or deletes them first.
 func decideEndAuction(s *Auction, c EndAuction, ctx DecideContext) ([]Payload, error) {
-	if n := len(s.Pending); n > 0 {
-		return nil, &Error{Code: CodeQueueNotEmpty, Count: n, Msg: fmt.Sprintf("%d bids are still in the queue", n)}
+	if err := checkQueueEmpty(s); err != nil {
+		return nil, err
 	}
 	winner := Winner{Method: EndNone}
 	if c.WinnerLotID != nil {
@@ -26,9 +23,23 @@ func decideEndAuction(s *Auction, c EndAuction, ctx DecideContext) ([]Payload, e
 			return nil, errorf(CodeConflict, "lot %s does not have the top amount", *c.WinnerLotID)
 		}
 		lot := s.Lots[i]
-		winner = Winner{LotID: lot.ID, LotName: lot.Name, Total: lot.Total, Effective: eff[i], Method: EndTopBid}
+		// The top lot's chance: every lot that could win is at or below it (m2-design §2.1).
+		pool := poolTotal(eff)
+		winner = Winner{LotID: lot.ID, LotName: lot.Name, Total: lot.Total, Effective: eff[i], Method: EndTopBid,
+			PoolTotal: pool, AtOrBelow: pool}
 	}
 	return []Payload{AuctionEnded{Winner: winner, TimerFrom: s.Timer, TimerTo: stoppedAt(s.Timer, ctx)}}, nil
+}
+
+// poolTotal is Σ of the positive effective amounts (the lots that could win), saturated.
+func poolTotal(eff []int64) int64 {
+	var sum int64
+	for _, e := range eff {
+		if e > 0 {
+			sum = satAdd(sum, e)
+		}
+	}
+	return sum
 }
 
 // stoppedAt is the timer stopped at ctx.Now with the remaining time kept; run time counts
@@ -48,7 +59,7 @@ func autosaveOf(before Auction, cmd Command) []SavedLot {
 		return nil // an empty table would wipe a useful autosave
 	}
 	switch c := cmd.(type) {
-	case ClearLots, EndAuction: // AuctionEnded does not change the lots: before = after
+	case ClearLots, EndAuction, WheelConfirm: // AuctionEnded does not change the lots: before = after
 		return TableOf(before)
 	case ReplaceLots:
 		if c.Mode == ReplaceModeReplace {

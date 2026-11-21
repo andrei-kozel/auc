@@ -3,16 +3,21 @@ package auction
 import "time"
 
 // DecideContext carries everything Decide needs from outside the domain: the clock, the
-// actor, the plan, the streamer's timer rules, the event tail (for undo) and an id generator
-// (UUIDv7 in production, a counter in tests).
+// actor, the plan, the streamer's timer and wheel rules, the event tail (for undo), an id
+// generator (UUIDv7 in production, a counter in tests) and a random source (crypto/rand in
+// production, a seeded generator in tests; m2-design W1).
 type DecideContext struct {
 	Now                time.Time
 	Actor              Actor
 	Entitlements       Entitlements
 	Rules              TimerRules // the streamer's timer settings
+	Wheel              WheelRules // the streamer's wheel settings (zero value = defaults)
 	ActorParticipantID string     // manual participant of Actor ("user:<id>"), for manual bids
 	Log                []Event    // in-memory tail in seq order (read-only), used by undo
 	NewID              func() string
+	// Random returns a uniform value in [0, n) (see RandomFrom). Only wheel.spin calls it,
+	// after every check passed; what it drew is recorded in the event, never re-drawn.
+	Random func(n int64) (int64, error)
 }
 
 // normalized strips the monotonic clock reading and the location from Now and truncates it
@@ -177,6 +182,11 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 		return decideClearLots(s)
 	case ReplaceLots:
 		return decideReplaceLots(s, c, ctx)
+	// wheel (M2)
+	case WheelSpin:
+		return decideWheelSpin(s, c, ctx)
+	case WheelConfirm:
+		return decideWheelConfirm(s, c, ctx)
 
 	// inverses (undo only)
 	case restoreLot:

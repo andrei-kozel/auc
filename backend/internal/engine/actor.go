@@ -72,10 +72,12 @@ type actor struct {
 	tail         *tail
 	idem         *idem
 	rules        auction.TimerRules
-	rulesVersion int // settings version of rules; older changes are ignored
+	wheel        auction.WheelRules // read at spin time and recorded in the spin
+	rulesVersion int                // settings version of rules and wheel; older changes are ignored
 	subs         map[*subscription]struct{}
 	heavy        *rate.Limiter // lots.clear / lots.replace per auction
 	undo         *rate.Limiter // undo per auction
+	spin         *rate.Limiter // wheel.spin per auction
 	undoCredits  int           // one per successful heavy command, for when undo is empty
 
 	mailbox chan *envelope
@@ -150,6 +152,7 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		timer:   time.NewTimer(time.Hour),
 		heavy:   rate.NewLimiter(rate.Every(e.opts.HeavyEvery), e.opts.HeavyBurst),
 		undo:    rate.NewLimiter(rate.Every(e.opts.UndoEvery), e.opts.UndoBurst),
+		spin:    rate.NewLimiter(rate.Every(e.opts.SpinEvery), e.opts.SpinBurst),
 	}
 	a.timer.Stop()
 	if err := a.load(ctx); err != nil {
@@ -161,16 +164,16 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		a.releaseLease()
 		return nil, err
 	}
-	a.rules, a.rulesVersion = settings.TimerRules(sett), sett.Version
+	a.rules, a.wheel, a.rulesVersion = settings.TimerRules(sett), settings.WheelRules(sett), sett.Version
 	a.lastCommand = time.Now()
 	e.logger.Info("auction actor started", "auction", id, "epoch", epoch, "seq", a.state.Seq)
 	return a, nil
 }
 
-// applyRules takes timer rules of a settings version newer than the current one.
-func (a *actor) applyRules(version int, rules auction.TimerRules) {
-	if version > a.rulesVersion {
-		a.rules, a.rulesVersion = rules, version
+// applyRules takes timer and wheel rules of a settings version newer than the current one.
+func (a *actor) applyRules(r versionedRules) {
+	if r.version > a.rulesVersion {
+		a.rules, a.wheel, a.rulesVersion = r.rules, r.wheel, r.version
 	}
 }
 
@@ -284,7 +287,7 @@ func (a *actor) run() {
 // (or whose delivery timed out).
 func (a *actor) checkRules() {
 	if r, ok := a.e.latestRules(a.streamerID); ok {
-		a.applyRules(r.version, r.rules)
+		a.applyRules(r)
 	}
 }
 
@@ -453,6 +456,7 @@ fill:
 		d, err := auction.DecideCommand(a.state, env.cmd, auction.DecideContext{
 			Now: now, Actor: env.actor, Entitlements: e.opts.Entitlements, Rules: a.rules,
 			ActorParticipantID: env.actorParticipantID, Log: log, NewID: e.opts.NewID,
+			Random: e.opts.Random, Wheel: a.wheel,
 		})
 		if err != nil {
 			if auction.CodeOf(err) == auction.CodeConflict {
@@ -549,6 +553,9 @@ fill:
 			return
 		}
 		for i, se := range stored {
+			if se.Event.Type == auction.EventWheelSpun {
+				e.m.spins.Inc()
+			}
 			live := lives[i]
 			if resets[i] {
 				live = nil // a resume across a reset gets a snapshot; keep the tail small
@@ -650,8 +657,8 @@ func (a *actor) maybeSnapshot() {
 
 func isReset(ops []dto.Op) bool { return len(ops) == 1 && ops[0].Op == dto.OpReset }
 
-// allow applies the per-auction limits of table-wide commands and undo (review finding 4,
-// QA BUG-02).
+// allow applies the per-auction limits of table-wide commands, undo (review finding 4,
+// QA BUG-02) and wheel spins (m2-design §4).
 // When refused it returns how long until the bucket has a token again.
 func (a *actor) allow(typ string) (time.Duration, bool) {
 	switch {
@@ -669,6 +676,11 @@ func (a *actor) allow(typ string) (time.Duration, bool) {
 			return 0, true
 		}
 		return nextToken(a.undo), false
+	case a.e.isSpin(typ):
+		if a.spin.Allow() {
+			return 0, true
+		}
+		return nextToken(a.spin), false
 	}
 	return 0, true
 }

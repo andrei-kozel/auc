@@ -449,6 +449,8 @@ func updateSummary(ctx context.Context, tx pgx.Tx, s auction.Summary) error {
 		endedAt                       *time.Time
 		method, winnerLot, winnerName *string
 		winnerTotal, total, finalSeq  *int64
+		winnerEff, pool, atOrBelow    *int64
+		spinSeq                       *int64
 		lotCount, bidCount            *int
 	)
 	if s.Ended() {
@@ -459,17 +461,21 @@ func updateSummary(ctx context.Context, tx pgx.Tx, s auction.Summary) error {
 		winnerName = nullIfEmpty(s.Winner.LotName)
 		if s.Winner.LotID != "" {
 			winnerTotal = &s.Winner.Total
+			winnerEff = &s.Winner.Effective
 		}
+		pool, atOrBelow, spinSeq = nullIfZero(s.Winner.PoolTotal), nullIfZero(s.Winner.AtOrBelow), nullIfZero(s.Winner.SpinSeq)
 		lotCount, bidCount = &s.Stats.LotCount, &s.Stats.BidCount
 		total, finalSeq = &s.Stats.Total, &s.Stats.FinalSeq
 	}
 	_, err := tx.Exec(ctx, `
 		UPDATE auctions SET name = $2, type = $3, type_label = $4, status = $5, ended_at = $6, end_method = $7,
 		       winner_lot_id = $8, winner_name = $9, winner_total = $10, lot_count = $11, bid_count = $12,
-		       total = $13, final_seq = $14
+		       total = $13, final_seq = $14, winner_effective = $15, winner_pool = $16,
+		       winner_at_or_below = $17, winner_spin_seq = $18
 		 WHERE id = $1`,
 		s.ID, s.Name, s.Type, s.TypeLabel, string(s.Status), endedAt, method,
-		winnerLot, winnerName, winnerTotal, lotCount, bidCount, total, finalSeq)
+		winnerLot, winnerName, winnerTotal, lotCount, bidCount, total, finalSeq,
+		winnerEff, pool, atOrBelow, spinSeq)
 	if err != nil {
 		return fmt.Errorf("update auction row: %w", err)
 	}
@@ -479,7 +485,8 @@ func updateSummary(ctx context.Context, tx pgx.Tx, s auction.Summary) error {
 // --- reads for the HTTP API ------------------------------------------------------------
 
 const summaryColumns = `id::text, name, type, type_label, status, created_at, ended_at, end_method,
-	COALESCE(winner_lot_id::text, ''), COALESCE(winner_name, ''), winner_total, lot_count, bid_count, total`
+	COALESCE(winner_lot_id::text, ''), COALESCE(winner_name, ''), winner_total, lot_count, bid_count, total,
+	COALESCE(winner_effective, 0), COALESCE(winner_pool, 0), COALESCE(winner_at_or_below, 0), COALESCE(winner_spin_seq, 0)`
 
 type summaryRow struct {
 	ID, Name, Type, TypeLabel, Status string
@@ -490,11 +497,14 @@ type summaryRow struct {
 	WinnerTotal                       *int64
 	LotCount, BidCount                *int
 	Total                             *int64
+	// M2 chance columns; 0 when unknown (ended before M2, or no winner).
+	WinnerEffective, WinnerPool, WinnerAtOrBelow, WinnerSpinSeq int64
 }
 
 func (r *summaryRow) scanArgs() []any {
 	return []any{&r.ID, &r.Name, &r.Type, &r.TypeLabel, &r.Status, &r.CreatedAt, &r.EndedAt, &r.EndMethod,
-		&r.WinnerLotID, &r.WinnerName, &r.WinnerTotal, &r.LotCount, &r.BidCount, &r.Total}
+		&r.WinnerLotID, &r.WinnerName, &r.WinnerTotal, &r.LotCount, &r.BidCount, &r.Total,
+		&r.WinnerEffective, &r.WinnerPool, &r.WinnerAtOrBelow, &r.WinnerSpinSeq}
 }
 
 func (s *store) liveSummary(ctx context.Context, streamerID string) (*summaryRow, error) {

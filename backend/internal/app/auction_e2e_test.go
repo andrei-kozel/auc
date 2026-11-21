@@ -62,6 +62,12 @@ func fold(t *testing.T, st *dto.AuctionState, m realtime.ServerMessage) {
 					st.Timer = *op.Timer
 				case dto.OpAuction:
 					st.Auction = *op.Auction
+				case dto.OpSpin:
+					st.Spin = op.Spin
+				case dto.OpSpinCurrent:
+					sp := *st.Spin
+					sp.Current = *op.Current
+					st.Spin = &sp
 				default:
 					t.Fatalf("op %s not expected in this test", op.Op)
 				}

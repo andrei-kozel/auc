@@ -1,0 +1,325 @@
+{
+  "name": "undo restores the spun weights (spin.current → true)",
+  "before": {
+    "seq": 9,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "Silksong",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 150,
+        "effective": 150,
+        "bids": [
+          {
+            "id": "id-0002",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 100,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          },
+          {
+            "id": "id-0008",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 50,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:12.5Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      },
+      {
+        "id": "id-0003",
+        "number": 2,
+        "name": "Hades II",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 200,
+        "effective": 200,
+        "bids": [
+          {
+            "id": "id-0004",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 200,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      },
+      {
+        "id": "id-0005",
+        "number": 3,
+        "name": "Celeste",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 700,
+        "effective": 700,
+        "bids": [
+          {
+            "id": "id-0006",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 700,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    },
+    "spin": {
+      "id": "id-0007",
+      "seq": 8,
+      "slots": [
+        {
+          "key": "id-0001",
+          "weight": 100
+        },
+        {
+          "key": "id-0003",
+          "weight": 200
+        },
+        {
+          "key": "id-0005",
+          "weight": 700
+        }
+      ],
+      "segments": [
+        {
+          "slot": 0,
+          "piece": 0,
+          "from": 0,
+          "len": 100
+        },
+        {
+          "slot": 1,
+          "piece": 0,
+          "from": 100,
+          "len": 200
+        },
+        {
+          "slot": 2,
+          "piece": 0,
+          "from": 300,
+          "len": 700
+        }
+      ],
+      "total": 1000,
+      "stopPos": 761,
+      "winnerIndex": 2,
+      "atOrBelow": 1000,
+      "prevStopPos": 0,
+      "prevTotal": 0,
+      "startAtMs": 1795262400500,
+      "durationMs": 12000,
+      "dividing": 1,
+      "current": false
+    }
+  },
+  "events": [
+    {
+      "seq": 10,
+      "type": "BidRemoved",
+      "at": "2026-11-21T12:00:12.5Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "causation": 9,
+      "ops": [
+        {
+          "op": "bid.remove",
+          "bidId": "id-0008"
+        },
+        {
+          "op": "lot.update",
+          "header": {
+            "id": "id-0001",
+            "number": 1,
+            "name": "Silksong",
+            "type": "games",
+            "links": [],
+            "pinned": false,
+            "total": 100,
+            "effective": 100
+          }
+        },
+        {
+          "op": "spin.current",
+          "current": true
+        }
+      ]
+    },
+    {
+      "seq": 11,
+      "type": "UndoApplied",
+      "at": "2026-11-21T12:00:12.5Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": []
+    }
+  ],
+  "after": {
+    "seq": 11,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "Silksong",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 100,
+        "effective": 100,
+        "bids": [
+          {
+            "id": "id-0002",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 100,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      },
+      {
+        "id": "id-0003",
+        "number": 2,
+        "name": "Hades II",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 200,
+        "effective": 200,
+        "bids": [
+          {
+            "id": "id-0004",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 200,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      },
+      {
+        "id": "id-0005",
+        "number": 3,
+        "name": "Celeste",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 700,
+        "effective": 700,
+        "bids": [
+          {
+            "id": "id-0006",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 700,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    },
+    "spin": {
+      "id": "id-0007",
+      "seq": 8,
+      "slots": [
+        {
+          "key": "id-0001",
+          "weight": 100
+        },
+        {
+          "key": "id-0003",
+          "weight": 200
+        },
+        {
+          "key": "id-0005",
+          "weight": 700
+        }
+      ],
+      "segments": [
+        {
+          "slot": 0,
+          "piece": 0,
+          "from": 0,
+          "len": 100
+        },
+        {
+          "slot": 1,
+          "piece": 0,
+          "from": 100,
+          "len": 200
+        },
+        {
+          "slot": 2,
+          "piece": 0,
+          "from": 300,
+          "len": 700
+        }
+      ],
+      "total": 1000,
+      "stopPos": 761,
+      "winnerIndex": 2,
+      "atOrBelow": 1000,
+      "prevStopPos": 0,
+      "prevTotal": 0,
+      "startAtMs": 1795262400500,
+      "durationMs": 12000,
+      "dividing": 1,
+      "current": true
+    }
+  }
+}

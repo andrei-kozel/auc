@@ -155,9 +155,10 @@ func undoOldEventMatchesReplay(t *testing.T, seed uint64) bool {
 		return false
 	}
 	// Try a few targets: a group holding a fact, or a log that cannot replay without the
-	// group, is skipped.
+	// group, is skipped. (10 since M2: the wheel commands steer the generator towards
+	// pausing and draining the queue, so more groups cannot replay without themselves.)
 	g.rng.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
-	for _, target := range candidates[:min(5, len(candidates))] {
+	for _, target := range candidates[:min(10, len(candidates))] {
 		group := undoGroup(h.log, target.Seq)
 		// A paid bid's placement is not invertible, so neither is any group holding it.
 		if slices.ContainsFunc(group, func(seq int64) bool { return isPaidPlacement(h.log[seq-1]) }) {
@@ -227,9 +228,13 @@ func undoMatches(t *testing.T, h *harness, group []int64, replay Auction) bool {
 	return true
 }
 
-// canonical is the state up to positions: lots by number, bids and pending by id.
+// canonical is the state up to positions: lots by number, bids and pending by id. A replay
+// renumbers the events, so the latest spin's seq is ignored too.
 func canonical(s Auction) Auction {
 	s = sortedByNumber(s)
+	if s.Spin != nil {
+		s.Spin.Seq = 0
+	}
 	byID := func(a, b Bid) int { return strings.Compare(a.ID, b.ID) }
 	for i := range s.Lots {
 		slices.SortFunc(s.Lots[i].Bids, byID)

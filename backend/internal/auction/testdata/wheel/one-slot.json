@@ -1,0 +1,70 @@
+{
+  "name": "one-slot",
+  "description": "a single slot of weight 1 (T = 1): stopPos 0, the pointer at the slot's middle",
+  "spin": {
+    "id": "spin-one-slot",
+    "slots": [
+      {
+        "key": "lot-a",
+        "weight": 1
+      }
+    ],
+    "total": 1,
+    "ticket": 0,
+    "winnerIndex": 0,
+    "atOrBelow": 1,
+    "dividing": 1,
+    "prevStopPos": 999,
+    "prevTotal": 1000,
+    "startAt": "2026-11-21T18:33:00.75Z",
+    "durationMs": 5000
+  },
+  "startAtMs": 1795285980750,
+  "segments": [
+    {
+      "slot": 0,
+      "piece": 0,
+      "from": 0,
+      "len": 1
+    }
+  ],
+  "stopPos": 0,
+  "startDeg": 0.18000000000000682,
+  "endDeg": 180,
+  "turns": 3,
+  "deltaDeg": 1259.82,
+  "samples": [
+    {
+      "p": 0,
+      "rotationDeg": 0.18000000000000682
+    },
+    {
+      "p": 0.1,
+      "rotationDeg": 341.59121999999985
+    },
+    {
+      "p": 0.25,
+      "rotationDeg": 728.5134375
+    },
+    {
+      "p": 0.5,
+      "rotationDeg": 1102.5225
+    },
+    {
+      "p": 0.75,
+      "rotationDeg": 1240.3153125
+    },
+    {
+      "p": 0.9,
+      "rotationDeg": 1258.74018
+    },
+    {
+      "p": 0.999,
+      "rotationDeg": 1259.99999874018
+    },
+    {
+      "p": 1,
+      "rotationDeg": 1260
+    }
+  ]
+}

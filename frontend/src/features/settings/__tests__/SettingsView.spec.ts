@@ -44,6 +44,57 @@ describe('SettingsView', () => {
     expect(wrapper.find('[data-test="settings-save"]').exists()).toBe(false)
   })
 
+  it('edits the wheel section in the draft and always sends it (M2-03)', async () => {
+    const { requests } = mockApi({
+      'GET /api/v1/settings': () => json(200, { ...defaultSettings(), version: 3 }),
+      'PUT /api/v1/settings': (r) => json(200, { ...(r.body as object), version: 4 }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    // The draft is deeply reactive: editing it must not try to clone a Proxy.
+    await wrapper.get('[data-test="wheel-builtin-dice"]').trigger('change')
+    const modes = wrapper.findAll('[data-test="wheel-duration-mode"] [role="radio"]')
+    await modes[1]?.trigger('click')
+    await wrapper
+      .get('[data-test="wheel-dividing"] [role="spinbutton"]')
+      .trigger('keydown', { key: 'ArrowUp' })
+    await flushPromises()
+    await wrapper.get('[data-test="settings-save"]').trigger('click')
+    await flushPromises()
+    const put = requests.find((r) => r.method === 'PUT')?.body as ReturnType<typeof defaultSettings>
+    expect(put.wheel).toEqual({
+      duration: { mode: 'random', fixedMs: 12_000, minMs: 8_000, maxMs: 16_000 },
+      dividing: 2,
+      centerImage: { kind: 'builtin', builtin: 'dice' },
+    })
+  })
+
+  it('keeps a saved centre image URL and lets another setting be saved (QA BUG-01)', async () => {
+    const url = 'https://cdn.example.com/hub.png'
+    const stored = {
+      ...defaultSettings(),
+      version: 3,
+      wheel: { ...defaultSettings().wheel, centerImage: { kind: 'url', url } },
+    }
+    const { requests } = mockApi({
+      'GET /api/v1/settings': () => json(200, stored),
+      'PUT /api/v1/settings': (r) => json(200, { ...(r.body as object), version: 4 }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    const input = wrapper.get('[data-test="wheel-centre-url"]').element as HTMLInputElement
+    expect(input.value).toBe(url)
+    await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="settings-save"]').trigger('click')
+    await flushPromises()
+    const put = requests.find((r) => r.method === 'PUT')?.body as ReturnType<typeof defaultSettings>
+    expect(put.wheel.centerImage).toMatchObject({ kind: 'url', url })
+    expect(lastOf(useToast().toasts)?.message).toBe('Settings saved.')
+    // …and it survives the save round trip.
+    expect(useSettingsStore().settings.wheel.centerImage.url).toBe(url)
+  })
+
   it('blocks saving while a duration is invalid', async () => {
     const { requests } = mockApi({
       'GET /api/v1/settings': () => json(200, defaultSettings()),

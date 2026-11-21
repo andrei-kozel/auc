@@ -65,7 +65,8 @@
     "limits": {
       "maxBids": 10000,
       "maxLots": 2000
-    }
+    },
+    "spin": null
   },
   "events": [
     {
@@ -92,7 +93,9 @@
               "lotName": "Silksong",
               "total": 300,
               "effective": 300,
-              "method": "topBid"
+              "method": "topBid",
+              "poolTotal": 400,
+              "atOrBelow": 400
             }
           }
         },
@@ -122,7 +125,9 @@
         "lotName": "Silksong",
         "total": 300,
         "effective": 300,
-        "method": "topBid"
+        "method": "topBid",
+        "poolTotal": 400,
+        "atOrBelow": 400
       }
     },
     "timer": {
@@ -178,6 +183,7 @@
     "limits": {
       "maxBids": 10000,
       "maxLots": 2000
-    }
+    },
+    "spin": null
   }
 }

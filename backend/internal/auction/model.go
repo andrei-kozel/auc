@@ -86,6 +86,7 @@ type Auction struct {
 	Lots          []Lot     `json:"lots"`
 	Pending       []Bid     `json:"pending"` // bids not placed in any lot yet, in arrival order
 	BidCount      int       `json:"bidCount"`
+	Spin          *Spin     `json:"spin,omitempty"` // latest auction-wheel spin; never cleared (m2-design §2.1)
 }
 
 // New returns an empty live auction. Production state always starts from AuctionCreated
@@ -103,16 +104,22 @@ type EndMethod string
 
 const (
 	EndTopBid EndMethod = "topBid"
-	EndNone   EndMethod = "none" // ended without a winner
+	EndNone   EndMethod = "none"  // ended without a winner
+	EndWheel  EndMethod = "wheel" // the winner of a confirmed spin (M2)
 )
 
-// Winner is the result recorded when an auction ends.
+// Winner is the result recorded when an auction ends. The chance of winning is
+// Effective/PoolTotal and the chance of any lot at or below the winner AtOrBelow/PoolTotal;
+// PoolTotal 0 (auctions ended before M2, or ended without a winner) means "unknown".
 type Winner struct {
 	LotID     string    `json:"lotId,omitempty"` // empty when Method = none
 	LotName   string    `json:"lotName,omitempty"`
 	Total     int64     `json:"total"`
 	Effective int64     `json:"effective"`
 	Method    EndMethod `json:"method"`
+	PoolTotal int64     `json:"poolTotal,omitempty"` // Σ effective of the lots that could win
+	AtOrBelow int64     `json:"atOrBelow,omitempty"` // Σ effective of lots with effective ≤ the winner's
+	SpinSeq   int64     `json:"spinSeq,omitempty"`   // wheel only: seq of the confirmed WheelSpun
 }
 
 // TimerState says whether the timer runs.
@@ -261,6 +268,10 @@ func (a Auction) Clone() Auction {
 	if a.Winner != nil {
 		w := *a.Winner
 		out.Winner = &w
+	}
+	if a.Spin != nil {
+		sp := a.Spin.clone()
+		out.Spin = &sp
 	}
 	return out
 }

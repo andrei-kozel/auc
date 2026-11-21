@@ -26,10 +26,23 @@ type harness struct {
 	saves [][]SavedLot
 	// step is how far the clock moves after each applied command (default 1 s).
 	step time.Duration
+	// wheel and random feed wheel.spin: the streamer's wheel rules and a seeded source
+	// through the production sampler (RandomFrom over ChaCha8).
+	wheel  WheelRules
+	random func(n int64) (int64, error)
+}
+
+// seededRandom is the production sampler over a deterministic ChaCha8 stream.
+func seededRandom(seed uint64) func(n int64) (int64, error) {
+	var key [32]byte
+	for i := range 8 {
+		key[i] = byte(seed >> (8 * i))
+	}
+	return RandomFrom(rand.NewChaCha8(key))
 }
 
 func newHarness(t testing.TB) *harness {
-	h := &harness{t: t, now: t0, step: time.Second, rules: TimerRules{InitialMs: 60_000}}
+	h := &harness{t: t, now: t0, step: time.Second, rules: TimerRules{InitialMs: 60_000}, random: seededRandom(1)}
 	ev, err := Create(CreateParams{ID: "auc-1", StreamerID: "streamer-1", Name: "Test", Type: "games"}, h.ctx(streamer))
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +62,8 @@ func (h *harness) ctx(actor Actor) DecideContext {
 		Actor:              actor,
 		Entitlements:       h.ent,
 		Rules:              h.rules,
+		Wheel:              h.wheel,
+		Random:             h.random,
 		ActorParticipantID: pid,
 		Log:                h.log,
 		NewID:              func() string { h.ids++; return fmt.Sprintf("id-%03d", h.ids) },

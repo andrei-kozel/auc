@@ -5,7 +5,7 @@
  * exist; the ops test runs both.
  */
 import type { AuctionState, LiveEvent, Op } from '@/shared/api/contract'
-import { T0, T0_MS, bid, header, lot, meta, state, timer } from './builders'
+import { T0, T0_MS, bid, header, lot, meta, spin, state, timer } from './builders'
 
 export interface OpsFixture {
   name: string
@@ -313,7 +313,85 @@ function reset(): OpsFixture {
   }
 }
 
+function spinThenStale(): OpsFixture {
+  const a = lot('l1', 1, 'A', [bid('b1', 100)])
+  const b = lot('l2', 2, 'B', [bid('b2', 300)])
+  const spun = spin([a, b], 250, { seq: 41 })
+  const stale = { ...spun, current: false }
+  const b2 = lot('l2', 2, 'B', [bid('b2', 300), bid('b3', 5)])
+  return {
+    name: 'spin, then a bid makes it stale (spin op in the same event)',
+    before: state({ seq: 40, lots: [a, b] }),
+    events: [
+      ev(41, 'WheelSpun', [{ op: 'spin', spin: spun }]),
+      ev(42, 'BidPlaced', [
+        { op: 'bid.add', where: 'l2', index: 1, bid: bid('b3', 5) },
+        { op: 'lot.update', header: header(b2) },
+        { op: 'spin', spin: stale },
+      ]),
+    ],
+    after: state({ seq: 42, lots: [a, b2], spin: stale }),
+  }
+}
+
+function confirmSpin(): OpsFixture {
+  const a = lot('l1', 1, 'A', [bid('b1', 100)])
+  const spun = spin([a], 0, { seq: 51 })
+  const ended = meta({
+    status: 'ended',
+    endedAt: T0,
+    winner: {
+      lotId: 'l1',
+      lotName: 'A',
+      total: 100,
+      effective: 100,
+      method: 'wheel',
+      poolTotal: 100,
+      atOrBelow: 100,
+      spinSeq: 51,
+    },
+  })
+  return {
+    name: 'a re-spin replaces the spin; confirm ends the auction',
+    before: state({ seq: 50, lots: [a], spin: { ...spun, id: 'older', seq: 49 } }),
+    events: [
+      ev(51, 'WheelSpun', [{ op: 'spin', spin: spun }]),
+      ev(52, 'AuctionEnded', [
+        { op: 'auction', auction: ended },
+        { op: 'timer', timer: timer() },
+      ]),
+    ],
+    after: state({ seq: 52, auction: ended, lots: [a], spin: spun }),
+  }
+}
+
+function spinCurrentFlips(): OpsFixture {
+  const a = lot('l1', 1, 'A', [bid('b1', 100)])
+  const spun = spin([a], 10, { seq: 60 })
+  const a2 = lot('l1', 1, 'A', [bid('b1', 100), bid('b2', 1)])
+  return {
+    name: 'spin.current flips staleness without resending the spin',
+    before: state({ seq: 60, lots: [a], spin: spun }),
+    events: [
+      ev(61, 'BidPlaced', [
+        { op: 'bid.add', where: 'l1', index: 1, bid: bid('b2', 1) },
+        { op: 'lot.update', header: header(a2) },
+        { op: 'spin.current', current: false },
+      ]),
+      ev(62, 'BidRemoved', [
+        { op: 'bid.remove', bidId: 'b2' },
+        { op: 'lot.update', header: header(a) },
+        { op: 'spin.current', current: true },
+      ]),
+    ],
+    after: state({ seq: 62, lots: [a], spin: spun }),
+  }
+}
+
 export const opsScenarios: OpsFixture[] = [
+  spinCurrentFlips(),
+  spinThenStale(),
+  confirmSpin(),
   addLotWithAmount(),
   renameLot(),
   deleteLotWithQueueBids(),

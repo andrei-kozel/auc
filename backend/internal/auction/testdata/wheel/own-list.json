@@ -1,0 +1,93 @@
+{
+  "name": "own-list",
+  "description": "own wheel list: no keys, names in the slots; longest duration",
+  "spin": {
+    "id": "spin-own-list",
+    "slots": [
+      {
+        "key": "",
+        "name": "Alice",
+        "weight": 5
+      },
+      {
+        "key": "",
+        "name": "Bob",
+        "weight": 1
+      },
+      {
+        "key": "",
+        "name": "Carol",
+        "weight": 10
+      }
+    ],
+    "total": 16,
+    "ticket": 5,
+    "winnerIndex": 1,
+    "atOrBelow": 1,
+    "dividing": 1,
+    "prevStopPos": 2,
+    "prevTotal": 10,
+    "startAt": "2026-11-21T18:37:00.75Z",
+    "durationMs": 60000
+  },
+  "startAtMs": 1795286220750,
+  "segments": [
+    {
+      "slot": 0,
+      "piece": 0,
+      "from": 0,
+      "len": 5
+    },
+    {
+      "slot": 1,
+      "piece": 0,
+      "from": 5,
+      "len": 1
+    },
+    {
+      "slot": 2,
+      "piece": 0,
+      "from": 6,
+      "len": 10
+    }
+  ],
+  "stopPos": 5,
+  "startDeg": 270,
+  "endDeg": 236.25,
+  "turns": 40,
+  "deltaDeg": 14726.25,
+  "samples": [
+    {
+      "p": 0,
+      "rotationDeg": 270
+    },
+    {
+      "p": 0.1,
+      "rotationDeg": 4260.813749999998
+    },
+    {
+      "p": 0.25,
+      "rotationDeg": 8783.61328125
+    },
+    {
+      "p": 0.5,
+      "rotationDeg": 13155.46875
+    },
+    {
+      "p": 0.75,
+      "rotationDeg": 14766.15234375
+    },
+    {
+      "p": 0.9,
+      "rotationDeg": 14981.52375
+    },
+    {
+      "p": 0.999,
+      "rotationDeg": 14996.249985273751
+    },
+    {
+      "p": 1,
+      "rotationDeg": 14996.25
+    }
+  ]
+}

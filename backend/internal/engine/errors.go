@@ -16,7 +16,7 @@ var (
 	ErrHandleRequired = errors.New("engine: pick a handle first")
 	ErrBusy           = errors.New("engine: auction busy")
 	ErrUnavailable    = errors.New("engine: auction unavailable")
-	ErrRateLimited    = errors.New("engine: too many table-wide commands; wait a moment")
+	ErrRateLimited    = errors.New("engine: too many commands of this kind; wait a moment")
 
 	// errNotOwner: another instance holds the lease (ADR-0003).
 	errNotOwner = errors.New("engine: lease held by another instance")

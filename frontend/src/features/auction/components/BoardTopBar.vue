@@ -10,8 +10,8 @@ import {
   APopover,
   ASelect,
   AStatusPill,
-  ATooltip,
 } from '@/shared/ui'
+import { useRouter } from 'vue-router'
 import {
   BuiltinAuctionTypes,
   MaxAuctionNameLength,
@@ -31,7 +31,15 @@ const emit = defineEmits<{ newAuction: []; endAuction: [] }>()
 const { t } = useI18n()
 const fmt = useFormat()
 const store = useAuctionStore()
+const router = useRouter()
 const rename = useCommand()
+
+/** The wheel spins this auction's lots (M2-01); a normal link for new tabs, routed in place. */
+function openWheel(event: MouseEvent) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+  event.preventDefault()
+  void router.push('/wheel')
+}
 const retype = useCommand()
 
 const meta = computed(() => store.live?.meta)
@@ -223,13 +231,9 @@ async function applyType(close: () => void) {
       >
         {{ t('topBar.newAuction') }}
       </AButton>
-      <ATooltip :text="t('topBar.wheelSoon')">
-        <template #default="{ describedBy }">
-          <AButton icon-start="target" soft-disabled :aria-describedby="describedBy">
-            {{ t('topBar.spinWheel') }}
-          </AButton>
-        </template>
-      </ATooltip>
+      <AButton icon-start="target" href="/wheel" data-test="top-spin-wheel" @click="openWheel">
+        {{ t('topBar.spinWheel') }}
+      </AButton>
       <AButton
         v-if="store.isLive"
         variant="danger"

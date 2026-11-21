@@ -1,0 +1,90 @@
+{
+  "name": "no-dividing",
+  "description": "re-spin after first-spin: starts at its rest angle; random duration 8–16 s drew 9,876 ms",
+  "spin": {
+    "id": "spin-no-dividing",
+    "slots": [
+      {
+        "key": "lot-a",
+        "weight": 100
+      },
+      {
+        "key": "lot-b",
+        "weight": 200
+      },
+      {
+        "key": "lot-c",
+        "weight": 700
+      }
+    ],
+    "total": 1000,
+    "ticket": 50,
+    "winnerIndex": 0,
+    "atOrBelow": 100,
+    "dividing": 1,
+    "prevStopPos": 450,
+    "prevTotal": 1000,
+    "startAt": "2026-11-21T18:31:00.75Z",
+    "durationMs": 9876
+  },
+  "startAtMs": 1795285860750,
+  "segments": [
+    {
+      "slot": 0,
+      "piece": 0,
+      "from": 0,
+      "len": 100
+    },
+    {
+      "slot": 1,
+      "piece": 0,
+      "from": 100,
+      "len": 200
+    },
+    {
+      "slot": 2,
+      "piece": 0,
+      "from": 300,
+      "len": 700
+    }
+  ],
+  "stopPos": 50,
+  "startDeg": 197.82,
+  "endDeg": 341.82,
+  "turns": 7,
+  "deltaDeg": 2664,
+  "samples": [
+    {
+      "p": 0,
+      "rotationDeg": 197.82
+    },
+    {
+      "p": 0.1,
+      "rotationDeg": 919.7639999999997
+    },
+    {
+      "p": 0.25,
+      "rotationDeg": 1737.945
+    },
+    {
+      "p": 0.5,
+      "rotationDeg": 2528.82
+    },
+    {
+      "p": 0.75,
+      "rotationDeg": 2820.195
+    },
+    {
+      "p": 0.9,
+      "rotationDeg": 2859.156
+    },
+    {
+      "p": 0.999,
+      "rotationDeg": 2861.819997336
+    },
+    {
+      "p": 1,
+      "rotationDeg": 2861.82
+    }
+  ]
+}

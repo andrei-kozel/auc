@@ -32,6 +32,8 @@ const (
 	CmdAuctionSetType = "auction.setType"
 	CmdAuctionEnd     = "auction.end"
 	CmdUndo           = "undo"
+	CmdWheelSpin      = "wheel.spin"
+	CmdWheelConfirm   = "wheel.confirm"
 )
 
 // LinkKind names an external catalogue a lot can link to.
@@ -208,6 +210,23 @@ type SetAuctionType struct {
 // EndAuction ends the auction with the given top lot as winner, or without a winner (null).
 type EndAuction struct {
 	WinnerLotID *string `json:"winnerLotId" tstype:"string | null,required"`
+}
+
+// WheelSpin spins the auction wheel: the server draws the ticket and the duration and records
+// them in WheelSpun (m2-design §2.2). Refused while the timer runs or bids wait in the queue.
+type WheelSpin struct{}
+
+// WheelConfirm ends the auction with the winner of the latest spin, named by the seq of its
+// WheelSpun. Refused when that spin is not the latest or the lots changed since
+// (spin_stale), and while bids wait in the queue (queue_not_empty).
+type WheelConfirm struct {
+	SpinSeq int64 `json:"spinSeq"`
+}
+
+// WheelItem is one row of a streamer's own wheel list (m2-design §5): a name and its weight.
+type WheelItem struct {
+	Name   string `json:"name"`
+	Amount int64  `json:"amount"`
 }
 
 // Undo reverses the events with the given seqs (and nothing else; dependents must be listed).

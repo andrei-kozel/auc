@@ -143,6 +143,7 @@ const state = (seq: number): AuctionState => ({
   timer: { state: 'stopped', remainingMs: 600000, runMs: 0 },
   lots: [],
   pending: [],
+  spin: null,
   limits: { maxBids: 10000, maxLots: 2000 },
 })
 
@@ -732,6 +733,37 @@ describe('realtime client', () => {
     client.close()
   })
 
+  it('drops and resumes a held socket (no auction) on offline/online, refetching on open', () => {
+    const onOpen = vi.fn<() => void>()
+    const { client, sockets, last } = setup({ onOpen })
+    const release = client.hold()
+    const first = last()
+    first.open()
+    window.dispatchEvent(new Event('offline'))
+    expect(first.closedWith).toEqual({ code: 1000, reason: undefined })
+    expect(client.status.value).toBe('reconnecting')
+    window.dispatchEvent(new Event('online'))
+    expect(sockets).toHaveLength(2)
+    last().open()
+    expect(onOpen).toHaveBeenCalledTimes(2)
+    expect(client.status.value).toBe('open')
+    release()
+    client.close()
+  })
+
+  it('reports a clock offset change from hello (and only a change)', () => {
+    const onClockChange = vi.fn<() => void>()
+    const { client, last } = setup({ onClockChange, now: () => 1_000 })
+    client.hold()
+    last().open()
+    last().receive({ type: 'hello', serverTime: 4_000 })
+    expect(client.clockOffset()).toBe(3_000)
+    expect(onClockChange).toHaveBeenCalledTimes(1)
+    last().receive({ type: 'hello', serverTime: 4_000 })
+    expect(onClockChange).toHaveBeenCalledTimes(1)
+    client.close()
+  })
+
   it('keeps an open socket on an online event without a preceding offline', () => {
     const { client, sockets, last } = setup()
     client.subscribe('a1', subscriber())
@@ -822,6 +854,19 @@ describe('realtime client', () => {
       document.dispatchEvent(new Event('visibilitychange'))
     }
 
+    it('reconnects a held socket (own list, no auction) after a long time hidden', () => {
+      const { client, sockets, last } = setup({ liveness })
+      client.hold()
+      const first = last()
+      first.open()
+      setVisibility('hidden')
+      vi.setSystemTime(Date.now() + 20_000)
+      setVisibility('visible')
+      expect(first.closedWith).toEqual({ code: 1000, reason: undefined })
+      expect(sockets).toHaveLength(2)
+      client.close()
+    })
+
     it('reconnects and resumes after a long time hidden', async () => {
       const { client, sockets, last } = setup({ liveness })
       client.subscribe('a1', subscriber(), { afterSeq: 3 })
@@ -858,5 +903,51 @@ describe('realtime client', () => {
     last().receive({ type: 'auction', auctionId: 'a2' }) // no status: ignored
     expect(onAuctionAnnounced).toHaveBeenCalledTimes(1)
     expect(onAuctionAnnounced).toHaveBeenCalledWith({ auctionId: 'a2', status: 'live' })
+  })
+  it('holds a connection without a subscription for user messages (M2 wheel)', () => {
+    const onWheel = vi.fn<(message: { version: number; spin?: unknown }) => void>()
+    const onOpen = vi.fn<() => void>()
+    const { client, sockets, last } = setup({ idleCloseMs: 5000, onWheel, onOpen })
+    const release = client.hold()
+    expect(sockets).toHaveLength(1)
+    last().open()
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(last().sent).toEqual([])
+
+    last().receive({ type: 'wheel', version: 3 })
+    expect(onWheel).toHaveBeenLastCalledWith({ version: 3 })
+    const spin = { id: 's1' } as unknown as LiveServerMessage['spin']
+    last().receive({ type: 'wheel', version: 3, spin })
+    expect(onWheel).toHaveBeenLastCalledWith({ version: 3, spin })
+    last().receive({ type: 'wheel' }) // no version: ignored
+    expect(onWheel).toHaveBeenCalledTimes(2)
+
+    // A reconnect reports the new socket open too (the own list refetches then).
+    last().serverClose(1006)
+    vi.advanceTimersByTime(30_000)
+    expect(sockets).toHaveLength(2)
+    last().open()
+    expect(onOpen).toHaveBeenCalledTimes(2)
+
+    release()
+    release() // idempotent
+    vi.advanceTimersByTime(4999)
+    expect(last().closedWith).toBeUndefined()
+    vi.advanceTimersByTime(1)
+    expect(last().closedWith).toEqual({ code: 1000, reason: undefined })
+    expect(client.status.value).toBe('idle')
+  })
+
+  it('keeps the socket while a hold remains after the last subscription goes', () => {
+    const { client, last } = setup({ idleCloseMs: 5000 })
+    const release = client.hold()
+    const stop = client.subscribe('a1', subscriber())
+    last().open()
+    stop()
+    vi.advanceTimersByTime(10_000)
+    expect(last().closedWith).toBeUndefined()
+    release()
+    vi.advanceTimersByTime(5000)
+    expect(last().closedWith).toBeDefined()
   })
 })

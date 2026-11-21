@@ -1,0 +1,80 @@
+{
+  "name": "tiny-slice",
+  "description": "a slice of weight 1 in a pool of 10^9 wins: stopPos = 999,999,999",
+  "spin": {
+    "id": "spin-tiny-slice",
+    "slots": [
+      {
+        "key": "lot-a",
+        "weight": 999999999
+      },
+      {
+        "key": "lot-b",
+        "weight": 1
+      }
+    ],
+    "total": 1000000000,
+    "ticket": 999999999,
+    "winnerIndex": 1,
+    "atOrBelow": 1,
+    "dividing": 1,
+    "prevStopPos": 0,
+    "prevTotal": 0,
+    "startAt": "2026-11-21T18:34:00.75Z",
+    "durationMs": 20000
+  },
+  "startAtMs": 1795286040750,
+  "segments": [
+    {
+      "slot": 0,
+      "piece": 0,
+      "from": 0,
+      "len": 999999999
+    },
+    {
+      "slot": 1,
+      "piece": 0,
+      "from": 999999999,
+      "len": 1
+    }
+  ],
+  "stopPos": 999999999,
+  "startDeg": 0,
+  "endDeg": 1.800000291041215e-7,
+  "turns": 13,
+  "deltaDeg": 4680.00000018,
+  "samples": [
+    {
+      "p": 0,
+      "rotationDeg": 0
+    },
+    {
+      "p": 0.1,
+      "rotationDeg": 1268.2800000487796
+    },
+    {
+      "p": 0.25,
+      "rotationDeg": 2705.6250001040626
+    },
+    {
+      "p": 0.5,
+      "rotationDeg": 4095.0000001575
+    },
+    {
+      "p": 0.75,
+      "rotationDeg": 4606.875000177188
+    },
+    {
+      "p": 0.9,
+      "rotationDeg": 4675.3200001798195
+    },
+    {
+      "p": 0.999,
+      "rotationDeg": 4679.9999955
+    },
+    {
+      "p": 1,
+      "rotationDeg": 4680.00000018
+    }
+  ]
+}

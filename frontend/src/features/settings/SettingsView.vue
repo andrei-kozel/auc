@@ -12,6 +12,7 @@ import SettingRow from './components/SettingRow.vue'
 import AuctionTypesSection from './components/AuctionTypesSection.vue'
 import AppearanceSection from './components/AppearanceSection.vue'
 import HotkeysSection from './components/HotkeysSection.vue'
+import WheelSection from './components/WheelSection.vue'
 import { useAuthStore } from '@/features/auth/store'
 import { RouterLink } from 'vue-router'
 
@@ -70,6 +71,7 @@ const toc = computed(() => [
   { id: 'timer', label: t('settings.timer.title') },
   { id: 'display', label: t('settings.display.title') },
   { id: 'types', label: t('auctionTypesSettings.title') },
+  { id: 'wheel', label: t('wheelSettings.title') },
   { id: 'appearance', label: t('appearance.title') },
   { id: 'hotkeys', label: t('hotkeys.title') },
   { id: 'account', label: t('accountSettings.title') },
@@ -103,6 +105,7 @@ async function save() {
       target.timer = next.timer
       target.display = next.display
       target.auctionTypes = next.auctionTypes
+      target.wheel = next.wheel
     })
     draft.value = structuredClone(store.settings) as Settings
     toast.show({ message: t('settings.saved'), tone: 'success' })
@@ -294,6 +297,11 @@ onMounted(reload)
                 v-model="draft.auctionTypes"
                 @valid="(ok) => valid('auctionTypes', ok)"
               />
+            </section>
+
+            <section id="wheel" class="settings__card" aria-labelledby="settings-wheel">
+              <h2 id="settings-wheel" class="settings__h2">{{ t('wheelSettings.title') }}</h2>
+              <WheelSection v-model="draft.wheel" @valid="(ok) => valid('wheel', ok)" />
             </section>
 
             <div

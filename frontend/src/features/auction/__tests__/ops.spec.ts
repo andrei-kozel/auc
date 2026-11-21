@@ -24,6 +24,11 @@ function goldenFixtures(): OpsFixture[] {
 
 const golden = goldenFixtures()
 
+/** Fixtures written before M2 have no `spin`: the snapshot's `spin: null`. */
+function withSpin(value: OpsFixture['after']): OpsFixture['after'] {
+  return { ...value, spin: value.spin ?? null }
+}
+
 describe('applyOps', () => {
   it.each(opsScenarios.map((f) => [f.name, f] as const))('hand-written: %s', (_name, fixture) => {
     const after = applyOps(fromState(fixture.before), fixture.events)
@@ -37,7 +42,7 @@ describe('applyOps', () => {
 
   it.each(golden.map((f) => [f.name, f] as const))('golden: %s', (_name, fixture) => {
     const after = applyOps(fromState(fixture.before), fixture.events)
-    expect(toState(after)).toEqual(fixture.after)
+    expect(toState(after)).toEqual(withSpin(fixture.after))
   })
 
   it('applies a batch one event at a time with the same result', () => {

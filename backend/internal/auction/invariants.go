@@ -14,6 +14,7 @@ import "fmt"
 //     (never plain manual bids); a negative bid is a manual correction in a lot
 //   - the timer fields match its state; an ended auction has a winner, an end time and an
 //     empty pending queue
+//   - the latest spin, if any, is consistent (checkSpin) and was recorded by an earlier event
 func Check(s Auction) error {
 	lotIDs := map[string]bool{}
 	numbers := map[int]bool{}
@@ -92,6 +93,41 @@ func Check(s Auction) error {
 	}
 	if s.Status == StatusLive && (s.Winner != nil || !s.EndedAt.IsZero()) {
 		return fmt.Errorf("live auction has a winner or end time")
+	}
+	if s.Spin != nil {
+		if err := checkSpin(*s.Spin); err != nil {
+			return err
+		}
+		if s.Spin.Seq <= 0 || s.Spin.Seq > s.Seq {
+			return fmt.Errorf("spin seq %d is not an earlier event (state seq %d)", s.Spin.Seq, s.Seq)
+		}
+	}
+	if s.Winner != nil {
+		return checkWinner(*s.Winner, s.Spin)
+	}
+	return nil
+}
+
+// checkWinner: chances are consistent (Effective ≤ AtOrBelow ≤ PoolTotal, or both zero for
+// auctions ended before M2 and ends without a winner), and a wheel winner is the winner of
+// the latest spin, which nothing can replace after the end.
+func checkWinner(w Winner, sp *Spin) error {
+	if w.PoolTotal < 0 || w.AtOrBelow < 0 || (w.PoolTotal == 0 && w.AtOrBelow != 0) ||
+		(w.PoolTotal > 0 && (w.Effective > w.AtOrBelow || w.AtOrBelow > w.PoolTotal)) {
+		return fmt.Errorf("winner chances are inconsistent: effective %d, at or below %d, pool %d", w.Effective, w.AtOrBelow, w.PoolTotal)
+	}
+	if w.Method != EndWheel {
+		if w.SpinSeq != 0 {
+			return fmt.Errorf("%s winner names spin %d", w.Method, w.SpinSeq)
+		}
+		return nil
+	}
+	if sp == nil || sp.Seq != w.SpinSeq {
+		return fmt.Errorf("wheel winner names spin %d, the latest spin is %+v", w.SpinSeq, sp)
+	}
+	slot := sp.Slots[sp.WinnerIndex]
+	if w.LotID != slot.Key || w.Effective != slot.Weight || w.PoolTotal != sp.Total || w.AtOrBelow != sp.AtOrBelow {
+		return fmt.Errorf("wheel winner %+v does not match spin %d", w, sp.Seq)
 	}
 	return nil
 }

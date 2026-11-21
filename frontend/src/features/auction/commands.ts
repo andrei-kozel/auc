@@ -59,6 +59,29 @@ export function commandsPath(auctionId: string): string {
 }
 
 /**
+ * Runs `request` and retries it on network errors and 503 busy/unavailable up to three times
+ * (0.5 / 1 / 2 s, or the server's Retry-After). The caller keeps the request idempotent (the
+ * same `clientCmdId` / `clientSpinId` in every attempt). Rejects with the last error.
+ */
+export async function withRetries<T>(
+  request: () => Promise<T>,
+  options: Pick<SendOptions, 'signal' | 'onRetry'> = {},
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request()
+    } catch (error) {
+      const delay = retry.delaysMs[attempt]
+      if (delay === undefined || !retriable(error)) throw error
+      options.onRetry?.(error, attempt + 1)
+      const hinted =
+        isApiError(error) && error.retryAfter !== undefined ? error.retryAfter * 1000 : 0
+      await retry.sleep(Math.max(delay, hinted), options.signal)
+    }
+  }
+}
+
+/**
  * POSTs a command. Retries network errors and 503 busy/unavailable up to three times with the
  * same id (0.5 / 1 / 2 s, or the server's Retry-After). Rejects with `ApiError`.
  */
@@ -70,18 +93,8 @@ export async function sendCommand<T extends CommandType>(
 ): Promise<CommandResult> {
   const body: CommandRequest = { clientCmdId: newClientCmdId(), type, payload }
   if (options.expectSeq !== undefined) body.expectSeq = options.expectSeq
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await api.post<CommandResult>(commandsPath(auctionId), body, {
-        signal: options.signal,
-      })
-    } catch (error) {
-      const delay = retry.delaysMs[attempt]
-      if (delay === undefined || !retriable(error)) throw error
-      options.onRetry?.(error, attempt + 1)
-      const hinted =
-        isApiError(error) && error.retryAfter !== undefined ? error.retryAfter * 1000 : 0
-      await retry.sleep(Math.max(delay, hinted), options.signal)
-    }
-  }
+  return withRetries(
+    () => api.post<CommandResult>(commandsPath(auctionId), body, { signal: options.signal }),
+    options,
+  )
 }

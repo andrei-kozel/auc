@@ -34,6 +34,7 @@ func (v *view) state(s *auction.Auction) dto.AuctionState {
 		Lots:    make([]dto.Lot, len(s.Lots)),
 		Pending: make([]dto.Bid, len(s.Pending)),
 		Limits:  v.limits,
+		Spin:    spinDTO(s, eff),
 	}
 	for i, l := range s.Lots {
 		out.Lots[i] = dto.NewLot(l, eff[i], pv)
@@ -45,6 +46,36 @@ func (v *view) state(s *auction.Auction) dto.AuctionState {
 }
 
 func (v *view) bid(b auction.Bid) dto.Bid { return dto.NewBid(b, v.privileged()) }
+
+// spinDTO is the auction wheel's latest spin as clients see it, or nil. eff is
+// auction.Effective(s.Lots).
+func spinDTO(s *auction.Auction, eff []int64) *dto.Spin {
+	if s.Spin == nil {
+		return nil
+	}
+	out := dto.NewSpin(*s.Spin, spinCurrent(s, eff))
+	return &out
+}
+
+// spinCurrent is auction.SpinCurrent computed from eff = auction.Effective(s.Lots), which the
+// differ has already: one pass over the lots, no allocation (it runs after every event).
+func spinCurrent(s *auction.Auction, eff []int64) bool {
+	sp := s.Spin
+	if sp == nil || s.Status != auction.StatusLive {
+		return false
+	}
+	j := 0
+	for i, l := range s.Lots {
+		if eff[i] <= 0 {
+			continue
+		}
+		if j >= len(sp.Slots) || sp.Slots[j].Key != l.ID || sp.Slots[j].Weight != eff[i] {
+			return false
+		}
+		j++
+	}
+	return j == len(sp.Slots)
+}
 
 func meta(s *auction.Auction) dto.AuctionMeta {
 	m := dto.AuctionMeta{
@@ -62,7 +93,10 @@ func meta(s *auction.Auction) dto.AuctionMeta {
 }
 
 func winnerDTO(w auction.Winner) *dto.Winner {
-	return &dto.Winner{LotID: w.LotID, LotName: w.LotName, Total: w.Total, Effective: w.Effective, Method: string(w.Method)}
+	return &dto.Winner{
+		LotID: w.LotID, LotName: w.LotName, Total: w.Total, Effective: w.Effective, Method: string(w.Method),
+		PoolTotal: w.PoolTotal, AtOrBelow: w.AtOrBelow, SpinSeq: w.SpinSeq,
+	}
 }
 
 func timerDTO(t auction.Timer) dto.Timer {
@@ -82,7 +116,10 @@ func summaryDTO(r summaryRow) dto.AuctionSummary {
 		CreatedAt: r.CreatedAt, EndedAt: r.EndedAt, LotCount: r.LotCount, BidCount: r.BidCount, Total: r.Total,
 	}
 	if r.EndMethod != nil {
-		w := &dto.Winner{LotID: r.WinnerLotID, LotName: r.WinnerName, Method: *r.EndMethod}
+		w := &dto.Winner{
+			LotID: r.WinnerLotID, LotName: r.WinnerName, Method: *r.EndMethod, Effective: r.WinnerEffective,
+			PoolTotal: r.WinnerPool, AtOrBelow: r.WinnerAtOrBelow, SpinSeq: r.WinnerSpinSeq,
+		}
 		if r.WinnerTotal != nil {
 			w.Total = *r.WinnerTotal
 		}

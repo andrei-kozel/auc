@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -53,6 +54,12 @@ type Options struct {
 	UndoCommands []string
 	UndoEvery    time.Duration // 1 s
 	UndoBurst    int           // 20
+	// SpinCommands (wheel.spin) have a bucket of their own per auction: SpinBurst at once,
+	// then one per SpinEvery (m2-design §4). With spin_in_progress this bounds spins to
+	// about one per spin duration. wheel.confirm is not limited.
+	SpinCommands []string
+	SpinEvery    time.Duration // 2 s
+	SpinBurst    int           // 3
 	Entitlements auction.Entitlements
 	// CheckInvariants runs auction.Check after every event (ENV=dev and tests); a violation
 	// is logged at error level and stops the actor.
@@ -63,6 +70,9 @@ type Options struct {
 	OnAuctionChange func(streamerID, auctionID, status string)
 	NewID           func() string
 	Now             func() time.Time
+	// Random draws wheel tickets and durations: uniform in [0, n). Default
+	// auction.RandomFrom(crypto/rand.Reader); tests inject a seeded one (m2-design W1).
+	Random func(n int64) (int64, error)
 }
 
 func (o Options) withDefaults() Options {
@@ -87,6 +97,8 @@ func (o Options) withDefaults() Options {
 	def(&o.AcquireRetry, 3*time.Second)
 	def(&o.HeavyEvery, 3*time.Second)
 	def(&o.UndoEvery, time.Second)
+	def(&o.SpinEvery, 2*time.Second)
+	defInt(&o.SpinBurst, 3)
 	defInt(&o.UndoBurst, 20)
 	defInt(&o.Mailbox, 256)
 	defInt(&o.Control, 64)
@@ -103,6 +115,9 @@ func (o Options) withDefaults() Options {
 	if o.UndoCommands == nil {
 		o.UndoCommands = []string{auction.CmdUndo}
 	}
+	if o.SpinCommands == nil {
+		o.SpinCommands = []string{auction.CmdWheelSpin}
+	}
 	if o.Entitlements.MaxBids <= 0 {
 		o.Entitlements.MaxBids = auction.DefaultMaxBids
 	}
@@ -114,6 +129,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.Random == nil {
+		o.Random = auction.RandomFrom(rand.Reader)
 	}
 	return o
 }
@@ -138,7 +156,7 @@ type Engine struct {
 	leaseHealthy atomic.Bool
 	background   sync.WaitGroup // snapshot writers
 
-	// rules is the newest timer-rules version seen per streamer, so an actor that registers
+	// rules is the newest settings version seen per streamer, so an actor that registers
 	// after a change (or receives changes out of order) applies the newest one.
 	rulesMu sync.Mutex
 	rules   map[string]versionedRules
@@ -152,6 +170,7 @@ type Engine struct {
 type versionedRules struct {
 	version int
 	rules   auction.TimerRules
+	wheel   auction.WheelRules
 }
 
 // hooks let tests inject failures into the database paths.
@@ -193,6 +212,8 @@ func (e *Engine) commit(ctx context.Context, b commitBatch) error {
 func (e *Engine) isHeavy(typ string) bool { return slices.Contains(e.opts.HeavyCommands, typ) }
 
 func (e *Engine) isUndo(typ string) bool { return slices.Contains(e.opts.UndoCommands, typ) }
+
+func (e *Engine) isSpin(typ string) bool { return slices.Contains(e.opts.SpinCommands, typ) }
 
 // Start runs the batched lease renewal until ctx is done or Drain is called.
 func (e *Engine) Start(ctx context.Context) {
@@ -310,13 +331,14 @@ func waitGroup(ctx context.Context, wg *sync.WaitGroup) error {
 
 // --- settings -----------------------------------------------------------------------------
 
-// SettingsChanged hands new timer rules (settings version) to the streamer's live actor.
-// Older versions than the actor already has are ignored; an actor that registers later
-// picks the newest version up when it starts (review finding 8).
-func (e *Engine) SettingsChanged(streamerID string, version int, rules auction.TimerRules) {
+// SettingsChanged hands new timer and wheel rules (settings version) to the streamer's live
+// actor. Older versions than the actor already has are ignored; an actor that registers
+// later picks the newest version up when it starts (review finding 8).
+func (e *Engine) SettingsChanged(streamerID string, version int, timer auction.TimerRules, wheel auction.WheelRules) {
+	r := versionedRules{version: version, rules: timer, wheel: wheel}
 	e.rulesMu.Lock()
 	if cur, ok := e.rules[streamerID]; !ok || version > cur.version {
-		e.rules[streamerID] = versionedRules{version: version, rules: rules}
+		e.rules[streamerID] = r
 	}
 	e.rulesMu.Unlock()
 	for _, a := range e.liveActors() {
@@ -324,7 +346,7 @@ func (e *Engine) SettingsChanged(streamerID string, version int, rules auction.T
 			continue
 		}
 		select {
-		case a.ctl <- func(a *actor) { a.applyRules(version, rules) }:
+		case a.ctl <- func(a *actor) { a.applyRules(r) }:
 		case <-a.done:
 		case <-time.After(time.Second):
 			// The actor re-reads e.rules after its next batch; nothing is lost.

@@ -85,7 +85,8 @@
     "limits": {
       "maxBids": 10000,
       "maxLots": 2000
-    }
+    },
+    "spin": null
   },
   "events": [
     {
@@ -214,6 +215,7 @@
     "limits": {
       "maxBids": 10000,
       "maxLots": 2000
-    }
+    },
+    "spin": null
   }
 }

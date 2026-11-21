@@ -21,6 +21,7 @@ type Metrics struct {
 	httpRequests *prometheus.CounterVec
 	httpDuration *prometheus.HistogramVec
 	wsConns      prometheus.Gauge
+	wheelSpins   *prometheus.CounterVec
 }
 
 // New creates the registry with Go runtime, process and build-info collectors.
@@ -51,9 +52,34 @@ func New(version string, roles []string) *Metrics {
 			Name: "auc_ws_connections",
 			Help: "Open privileged WebSocket connections.",
 		}),
+		wheelSpins: NewWheelSpins(),
 	}
-	reg.MustRegister(build, m.httpRequests, m.httpDuration, m.wsConns)
+	reg.MustRegister(build, m.httpRequests, m.httpDuration, m.wsConns, m.wheelSpins)
 	return m
+}
+
+// Wheel names for WheelSpin.
+const (
+	WheelAuction = "auction" // the live auction's wheel (wheel.spin)
+	WheelOwn     = "own"     // the streamer's own wheel list (POST /api/v1/wheel/spin)
+)
+
+// NewWheelSpins returns an unregistered auc_wheel_spins_total, for components built without
+// the process registry (tests).
+func NewWheelSpins() *prometheus.CounterVec {
+	return prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "auc_wheel_spins_total",
+		Help: "Wheel spins drawn, by wheel (auction or own).",
+	}, []string{"wheel"})
+}
+
+// WheelSpin returns the spin counter of one wheel (WheelAuction or WheelOwn). m may be nil:
+// the counter then counts into a private vector.
+func (m *Metrics) WheelSpin(wheel string) prometheus.Counter {
+	if m == nil {
+		return NewWheelSpins().WithLabelValues(wheel)
+	}
+	return m.wheelSpins.WithLabelValues(wheel)
 }
 
 // Handler serves /metrics.

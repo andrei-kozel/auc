@@ -23,7 +23,8 @@ type ErrorBody struct {
 	AuctionID string `json:"auctionId,omitempty"`
 	// Limit names the limit that was reached: bids, lots or saves (limit).
 	Limit string `json:"limit,omitempty"`
-	// Count is the number of pending bids that block ending the auction (queue_not_empty).
+	// Count is the number of pending bids that block ending the auction or spinning the
+	// wheel (queue_not_empty).
 	Count *int `json:"count,omitempty"`
 }
 
@@ -53,7 +54,13 @@ const (
 	CodeLiveAuctionExists = "live_auction_exists" // 409, with AuctionID
 	CodeHandleRequired    = "handle_required"     // 403: pick a handle before creating an auction
 	CodeBusy              = "busy"                // 503 + Retry-After: retry with the same clientCmdId
-	CodeQueueNotEmpty     = "queue_not_empty"     // 409, with Count: place or delete pending bids before ending
+	CodeQueueNotEmpty     = "queue_not_empty"     // 409, with Count: place or delete pending bids before ending or spinning
+
+	// Wheel (docs/architecture/m2-design.md §2.1, §11).
+	CodeWheelEmpty     = "wheel_empty"      // 409: no slot with weight > 0
+	CodeSpinInProgress = "spin_in_progress" // 409: the previous spin has not stopped yet
+	CodeSpinStale      = "spin_stale"       // 409: wheel.confirm of a spin that is not the latest, or the lots changed since
+	CodeTimerRunning   = "timer_running"    // 409: wheel.spin while the auction timer runs
 
 	// Saves (§8.2).
 	CodeSaveNameTaken = "save_name_taken" // 409
