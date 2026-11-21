@@ -13,12 +13,28 @@ import {
 /** Code used when the request never got an HTTP response (offline, DNS, CORS, reset). */
 export const CodeNetwork = 'network'
 
+/** Optional fields of an `ErrorBody` (M1 §5): kept on the `ApiError`. */
+export interface ApiErrorDetails {
+  /** conflict: the current seq (or settings version). */
+  seq?: number
+  /** dependents: the seqs that block an undo. */
+  seqs?: number[]
+  /** live_auction_exists: the live auction. */
+  auctionId?: string
+  /** limit: which limit ("bids", "lots", "saves"). */
+  limit?: string
+}
+
 /**
  * A failed API call. `code` is the backend's stable error code (see generated/dto `Code*`),
  * or one derived from the status when the body is not an `ErrorBody`, or `network`.
  */
 export class ApiError extends Error {
   override readonly name = 'ApiError'
+  readonly seq?: number
+  readonly seqs?: number[]
+  readonly auctionId?: string
+  readonly limit?: string
 
   constructor(
     /** HTTP status; 0 when there was no response. */
@@ -27,8 +43,13 @@ export class ApiError extends Error {
     message: string,
     /** Seconds to wait before retrying (from `Retry-After`), when the server sent one. */
     readonly retryAfter?: number,
+    details: ApiErrorDetails = {},
   ) {
     super(message)
+    if (details.seq !== undefined) this.seq = details.seq
+    if (details.seqs !== undefined) this.seqs = details.seqs
+    if (details.auctionId !== undefined) this.auctionId = details.auctionId
+    if (details.limit !== undefined) this.limit = details.limit
   }
 }
 
@@ -63,13 +84,24 @@ export function parseRetryAfter(header: string | null, now = Date.now()): number
   return Math.max(0, Math.ceil((date - now) / 1000))
 }
 
-function isErrorBody(value: unknown): value is ErrorBody {
+type ErrorBodyWithDetails = ErrorBody & { [K in keyof ApiErrorDetails]?: unknown }
+
+function isErrorBody(value: unknown): value is ErrorBodyWithDetails {
   return (
     typeof value === 'object' &&
     value !== null &&
     typeof (value as ErrorBody).code === 'string' &&
     (value as ErrorBody).code !== ''
   )
+}
+
+function detailsOf(body: ErrorBodyWithDetails): ApiErrorDetails {
+  const details: ApiErrorDetails = {}
+  if (typeof body.seq === 'number') details.seq = body.seq
+  if (Array.isArray(body.seqs)) details.seqs = body.seqs.filter((s) => typeof s === 'number')
+  if (typeof body.auctionId === 'string' && body.auctionId) details.auctionId = body.auctionId
+  if (typeof body.limit === 'string' && body.limit) details.limit = body.limit
+  return details
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -86,7 +118,13 @@ async function toApiError(response: Response): Promise<ApiError> {
   const body = await readJson(response)
   const retryAfter = parseRetryAfter(response.headers.get('Retry-After'))
   if (isErrorBody(body)) {
-    return new ApiError(response.status, body.code, body.message || body.code, retryAfter)
+    return new ApiError(
+      response.status,
+      body.code,
+      body.message || body.code,
+      retryAfter,
+      detailsOf(body),
+    )
   }
   const code =
     statusCodes[response.status] ?? (response.status >= 500 ? CodeInternal : CodeBadRequest)

@@ -76,6 +76,18 @@ const en = {
     logoutAllHint: 'Ends your sessions on every device, including this one.',
     logoutFailed: 'Couldn’t log out. Try again.',
   },
+  connection: {
+    live: 'Live',
+    connecting: 'Connecting…',
+    reconnecting: 'Reconnecting…',
+    offline: 'Offline',
+    reconnectingBanner:
+      'Live updates paused: the connection to {app} was lost. The board catches up by itself when it’s back.',
+    retryNow: 'Retry now',
+    unauthorizedBanner: 'Your session ended. Log in again to keep running the auction.',
+    login: 'Log in',
+    forbiddenBanner: 'You no longer have access to this auction.',
+  },
 }
 
 export type MessageSchema = typeof en

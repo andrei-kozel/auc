@@ -47,6 +47,19 @@ describe('http', () => {
     expect(isApiError(error, 'has_handle')).toBe(false)
   })
 
+  it('keeps the optional ErrorBody fields (seq, seqs, auctionId, limit)', async () => {
+    mockFetch(() => json(409, { code: 'conflict', message: 'stale', seq: 42 }))
+    expect(await failure(api.post('/x'))).toMatchObject({ code: 'conflict', seq: 42 })
+    mockFetch(() => json(409, { code: 'dependents', message: 'd', seqs: [3, 4] }))
+    expect(await failure(api.post('/x'))).toMatchObject({ seqs: [3, 4] })
+    mockFetch(() => json(409, { code: 'live_auction_exists', message: 'l', auctionId: 'a1' }))
+    expect(await failure(api.post('/x'))).toMatchObject({ auctionId: 'a1' })
+    mockFetch(() => json(409, { code: 'limit', message: 'l', limit: 'bids' }))
+    const limit = await failure(api.post('/x'))
+    expect(limit).toMatchObject({ code: 'limit', limit: 'bids' })
+    expect(limit.seq).toBeUndefined()
+  })
+
   it('reads Retry-After on 429', async () => {
     mockFetch(() =>
       json(429, { code: 'rate_limited', message: 'slow down' }, { 'Retry-After': '7' }),

@@ -1,14 +1,19 @@
 /**
- * Privileged realtime client (ADR-0005): one WebSocket per tab, shared by every auction the tab
- * follows. Connects lazily on the first subscription, reconnects with exponential backoff and
- * full jitter, resumes each auction with `afterSeq`, and delivers events strictly in seq order.
+ * Privileged realtime client (ADR-0005, M1 design §6–§7.1): one WebSocket per tab, shared by
+ * every auction the tab follows. Connects lazily on the first subscription, reconnects with
+ * exponential backoff and full jitter, and resumes each auction with `afterSeq`.
+ *
+ * Per auction the server sends a `snapshot` (the baseline) or an `events` frame (a replay
+ * after `afterSeq`), then one `events` frame per commit batch. The client delivers events
+ * strictly in seq order; on a gap it resyncs by re-subscribing without `afterSeq`, which makes
+ * the server send a fresh snapshot (no REST call).
  *
  * Usage (one consumer per auction, normally the auction store):
  *
  *   const stop = getRealtimeClient().subscribe(auctionId, {
- *     onEvent: (event, seq) => apply(event),
- *     onResync: async () => (await reloadSnapshot()).seq,
- *   }, { afterSeq: snapshot.seq })
+ *     onSnapshot: (state, seq) => replace(state),
+ *     onEvents: (events) => apply(events),
+ *   })
  */
 import { readonly, shallowRef, type Ref } from 'vue'
 import { CodeUnauthorized } from './generated/dto'
@@ -18,15 +23,13 @@ import {
   CloseServiceRestart,
   CloseUnauthorized,
   MsgError,
-  MsgEvent,
   MsgHello,
   MsgSubscribe,
-  MsgSubscribed,
   MsgUnsubscribe,
   type ClientMessage,
   type CloseReason,
-  type ServerMessage,
 } from './generated/realtime'
+import { MsgEvents, MsgSettings, MsgSnapshot, type AuctionState, type LiveEvent } from './contract'
 import { api, isApiError } from './http'
 
 export type ConnectionStatus =
@@ -48,24 +51,38 @@ export interface RealtimeError {
 }
 
 export interface AuctionSubscriber {
-  /** The next event of the auction: always `seq = previous + 1` once a baseline seq is known. */
-  onEvent(event: unknown, seq: number): void
   /**
-   * Events were lost (a seq gap, or the server closed with 4008). Reload the auction snapshot
-   * and resolve with its seq; delivery resumes after it. No events are delivered until this
-   * settles. A rejection is retried with backoff.
+   * A full state (on first subscribe, after a resync, or when the resume point is too old).
+   * Replaces whatever the consumer had; events continue after `seq`.
    */
-  onResync(): Promise<number>
-  /** The server accepted the subscription. `seq` is its current seq when it sends one. */
-  onSubscribed?(seq: number | undefined): void
-  /** An `error` message for this auction (e.g. `forbidden`, `not_found`, `rate_limited`). */
+  onSnapshot(state: AuctionState, seq: number): void
+  /** Consecutive events after the last delivered seq (one call per server frame). */
+  onEvents(events: LiveEvent[]): void
+  /** An `error` message for this auction (e.g. `forbidden`, `auction_not_found`, `busy`). */
   onError?(error: RealtimeError): void
   /** The socket was closed with 4403. The subscription is already removed. */
   onForbidden?(): void
 }
 
+/** Any message the server sends (M1 protocol, §6.1). */
+export interface LiveServerMessage {
+  type: string
+  serverTime?: number
+  heartbeatMs?: number
+  auctionId?: string
+  seq?: number
+  state?: AuctionState
+  events?: LiveEvent[]
+  version?: number
+  code?: string
+  message?: string
+}
+
 export interface SubscribeOptions {
-  /** Seq of the snapshot the consumer already has; the server sends events after it. */
+  /**
+   * Seq of the state the consumer already has; the server replays events after it (or sends a
+   * snapshot when it cannot). Omit to get a snapshot.
+   */
   afterSeq?: number
 }
 
@@ -109,6 +126,8 @@ export interface RealtimeClientOptions {
   onForbidden?: () => void
   /** An `error` message that is not about a subscribed auction. */
   onError?: (error: RealtimeError) => void
+  /** The user's server settings changed (`settings` message): refetch them. */
+  onSettingsChanged?: (version: number) => void
   /** Where exceptions thrown by subscriber callbacks go. Default: `reportError`. */
   reportError?: (error: unknown) => void
 }
@@ -178,16 +197,16 @@ function parseReconnectIn(reason: string): number | undefined {
   }
 }
 
-function parseMessage(data: unknown): ServerMessage | undefined {
+function parseMessage(data: unknown): LiveServerMessage | undefined {
   if (typeof data !== 'string') return undefined
   try {
     const parsed = JSON.parse(data) as unknown
     if (
       typeof parsed === 'object' &&
       parsed !== null &&
-      typeof (parsed as ServerMessage).type === 'string'
+      typeof (parsed as LiveServerMessage).type === 'string'
     )
-      return parsed as ServerMessage
+      return parsed as LiveServerMessage
   } catch {
     /* ignore malformed frames */
   }
@@ -197,10 +216,8 @@ function parseMessage(data: unknown): ServerMessage | undefined {
 interface Subscription {
   auctionId: string
   subscriber: AuctionSubscriber
+  /** Seq of the last delivered snapshot or event; undefined while waiting for a snapshot. */
   lastSeq: number | undefined
-  resyncing: boolean
-  resyncAttempt: number
-  resyncTimer: ReturnType<typeof setTimeout> | undefined
   /** The socket the subscribe message went out on, if any. */
   sentOn: WebSocketLike | undefined
 }
@@ -320,7 +337,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
       socketOpen = true
       openedAt = now()
       status.value = 'open'
-      for (const sub of subs.values()) if (!sub.resyncing) sendSubscribe(sub)
+      for (const sub of subs.values()) sendSubscribe(sub)
     }
     ws.onmessage = (event) => {
       if (socket === ws) handleMessage(event.data)
@@ -350,9 +367,6 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     clearReconnect()
     const dropped = [...subs.values()]
     subs.clear()
-    for (const sub of dropped) {
-      if (sub.resyncTimer !== undefined) clearTimeout(sub.resyncTimer)
-    }
     status.value = 'forbidden'
     for (const sub of dropped)
       if (sub.subscriber.onForbidden) safely(() => sub.subscriber.onForbidden?.())
@@ -384,7 +398,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
         return
       }
       case CloseResync:
-        for (const sub of subs.values()) startResync(sub)
+        // Too slow: reconnect and resume with afterSeq; the server picks replay or snapshot.
         scheduleBackoff()
         return
       default:
@@ -414,26 +428,30 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   function handleMessage(data: unknown): void {
     const message = parseMessage(data)
     if (!message) return
+    const sub = message.auctionId ? subs.get(message.auctionId) : undefined
     switch (message.type) {
       case MsgHello:
         if (typeof message.serverTime === 'number') offset = message.serverTime - now()
         return
-      case MsgSubscribed: {
-        const sub = message.auctionId ? subs.get(message.auctionId) : undefined
-        if (!sub) return
-        const seq = typeof message.seq === 'number' ? message.seq : undefined
-        if (sub.lastSeq === undefined && seq !== undefined) sub.lastSeq = seq
-        if (sub.subscriber.onSubscribed) safely(() => sub.subscriber.onSubscribed?.(seq))
+      case MsgSnapshot: {
+        const state = message.state
+        if (!sub || !state || typeof state !== 'object') return
+        const seq = typeof message.seq === 'number' ? message.seq : state.seq
+        sub.lastSeq = seq
+        safely(() => sub.subscriber.onSnapshot(state, seq))
         return
       }
-      case MsgEvent: {
-        const sub = message.auctionId ? subs.get(message.auctionId) : undefined
-        if (sub && typeof message.seq === 'number') deliver(sub, message.seq, message.event)
+      case MsgEvents:
+        if (sub && Array.isArray(message.events)) deliver(sub, message.events)
         return
-      }
+      case MsgSettings:
+        if (typeof message.version === 'number' && options.onSettingsChanged) {
+          const version = message.version
+          safely(() => options.onSettingsChanged?.(version))
+        }
+        return
       case MsgError: {
         const error = { code: message.code ?? 'unknown', message: message.message ?? '' }
-        const sub = message.auctionId ? subs.get(message.auctionId) : undefined
         if (sub) {
           if (sub.subscriber.onError) safely(() => sub.subscriber.onError?.(error))
         } else if (options.onError) {
@@ -444,43 +462,32 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     }
   }
 
-  function deliver(sub: Subscription, seq: number, event: unknown): void {
-    if (sub.resyncing) return
-    if (sub.lastSeq !== undefined) {
-      if (seq <= sub.lastSeq) return
-      if (seq !== sub.lastSeq + 1) return startResync(sub)
+  function deliver(sub: Subscription, events: LiveEvent[]): void {
+    // No baseline yet (a snapshot is on its way): nothing can be applied.
+    if (sub.lastSeq === undefined) return
+    const batch: LiveEvent[] = []
+    let last = sub.lastSeq
+    let gap = false
+    for (const event of events) {
+      if (typeof event?.seq !== 'number') continue
+      if (event.seq <= last) continue
+      if (event.seq !== last + 1) {
+        gap = true
+        break
+      }
+      batch.push(event)
+      last = event.seq
     }
-    sub.lastSeq = seq
-    safely(() => sub.subscriber.onEvent(event, seq))
+    sub.lastSeq = last
+    if (batch.length > 0) safely(() => sub.subscriber.onEvents(batch))
+    if (gap) resync(sub)
   }
 
-  function startResync(sub: Subscription): void {
-    if (sub.resyncing) return
-    sub.resyncing = true
-    sub.resyncAttempt = 0
-    void runResync(sub)
-  }
-
-  async function runResync(sub: Subscription): Promise<void> {
-    sub.resyncTimer = undefined
-    let seq: number
-    try {
-      seq = await sub.subscriber.onResync()
-      if (typeof seq !== 'number' || !Number.isFinite(seq))
-        throw new TypeError('onResync must resolve with a seq')
-    } catch (error) {
-      if (subs.get(sub.auctionId) !== sub) return
-      report(error)
-      const delay = backoffDelay(sub.resyncAttempt, random, backoff)
-      sub.resyncAttempt += 1
-      sub.resyncTimer = setTimeout(() => void runResync(sub), delay)
-      return
-    }
+  /** Lost events: re-subscribe without afterSeq so the server sends a snapshot. */
+  function resync(sub: Subscription): void {
     if (subs.get(sub.auctionId) !== sub) return
-    sub.lastSeq = seq
-    sub.resyncing = false
+    sub.lastSeq = undefined
     if (!socket || !socketOpen) return
-    // Restart the server subscription so it replays from the snapshot's seq.
     if (sub.sentOn === socket) send({ type: MsgUnsubscribe, auctionId: sub.auctionId })
     sendSubscribe(sub)
   }
@@ -494,10 +501,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     const sub: Subscription = {
       auctionId,
       subscriber,
-      lastSeq: subscribeOptions.afterSeq,
-      resyncing: false,
-      resyncAttempt: 0,
-      resyncTimer: undefined,
+      lastSeq: subscribeOptions.afterSeq || undefined,
       sentOn: undefined,
     }
     subs.set(auctionId, sub)
@@ -511,7 +515,6 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     return () => {
       if (subs.get(auctionId) !== sub) return
       subs.delete(auctionId)
-      if (sub.resyncTimer !== undefined) clearTimeout(sub.resyncTimer)
       if (socket && sub.sentOn === socket) send({ type: MsgUnsubscribe, auctionId })
       if (subs.size > 0) return
       if (reconnectTimer !== undefined) {
@@ -548,9 +551,6 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     generation += 1
     clearReconnect()
     clearIdle()
-    for (const sub of subs.values()) {
-      if (sub.resyncTimer !== undefined) clearTimeout(sub.resyncTimer)
-    }
     subs.clear()
     closeSocket()
     unauthorized = false
@@ -569,9 +569,28 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 }
 
 let shared: RealtimeClient | undefined
+const settingsListeners = new Set<(version: number) => void>()
 
 /** The tab's realtime client (created on first use; it connects only when something subscribes). */
 export function getRealtimeClient(): RealtimeClient {
-  shared ??= createRealtimeClient()
+  shared ??= createRealtimeClient({
+    onSettingsChanged: (version) => {
+      for (const listener of settingsListeners) listener(version)
+    },
+  })
   return shared
+}
+
+/** Replaces the tab's client (tests, the dev fake). Pass undefined to go back to the default. */
+export function setRealtimeClient(client: RealtimeClient | undefined): void {
+  shared = client
+}
+
+/**
+ * Calls `listener` when the server says the user's settings changed (any subscribed tab).
+ * Returns the function that removes it.
+ */
+export function onSettingsChanged(listener: (version: number) => void): () => void {
+  settingsListeners.add(listener)
+  return () => settingsListeners.delete(listener)
 }
