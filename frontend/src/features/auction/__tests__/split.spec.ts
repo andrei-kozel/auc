@@ -7,6 +7,9 @@ const lots = [
   { id: 'c', number: 15, name: 'Hades II' },
   { id: 'd', number: 3, name: 'Fate/stay night' },
   { id: 'e', number: 4, name: 'Dune: Part Two' },
+  { id: 'f', number: 5, name: 'Бэтмен' },
+  { id: 'g', number: 6, name: 'Дюна' },
+  { id: 'h', number: 7, name: 'Баллада' },
 ]
 
 const brief = (message: string, amount: number) =>
@@ -115,6 +118,96 @@ describe('parseSplit', () => {
       ],
     ],
   ])('%s (of %d)', (message, amount, expected) => {
+    expect(brief(message, amount)).toEqual(expected)
+  })
+
+  it.each([
+    [
+      '100 Бэтмен, 200 Дюна',
+      300,
+      [
+        ['f', 100],
+        ['g', 200],
+      ],
+    ],
+    [
+      '300 баллов Бэтмен, 100 балла Дюна',
+      400,
+      [
+        ['f', 300],
+        ['g', 100],
+      ],
+    ],
+    [
+      '1 балл Бэтмен, 2 б. Дюна',
+      3,
+      [
+        ['f', 1],
+        ['g', 2],
+      ],
+    ],
+    [
+      '50 Баллада, 50 Бэтмен',
+      100,
+      [
+        ['h', 50],
+        ['f', 50],
+      ],
+    ],
+    [
+      '600 на Бэтмен, остальное Дюна',
+      1000,
+      [
+        ['f', 600],
+        ['g', 400],
+      ],
+    ],
+    [
+      '600 в Бэтмен; остаток на Дюна',
+      1000,
+      [
+        ['f', 600],
+        ['g', 400],
+      ],
+    ],
+    [
+      'Бэтмен / Дюна',
+      5,
+      [
+        ['f', 3],
+        ['g', 2],
+      ],
+    ],
+  ])('Cyrillic: %s (of %d)', (message, amount, expected) => {
+    expect(brief(message, amount)).toEqual(expected)
+  })
+
+  it.each([
+    [
+      '1,000 Game A, 500 Game B',
+      1500,
+      [
+        ['a', 1000],
+        ['b', 500],
+      ],
+    ],
+    [
+      '25,5% Game A, 74,5% Game B',
+      200,
+      [
+        ['a', 51],
+        ['b', 149],
+      ],
+    ],
+    [
+      '30 Game A,70 Game B',
+      100,
+      [
+        ['a', 30],
+        ['b', 70],
+      ],
+    ],
+  ])('commas inside numbers: %s (of %d)', (message, amount, expected) => {
     expect(brief(message, amount)).toEqual(expected)
   })
 

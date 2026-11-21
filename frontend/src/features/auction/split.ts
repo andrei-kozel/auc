@@ -5,7 +5,8 @@
  *   "25% Game A, 75% Game B"   percentages (largest-remainder rounding, Σ = bid amount)
  *   "Game A / Game B"          even split, the remainder to the first rows
  *   "50 #15"                   lot number 15
- * Rows are separated by "," ";" or new lines ("/" splits rows that are not a lot name).
+ * Rows are separated by "," ";" or new lines (a comma between digits is part of a number;
+ * "/" splits rows that are not a lot name).
  * Rows without a number share what the numbered rows leave ("600 Hades II, rest Dune").
  * Names match lots case-insensitively by exact name.
  */
@@ -32,10 +33,12 @@ export interface SplitRow {
 const amountPattern = String.raw`\d{1,3}(?:[  ,.']\d{3})+|\d+`
 const percentPattern = String.raw`\d{1,3}(?:[.,]\d{1,2})?`
 const rowPattern = new RegExp(
-  String.raw`^(?:(${percentPattern})\s*%|(${amountPattern}))(?:\s*(?:pts?|points?|б\.?|баллов))?\s*(.*)$`,
+  // The unit must end at a space or the end, so "100 Бэтмен" keeps its "Б".
+  String.raw`^(?:(${percentPattern})\s*%|(${amountPattern}))(?:\s*(?:points?|pts?|баллов|балла|балл|б\.)(?=\s|$))?\s*(.*)$`,
   'iu',
 )
-const fillerPattern = /^(?:(?:the\s+)?(?:rest|remainder)|остальное|остаток)\b\s*/iu
+// \b is ASCII-only in JS, so Cyrillic words end at a space or the end instead.
+const fillerPattern = /^(?:(?:the\s+)?(?:rest|remainder)|остальное|остаток)(?=\s|$)\s*/iu
 const prepositionPattern = /^(?:on|to|for|in|into|в|во|на|за)\s+/iu
 
 function digits(text: string): number {
@@ -66,7 +69,8 @@ export function findLot(target: string, lots: readonly SplitLot[]): SplitLot | u
 
 function segments(message: string, lots: readonly SplitLot[]): string[] {
   const parts: string[] = []
-  for (const chunk of message.split(/[,;\n\r]+/)) {
+  // A comma between two digits is a thousands or decimal separator ("1,000", "25,5%").
+  for (const chunk of message.split(/[;\n\r]+|(?<!\d),|,(?!\d)/)) {
     const trimmed = chunk.trim()
     if (!trimmed) continue
     if (trimmed.includes('/') && !findLot(cleanTarget(trimmed), lots)) {
