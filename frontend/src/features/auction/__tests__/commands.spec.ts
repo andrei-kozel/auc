@@ -66,4 +66,16 @@ describe('sendCommand', () => {
     })
     expect(requests).toHaveLength(1)
   })
+
+  it('does not retry 429 rate_limited (lots.clear / lots.replace / undo are rate-limited)', async () => {
+    const { requests } = mockFetch(() =>
+      json(429, { code: 'rate_limited', message: 'slow down' }, { 'Retry-After': '3' }),
+    )
+    await expect(sendCommand('a', 'lots.clear', {})).rejects.toMatchObject({
+      code: 'rate_limited',
+      retryAfter: 3,
+    })
+    expect(requests).toHaveLength(1)
+    expect(sleeps).toEqual([])
+  })
 })

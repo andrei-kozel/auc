@@ -70,6 +70,23 @@ describe('clear all', () => {
   })
 })
 
+describe('rate limits', () => {
+  it('shows the wait from a 429 on clear all, without retrying', async () => {
+    const { wrapper, api } = await mountBoard({
+      routes: {
+        'POST /api/v1/auctions/auc-1/commands': () =>
+          json(429, { code: 'rate_limited', message: 'x' }, { 'Retry-After': '3' }),
+      },
+    })
+    await wrapper.get('[data-test="tools-clear"]').trigger('click')
+    await flushPromises()
+    one('[data-test="clear-confirm"]')?.click()
+    await flushPromises()
+    expect(commands(api.requests)).toHaveLength(1)
+    expect(lastOf(useToast().toasts)?.message).toBe('Too many requests. Try again in 3 s.')
+  })
+})
+
 describe('saves', () => {
   async function openSaves(routes: NonNullable<Parameters<typeof mountBoard>[0]>['routes'] = {}) {
     const mounted = await mountBoard({
