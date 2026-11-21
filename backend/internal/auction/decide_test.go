@@ -10,13 +10,13 @@ import (
 func TestAddLotNumbersAndInitialAmount(t *testing.T) {
 	h := newHarness(t)
 	h.do(streamer, AddLot{Name: "  Hollow Knight  "})
-	events := h.do(streamer, AddLot{Name: "Silksong", Amount: 500, ParticipantID: "p-streamer"})
+	events := h.do(streamer, AddLot{Name: "Silksong", Amount: 500})
 
 	if len(events) != 2 || events[0].Type != EventLotAdded || events[1].Type != EventBidPlaced {
 		t.Fatalf("events = %v, want LotAdded + BidPlaced", events)
 	}
-	if events[0].Seq != 2 || events[1].Seq != 3 {
-		t.Errorf("seqs = %d,%d, want 2,3 (gap-free)", events[0].Seq, events[1].Seq)
+	if events[0].Seq != 3 || events[1].Seq != 4 {
+		t.Errorf("seqs = %d,%d, want 3,4 (gap-free after AuctionCreated and the first lot)", events[0].Seq, events[1].Seq)
 	}
 	hk, silk := h.lotByName("Hollow Knight"), h.lotByName("Silksong")
 	if hk.Number != 1 || silk.Number != 2 {
@@ -29,7 +29,7 @@ func TestAddLotNumbersAndInitialAmount(t *testing.T) {
 
 func TestDecideDoesNotChangeState(t *testing.T) {
 	h := newHarness(t)
-	h.do(streamer, AddLot{Name: "A", Amount: 100, ParticipantID: "p"})
+	h.do(streamer, AddLot{Name: "A", Amount: 100})
 	before := h.state.Clone()
 	if _, err := Decide(h.state, DeleteLot{LotID: h.state.Lots[0].ID}, h.ctx(streamer)); err != nil {
 		t.Fatal(err)
@@ -53,9 +53,8 @@ func TestDecideRejections(t *testing.T) {
 		{"empty name", streamer, AddLot{Name: "   "}, CodeInvalid},
 		{"long name", streamer, AddLot{Name: strings.Repeat("я", MaxLotNameLength+1)}, CodeInvalid},
 		{"negative amount", streamer, AddLot{Name: "B", Amount: -1}, CodeInvalid},
-		{"amount without participant", streamer, AddLot{Name: "B", Amount: 10}, CodeInvalid},
 		{"rename unknown lot", streamer, RenameLot{LotID: "nope", Name: "x"}, CodeNotFound},
-		{"zero add cost", streamer, AddCost{LotID: lot, Amount: 0, ParticipantID: "p"}, CodeInvalid},
+		{"zero add cost", streamer, AddCost{LotID: lot, Amount: 0}, CodeInvalid},
 		{"remove unknown bid", streamer, RemoveBid{LotID: lot, BidID: "nope"}, CodeNotFound},
 		{"moderator without delete", modA, DeleteLot{LotID: lot}, CodeForbidden},
 	}
@@ -80,27 +79,23 @@ func TestRenameToSameNameIsNoOp(t *testing.T) {
 
 func TestBidLimit(t *testing.T) {
 	h := newHarness(t)
+	h.ent = Entitlements{MaxBids: 1}
 	h.do(streamer, AddLot{Name: "A"})
-	ctx := h.ctx(streamer)
-	ctx.Entitlements = Entitlements{MaxBids: 1}
 	lot := h.state.Lots[0].ID
-	events, err := Decide(h.state, AddCost{LotID: lot, Amount: 5, ParticipantID: "p"}, ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.applyAll(events)
-	_, err = Decide(h.state, AddCost{LotID: lot, Amount: 5, ParticipantID: "p"}, ctx)
-	if CodeOf(err) != CodeLimit {
-		t.Fatalf("err = %v, want limit", err)
+	h.do(streamer, AddCost{LotID: lot, Amount: 5})
+	_, err := h.try(streamer, AddCost{LotID: lot, Amount: 5})
+	var de *Error
+	if !errors.As(err, &de) || de.Code != CodeLimit || de.Limit != LimitBids {
+		t.Fatalf("err = %#v, want limit bids", err)
 	}
 }
 
 func TestDeleteLotReturnsPaidBidsToPending(t *testing.T) {
 	h := newHarness(t)
-	h.do(streamer, AddLot{Name: "A", Amount: 100, ParticipantID: "p-streamer"})
+	h.do(streamer, AddLot{Name: "A", Amount: 100})
 	// A paid bid, as an integration would place it (M3); built by hand here.
 	lotID := h.state.Lots[0].ID
-	paid := Bid{ID: "bid-paid", ParticipantID: "p-viewer", Amount: 700, Source: SourceTwitch, ExternalID: "redemption-1", CreatedAt: t0, PlacedBy: "auto"}
+	paid := Bid{ID: "bid-paid", Amount: 700, Source: SourceTwitch, ExternalID: "redemption-1", CreatedAt: t0, PlacedBy: "auto"}
 	h.applyAll([]Event{{Seq: h.state.Seq + 1, Type: EventBidPlaced, V: 1, At: t0, Actor: Actor{Kind: ActorIntegration}, Payload: BidPlaced{LotID: lotID, Bid: paid}}})
 
 	h.do(streamer, DeleteLot{LotID: lotID})
@@ -127,6 +122,15 @@ func TestEndedAuctionRejectsCommands(t *testing.T) {
 func TestApplyRejectsSeqGap(t *testing.T) {
 	s := New("a", "s", "games")
 	_, err := Apply(s, Event{Seq: 2, Type: EventUndoApplied, Payload: UndoApplied{}})
+	if CodeOf(err) != CodeConflict {
+		t.Fatalf("err = %v, want conflict on a seq gap", err)
+	}
+	_, err = Apply(s, Event{Seq: 1, Type: EventAuctionCreated, Payload: AuctionCreated{}})
+	if err != nil {
+		t.Fatalf("AuctionCreated on an empty state: %v", err)
+	}
+	s.Seq = 1
+	_, err = Apply(s, Event{Seq: 2, Type: EventAuctionCreated, Payload: AuctionCreated{}})
 	if CodeOf(err) != CodeConflict {
 		t.Fatalf("err = %v, want conflict on a seq gap", err)
 	}

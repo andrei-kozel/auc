@@ -10,16 +10,36 @@ import (
 type EventType string
 
 const (
-	EventLotAdded    EventType = "LotAdded"
-	EventLotRenamed  EventType = "LotRenamed"
-	EventLotDeleted  EventType = "LotDeleted"
-	EventLotRestored EventType = "LotRestored"
-	EventBidPlaced   EventType = "BidPlaced"
-	EventBidRemoved  EventType = "BidRemoved"
-	EventUndoApplied EventType = "UndoApplied"
+	EventAuctionCreated     EventType = "AuctionCreated"
+	EventAuctionRenamed     EventType = "AuctionRenamed"
+	EventAuctionTypeChanged EventType = "AuctionTypeChanged"
+	EventLotAdded           EventType = "LotAdded"
+	EventLotRenamed         EventType = "LotRenamed"
+	EventLotDeleted         EventType = "LotDeleted"
+	EventLotRestored        EventType = "LotRestored"
+	EventLotPinned          EventType = "LotPinned"
+	EventLotLockChanged     EventType = "LotLockChanged"
+	EventBidPlaced          EventType = "BidPlaced"
+	EventBidRemoved         EventType = "BidRemoved"
+	EventBidQueued          EventType = "BidQueued"
+	EventBidMoved           EventType = "BidMoved"
+	EventBidSplit           EventType = "BidSplit"
+	EventSplitReverted      EventType = "SplitReverted"
+	EventLotsMerged         EventType = "LotsMerged"
+	EventMergeReverted      EventType = "MergeReverted"
+	EventLotsReplaced       EventType = "LotsReplaced"
+	EventTimerChanged       EventType = "TimerChanged"
+	EventTimerEnded         EventType = "TimerEnded"
+	EventAuctionEnded       EventType = "AuctionEnded"
+	EventUndoApplied        EventType = "UndoApplied"
 )
 
-// EntityKind is the kind of thing an event touches; undo uses touches to find dependents.
+// IsFinal reports whether events of type t are final: they cannot be undone and block undo
+// and rollback across them (ADR-0004).
+func IsFinal(t EventType) bool { return t == EventAuctionEnded }
+
+// EntityKind is the kind of thing an event touches; undo uses touches to find dependents and
+// the engine uses them to compute ops (m1-design §6.4).
 type EntityKind string
 
 const (
@@ -27,13 +47,26 @@ const (
 	EntityBid      EntityKind = "bid"
 	EntityTimer    EntityKind = "timer"
 	EntitySettings EntityKind = "settings"
+	EntityAuction  EntityKind = "auction"
 )
 
-// EntityRef identifies one touched entity.
+// EntityRef identifies one touched entity. The timer and the auction itself have an empty
+// ID (an event log belongs to exactly one auction).
 type EntityRef struct {
 	Kind EntityKind `json:"kind"`
 	ID   string     `json:"id"`
 }
+
+// String is the stored form: "lot:<id>", "bid:<id>", "timer:", "auction:".
+func (r EntityRef) String() string { return string(r.Kind) + ":" + r.ID }
+
+var (
+	timerRef   = EntityRef{EntityTimer, ""}
+	auctionRef = EntityRef{EntityAuction, ""}
+)
+
+func lotRef(id string) EntityRef { return EntityRef{EntityLot, id} }
+func bidRef(id string) EntityRef { return EntityRef{EntityBid, id} }
 
 // Payload is the event-specific part of an event. Payloads carry the before values needed
 // to invert them (ADR-0004).
@@ -58,6 +91,35 @@ func (e Event) Touches() []EntityRef { return e.Payload.Touches() }
 
 // --- payloads -------------------------------------------------------------------------
 
+// AuctionCreated starts an auction (seq 1). Not undoable.
+type AuctionCreated struct {
+	ID         string    `json:"id"`
+	StreamerID string    `json:"streamerId"`
+	Name       string    `json:"name"`
+	Type       string    `json:"type"`
+	TypeLabel  string    `json:"typeLabel"`
+	CreatedAt  time.Time `json:"createdAt"`
+	Timer      Timer     `json:"timer"`
+}
+
+// AuctionRenamed changes the auction's name.
+type AuctionRenamed struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// AuctionType is an auction type with its display label ("" for built-ins).
+type AuctionType struct {
+	Type      string `json:"type"`
+	TypeLabel string `json:"typeLabel"`
+}
+
+// AuctionTypeChanged changes the auction's type.
+type AuctionTypeChanged struct {
+	From AuctionType `json:"from"`
+	To   AuctionType `json:"to"`
+}
+
 // LotAdded creates a lot. Index is its position in the table.
 type LotAdded struct {
 	Lot   Lot `json:"lot"`
@@ -71,9 +133,9 @@ type LotRenamed struct {
 	To    string `json:"to"`
 }
 
-// LotDeleted removes a lot. Paid bids are never lost: bids that did not come from manual
-// entry move back to the pending queue (SPEC "Bid data model", ADR-0004). Lot holds the
-// full lot as it was, so the deletion can be undone.
+// LotDeleted removes a lot. Paid bids and queue entries are never lost: they move back to
+// the end of the pending queue; other manual bids are discarded (m1-design §2.5). Lot holds
+// the full lot as it was, so the deletion can be undone.
 type LotDeleted struct {
 	Lot             Lot      `json:"lot"`
 	Index           int      `json:"index"`
@@ -88,19 +150,138 @@ type LotRestored struct {
 	Index int `json:"index"`
 }
 
+// LotPinned pins or unpins a lot.
+type LotPinned struct {
+	LotID string `json:"lotId"`
+	From  bool   `json:"from"`
+	To    bool   `json:"to"`
+}
+
+// LotLockChanged locks, re-locks or unlocks a lot (nil = unlocked).
+type LotLockChanged struct {
+	LotID  string `json:"lotId"`
+	FromBP *int   `json:"fromBp"`
+	ToBP   *int   `json:"toBp"`
+}
+
 // BidPlaced adds a bid record to a lot: appended, or inserted at Position when an undo puts
-// a removed bid back where it was.
+// a removed bid back where it was. Amount may be negative for a lot.setAmount correction.
 type BidPlaced struct {
 	LotID    string `json:"lotId"`
 	Bid      Bid    `json:"bid"`
 	Position *int   `json:"position,omitempty"`
 }
 
-// BidRemoved deletes a bid record from a lot. Bid is the full record, for undo.
+// BidRemoved deletes a bid record from a lot, or from the pending queue when LotID is "".
+// Bid is the full record, for undo.
 type BidRemoved struct {
 	LotID string `json:"lotId"`
 	Bid   Bid    `json:"bid"`
 	Index int    `json:"index"`
+}
+
+// BidQueued inserts a bid into the pending queue at Index.
+type BidQueued struct {
+	Bid   Bid `json:"bid"`
+	Index int `json:"index"`
+}
+
+// BidLocation is where a bid is: a lot, or the pending queue when LotID is "".
+type BidLocation struct {
+	LotID string `json:"lotId"`
+	Index int    `json:"index"`
+}
+
+// BidMoved moves a bid between the pending queue and a lot (or between lots). From.Index is
+// the position before the move; To.Index is the position in the target list after the bid
+// was removed from its source.
+type BidMoved struct {
+	BidID        string      `json:"bidId"`
+	From         BidLocation `json:"from"`
+	To           BidLocation `json:"to"`
+	PlacedByFrom string      `json:"placedByFrom"`
+	PlacedByTo   string      `json:"placedByTo"`
+}
+
+// SplitPartBid is one part of a split bid: a new bid record in a lot.
+type SplitPartBid struct {
+	LotID string `json:"lotId"`
+	Bid   Bid    `json:"bid"`
+}
+
+// BidSplit replaces a pending bid by parts appended to lots. The parts share the source's
+// participant and SplitGroupID (= the message lookup key).
+type BidSplit struct {
+	Source      Bid            `json:"source"`
+	SourceIndex int            `json:"sourceIndex"`
+	Parts       []SplitPartBid `json:"parts"`
+}
+
+// SplitReverted undoes a BidSplit: parts are removed and the source returns to the queue.
+// Produced only by undo.
+type SplitReverted BidSplit
+
+// MergeSource is a source lot of a merge as it was, at its index before the merge.
+type MergeSource struct {
+	Lot   Lot `json:"lot"`
+	Index int `json:"index"`
+}
+
+// LotsMerged removes the source lots and appends their bids, in source order, to the
+// target. Sources are ascending by index.
+type LotsMerged struct {
+	TargetLotID string        `json:"targetLotId"`
+	Sources     []MergeSource `json:"sources"`
+	MovedBidIDs []string      `json:"movedBidIds"`
+}
+
+// MergeReverted undoes a LotsMerged. Produced only by undo.
+type MergeReverted LotsMerged
+
+// LotsReplaced removes lots (clear, load with replace) and/or appends lots (load, import,
+// undo). Bids of removed lots that return to the queue go to its end; bids of added lots
+// that are pending are taken out of the queue.
+type LotsReplaced struct {
+	Reason          ReplaceReason `json:"reason"`
+	Removed         []Lot         `json:"removed"`
+	ReturnedBidIDs  []string      `json:"returnedBidIds,omitempty"`
+	DiscardedBidIDs []string      `json:"discardedBidIds,omitempty"`
+	Added           []Lot         `json:"added"`
+}
+
+// TimerReason says why the timer changed.
+type TimerReason string
+
+const (
+	TimerReasonStart  TimerReason = "start"
+	TimerReasonPause  TimerReason = "pause"
+	TimerReasonReset  TimerReason = "reset"
+	TimerReasonAdd    TimerReason = "add"
+	TimerReasonSet    TimerReason = "set"
+	TimerReasonExtend TimerReason = "extend"
+	TimerReasonUndo   TimerReason = "undo"
+)
+
+// TimerChanged replaces the timer. Decide computes the full To value; Apply assigns it.
+type TimerChanged struct {
+	Reason TimerReason `json:"reason"`
+	From   Timer       `json:"from"`
+	To     Timer       `json:"to"`
+}
+
+// TimerEnded records that a running timer reached its deadline (system actor). Not
+// undoable, not final.
+type TimerEnded struct {
+	EndsAt time.Time `json:"endsAt"`
+	From   Timer     `json:"from"`
+	To     Timer     `json:"to"`
+}
+
+// AuctionEnded ends the auction (final).
+type AuctionEnded struct {
+	Winner    Winner `json:"winner"`
+	TimerFrom Timer  `json:"timerFrom"`
+	TimerTo   Timer  `json:"timerTo"`
 }
 
 // UndoApplied marks events as undone. The inverse changes are the events right before it
@@ -109,64 +290,151 @@ type UndoApplied struct {
 	Targets []int64 `json:"targets"`
 }
 
-func (LotAdded) EventType() EventType    { return EventLotAdded }
-func (LotRenamed) EventType() EventType  { return EventLotRenamed }
-func (LotDeleted) EventType() EventType  { return EventLotDeleted }
-func (LotRestored) EventType() EventType { return EventLotRestored }
-func (BidPlaced) EventType() EventType   { return EventBidPlaced }
-func (BidRemoved) EventType() EventType  { return EventBidRemoved }
-func (UndoApplied) EventType() EventType { return EventUndoApplied }
+func (AuctionCreated) EventType() EventType     { return EventAuctionCreated }
+func (AuctionRenamed) EventType() EventType     { return EventAuctionRenamed }
+func (AuctionTypeChanged) EventType() EventType { return EventAuctionTypeChanged }
+func (LotAdded) EventType() EventType           { return EventLotAdded }
+func (LotRenamed) EventType() EventType         { return EventLotRenamed }
+func (LotDeleted) EventType() EventType         { return EventLotDeleted }
+func (LotRestored) EventType() EventType        { return EventLotRestored }
+func (LotPinned) EventType() EventType          { return EventLotPinned }
+func (LotLockChanged) EventType() EventType     { return EventLotLockChanged }
+func (BidPlaced) EventType() EventType          { return EventBidPlaced }
+func (BidRemoved) EventType() EventType         { return EventBidRemoved }
+func (BidQueued) EventType() EventType          { return EventBidQueued }
+func (BidMoved) EventType() EventType           { return EventBidMoved }
+func (BidSplit) EventType() EventType           { return EventBidSplit }
+func (SplitReverted) EventType() EventType      { return EventSplitReverted }
+func (LotsMerged) EventType() EventType         { return EventLotsMerged }
+func (MergeReverted) EventType() EventType      { return EventMergeReverted }
+func (LotsReplaced) EventType() EventType       { return EventLotsReplaced }
+func (TimerChanged) EventType() EventType       { return EventTimerChanged }
+func (TimerEnded) EventType() EventType         { return EventTimerEnded }
+func (AuctionEnded) EventType() EventType       { return EventAuctionEnded }
+func (UndoApplied) EventType() EventType        { return EventUndoApplied }
 
-func (p LotAdded) Touches() []EntityRef   { return lotAndBids(p.Lot) }
-func (p LotRenamed) Touches() []EntityRef { return []EntityRef{{EntityLot, p.LotID}} }
-func (p LotDeleted) Touches() []EntityRef { return lotAndBids(p.Lot) }
-func (p LotRestored) Touches() []EntityRef {
-	return lotAndBids(p.Lot)
-}
+func (AuctionCreated) Touches() []EntityRef     { return []EntityRef{auctionRef, timerRef} }
+func (AuctionRenamed) Touches() []EntityRef     { return []EntityRef{auctionRef} }
+func (AuctionTypeChanged) Touches() []EntityRef { return []EntityRef{auctionRef} }
+func (p LotAdded) Touches() []EntityRef         { return lotAndBids(nil, p.Lot) }
+func (p LotRenamed) Touches() []EntityRef       { return []EntityRef{lotRef(p.LotID)} }
+func (p LotDeleted) Touches() []EntityRef       { return lotAndBids(nil, p.Lot) }
+func (p LotRestored) Touches() []EntityRef      { return lotAndBids(nil, p.Lot) }
+func (p LotPinned) Touches() []EntityRef        { return []EntityRef{lotRef(p.LotID)} }
+func (p LotLockChanged) Touches() []EntityRef   { return []EntityRef{lotRef(p.LotID)} }
 func (p BidPlaced) Touches() []EntityRef {
-	return []EntityRef{{EntityLot, p.LotID}, {EntityBid, p.Bid.ID}}
+	return []EntityRef{lotRef(p.LotID), bidRef(p.Bid.ID)}
 }
 func (p BidRemoved) Touches() []EntityRef {
-	return []EntityRef{{EntityLot, p.LotID}, {EntityBid, p.Bid.ID}}
+	if p.LotID == "" {
+		return []EntityRef{bidRef(p.Bid.ID)}
+	}
+	return []EntityRef{lotRef(p.LotID), bidRef(p.Bid.ID)}
 }
-func (UndoApplied) Touches() []EntityRef { return nil }
+func (p BidQueued) Touches() []EntityRef { return []EntityRef{bidRef(p.Bid.ID)} }
+func (p BidMoved) Touches() []EntityRef {
+	refs := []EntityRef{bidRef(p.BidID)}
+	if p.From.LotID != "" {
+		refs = append(refs, lotRef(p.From.LotID))
+	}
+	if p.To.LotID != "" && p.To.LotID != p.From.LotID {
+		refs = append(refs, lotRef(p.To.LotID))
+	}
+	return refs
+}
+func (p BidSplit) Touches() []EntityRef      { return splitTouches(p) }
+func (p SplitReverted) Touches() []EntityRef { return splitTouches(BidSplit(p)) }
+func (p LotsMerged) Touches() []EntityRef    { return mergeTouches(p) }
+func (p MergeReverted) Touches() []EntityRef { return mergeTouches(LotsMerged(p)) }
+func (p LotsReplaced) Touches() []EntityRef {
+	var refs []EntityRef
+	for _, l := range p.Removed {
+		refs = lotAndBids(refs, l)
+	}
+	for _, l := range p.Added {
+		refs = lotAndBids(refs, l)
+	}
+	return refs
+}
+func (TimerChanged) Touches() []EntityRef { return []EntityRef{timerRef} }
+func (TimerEnded) Touches() []EntityRef   { return []EntityRef{timerRef} }
+func (AuctionEnded) Touches() []EntityRef { return []EntityRef{auctionRef, timerRef} }
+func (UndoApplied) Touches() []EntityRef  { return nil }
 
-func lotAndBids(l Lot) []EntityRef {
-	refs := make([]EntityRef, 0, 1+len(l.Bids))
-	refs = append(refs, EntityRef{EntityLot, l.ID})
+func lotAndBids(refs []EntityRef, l Lot) []EntityRef {
+	refs = append(refs, lotRef(l.ID))
 	for _, b := range l.Bids {
-		refs = append(refs, EntityRef{EntityBid, b.ID})
+		refs = append(refs, bidRef(b.ID))
+	}
+	return refs
+}
+
+func splitTouches(p BidSplit) []EntityRef {
+	refs := []EntityRef{bidRef(p.Source.ID)}
+	seen := map[string]bool{}
+	for _, part := range p.Parts {
+		refs = append(refs, bidRef(part.Bid.ID))
+		if !seen[part.LotID] {
+			seen[part.LotID] = true
+			refs = append(refs, lotRef(part.LotID))
+		}
+	}
+	return refs
+}
+
+func mergeTouches(p LotsMerged) []EntityRef {
+	refs := []EntityRef{lotRef(p.TargetLotID)}
+	for _, s := range p.Sources {
+		refs = append(refs, lotRef(s.Lot.ID))
+	}
+	for _, id := range p.MovedBidIDs {
+		refs = append(refs, bidRef(id))
 	}
 	return refs
 }
 
 // --- JSON -----------------------------------------------------------------------------
 
-// payloadVersion is the current schema version of each payload type.
-var payloadVersion = map[EventType]int{
-	EventLotAdded: 1, EventLotRenamed: 1, EventLotDeleted: 1, EventLotRestored: 1,
-	EventBidPlaced: 1, EventBidRemoved: 1, EventUndoApplied: 1,
+type payloadCodec struct {
+	version int
+	decode  func(json.RawMessage) (Payload, error)
 }
 
-func newPayload(t EventType) (Payload, error) {
-	switch t {
-	case EventLotAdded:
-		return &LotAdded{}, nil
-	case EventLotRenamed:
-		return &LotRenamed{}, nil
-	case EventLotDeleted:
-		return &LotDeleted{}, nil
-	case EventLotRestored:
-		return &LotRestored{}, nil
-	case EventBidPlaced:
-		return &BidPlaced{}, nil
-	case EventBidRemoved:
-		return &BidRemoved{}, nil
-	case EventUndoApplied:
-		return &UndoApplied{}, nil
-	}
-	return nil, fmt.Errorf("auction: unknown event type %q", t)
+func codec[T Payload](version int) payloadCodec {
+	return payloadCodec{version: version, decode: func(raw json.RawMessage) (Payload, error) {
+		var p T
+		err := json.Unmarshal(raw, &p)
+		return p, err
+	}}
 }
+
+// payloadCodecs holds the current schema version and decoder of each payload type.
+var payloadCodecs = map[EventType]payloadCodec{
+	EventAuctionCreated:     codec[AuctionCreated](1),
+	EventAuctionRenamed:     codec[AuctionRenamed](1),
+	EventAuctionTypeChanged: codec[AuctionTypeChanged](1),
+	EventLotAdded:           codec[LotAdded](1),
+	EventLotRenamed:         codec[LotRenamed](1),
+	EventLotDeleted:         codec[LotDeleted](1),
+	EventLotRestored:        codec[LotRestored](1),
+	EventLotPinned:          codec[LotPinned](1),
+	EventLotLockChanged:     codec[LotLockChanged](1),
+	EventBidPlaced:          codec[BidPlaced](1),
+	EventBidRemoved:         codec[BidRemoved](1),
+	EventBidQueued:          codec[BidQueued](1),
+	EventBidMoved:           codec[BidMoved](1),
+	EventBidSplit:           codec[BidSplit](1),
+	EventSplitReverted:      codec[SplitReverted](1),
+	EventLotsMerged:         codec[LotsMerged](1),
+	EventMergeReverted:      codec[MergeReverted](1),
+	EventLotsReplaced:       codec[LotsReplaced](1),
+	EventTimerChanged:       codec[TimerChanged](1),
+	EventTimerEnded:         codec[TimerEnded](1),
+	EventAuctionEnded:       codec[AuctionEnded](1),
+	EventUndoApplied:        codec[UndoApplied](1),
+}
+
+func payloadVersion(t EventType) int { return payloadCodecs[t].version }
 
 type eventJSON struct {
 	Seq       int64           `json:"seq"`
@@ -185,37 +453,17 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	p, err := newPayload(raw.Type)
+	c, ok := payloadCodecs[raw.Type]
+	if !ok {
+		return fmt.Errorf("auction: unknown event type %q", raw.Type)
+	}
+	if raw.V > c.version {
+		return fmt.Errorf("auction: %s v%d is newer than this binary understands (v%d)", raw.Type, raw.V, c.version)
+	}
+	p, err := c.decode(raw.Payload)
 	if err != nil {
-		return err
-	}
-	if raw.V > payloadVersion[raw.Type] {
-		return fmt.Errorf("auction: %s v%d is newer than this binary understands (v%d)", raw.Type, raw.V, payloadVersion[raw.Type])
-	}
-	if err := json.Unmarshal(raw.Payload, p); err != nil {
 		return fmt.Errorf("auction: decode %s payload: %w", raw.Type, err)
 	}
-	*e = Event{Seq: raw.Seq, Type: raw.Type, V: raw.V, At: raw.At, Actor: raw.Actor, Payload: deref(p), Causation: raw.Causation}
+	*e = Event{Seq: raw.Seq, Type: raw.Type, V: raw.V, At: raw.At, Actor: raw.Actor, Payload: p, Causation: raw.Causation}
 	return nil
-}
-
-// deref turns the *T used for decoding back into the T value the rest of the package uses.
-func deref(p Payload) Payload {
-	switch v := p.(type) {
-	case *LotAdded:
-		return *v
-	case *LotRenamed:
-		return *v
-	case *LotDeleted:
-		return *v
-	case *LotRestored:
-		return *v
-	case *BidPlaced:
-		return *v
-	case *BidRemoved:
-		return *v
-	case *UndoApplied:
-		return *v
-	}
-	return p
 }

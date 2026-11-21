@@ -9,7 +9,7 @@ import (
 
 func TestEventJSONRoundTrip(t *testing.T) {
 	h := newHarness(t)
-	h.do(streamer, AddLot{Name: "A", Amount: 10, ParticipantID: "p"})
+	h.do(streamer, AddLot{Name: "A", Amount: 10})
 	lot := h.state.Lots[0]
 	h.do(streamer, RenameLot{LotID: lot.ID, Name: "B"})
 	h.do(streamer, RemoveBid{LotID: lot.ID, BidID: lot.Bids[0].ID})
@@ -35,7 +35,7 @@ func TestEventJSONRoundTrip(t *testing.T) {
 
 func TestEventJSONHasNoPersonalData(t *testing.T) {
 	h := newHarness(t)
-	h.do(streamer, AddLot{Name: "A", Amount: 10, ParticipantID: "p-123"})
+	h.do(streamer, AddLot{Name: "A", Amount: 10})
 	data, _ := json.Marshal(h.log)
 	for _, banned := range []string{"nickname", "message", "permissions"} {
 		if strings.Contains(strings.ToLower(string(data)), banned) {
