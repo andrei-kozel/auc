@@ -27,7 +27,7 @@ func Create(p CreateParams, ctx DecideContext) (Event, error) {
 	if p.ID == "" || p.StreamerID == "" {
 		return Event{}, errorf(CodeInvalid, "auction id and streamer id are required")
 	}
-	name, err := cleanText("auction name", p.Name, MaxAuctionNameLength)
+	name, err := CleanText("auction name", p.Name, MaxAuctionNameLength)
 	if err != nil {
 		return Event{}, err
 	}
@@ -61,7 +61,7 @@ func cleanType(typ, label string) (AuctionType, error) {
 	if !ok || !customTypeID.MatchString(id) {
 		return AuctionType{}, errorf(CodeInvalid, "unknown auction type %q", typ)
 	}
-	l, err := cleanText("type label", label, MaxTypeLabelLength)
+	l, err := CleanText("type label", label, MaxTypeLabelLength)
 	if err != nil {
 		return AuctionType{}, err
 	}
@@ -71,7 +71,7 @@ func cleanType(typ, label string) (AuctionType, error) {
 // --- auction settings (M1-09) -------------------------------------------------------------
 
 func decideRenameAuction(s *Auction, c RenameAuction) ([]Payload, error) {
-	name, err := cleanText("auction name", c.Name, MaxAuctionNameLength)
+	name, err := CleanText("auction name", c.Name, MaxAuctionNameLength)
 	if err != nil {
 		return nil, err
 	}

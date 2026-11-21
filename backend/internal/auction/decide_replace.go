@@ -1,5 +1,10 @@
 package auction
 
+import (
+	"errors"
+	"fmt"
+)
+
 // Clear all, load and import (M1-10). One LotsReplaced event removes and/or appends lots;
 // paid bids and queue entries of removed lots go back to the queue, other manual bids are
 // discarded, and a loaded lot's amount becomes one manual bid by the loading user.
@@ -23,7 +28,7 @@ func decideReplaceLots(s *Auction, c ReplaceLots, ctx DecideContext) ([]Payload,
 		return nil, errorf(CodeInvalid, "reason must be load or import")
 	}
 	if c.SourceName != "" {
-		if _, err := cleanText("source name", c.SourceName, MaxAuctionNameLength); err != nil {
+		if _, err := CleanText("source name", c.SourceName, MaxAuctionNameLength); err != nil {
 			return nil, err
 		}
 	}
@@ -38,6 +43,13 @@ func decideReplaceLots(s *Auction, c ReplaceLots, ctx DecideContext) ([]Payload,
 	if limit := ctx.Entitlements.maxLots(); keptLots+len(c.Lots) > limit {
 		return nil, limitError(LimitLots, "the auction would have %d lots, the limit is %d", keptLots+len(c.Lots), limit)
 	}
+	table, err := checkSavedLots(c.Lots, ctx.Entitlements)
+	if err != nil {
+		return nil, err
+	}
+	if table.newBids > 0 && ctx.ActorParticipantID == "" {
+		return nil, errorf(CodeInvalid, "a manual bid needs the actor's participant")
+	}
 
 	p := LotsReplaced{Reason: c.Reason, Removed: []Lot{}, Added: make([]Lot, 0, len(c.Lots))}
 	if replace {
@@ -46,36 +58,25 @@ func decideReplaceLots(s *Auction, c ReplaceLots, ctx DecideContext) ([]Payload,
 			p.ReturnedBidIDs, p.DiscardedBidIDs = splitReturned(l.Bids, p.ReturnedBidIDs, p.DiscardedBidIDs)
 		}
 	}
-	locks := make([]*int, 0, len(c.Lots))
-	newBids := 0
-	maxAmount := maxLotAmount(ctx)
-	for i, sl := range c.Lots {
-		lot, err := savedLot(s, sl, i, maxAmount)
-		if err != nil {
-			return nil, err
-		}
-		if sl.Amount > 0 {
-			if ctx.ActorParticipantID == "" {
-				return nil, errorf(CodeInvalid, "a manual bid needs the actor's participant")
-			}
-			newBids += bidChunks(sl.Amount)
-		}
-		locks = append(locks, lot.LockedBP)
-		p.Added = append(p.Added, lot)
+	for i, sl := range table.lots {
+		p.Added = append(p.Added, Lot{
+			Number: s.NextLotNumber + i, Name: sl.Name, Type: s.Type, Links: sl.Links,
+			Pinned: sl.Pinned, LockedBP: cloneBP(sl.LockedBP), Bids: []Bid{},
+		})
 	}
-	sum := lockSum(&Auction{}, nil, locks...)
+	sum := lockSum(&Auction{}, nil, table.locks...)
 	if !replace {
-		sum = lockSum(s, nil, locks...)
+		sum = lockSum(s, nil, table.locks...)
 	}
 	if err := checkLockSum(CodeInvalid, sum); err != nil {
 		return nil, err
 	}
-	if limit := ctx.Entitlements.maxBids(); s.BidCount-len(p.DiscardedBidIDs)+newBids > limit {
+	if limit := ctx.Entitlements.maxBids(); s.BidCount-len(p.DiscardedBidIDs)+table.newBids > limit {
 		return nil, limitError(LimitBids, "the auction would have more than %d bids", limit)
 	}
 	// Ids and the bid records are made only after every check passed. A total above
 	// MaxBidAmount (a saved table of a big lot) becomes several manual bids.
-	for i, sl := range c.Lots {
+	for i, sl := range table.lots {
 		lot := &p.Added[i]
 		lot.ID = ctx.NewID()
 		for left := sl.Amount; left > 0; left -= MaxBidAmount {
@@ -95,38 +96,89 @@ func bidChunks(amount int64) int {
 }
 
 // maxLotAmount bounds a saved lot's amount: every bid at the cap at MaxBidAmount.
-func maxLotAmount(ctx DecideContext) int64 {
-	n := int64(ctx.Entitlements.maxBids())
+func maxLotAmount(ent Entitlements) int64 {
+	n := int64(ent.maxBids())
 	if n > (1<<63-1)/MaxBidAmount {
 		return 1<<63 - 1 - MaxBidAmount
 	}
 	return n * MaxBidAmount
 }
 
-// savedLot validates one SavedLot and turns it into a lot without id and bids. Lots take the
-// auction's type (lot types are edited in M6); pin, lock and links are copied.
+// savedTable is a lot table that passed checkSavedLots.
+type savedTable struct {
+	lots    []SavedLot // cleaned copies
+	locks   []*int     // the lots' locks, for the lock rule over the result
+	newBids int        // manual bids the amounts become (bidChunks)
+}
+
+// checkSavedLots validates each SavedLot and returns cleaned copies. Lots take the auction's
+// type when loaded (lot types are edited in M6), so SavedLot.Type is kept as given and never
+// checked; pin, lock and links are copied. Errors name the lot ("lot 3: ...").
 //
-// SavedLot.Type and ReplaceLots.SourceName are deliberately ignored (team decision): a
-// loaded lot takes the auction's type, and the source name is not part of LotsReplaced.
-func savedLot(s *Auction, sl SavedLot, i int, maxAmount int64) (Lot, error) {
-	name, err := cleanText("lot name", sl.Name, MaxLotNameLength)
+// SavedLot.Type and ReplaceLots.SourceName are deliberately ignored by lots.replace (team
+// decision): a loaded lot takes the auction's type, and the source name is not part of
+// LotsReplaced.
+func checkSavedLots(lots []SavedLot, ent Entitlements) (savedTable, error) {
+	maxAmount := maxLotAmount(ent)
+	t := savedTable{lots: make([]SavedLot, len(lots)), locks: make([]*int, len(lots))}
+	for i, sl := range lots {
+		name, err := CleanText("lot name", sl.Name, MaxLotNameLength)
+		if err != nil {
+			return savedTable{}, lotError(i, err)
+		}
+		if sl.Amount < 0 || sl.Amount > maxAmount {
+			return savedTable{}, errorf(CodeInvalid, "lot %d: amount must be 0..%d", i+1, maxAmount)
+		}
+		if !validBP(sl.LockedBP) {
+			return savedTable{}, errorf(CodeInvalid, "lot %d: lockedBp must be 1..%d", i+1, MaxBP-1)
+		}
+		links, err := cleanLinks(sl.Links)
+		if err != nil {
+			return savedTable{}, lotError(i, err)
+		}
+		t.lots[i] = SavedLot{
+			Name: name, Amount: sl.Amount, Type: sl.Type, Links: links,
+			Pinned: sl.Pinned, LockedBP: cloneBP(sl.LockedBP),
+		}
+		t.locks[i] = t.lots[i].LockedBP
+		t.newBids += bidChunks(sl.Amount)
+	}
+	return t, nil
+}
+
+// lotError prefixes a domain error with the 1-based lot number.
+func lotError(i int, err error) error {
+	var de *Error
+	if errors.As(err, &de) {
+		return &Error{Code: de.Code, Msg: fmt.Sprintf("lot %d: %s", i+1, de.Msg)}
+	}
+	return err
+}
+
+// ValidateSavedLots applies the checks lots.replace{mode:"replace"} applies to a table loaded
+// into an empty auction, for saves stored outside an auction (m1-design §8.2): 1..MaxLots
+// lots (CodeInvalid when empty, CodeLimit "lots" above the cap), each lot as in checkSavedLots
+// (name, amount 0..MaxBids × MaxBidAmount, lock 1..9999 bp, links), all locks together below
+// 100 % (CodeInvalid) and the amounts' manual bids within MaxBids (CodeLimit "bids"). It
+// returns cleaned copies; errors are *Error naming the lot ("lot N: ...").
+func ValidateSavedLots(lots []SavedLot, ent Entitlements) ([]SavedLot, error) {
+	if len(lots) == 0 {
+		return nil, errorf(CodeInvalid, "no lots to load")
+	}
+	if limit := ent.maxLots(); len(lots) > limit {
+		return nil, limitError(LimitLots, "the table has %d lots, the limit is %d", len(lots), limit)
+	}
+	table, err := checkSavedLots(lots, ent)
 	if err != nil {
-		return Lot{}, errorf(CodeInvalid, "lot %d: %v", i+1, err.(*Error).Msg)
+		return nil, err
 	}
-	if sl.Amount < 0 || sl.Amount > maxAmount {
-		return Lot{}, errorf(CodeInvalid, "lot %d: amount must be 0..%d", i+1, maxAmount)
+	if err := checkLockSum(CodeInvalid, lockSum(&Auction{}, nil, table.locks...)); err != nil {
+		return nil, err
 	}
-	if !validBP(sl.LockedBP) {
-		return Lot{}, errorf(CodeInvalid, "lot %d: lockedBp must be 1..%d", i+1, MaxBP-1)
+	if limit := ent.maxBids(); table.newBids > limit {
+		return nil, limitError(LimitBids, "the table would make more than %d bids", limit)
 	}
-	links, err := cleanLinks(sl.Links)
-	if err != nil {
-		return Lot{}, errorf(CodeInvalid, "lot %d: %v", i+1, err.(*Error).Msg)
-	}
-	return Lot{
-		Number: s.NextLotNumber + i, Name: name, Type: s.Type, Links: links,
-		Pinned: sl.Pinned, LockedBP: cloneBP(sl.LockedBP), Bids: []Bid{},
-	}, nil
+	return table.lots, nil
 }
 
 // decideReplaceLotsInverse undoes a LotsReplaced: it removes the lots the original added and

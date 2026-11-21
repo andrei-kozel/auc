@@ -81,7 +81,7 @@ func decideCreateLotFromBid(s *Auction, c CreateLotFromBid, ctx DecideContext) (
 	if j < 0 {
 		return nil, errorf(CodeNotFound, "pending bid %s", c.BidID)
 	}
-	name, err := cleanText("name", c.Name, MaxLotNameLength)
+	name, err := CleanText("name", c.Name, MaxLotNameLength)
 	if err != nil {
 		return nil, err
 	}

@@ -23,10 +23,11 @@ func isBidiControl(r rune) bool {
 // joiners, soft hyphen, bidi marks, BOM, ...).
 func isFormat(r rune) bool { return unicode.Is(unicode.Cf, r) }
 
-// cleanText cleans a name-like field (lot name, auction name, type label, source name):
-// valid UTF-8, trimmed, no control characters (C0/C1, including tab and newline), no bidi
-// overrides, not empty once invisible format characters are ignored, at most max runes.
-func cleanText(what, s string, max int) (string, error) {
+// CleanText cleans a name-like field (lot name, auction name, type label, source name, save
+// name): valid UTF-8, trimmed, no control characters (NUL, C0/C1, including tab and newline),
+// no bidi overrides/isolates, not empty once invisible format characters are ignored, at most
+// max runes. Errors are *Error with CodeInvalid and name the field as what.
+func CleanText(what, s string, max int) (string, error) {
 	if !utf8.ValidString(s) {
 		return "", errorf(CodeInvalid, "%s is not valid UTF-8", what)
 	}

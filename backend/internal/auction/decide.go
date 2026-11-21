@@ -217,7 +217,7 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 // --- lots ---------------------------------------------------------------------------------
 
 func decideAddLot(s *Auction, c AddLot, ctx DecideContext) ([]Payload, error) {
-	name, err := cleanText("name", c.Name, MaxLotNameLength)
+	name, err := CleanText("name", c.Name, MaxLotNameLength)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +246,7 @@ func decideRenameLot(s *Auction, c RenameLot) ([]Payload, error) {
 	if !ok {
 		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
 	}
-	name, err := cleanText("name", c.Name, MaxLotNameLength)
+	name, err := CleanText("name", c.Name, MaxLotNameLength)
 	if err != nil {
 		return nil, err
 	}
