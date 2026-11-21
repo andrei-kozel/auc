@@ -1,5 +1,10 @@
 package auction
 
+import (
+	"math"
+	"math/bits"
+)
+
 // Effective returns each lot's effective amount, aligned with lots (m1-design §2.2):
 //
 //	unlocked lot:  effective = Total
@@ -13,8 +18,8 @@ func Effective(lots []Lot) []int64 {
 	for _, l := range lots {
 		if l.LockedBP != nil {
 			sumBP += int64(*l.LockedBP)
-		} else {
-			unlocked += l.Total
+		} else if l.Total > 0 {
+			unlocked = satAdd(unlocked, l.Total)
 		}
 	}
 	den := MaxBP - sumBP
@@ -22,14 +27,37 @@ func Effective(lots []Lot) []int64 {
 		switch {
 		case l.LockedBP == nil:
 			out[i] = l.Total
-		case unlocked <= 0 || den <= 0:
+		case unlocked <= 0 || den <= 0 || *l.LockedBP <= 0:
 			out[i] = 0
 		default:
-			// U ≤ MaxBids × MaxBidAmount = 1e13 and bp < 1e4: 2·U·bp fits easily in int64.
-			out[i] = (2*unlocked*int64(*l.LockedBP) + den) / (2 * den)
+			out[i] = mulDivHalfUp(unlocked, int64(*l.LockedBP), den)
 		}
 	}
 	return out
+}
+
+// mulDivHalfUp is round_half_up(u·bp/den) for u, bp, den > 0, computed in 128 bits and
+// saturated at MaxInt64, so no plan limit can overflow it.
+func mulDivHalfUp(u, bp, den int64) int64 {
+	hi, lo := bits.Mul64(uint64(u), uint64(2*bp))
+	lo, carry := bits.Add64(lo, uint64(den), 0)
+	hi += carry
+	d := uint64(2 * den)
+	if hi >= d {
+		return math.MaxInt64
+	}
+	q, _ := bits.Div64(hi, lo, d)
+	if q > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(q)
+}
+
+func satAdd(a, b int64) int64 {
+	if b > 0 && a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }
 
 // Leader is the id of the unique lot with the strictly highest effective amount > 0, or ""

@@ -1,6 +1,9 @@
 package auction
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Timer commands (M1-03, m1-design §2.5 "Timer semantics"). Decide computes the full new
 // timer; Apply only assigns it, so replay never reads a clock.
@@ -208,10 +211,10 @@ func mayChangeLeader(cmd Command) bool {
 	return false
 }
 
-// leaderChanged applies events to a scratch copy and reports whether a new unique leader
+// leaderChanged applies events to a scratch state and reports whether a new unique leader
 // emerged (a tie or no leader never extends).
 func leaderChanged(before Auction, events []Event) bool {
-	after := before.Clone()
+	after := scratchFor(before, events)
 	for _, e := range events {
 		if err := after.ApplyInPlace(e); err != nil {
 			return false
@@ -219,4 +222,38 @@ func leaderChanged(before Auction, events []Event) bool {
 	}
 	lead := Leader(after)
 	return lead != "" && lead != Leader(before)
+}
+
+// scratchFor returns a copy of s that events can be applied to without changing s, copying
+// only what they can change: the lot list, the lots they touch (deep) and the queue if one of
+// its bids is touched. Untouched lots share their bid slices; Apply never changes an untouched
+// lot, which the touches-completeness property guarantees. Shared slices are clipped, so an
+// append can never write into s's backing arrays.
+func scratchFor(s Auction, events []Event) Auction {
+	lots, bids := map[string]bool{}, map[string]bool{}
+	for _, e := range events {
+		for _, r := range e.Touches() {
+			switch r.Kind {
+			case EntityLot:
+				lots[r.ID] = true
+			case EntityBid:
+				bids[r.ID] = true
+			}
+		}
+	}
+	out := s
+	out.Lots = make([]Lot, len(s.Lots), len(s.Lots)+len(events))
+	for i, l := range s.Lots {
+		if lots[l.ID] {
+			out.Lots[i] = l.clone()
+		} else {
+			out.Lots[i] = l
+			out.Lots[i].Bids = slices.Clip(l.Bids)
+		}
+	}
+	out.Pending = slices.Clip(s.Pending)
+	if slices.ContainsFunc(s.Pending, func(b Bid) bool { return bids[b.ID] }) {
+		out.Pending = cloneBids(s.Pending)
+	}
+	return out
 }
