@@ -135,6 +135,8 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		httpx.WriteError(w, http.StatusConflict, dto.CodeWheelEmpty, "the wheel list is empty")
 	case errors.As(err, &de) && de.Code == auction.CodeSpinInProgress:
 		httpx.WriteError(w, http.StatusConflict, dto.CodeSpinInProgress, "the previous spin has not stopped yet")
+	case errors.As(err, &de) && de.Code == auction.CodeSpinStale:
+		httpx.WriteError(w, http.StatusConflict, dto.CodeSpinStale, "this spin was replaced by a newer one")
 	default:
 		h.logger.ErrorContext(r.Context(), "wheel request failed", "err", err, "route", r.Pattern, "request_id", httpx.RequestID(r.Context()))
 		w.Header().Set("Retry-After", "1")

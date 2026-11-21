@@ -250,8 +250,8 @@ The commit transaction writes the new columns from `SummaryOf` (B extends the `U
 | --- | --- |
 | Shape | one list per streamer: `items: [{name, amount}]`, ≤ 2,000 items, amount 1..10⁹, default 1 on import |
 | Storage | `wheel_lists` row, optimistic `version` (like settings) |
-| Lifetime | `expires_at = updated_at + 30 days` (edit or spin bumps it). Expired rows are treated as absent on read and deleted then; a daily River job `wheel.expire` deletes the rest |
-| Spin | `POST /api/v1/wheel/spin {version, clientSpinId}`: one transaction — `SELECT … FOR UPDATE`; stale `version` → 409 `conflict` (body `seq` = current version); same `clientSpinId` as `last_spin` → return it (idempotent retry); `now < last_spin.EndsAt` → 409 `spin_in_progress`; `auction.DrawSpin(ItemSlots(items), prev, rules, now, Random, NewID)`; store `last_spin`; commit; then `hub.PublishUser(streamerID, wheel{version, spin})` |
+| Lifetime | `expires_at = updated_at + 30 days` (edit or spin bumps it). An expired list reads as empty with its version (no spin); a daily River job `wheel.expire` wipes its items and spin. The row and its version stay, so versions never go backwards (revised in review) |
+| Spin | `POST /api/v1/wheel/spin {version, clientSpinId}`: one transaction — `SELECT … FOR UPDATE`; stale `version` → 409 `conflict` (body `seq` = current version); same `clientSpinId` as `last_spin` → return it (idempotent retry); one of the previous 32 spins' ids → 409 `spin_stale` (a late retry never re-draws); `now < last_spin.EndsAt` → 409 `spin_in_progress`; `auction.DrawSpin(ItemSlots(items), prev, rules, now, Random, NewID)`; store `last_spin`; commit; then `hub.PublishUser(streamerID, wheel{version, spin})` |
 | Rate limit | per user in memory (`x/time/rate`), burst 3, then one per 2 s → 429 (single instance; Stage 2 moves it to Valkey) |
 | Broadcast | user message `wheel` to all the streamer's sockets (no subscription); tabs that connect later `GET /api/v1/wheel`, which includes `spin` with its `startAtMs`, so they join mid-spin |
 | History | own-list spins are never events and never in history |
@@ -269,11 +269,11 @@ Auction wheel: no new endpoints — `wheel.spin` and `wheel.confirm` go through 
 
 | Method, path | Request | 2xx | Errors |
 | --- | --- | --- | --- |
-| `GET /api/v1/wheel` | — | 200 `OwnWheel` (empty list, version 0 when none/expired) | — |
+| `GET /api/v1/wheel` | — | 200 `OwnWheel` (empty list: version 0 when none; its version when expired) | — |
 | `PUT /api/v1/wheel` (1 MiB chain) | `OwnWheelWrite{version, items}` | 200 `OwnWheel` (version+1); then `wheel{version}` to the user's sockets | 400 invalid · 409 conflict (`seq` = current) · 403 handle_required |
-| `POST /api/v1/wheel/spin` | `OwnSpinRequest{version, clientSpinId}` | 200 `Spin` | 409 conflict · 409 spin_in_progress · 409 wheel_empty · 429 rate_limited · 503 unavailable |
+| `POST /api/v1/wheel/spin` | `OwnSpinRequest{version, clientSpinId}` | 200 `Spin` | 400 bad_request · 409 conflict · 409 spin_in_progress · 409 spin_stale · 409 wheel_empty · 429 rate_limited · 503 unavailable |
 
-`GET/PUT /api/v1/settings` gain the `wheel` section (§7.2). `AuctionSummary.winner` and
+`GET/PUT /api/v1/settings` gain the `wheel` section (§7.2); a PUT without it keeps the stored one. `AuctionSummary.winner` and
 `AuctionMeta.winner` carry the new winner fields.
 
 ---

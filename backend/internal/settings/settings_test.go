@@ -2,12 +2,16 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"auc/backend/internal/auth"
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/db/dbtest"
 )
@@ -233,5 +237,50 @@ func TestWheelRulesFollowTheDurationMode(t *testing.T) {
 	s.Wheel.Duration.Mode = "random"
 	if r := WheelRules(s); r.MinMs != 3000 || r.MaxMs != 10_000 || r.Dividing != 4 {
 		t.Fatalf("random rules = %+v", r)
+	}
+}
+
+// A PUT without the wheel section (a client from before M2) keeps the stored wheel settings.
+func TestPutWithoutWheelKeepsTheStoredWheel(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	st := NewStore(pool)
+	user := uuid.Must(uuid.NewV7()).String()
+	for _, q := range []string{`INSERT INTO users (id) VALUES ($1)`, `INSERT INTO streamers (user_id, handle) VALUES ($1, 'keep_wheel')`} {
+		if _, err := pool.Exec(ctx, q, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &Handler{Logger: slog.New(slog.DiscardHandler), Store: st}
+	put := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(auth.WithUser(ctx, auth.User{ID: user}), "PUT", "/api/v1/settings", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		h.Put(rec, req)
+		return rec
+	}
+	s := Defaults()
+	s.Wheel.Dividing = 5
+	s.Wheel.CenterImage = dto.CenterImage{Kind: "builtin", Builtin: "crown"}
+	raw, _ := json.Marshal(s)
+	if rec := put(string(raw)); rec.Code != 200 {
+		t.Fatalf("full put: %d %s", rec.Code, rec.Body)
+	}
+	// The same settings at version 1, without the wheel key.
+	s.Version, s.Timer.InitialMs = 1, 90_000
+	var m map[string]any
+	raw, _ = json.Marshal(s)
+	_ = json.Unmarshal(raw, &m)
+	delete(m, "wheel")
+	raw, _ = json.Marshal(m)
+	if rec := put(string(raw)); rec.Code != 200 {
+		t.Fatalf("put without wheel: %d %s", rec.Code, rec.Body)
+	}
+	got, err := st.Get(ctx, user)
+	if err != nil || got.Version != 2 || got.Timer.InitialMs != 90_000 || got.Wheel.Dividing != 5 || got.Wheel.CenterImage.Builtin != "crown" {
+		t.Fatalf("after a put without wheel = %+v, %v", got, err)
+	}
+	// A stale version still conflicts.
+	if rec := put(string(raw)); rec.Code != 409 {
+		t.Fatalf("stale put without wheel: %d %s", rec.Code, rec.Body)
 	}
 }
