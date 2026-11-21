@@ -1,11 +1,17 @@
 package app
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"auc/backend/internal/config"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/platform/db/dbtest"
 )
 
 // doRaw sends body as is (application/json, allowed Origin).
@@ -48,5 +54,66 @@ func TestWriteEndpointsAnswerOversizedBodiesWith413(t *testing.T) {
 			t.Errorf("%s %s: code %q", c.method, c.path, body.Code)
 		}
 		wantStatus(t, e.doRaw(c.method, c.path, `{"name":`), http.StatusBadRequest)
+	}
+}
+
+// newTestApp builds (but does not serve) an app with the given roles on a fresh database.
+func newTestApp(t *testing.T, roles string) *App {
+	t.Helper()
+	for k, v := range map[string]string{
+		"ENV": "dev", "ROLES": roles, "HTTP_ADDR": "127.0.0.1:0", "METRICS_ADDR": "127.0.0.1:0",
+		"DATABASE_URL": dbtest.NewURL(t), "PUBLIC_BASE_URL": "http://" + publicHost,
+	} {
+		t.Setenv(k, v)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// M1 review L15: the worker starts before any listener serves, so a failed start never
+// closes the pool under requests already in flight.
+func TestServeStartsTheWorkerBeforeServing(t *testing.T) {
+	a := newTestApp(t, "api")
+	served := make(chan error, 1)
+	a.startWorker = func(context.Context) error {
+		c := &http.Client{Timeout: 300 * time.Millisecond}
+		resp, err := c.Get("http://" + a.Addr("http") + "/healthz")
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		served <- err
+		return errors.New("boom")
+	}
+	if err := a.Serve(context.Background()); err == nil || !strings.Contains(err.Error(), "start worker: boom") {
+		t.Fatalf("Serve = %v", err)
+	}
+	if err := <-served; err == nil {
+		t.Fatal("a request was served before the worker had started")
+	}
+}
+
+// M1 review M13: a drain whose context already expired still waits (briefly) for the
+// cancelled workers before the pool closes.
+func TestDrainWithExpiredContextStopsWorkers(t *testing.T) {
+	a := newTestApp(t, "worker")
+	if err := a.worker.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := a.Drain(ctx); err == nil {
+		t.Fatal("drain with an expired context reported no error")
+	}
+	select {
+	case <-a.worker.Stopped():
+	default:
+		t.Fatal("Drain returned before the worker had stopped")
 	}
 }
