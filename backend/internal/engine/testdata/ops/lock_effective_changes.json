@@ -1,7 +1,7 @@
 {
-  "name": "lock with other lots locked (effective changes)",
+  "name": "lock with other lots locked (effective of an untouched lot changes)",
   "before": {
-    "seq": 20,
+    "seq": 8,
     "auction": {
       "id": "0193a000-0000-7000-8000-0000000000a1",
       "name": "Friday games",
@@ -17,7 +17,7 @@
     },
     "lots": [
       {
-        "id": "lot-a",
+        "id": "id-0001",
         "number": 1,
         "name": "A",
         "type": "games",
@@ -28,7 +28,7 @@
         "effective": 133,
         "bids": [
           {
-            "id": "bid-a",
+            "id": "id-0002",
             "participantId": "p-streamer",
             "nickname": "Streamer",
             "amount": 100,
@@ -39,7 +39,7 @@
         ]
       },
       {
-        "id": "lot-b",
+        "id": "id-0003",
         "number": 2,
         "name": "B",
         "type": "games",
@@ -49,7 +49,7 @@
         "effective": 300,
         "bids": [
           {
-            "id": "bid-b",
+            "id": "id-0004",
             "participantId": "p-streamer",
             "nickname": "Streamer",
             "amount": 300,
@@ -60,7 +60,7 @@
         ]
       },
       {
-        "id": "lot-c",
+        "id": "id-0005",
         "number": 3,
         "name": "C",
         "type": "games",
@@ -70,7 +70,7 @@
         "effective": 100,
         "bids": [
           {
-            "id": "bid-c",
+            "id": "id-0006",
             "participantId": "p-streamer",
             "nickname": "Streamer",
             "amount": 100,
@@ -89,7 +89,7 @@
   },
   "events": [
     {
-      "seq": 21,
+      "seq": 9,
       "type": "LotLockChanged",
       "at": "2026-11-21T12:00:00Z",
       "actor": {
@@ -100,7 +100,7 @@
         {
           "op": "lot.update",
           "header": {
-            "id": "lot-a",
+            "id": "id-0001",
             "number": 1,
             "name": "A",
             "type": "games",
@@ -114,7 +114,7 @@
         {
           "op": "lot.update",
           "header": {
-            "id": "lot-c",
+            "id": "id-0005",
             "number": 3,
             "name": "C",
             "type": "games",
@@ -129,7 +129,7 @@
     }
   ],
   "after": {
-    "seq": 21,
+    "seq": 9,
     "auction": {
       "id": "0193a000-0000-7000-8000-0000000000a1",
       "name": "Friday games",
@@ -145,7 +145,7 @@
     },
     "lots": [
       {
-        "id": "lot-a",
+        "id": "id-0001",
         "number": 1,
         "name": "A",
         "type": "games",
@@ -156,7 +156,7 @@
         "effective": 150,
         "bids": [
           {
-            "id": "bid-a",
+            "id": "id-0002",
             "participantId": "p-streamer",
             "nickname": "Streamer",
             "amount": 100,
@@ -167,7 +167,7 @@
         ]
       },
       {
-        "id": "lot-b",
+        "id": "id-0003",
         "number": 2,
         "name": "B",
         "type": "games",
@@ -177,7 +177,7 @@
         "effective": 300,
         "bids": [
           {
-            "id": "bid-b",
+            "id": "id-0004",
             "participantId": "p-streamer",
             "nickname": "Streamer",
             "amount": 300,
@@ -188,7 +188,7 @@
         ]
       },
       {
-        "id": "lot-c",
+        "id": "id-0005",
         "number": 3,
         "name": "C",
         "type": "games",
@@ -199,7 +199,7 @@
         "effective": 150,
         "bids": [
           {
-            "id": "bid-c",
+            "id": "id-0006",
             "participantId": "p-streamer",
             "nickname": "Streamer",
             "amount": 100,

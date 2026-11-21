@@ -56,7 +56,7 @@ func NewBid(b auction.Bid, v PrivilegedView) Bid {
 		ParticipantID: b.ParticipantID,
 		Nickname:      v.Names.Nickname(b.ParticipantID),
 		Source:        string(b.Source),
-		FromQueue:     fromQueue(b),
+		FromQueue:     b.FromQueue,
 		CreatedAt:     b.CreatedAt,
 		PlacedBy:      b.PlacedBy,
 		SplitGroupID:  b.SplitGroupID,
@@ -75,12 +75,7 @@ func NewBid(b auction.Bid, v PrivilegedView) Bid {
 
 // MessageKey is the bid_texts key of a bid's message: split parts share the original's text
 // (docs/architecture/m1-design.md §2.3).
-func MessageKey(b auction.Bid) string {
-	if b.SplitGroupID != "" {
-		return b.SplitGroupID
-	}
-	return b.ID
-}
+func MessageKey(b auction.Bid) string { return b.TextKey() }
 
 // PublicView holds the streamer's visibility settings for public pages (ADR-0013 §6).
 type PublicView struct {
@@ -117,13 +112,10 @@ func links(in []auction.Link) []Link {
 	return out
 }
 
-// lockedBP and fromQueue bridge the domain fields that change in M1 (§2.1).
 func lockedBP(l auction.Lot) *int {
-	if l.LockedPercent == nil {
+	if l.LockedBP == nil {
 		return nil
 	}
-	bp := int(*l.LockedPercent*100 + 0.5)
+	bp := *l.LockedBP
 	return &bp
 }
-
-func fromQueue(auction.Bid) bool { return false }

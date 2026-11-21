@@ -1,0 +1,111 @@
+{
+  "name": "auto-extend on a new lot",
+  "before": {
+    "seq": 3,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "running",
+      "endsAtMs": 1795262460000,
+      "remainingMs": 0,
+      "runMs": 0,
+      "runningSinceMs": 1795262400000
+    },
+    "lots": [],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  },
+  "events": [
+    {
+      "seq": 4,
+      "type": "LotAdded",
+      "at": "2026-11-21T12:00:10Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": [
+        {
+          "op": "lot.add",
+          "lot": {
+            "id": "id-0001",
+            "number": 1,
+            "name": "Late entry",
+            "type": "games",
+            "links": [],
+            "pinned": false,
+            "total": 0,
+            "effective": 0,
+            "bids": []
+          },
+          "index": 0
+        }
+      ]
+    },
+    {
+      "seq": 5,
+      "type": "TimerChanged",
+      "at": "2026-11-21T12:00:10Z",
+      "actor": {
+        "kind": "system"
+      },
+      "ops": [
+        {
+          "op": "timer",
+          "timer": {
+            "state": "running",
+            "endsAtMs": 1795262490000,
+            "remainingMs": 0,
+            "runMs": 0,
+            "runningSinceMs": 1795262400000
+          }
+        }
+      ]
+    }
+  ],
+  "after": {
+    "seq": 5,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "running",
+      "endsAtMs": 1795262490000,
+      "remainingMs": 0,
+      "runMs": 0,
+      "runningSinceMs": 1795262400000
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "Late entry",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 0,
+        "effective": 0,
+        "bids": []
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  }
+}
