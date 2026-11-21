@@ -111,6 +111,8 @@ export interface RealtimeClientOptions {
   backoff?: Partial<BackoffOptions>
   /** Close the socket this long after the last subscription goes (ms). */
   idleCloseMs?: number
+  /** Dead-connection detection; see `LivenessOptions`. */
+  liveness?: Partial<LivenessOptions>
   random?: () => number
   now?: () => number
   /**
@@ -150,6 +152,33 @@ export interface RealtimeClient {
   reconnect(): void
   /** Close the socket and drop every subscription. */
   close(): void
+}
+
+/**
+ * Dead-connection detection (M1 review). The server's pings are WebSocket protocol pings, which
+ * page JS never sees, so silence alone proves nothing. Instead, after `heartbeatMs` (from
+ * `hello`) without any message the client probes: it re-subscribes one followed auction with
+ * its `afterSeq`, which the server must answer with an `events` frame (possibly empty; replayed
+ * events are skipped as duplicates). No message within `probeTimeoutMs` → the socket is dead:
+ * close it and resume with `afterSeq`. A tab hidden longer than `hiddenResumeMs` (laptop sleep,
+ * mobile background) resumes the same way when it becomes visible again.
+ */
+export interface LivenessOptions {
+  /** Silence before a probe, until `hello` says otherwise (ms). */
+  heartbeatMs: number
+  /** How long a probe may go unanswered (ms). */
+  probeTimeoutMs: number
+  /** How often the watchdog looks (ms). */
+  checkEveryMs: number
+  /** A tab hidden at least this long reconnects when shown again (ms). */
+  hiddenResumeMs: number
+}
+
+export const defaultLiveness: LivenessOptions = {
+  heartbeatMs: 30_000,
+  probeTimeoutMs: 10_000,
+  checkEveryMs: 5_000,
+  hiddenResumeMs: 60_000,
 }
 
 export const defaultBackoff: BackoffOptions = { baseMs: 500, maxMs: 30_000, stableMs: 10_000 }
@@ -224,6 +253,7 @@ interface Subscription {
 export function createRealtimeClient(options: RealtimeClientOptions = {}): RealtimeClient {
   const backoff = { ...defaultBackoff, ...options.backoff }
   const idleCloseMs = options.idleCloseMs ?? 5_000
+  const liveness = { ...defaultLiveness, ...options.liveness }
   const random = options.random ?? Math.random
   const now = options.now ?? (() => Date.now())
   const createSocket = options.createSocket ?? ((url: string) => new WebSocket(url))
@@ -241,8 +271,14 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   let attempt = 0
   let offset = 0
   let unauthorized = false
-  /** The browser went offline while the socket existed: it may be dead without a close event. */
-  let suspect = false
+  /** Silence before a liveness probe (ms); `hello` sets it from the server's ping interval. */
+  let heartbeatMs = liveness.heartbeatMs
+  let lastMessageAt = 0
+  /** When the pending probe times out (0 = no probe out). */
+  let probeDeadline = 0
+  let watchdogTimer: ReturnType<typeof setInterval> | undefined
+  /** When the tab was hidden (0 = visible). */
+  let hiddenAt = 0
   /** Bumped whenever pending async work (session checks) must be ignored. */
   let generation = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
@@ -278,16 +314,68 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     reconnectTimer = undefined
   }
 
-  /** Listens for `online`/`offline` while the client has (or is getting) a connection. */
+  /**
+   * Listens for `online`/`offline` and tab visibility while the client has (or is getting) a
+   * connection.
+   */
   function watchNetwork(): void {
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
+    document.addEventListener('visibilitychange', onVisibility)
   }
 
   function unwatchNetwork(): void {
     window.removeEventListener('online', onOnline)
     window.removeEventListener('offline', onOffline)
-    suspect = false
+    document.removeEventListener('visibilitychange', onVisibility)
+    hiddenAt = 0
+  }
+
+  function startWatchdog(): void {
+    stopWatchdog()
+    lastMessageAt = now()
+    watchdogTimer = setInterval(checkLiveness, liveness.checkEveryMs)
+  }
+
+  function stopWatchdog(): void {
+    if (watchdogTimer !== undefined) clearInterval(watchdogTimer)
+    watchdogTimer = undefined
+    probeDeadline = 0
+  }
+
+  /** Re-subscribes one followed auction with a baseline; its answer proves the socket alive. */
+  function probe(): boolean {
+    for (const sub of subs.values()) {
+      if (sub.lastSeq === undefined || sub.sentOn !== socket) continue
+      sendSubscribe(sub)
+      return true
+    }
+    return false
+  }
+
+  function checkLiveness(): void {
+    if (!socket || !socketOpen) return
+    const t = now()
+    if (probeDeadline > 0) {
+      if (t >= probeDeadline) dropDeadSocket()
+      return
+    }
+    if (t - lastMessageAt >= heartbeatMs && probe()) probeDeadline = t + liveness.probeTimeoutMs
+  }
+
+  /**
+   * The socket is (probably) dead without a close event: replace it and resume every
+   * subscription with afterSeq.
+   */
+  function dropDeadSocket(): void {
+    closeSocket()
+    if (subs.size === 0) {
+      clearIdle()
+      unwatchNetwork()
+      status.value = 'idle'
+      return
+    }
+    scheduleBackoff()
   }
 
   function clearIdle(): void {
@@ -306,6 +394,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     const ws = socket
     socket = undefined
     socketOpen = false
+    stopWatchdog()
     forgetSocketSubscriptions()
     if (!ws) return
     detach(ws)
@@ -316,23 +405,36 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     }
   }
 
+  /**
+   * Offline: a socket that lives through it may be half-open and never fire `close` (M20), so
+   * drop it now; the reconnect waits for `online` or the backoff, and resumes with afterSeq.
+   */
   function onOffline(): void {
-    if (socket) suspect = true
+    if (socket) dropDeadSocket()
   }
 
-  /**
-   * Back online: skip a pending backoff wait, or replace a socket that lived through the
-   * offline spell (a half-open connection never fires `close`, so it would sit in 'open').
-   */
+  /** Back online: skip a pending backoff wait. */
   function onOnline(): void {
-    if (unauthorized) return
+    if (unauthorized || reconnectTimer === undefined) return
+    clearReconnect()
+    connect()
+  }
+
+  /** Shown again after a long time hidden (sleep, background): reconnect and resume. */
+  function onVisibility(): void {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = now()
+      return
+    }
+    const hiddenFor = hiddenAt > 0 ? now() - hiddenAt : 0
+    hiddenAt = 0
+    if (unauthorized || hiddenFor < liveness.hiddenResumeMs) return
     if (reconnectTimer !== undefined) {
       clearReconnect()
       connect()
       return
     }
-    if (!socket || !suspect) return
-    suspect = false
+    if (!socket) return
     closeSocket()
     if (subs.size === 0) {
       clearIdle()
@@ -369,7 +471,6 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     generation += 1
     if (status.value !== 'reconnecting') status.value = 'connecting'
     watchNetwork()
-    suspect = false
     const ws = createSocket(resolveUrl())
     socket = ws
     socketOpen = false
@@ -378,6 +479,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
       socketOpen = true
       openedAt = now()
       status.value = 'open'
+      startWatchdog()
       for (const sub of subs.values()) sendSubscribe(sub)
     }
     ws.onmessage = (event) => {
@@ -424,6 +526,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     const ws = socket
     socket = undefined
     socketOpen = false
+    stopWatchdog()
     if (ws) detach(ws)
     forgetSocketSubscriptions()
     if (wasOpen && now() - openedAt >= backoff.stableMs) attempt = 0
@@ -474,10 +577,15 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   function handleMessage(data: unknown): void {
     const message = parseMessage(data)
     if (!message) return
+    // Any frame proves the socket alive.
+    lastMessageAt = now()
+    probeDeadline = 0
     const sub = message.auctionId ? subs.get(message.auctionId) : undefined
     switch (message.type) {
       case MsgHello:
         if (typeof message.serverTime === 'number') offset = message.serverTime - now()
+        if (typeof message.heartbeatMs === 'number' && message.heartbeatMs > 0)
+          heartbeatMs = message.heartbeatMs
         return
       case MsgSnapshot: {
         const state = message.state

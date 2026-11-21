@@ -711,19 +711,19 @@ describe('realtime client', () => {
     expect(sockets).toHaveLength(3)
   })
 
-  it('replaces a socket that lived through an offline spell when the browser is back online', () => {
+  it('drops the socket when the browser goes offline and resumes when it is back', () => {
     const { client, sockets, last } = setup()
     client.subscribe('a1', subscriber(), { afterSeq: 3 })
     const first = last()
     first.open()
     first.receive(events('a1', 4))
 
+    // A socket that lives through an offline spell may be half-open and never fire close.
     window.dispatchEvent(new Event('offline'))
-    expect(client.status.value).toBe('open') // nothing to do until we are back
-    window.dispatchEvent(new Event('online'))
     expect(first.closedWith).toEqual({ code: 1000, reason: undefined })
-    expect(sockets).toHaveLength(2)
     expect(client.status.value).toBe('reconnecting')
+    window.dispatchEvent(new Event('online')) // skips the backoff wait
+    expect(sockets).toHaveLength(2)
 
     last().open()
     expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a1', afterSeq: 4 }])
@@ -740,5 +740,112 @@ describe('realtime client', () => {
     expect(sockets).toHaveLength(1)
     expect(last().closedWith).toBeUndefined()
     client.close()
+  })
+
+  // ── dead-connection detection (M1 review) ──
+
+  const liveness = {
+    heartbeatMs: 1000,
+    probeTimeoutMs: 500,
+    checkEveryMs: 100,
+    hiddenResumeMs: 10_000,
+  }
+
+  it('probes a silent socket by re-subscribing with afterSeq; an answer keeps it', async () => {
+    const { client, sockets, last } = setup({ liveness })
+    client.subscribe('a1', subscriber(), { afterSeq: 3 })
+    last().open()
+    last().receive(events('a1')) // subscription confirmed
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(subscribes(last())).toEqual([
+      { type: 'subscribe', auctionId: 'a1', afterSeq: 3 },
+      { type: 'subscribe', auctionId: 'a1', afterSeq: 3 },
+    ])
+    last().receive(events('a1')) // the probe's answer
+    await vi.advanceTimersByTimeAsync(600)
+    expect(sockets).toHaveLength(1)
+    expect(client.status.value).toBe('open')
+  })
+
+  it('replaces a socket whose probe goes unanswered and resumes with afterSeq', async () => {
+    const { client, sockets, last } = setup({ liveness })
+    client.subscribe('a1', subscriber(), { afterSeq: 3 })
+    const first = last()
+    first.open()
+    first.receive(events('a1', 4))
+    await vi.advanceTimersByTimeAsync(1100) // probe out
+    await vi.advanceTimersByTimeAsync(500) // no answer
+    expect(first.closedWith).toEqual({ code: 1000, reason: undefined })
+    expect(client.status.value).toBe('reconnecting')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(sockets).toHaveLength(2)
+    last().open()
+    expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a1', afterSeq: 4 }])
+  })
+
+  it('uses heartbeatMs from hello and never probes while frames keep arriving', async () => {
+    const { client, sockets, last } = setup({ liveness })
+    client.subscribe('a1', subscriber(), { afterSeq: 3 })
+    last().open()
+    last().receive({ type: 'hello', serverTime: Date.now(), heartbeatMs: 5000 })
+    for (let seq = 4; seq < 12; seq++) {
+      await vi.advanceTimersByTimeAsync(900)
+      last().receive(events('a1', seq))
+    }
+    expect(subscribes(last())).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(4000) // < 5 s of silence since the last frame
+    expect(subscribes(last())).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(subscribes(last())).toHaveLength(2)
+    expect(sockets).toHaveLength(1)
+  })
+
+  it('does not probe while it has no baseline (waiting for a snapshot)', async () => {
+    const { client, last } = setup({ liveness })
+    client.subscribe('a1', subscriber())
+    last().open()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(subscribes(last())).toHaveLength(1)
+  })
+
+  describe('tab visibility', () => {
+    let visibility: DocumentVisibilityState = 'visible'
+    beforeEach(() => {
+      visibility = 'visible'
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => visibility,
+      })
+    })
+    const setVisibility = (next: DocumentVisibilityState) => {
+      visibility = next
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+
+    it('reconnects and resumes after a long time hidden', async () => {
+      const { client, sockets, last } = setup({ liveness })
+      client.subscribe('a1', subscriber(), { afterSeq: 3 })
+      const first = last()
+      first.open()
+      first.receive(events('a1', 4))
+      setVisibility('hidden')
+      vi.setSystemTime(Date.now() + 20_000) // the tab slept; timers did not run
+      setVisibility('visible')
+      expect(first.closedWith).toEqual({ code: 1000, reason: undefined })
+      expect(sockets).toHaveLength(2)
+      last().open()
+      expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a1', afterSeq: 4 }])
+    })
+
+    it('keeps the socket after a short time hidden', () => {
+      const { client, sockets, last } = setup({ liveness })
+      client.subscribe('a1', subscriber(), { afterSeq: 3 })
+      last().open()
+      setVisibility('hidden')
+      vi.setSystemTime(Date.now() + 2_000)
+      setVisibility('visible')
+      expect(sockets).toHaveLength(1)
+      expect(last().closedWith).toBeUndefined()
+    })
   })
 })
