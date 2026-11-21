@@ -34,12 +34,24 @@ func TestEventJSONRoundTrip(t *testing.T) {
 }
 
 func TestEventJSONHasNoPersonalData(t *testing.T) {
-	h := newHarness(t)
-	h.do(streamer, AddLot{Name: "A", Amount: 10})
-	data, _ := json.Marshal(h.log)
-	for _, banned := range []string{"nickname", "message", "permissions"} {
-		if strings.Contains(strings.ToLower(string(data)), banned) {
-			t.Errorf("event JSON contains %q: %s", banned, data)
+	for seed := range uint64(20) {
+		g := newGenerator(t, seed)
+		g.withEnd = true
+		for range 150 {
+			_, cmd := g.command()
+			_, _ = g.h.try(streamer, cmd)
+		}
+		data, _ := json.Marshal(g.h.log)
+		snap, _ := json.Marshal(g.h.state)
+		for _, blob := range []string{string(data), string(snap)} {
+			// Typed nicknames ("Viewer 3") and messages ("msg 1") must not leak into events or
+			// snapshots; only participant ids ("p-name:viewer 3") may.
+			lower := strings.ToLower(blob)
+			for _, banned := range []string{"nickname", "message", "permissions", "\"viewer ", "msg "} {
+				if strings.Contains(lower, banned) {
+					t.Fatalf("seed %d: JSON contains %q", seed, banned)
+				}
+			}
 		}
 	}
 }

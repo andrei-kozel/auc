@@ -72,6 +72,14 @@ func (h *harness) do(actor Actor, cmd Command) []Event {
 
 func (h *harness) try(actor Actor, cmd Command) ([]Event, error) {
 	h.t.Helper()
+	// Like the engine: resolve the participants the command names, then bind their ids.
+	if refs := ParticipantRefs(cmd); refs != nil {
+		ids := make([]string, len(refs))
+		for i, r := range refs {
+			ids[i] = "p-" + r.Key
+		}
+		cmd = BindParticipants(cmd, ids)
+	}
 	d, err := DecideCommand(h.state, cmd, h.ctx(actor))
 	if err != nil {
 		return nil, err
@@ -101,6 +109,9 @@ func (h *harness) applyAll(events []Event) {
 		}
 		if err := Check(next); err != nil {
 			h.t.Fatalf("invariant broken after %s (seq %d): %v", e.Type, e.Seq, err)
+		}
+		if err := checkTouches(h.state, next, e); err != nil {
+			h.t.Fatalf("touches incomplete (seq %d): %v", e.Seq, err)
 		}
 		if limit := h.ent.maxBids(); next.BidCount > limit {
 			h.t.Fatalf("bid cap broken after %s: %d > %d", e.Type, next.BidCount, limit)
