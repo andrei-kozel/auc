@@ -9,6 +9,7 @@ type Settings struct {
 	Timer        TimerSettings       `json:"timer"`
 	Display      DisplaySettings     `json:"display"`
 	AuctionTypes []CustomAuctionType `json:"auctionTypes"` // ≤ 20
+	Wheel        WheelSettings       `json:"wheel"`
 }
 
 // TimerSettings drive the auction timer. Durations are in milliseconds.
@@ -41,4 +42,42 @@ type DisplaySettings struct {
 type CustomAuctionType struct {
 	ID   string `json:"id"`   // [a-z0-9-]{1,40}, unique
 	Name string `json:"name"` // 1..40 characters
+}
+
+// WheelSettings drive the wheel (docs/architecture/m2-design.md §7.2). Duration and dividing
+// are read when a spin is drawn and recorded in it.
+type WheelSettings struct {
+	Duration    WheelDuration `json:"duration"`
+	Dividing    int           `json:"dividing"` // 1..8, default 1 (off)
+	CenterImage CenterImage   `json:"centerImage"`
+}
+
+// Wheel duration modes.
+const (
+	WheelDurationFixed  = "fixed"
+	WheelDurationRandom = "random"
+)
+
+// WheelDuration is how long a spin takes. Fixed uses FixedMs; random draws a duration in
+// [MinMs, MaxMs] per spin on the server. The fields of the other mode are kept.
+type WheelDuration struct {
+	Mode    string `json:"mode"`    // fixed | random, default fixed
+	FixedMs int64  `json:"fixedMs"` // 1000..60000, default 12000
+	MinMs   int64  `json:"minMs"`   // random: 1000..60000, default 8000
+	MaxMs   int64  `json:"maxMs"`   // random: MinMs..60000, default 16000
+}
+
+// Centre image kinds.
+const (
+	CenterImageNone    = "none"
+	CenterImageBuiltin = "builtin"
+	CenterImageURL     = "url"
+)
+
+// CenterImage is drawn in the wheel's hub. A URL (https only) is never fetched by the server
+// and is rendered only by privileged clients (the streamer's tabs).
+type CenterImage struct {
+	Kind    string `json:"kind"`              // none | builtin | url, default builtin
+	Builtin string `json:"builtin,omitempty"` // logo | star | crown | gift | trophy | dice, default logo
+	URL     string `json:"url,omitempty"`     // kind url: https, ≤ 2048 characters
 }

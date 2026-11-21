@@ -591,6 +591,7 @@ export interface Settings {
   timer: TimerSettings;
   display: DisplaySettings;
   auctionTypes: CustomAuctionType[]; // ≤ 20
+  wheel: WheelSettings;
 }
 /**
  * TimerSettings drive the auction timer. Durations are in milliseconds.
@@ -627,4 +628,52 @@ export interface DisplaySettings {
 export interface CustomAuctionType {
   id: string; // [a-z0-9-]{1,40}, unique
   name: string; // 1..40 characters
+}
+/**
+ * WheelSettings drive the wheel (docs/architecture/m2-design.md §7.2). Duration and dividing
+ * are read when a spin is drawn and recorded in it.
+ */
+export interface WheelSettings {
+  duration: WheelDuration;
+  dividing: number /* int */; // 1..8, default 1 (off)
+  centerImage: CenterImage;
+}
+/**
+ * Wheel duration modes.
+ */
+export const WheelDurationFixed = "fixed";
+/**
+ * Wheel duration modes.
+ */
+export const WheelDurationRandom = "random";
+/**
+ * WheelDuration is how long a spin takes. Fixed uses FixedMs; random draws a duration in
+ * [MinMs, MaxMs] per spin on the server. The fields of the other mode are kept.
+ */
+export interface WheelDuration {
+  mode: string; // fixed | random, default fixed
+  fixedMs: number /* int64 */; // 1000..60000, default 12000
+  minMs: number /* int64 */; // random: 1000..60000, default 8000
+  maxMs: number /* int64 */; // random: MinMs..60000, default 16000
+}
+/**
+ * Centre image kinds.
+ */
+export const CenterImageNone = "none";
+/**
+ * Centre image kinds.
+ */
+export const CenterImageBuiltin = "builtin";
+/**
+ * Centre image kinds.
+ */
+export const CenterImageURL = "url";
+/**
+ * CenterImage is drawn in the wheel's hub. A URL (https only) is never fetched by the server
+ * and is rendered only by privileged clients (the streamer's tabs).
+ */
+export interface CenterImage {
+  kind: string; // none | builtin | url, default builtin
+  builtin?: string; // logo | star | crown | gift | trophy | dice, default logo
+  url?: string; // kind url: https, ≤ 2048 characters
 }
