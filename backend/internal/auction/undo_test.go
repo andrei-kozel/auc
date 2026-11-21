@@ -206,3 +206,27 @@ func randomCommand(rng *rand.Rand, h *harness) Command {
 	_, cmd := (&generator{rng: rng, h: h}).command()
 	return cmd
 }
+
+func TestUndoCommandBoundsAndTail(t *testing.T) {
+	h := newHarness(t)
+	ev := h.do(streamer, AddLot{Name: "A"})
+	if _, err := h.try(streamer, Undo{}); CodeOf(err) != CodeInvalid {
+		t.Errorf("no seqs: err = %v", err)
+	}
+	if _, err := h.try(streamer, Undo{Seqs: make([]int64, MaxUndoTargets+1)}); CodeOf(err) != CodeInvalid {
+		t.Errorf("too many seqs: err = %v", err)
+	}
+	// The engine passes only its in-memory tail; a target outside it is not found.
+	ctx := h.ctx(streamer)
+	ctx.Log = h.log[len(h.log)-1:]
+	if _, err := DecideCommand(h.state, Undo{Seqs: []int64{1}}, ctx); CodeOf(err) != CodeNotFound {
+		t.Errorf("target outside the tail: err = %v", err)
+	}
+	if _, err := h.try(streamer, Undo{Seqs: []int64{1}}); CodeOf(err) != CodeNotInvertible {
+		t.Errorf("undo AuctionCreated: err = %v", err)
+	}
+	undo, err := h.undo(streamer, ev[0].Seq, ev[0].Seq) // duplicates are folded
+	if err != nil || undo[len(undo)-1].Payload.(UndoApplied).Targets[0] != ev[0].Seq {
+		t.Fatalf("undo = %+v, %v", undo, err)
+	}
+}

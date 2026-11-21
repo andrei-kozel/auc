@@ -344,7 +344,7 @@ func TestPropertyUndoNewestCommand(t *testing.T) {
 	undone := map[EventType]int{}
 	t.Run("seeds", func(t *testing.T) { undoNewestSeeds(t, &mu, undone) })
 	for typ := range eventPermission {
-		if typ == EventLotRestored || notYetUndoable[typ] {
+		if typ == EventLotRestored {
 			continue // LotRestored is only produced by undo
 		}
 		if undone[typ] == 0 {
@@ -392,12 +392,6 @@ func undoNewestSeeds(t *testing.T, mu *sync.Mutex, undone map[EventType]int) {
 			}
 		})
 	}
-}
-
-// notYetUndoable lists event types whose commands land in later stories.
-var notYetUndoable = map[EventType]bool{
-
-	EventLotsReplaced: true,
 }
 
 func jsonRoundTrip(t testing.TB, e Event) Event {
