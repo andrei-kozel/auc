@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, CodeNetwork, api, isApiError, parseRetryAfter } from '../http'
+import { ApiError, CodeNetwork, api, isApiError, isUnauthorized, parseRetryAfter } from '../http'
+import { CodeInternal } from '../generated/dto'
 import { json, mockFetch, noContent } from '@/__tests__/fetchMock'
 
 afterEach(() => {
@@ -89,12 +90,78 @@ describe('http', () => {
     })
   })
 
+  it('passes a custom abort reason through instead of calling it a network failure', async () => {
+    const controller = new AbortController()
+    const reason = new Error('navigated away')
+    controller.abort(reason)
+    mockFetch(() => Promise.reject(reason))
+    await expect(api.get('/x', { signal: controller.signal })).rejects.toBe(reason)
+  })
+
+  it('still reports a timeout as a network failure', async () => {
+    const controller = new AbortController()
+    const reason = new DOMException('timed out', 'TimeoutError')
+    controller.abort(reason)
+    mockFetch(() => Promise.reject(reason))
+    expect(await failure(api.get('/x', { signal: controller.signal }))).toMatchObject({
+      status: 0,
+      code: CodeNetwork,
+    })
+  })
+
+  it('rejects a 2xx body that is not JSON as internal instead of resolving undefined', async () => {
+    mockFetch(() => new Response('<html>app shell</html>', { status: 200 }))
+    expect(await failure(api.get('/api/v1/me'))).toMatchObject({ status: 200, code: CodeInternal })
+    mockFetch(() => new Response('{"user":', { status: 200 })) // truncated
+    expect(await failure(api.get('/api/v1/me'))).toMatchObject({ status: 200, code: CodeInternal })
+  })
+
+  it('resolves an empty 2xx body (not only 204) as undefined', async () => {
+    mockFetch(() => new Response('', { status: 200 }))
+    await expect(api.get('/x')).resolves.toBeUndefined()
+  })
+
+  it('reports a body that fails mid-read as a network failure', async () => {
+    mockFetch(() => {
+      const response = new Response('{}', { status: 200 })
+      vi.spyOn(response, 'text').mockRejectedValue(new TypeError('network error'))
+      return response
+    })
+    expect(await failure(api.get('/x'))).toMatchObject({ status: 0, code: CodeNetwork })
+  })
+
+  it('passes an abort during the body read through untouched', async () => {
+    mockFetch(() => {
+      const response = new Response('{}', { status: 200 })
+      vi.spyOn(response, 'text').mockRejectedValue(new DOMException('aborted', 'AbortError'))
+      return response
+    })
+    await expect(api.get('/x')).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('keeps the status of an error response whose body cannot be read', async () => {
+    mockFetch(() => {
+      const response = new Response('', { status: 401 })
+      vi.spyOn(response, 'text').mockRejectedValue(new TypeError('network error'))
+      return response
+    })
+    const error = await failure(api.get('/x'))
+    expect(error).toMatchObject({ status: 401, code: 'unauthorized' })
+    expect(isUnauthorized(error)).toBe(true)
+  })
+
   it('parses Retry-After as seconds or an HTTP date', () => {
     const now = Date.parse('2026-11-21T10:00:00Z')
     expect(parseRetryAfter('12', now)).toBe(12)
     expect(parseRetryAfter('Sat, 21 Nov 2026 10:00:30 GMT', now)).toBe(30)
-    expect(parseRetryAfter('Sat, 21 Nov 2026 09:00:00 GMT', now)).toBe(0)
     expect(parseRetryAfter(null)).toBeUndefined()
     expect(parseRetryAfter('soon')).toBeUndefined()
+  })
+
+  it('ignores a Retry-After of zero, in the past, or too large to be finite', () => {
+    const now = Date.parse('2026-11-21T10:00:00Z')
+    expect(parseRetryAfter('0', now)).toBeUndefined()
+    expect(parseRetryAfter('Sat, 21 Nov 2026 09:00:00 GMT', now)).toBeUndefined()
+    expect(parseRetryAfter('9'.repeat(400), now)).toBeUndefined()
   })
 })

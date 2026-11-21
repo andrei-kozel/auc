@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"regexp"
 	"sync/atomic"
 	"time"
 )
@@ -20,9 +19,9 @@ type AccessLogOptions struct {
 	OnDone func(r *http.Request, status int, d time.Duration)
 }
 
-// tokenLike matches path segments that may be secrets (invite tokens, OAuth codes): long runs
-// of base64url characters. Only unmatched routes log a raw path, and then redacted.
-var tokenLike = regexp.MustCompile(`[A-Za-z0-9_\-]{24,}`)
+// unmatchedRoute is logged for a request no route pattern matched. The raw path is never
+// logged: it is client-chosen, up to the header limit long, and may carry tokens.
+const unmatchedRoute = "<unmatched>"
 
 // AccessLog writes one line per request. It logs the route pattern ("GET /api/v1/me"),
 // never the raw path or query string, so tokens in URLs never reach the logs; IPs are
@@ -47,7 +46,7 @@ func AccessLog(logger *slog.Logger, opts AccessLogOptions) Middleware {
 			}
 			route := r.Pattern
 			if route == "" {
-				route = r.Method + " " + tokenLike.ReplaceAllString(r.URL.Path, ":redacted")
+				route = logMethod(r.Method) + " " + unmatchedRoute
 			}
 			level := slog.LevelInfo
 			if status >= 500 {
@@ -108,4 +107,14 @@ func (s *statusRecorder) statusCode() int {
 		return http.StatusOK
 	}
 	return s.status
+}
+
+// logMethod bounds the method logged for unmatched requests; any token is a valid method.
+func logMethod(m string) string {
+	switch m {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return m
+	}
+	return "OTHER"
 }

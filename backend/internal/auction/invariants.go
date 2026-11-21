@@ -5,7 +5,8 @@ import "fmt"
 // Check verifies the invariants every state must satisfy. Tests run it after every event;
 // the actor runs it after loading and, in dev builds, after every event.
 //
-//   - every lot total equals the sum of its bid records, and is never negative (R1)
+//   - every lot total equals the sum of its bid records, computed without int64 overflow,
+//     and is never negative (R1; m1-design OP-1)
 //   - lot ids and numbers are unique, and numbers are below NextLotNumber
 //   - bid ids are unique across lots and the pending queue; BidCount counts them all
 //   - each lock is 1..9999 bp and all locks together stay below 10000 bp (100 %)
@@ -37,8 +38,12 @@ func Check(s Auction) error {
 			return fmt.Errorf("lot %s has invalid or duplicate number %d (next %d)", l.ID, l.Number, s.NextLotNumber)
 		}
 		numbers[l.Number] = true
-		if l.Total != l.Sum() {
-			return fmt.Errorf("lot %s total %d != sum of bids %d", l.ID, l.Total, l.Sum())
+		sum, ok := sumBids(l.Bids)
+		if !ok {
+			return fmt.Errorf("lot %s: sum of bids overflows int64", l.ID)
+		}
+		if l.Total != sum {
+			return fmt.Errorf("lot %s total %d != sum of bids %d", l.ID, l.Total, sum)
 		}
 		if l.Total < 0 {
 			return fmt.Errorf("lot %s total %d is negative", l.ID, l.Total)

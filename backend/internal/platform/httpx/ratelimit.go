@@ -32,8 +32,13 @@ type bucket struct {
 	lastSeen time.Time
 }
 
-// NewIPLimiter allows rps requests per second with the given burst per client network.
+// evictSample bounds the work Allow does to make room for a new client at maxKeys.
+const evictSample = 64
+
+// NewIPLimiter allows rps requests per second with the given burst per client network. A
+// burst below 1 would refuse every request, so it is raised to 1.
 func NewIPLimiter(rps float64, burst int) *IPLimiter {
+	burst = max(1, burst)
 	return &IPLimiter{
 		rps: rate.Limit(rps), burst: burst,
 		idleTTL: 3 * time.Minute, maxKeys: 200_000,
@@ -45,27 +50,49 @@ func NewIPLimiter(rps float64, burst int) *IPLimiter {
 func (l *IPLimiter) Allow(ip netip.Addr, now time.Time) (bool, time.Duration) {
 	key := limitKey(ip)
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	b, ok := l.buckets[key]
 	if !ok {
 		if len(l.buckets) >= l.maxKeys {
-			l.mu.Unlock()
-			return false, time.Second // under a flood, refuse new clients rather than grow
+			l.makeRoomLocked(now)
 		}
 		b = &bucket{lim: rate.NewLimiter(l.rps, l.burst)}
 		l.buckets[key] = b
 	}
 	b.lastSeen = now
 	r := b.lim.ReserveN(now, 1)
-	l.mu.Unlock()
-
 	if !r.OK() {
 		return false, time.Second
 	}
 	if delay := r.DelayFrom(now); delay > 0 {
-		r.CancelAt(now)
+		r.CancelAt(now) // under l.mu, so concurrent requests see the returned token
 		return false, delay
 	}
 	return true, 0
+}
+
+// makeRoomLocked frees one slot when the table is full, so a flood of new addresses cannot
+// lock out every later client until the janitor runs. It looks at a bounded sample of
+// entries (map order is random) and drops the idle ones, or else the least recently seen.
+// An evicted client starts again with a full bucket, which errs towards letting people in.
+func (l *IPLimiter) makeRoomLocked(now time.Time) {
+	var oldestKey netip.Prefix
+	var oldest time.Time
+	evicted, found, seen := false, false, 0
+	for k, b := range l.buckets {
+		if now.Sub(b.lastSeen) > l.idleTTL {
+			delete(l.buckets, k)
+			evicted = true
+		} else if !found || b.lastSeen.Before(oldest) {
+			oldestKey, oldest, found = k, b.lastSeen, true
+		}
+		if seen++; seen >= evictSample {
+			break
+		}
+	}
+	if !evicted && found {
+		delete(l.buckets, oldestKey)
+	}
 }
 
 // Run evicts idle entries until ctx is done.
@@ -93,6 +120,7 @@ func (l *IPLimiter) evict(now time.Time) {
 }
 
 func limitKey(ip netip.Addr) netip.Prefix {
+	ip = ip.Unmap()
 	bits := 32
 	if ip.Is6() {
 		bits = 64

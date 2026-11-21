@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
-	"net/url"
 	"sync/atomic"
 	"time"
 
@@ -87,7 +87,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	a.metrics.RegisterPool(pool)
 
 	if cfg.MigrateOnStart && cfg.Has(config.RoleAPI) {
-		if err := migrations.Up(ctx, pool, logger); err != nil {
+		// Own short-lived pool: DDL needs a longer statement_timeout than the runtime pool's
+		// 5 s, and a short lock_timeout so a blocked ALTER does not queue live traffic.
+		if err := migrations.UpWithOwnPool(ctx, cfg.DatabaseURL, "auc/"+cfg.InstanceID+"/migrate", logger); err != nil {
 			pool.Close()
 			return nil, err
 		}
@@ -131,7 +133,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 
 func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto.Keyring) error {
 	cfg := a.cfg
-	sessions := auth.NewSessions(store, auth.SessionOptions{Secure: cfg.SecureCookies()})
+	sessions := auth.NewSessions(store, auth.SessionOptions{Secure: cfg.SecureCookies(), Logger: a.logger})
 
 	var provider auth.IdentityProvider
 	if cfg.TwitchClientID != "" && cfg.TwitchClientSecret != "" {
@@ -154,11 +156,39 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	hub := realtime.NewHub(a.logger,
 		func(r *http.Request) (realtime.Principal, error) {
 			u, err := sessions.Lookup(r)
-			return realtime.Principal{UserID: u.ID}, err
+			if errors.Is(err, auth.ErrNotFound) {
+				return realtime.Principal{}, realtime.ErrUnauthenticated
+			}
+			if err != nil {
+				return realtime.Principal{}, err
+			}
+			// Re-checked on every ping, so a socket does not outlive its session (expiry,
+			// cleanup, revocation on another instance). Lookup is cached (30 s) and does not
+			// extend the session; only the cookie header is kept.
+			cookies := r.Header.Values("Cookie")
+			valid := func(ctx context.Context) error {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/ws", nil)
+				if err != nil {
+					return err
+				}
+				for _, c := range cookies {
+					req.Header.Add("Cookie", c)
+				}
+				switch v, err := sessions.Lookup(req); {
+				case errors.Is(err, auth.ErrNotFound):
+					return realtime.ErrUnauthenticated
+				case err != nil:
+					return err
+				case v.ID != u.ID || v.SessionID != u.SessionID:
+					return realtime.ErrUnauthenticated
+				}
+				return nil
+			}
+			return realtime.Principal{UserID: u.ID, SessionID: u.SessionID, Valid: valid}, nil
 		},
 		eng, // the engine serves subscriptions (m1-design §6.2)
 		realtime.Options{
-			OriginPatterns: originHosts(cfg.AllowedOrigins),
+			AllowedOrigins: cfg.AllowedOrigins,
 			MaxConns:       cfg.WSMaxConns,
 			MaxPerIP:       cfg.WSMaxPerIP,
 			OnConnChange:   a.metrics.WSConnChange,
@@ -168,18 +198,21 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	authHandler := &auth.Handler{
 		Logger: a.logger, Store: store, Sessions: sessions, Provider: provider,
 		Keyring: keyring, Secure: cfg.SecureCookies(),
-		OnLogout: func(userID string) { hub.CloseUser(userID, realtime.CloseUnauthorized, "logged out") },
+		OnSessionEnd: func(sessionID string) { hub.CloseSession(sessionID, realtime.CloseUnauthorized, "logged out") },
+		OnUserLogout: func(userID string) { hub.CloseUser(userID, realtime.CloseUnauthorized, "logged out") },
 	}
 
-	publicLimiter := httpx.NewIPLimiter(cfg.RatePublicPerIP, int(cfg.RatePublicPerIP*3))
-	apiLimiter := httpx.NewIPLimiter(cfg.RateAPIPerIP, int(cfg.RateAPIPerIP*2))
+	// Burst is a few seconds' worth, and at least one request: a rate below 1/s would
+	// otherwise truncate to a burst of 0 and refuse everything.
+	publicLimiter := httpx.NewIPLimiter(cfg.RatePublicPerIP, burst(cfg.RatePublicPerIP, 3))
+	apiLimiter := httpx.NewIPLimiter(cfg.RateAPIPerIP, burst(cfg.RateAPIPerIP, 2))
 	go publicLimiter.Run(bgCtx)
 	go apiLimiter.Run(bgCtx)
 
 	settingsHandler := &settings.Handler{
 		Logger: a.logger, Store: settings.NewStore(a.pool),
 		OnChange: func(userID string, s dto.Settings) {
-			eng.SettingsChanged(userID, settings.TimerRules(s))
+			eng.SettingsChanged(userID, s.Version, settings.TimerRules(s))
 			hub.PublishUser(userID, realtime.ServerMessage{Type: realtime.MsgSettings, Version: s.Version})
 		},
 	}
@@ -192,9 +225,15 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {
-		a.servers = append(a.servers, &namedServer{name: "internal", srv: newServer(cfg.InternalAddr, httpapi.NewInternalRouter(a.logger, cfg.InternalSecret))})
+		internal := httpapi.NewInternalRouter(a.logger, cfg.InternalSecret, a.metrics)
+		a.servers = append(a.servers, &namedServer{name: "internal", srv: newServer(cfg.InternalAddr, internal)})
 	}
 	return nil
+}
+
+// burst is a limiter burst of seconds × rps, rounded up and at least 1.
+func burst(rps, seconds float64) int {
+	return max(1, int(math.Ceil(rps*seconds)))
 }
 
 // newServer applies the server timeouts. The WebSocket handler clears the read/write
@@ -229,6 +268,7 @@ func (a *App) Serve(ctx context.Context, ready ...func()) error {
 	for _, s := range a.servers {
 		ln, err := net.Listen("tcp", s.srv.Addr)
 		if err != nil {
+			a.closeServers()
 			a.closeAll()
 			return fmt.Errorf("listen %s on %s: %w", s.name, s.srv.Addr, err)
 		}
@@ -242,6 +282,7 @@ func (a *App) Serve(ctx context.Context, ready ...func()) error {
 	}
 	if a.worker != nil {
 		if err := a.worker.Start(context.WithoutCancel(ctx)); err != nil {
+			a.closeServers()
 			a.closeAll()
 			return fmt.Errorf("start worker: %w", err)
 		}
@@ -312,10 +353,27 @@ func (a *App) Drain(ctx context.Context) error {
 		if s.ln == nil {
 			continue
 		}
-		step("server "+s.name, s.srv.Shutdown)
+		step("server "+s.name, func(ctx context.Context) error {
+			err := s.srv.Shutdown(ctx) // closes the listener at once, then waits for idle conns
+			if err != nil {
+				_ = s.srv.Close() // ctx expired: drop the remaining connections before the pool goes
+			}
+			return err
+		})
 	}
 	a.closeAll()
 	return errors.Join(errs...)
+}
+
+// closeServers force-closes the servers Serve has started, when startup fails part way.
+func (a *App) closeServers() {
+	for _, s := range a.servers {
+		if s.ln == nil {
+			continue
+		}
+		_ = s.srv.Close()
+		_ = s.ln.Close() // in case Serve has not started tracking it yet
+	}
 }
 
 func (a *App) closeAll() {
@@ -340,15 +398,4 @@ func loadKeyring(cfg config.Config, logger *slog.Logger) (*crypto.Keyring, error
 	}
 	logger.Warn("ENCRYPTION_KEY not set: using a random development key; sealed values do not survive a restart")
 	return crypto.NewEphemeralKeyring(), nil
-}
-
-// originHosts turns allowed origins into host patterns for the WebSocket origin check.
-func originHosts(origins []string) []string {
-	var out []string
-	for _, o := range origins {
-		if u, err := url.Parse(o); err == nil && u.Host != "" {
-			out = append(out, u.Host)
-		}
-	}
-	return out
 }

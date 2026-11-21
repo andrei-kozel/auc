@@ -15,6 +15,7 @@
 package auction
 
 import (
+	"math"
 	"slices"
 	"time"
 )
@@ -88,11 +89,12 @@ type Auction struct {
 }
 
 // New returns an empty live auction. Production state always starts from AuctionCreated
-// (see Create); New is kept for tests.
+// (see Create); New is kept for tests. Slices are empty, not nil, so New, Clone and a JSON
+// round trip all agree (M0 review M18).
 func New(id, streamerID, auctionType string) Auction {
 	return Auction{
 		ID: id, StreamerID: streamerID, Type: auctionType, Status: StatusLive, NextLotNumber: 1,
-		Timer: Timer{State: TimerStopped},
+		Timer: Timer{State: TimerStopped}, Lots: []Lot{}, Pending: []Bid{},
 	}
 }
 
@@ -151,14 +153,35 @@ type Lot struct {
 	Total    int64  `json:"total"` // cached sum of Bids, maintained by Apply
 }
 
-// Sum recomputes the total from the bid records. Apply keeps Total equal to it; tests and
-// Check use Sum to prove that.
+// Sum recomputes the total from the bid records. Apply keeps Total equal to it. Sum wraps
+// on int64 overflow; Apply and Check use the checked sumBids instead (M0 review H8).
 func (l Lot) Sum() int64 {
 	var sum int64
 	for _, b := range l.Bids {
 		sum += b.Amount
 	}
 	return sum
+}
+
+// sumBids returns the sum of the bid amounts, or false if it overflows int64.
+func sumBids(bids []Bid) (int64, bool) {
+	var sum int64
+	for _, b := range bids {
+		next, ok := addAmount(sum, b.Amount)
+		if !ok {
+			return 0, false
+		}
+		sum = next
+	}
+	return sum, true
+}
+
+// addAmount returns a+b, or false if it overflows int64.
+func addAmount(a, b int64) (int64, bool) {
+	if (b > 0 && a > math.MaxInt64-b) || (b < 0 && a < math.MinInt64-b) {
+		return 0, false
+	}
+	return a + b, true
 }
 
 // Bid is one contribution by one viewer (SPEC "Bid data model").

@@ -58,11 +58,14 @@ func NewRouter(d Deps) http.Handler {
 	cfg := d.Config
 	root := http.NewServeMux()
 
-	// Health: no rate limit, no logging of successes beyond sampling.
+	// Health: no rate limit, no logging of successes beyond sampling, never cached. The
+	// instance id is not exposed here (this listener is public); it is in the logs.
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		httpx.WriteJSON(w, http.StatusOK, dto.Health{Status: "ok", Version: cfg.Version, Instance: cfg.InstanceID})
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.WriteJSON(w, http.StatusOK, dto.Health{Status: "ok", Version: cfg.Version})
 	})
 	root.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		if d.Draining != nil && d.Draining() {
 			httpx.WriteJSON(w, http.StatusServiceUnavailable, dto.Health{Status: "draining", Version: cfg.Version})
 			return
@@ -89,26 +92,31 @@ func NewRouter(d Deps) http.Handler {
 	))
 
 	// /api/v1: session-authenticated.
-	v1 := http.NewServeMux()
-	user := auth.RequireUser
-	v1.HandleFunc("GET /api/v1/auth/{provider}/login", d.Auth.LoginStart)
-	v1.HandleFunc("GET /api/v1/auth/{provider}/callback", d.Auth.Callback)
-	v1.HandleFunc("POST /api/v1/auth/logout", d.Auth.Logout)
-	v1.Handle("POST /api/v1/auth/logout-all", user(http.HandlerFunc(d.Auth.LogoutAll)))
-	v1.Handle("GET /api/v1/me", user(http.HandlerFunc(d.Auth.Me)))
-	v1.Handle("POST /api/v1/me/handle", user(http.HandlerFunc(d.Auth.ClaimHandle)))
-	v1.Handle("GET /api/v1/handles/{handle}", user(http.HandlerFunc(d.Auth.HandleAvailability)))
-	v1.HandleFunc("/api/v1/", notFound)
-	v1Chain := func(h http.Handler, maxBody int64) http.Handler {
+	chainWithBody := func(h http.Handler, attach httpx.Middleware, maxBody int64) http.Handler {
 		return httpx.Chain(h,
 			httpx.NoStore,
 			httpx.RateLimit(d.APILimiter),
 			httpx.MaxBytes(maxBody),
 			httpx.SameOrigin(cfg.AllowedOrigins),
-			d.Sessions.Attach,
+			attach,
 		)
 	}
-	root.Handle("/api/v1/", v1Chain(v1, cfg.MaxBodyBytes))
+	v1Chain := func(h http.Handler, attach httpx.Middleware) http.Handler {
+		return chainWithBody(h, attach, cfg.MaxBodyBytes)
+	}
+	v1 := http.NewServeMux()
+	user := auth.RequireUser
+	v1.HandleFunc("GET /api/v1/auth/{provider}/login", d.Auth.LoginStart)
+	v1.Handle("GET /api/v1/me", user(http.HandlerFunc(d.Auth.Me)))
+	v1.Handle("POST /api/v1/me/handle", user(http.HandlerFunc(d.Auth.ClaimHandle)))
+	v1.Handle("GET /api/v1/handles/{handle}", user(http.HandlerFunc(d.Auth.HandleAvailability)))
+	v1.HandleFunc("/api/v1/", notFound)
+	root.Handle("/api/v1/", v1Chain(v1, d.Sessions.Attach))
+	// Auth lifecycle endpoints: the same chain, but they never extend the session they are
+	// about to replace or end, so each response sets the session cookie at most once.
+	root.Handle("GET /api/v1/auth/{provider}/callback", v1Chain(http.HandlerFunc(d.Auth.Callback), d.Sessions.AttachNoTouch))
+	root.Handle("POST /api/v1/auth/logout", v1Chain(http.HandlerFunc(d.Auth.Logout), d.Sessions.AttachNoTouch))
+	root.Handle("POST /api/v1/auth/logout-all", v1Chain(user(http.HandlerFunc(d.Auth.LogoutAll)), d.Sessions.AttachNoTouch))
 
 	if d.Engine != nil {
 		h := &auctionHandlers{logger: d.Logger, engine: d.Engine, saves: d.Saves,
@@ -128,7 +136,7 @@ func NewRouter(d Deps) http.Handler {
 		big.Handle("POST /api/v1/auctions/{id}/commands", uf(h.command))
 		big.Handle("POST /api/v1/saves", uf(h.createSave))
 		big.Handle("PUT /api/v1/saves/{id}", uf(h.overwriteSave))
-		bigChain := v1Chain(big, bigBodyBytes)
+		bigChain := chainWithBody(big, d.Sessions.Attach, bigBodyBytes)
 		root.Handle("POST /api/v1/auctions/{id}/commands", bigChain)
 		root.Handle("POST /api/v1/saves", bigChain)
 		root.Handle("PUT /api/v1/saves/{id}", bigChain)
@@ -147,20 +155,34 @@ func NewRouter(d Deps) http.Handler {
 	webhooks.HandleFunc("/webhooks/", notFound)
 	root.Handle("/webhooks/", httpx.Chain(webhooks, httpx.MaxBytes(256<<10)))
 
-	root.HandleFunc("/api/", notFound)
+	// Everything else is a 404, rate limited like the public group so unknown paths cannot
+	// be used to flood the logs or the process.
+	fallback := httpx.Chain(http.HandlerFunc(notFound), rateLimit(d.PublicLimiter))
+	root.Handle("/api/", fallback)
+	root.Handle("/", fallback)
 
 	accessOpts := httpx.AccessLogOptions{}
 	if d.Metrics != nil {
 		accessOpts.OnDone = d.Metrics.ObserveHTTP
 	}
 	logged := httpx.AccessLog(d.Logger, accessOpts)
+	// Recover runs inside the request id and the access log, so a panic is answered with a
+	// request id, logged with it, and counted as a 5xx.
 	return httpx.Chain(root,
-		httpx.Recover(d.Logger),
 		httpx.WithRequestID,
-		httpx.RealIP(cfg.TrustedProxies, cfg.ClientIPHeader),
+		httpx.RealIP(d.Logger, cfg.TrustedProxies, cfg.ClientIPHeader),
 		httpx.SecurityHeaders,
 		sampledForPublic(d.Logger, accessOpts, logged),
+		httpx.Recover(d.Logger),
 	)
+}
+
+// rateLimit is httpx.RateLimit, or no limit when l is nil (tests of a single group).
+func rateLimit(l *httpx.IPLimiter) httpx.Middleware {
+	if l == nil {
+		return func(next http.Handler) http.Handler { return next }
+	}
+	return httpx.RateLimit(l)
 }
 
 // sampledForPublic logs public and health requests 1 in 20 (errors always), the rest fully.
@@ -189,14 +211,26 @@ func publicTimeout(next http.Handler) http.Handler {
 	})
 }
 
+// internalMaxBody bounds /internal request bodies (forwarded auction commands are small).
+const internalMaxBody = 256 << 10
+
 // NewInternalRouter serves /internal on the private listener. Every request must carry the
-// shared secret. Owner forwarding (ADR-0003) registers here with M1.
-func NewInternalRouter(logger *slog.Logger, secret string) http.Handler {
+// shared secret. Owner forwarding (ADR-0003) registers here with M1. Requests are access
+// logged and counted under the "internal" metrics group; metrics may be nil.
+func NewInternalRouter(logger *slog.Logger, secret string, metrics *obs.Metrics) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/internal/", notFound)
+	mux.HandleFunc("/", notFound)
+	accessOpts := httpx.AccessLogOptions{}
+	if metrics != nil {
+		accessOpts.OnDone = metrics.ObserveInternalHTTP
+	}
 	return httpx.Chain(mux,
-		httpx.Recover(logger),
 		httpx.WithRequestID,
+		httpx.RealIP(logger, nil, ""),
+		httpx.AccessLog(logger, accessOpts),
+		httpx.Recover(logger),
+		httpx.MaxBytes(internalMaxBody),
 		func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				got := r.Header.Get("X-Internal-Secret")

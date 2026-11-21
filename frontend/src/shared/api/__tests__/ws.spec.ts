@@ -9,7 +9,7 @@ import {
 } from '../ws'
 import type { ClientMessage } from '../generated/realtime'
 import type { AuctionState, LiveEvent } from '../contract'
-import { lastOf } from '@/__tests__/fetchMock'
+import { deferred, json, lastOf, mockFetch } from '@/__tests__/fetchMock'
 
 class FakeSocket implements WebSocketLike {
   onopen: ((event: Event) => void) | null = null
@@ -617,5 +617,128 @@ describe('realtime client', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(sub.onSnapshot).not.toHaveBeenCalled()
     expect(sockets).toHaveLength(1)
+  })
+
+  // ── ported from main's M0 review fixes (H10–H12, M20) ──
+
+  it('4401 during the idle grace period stays unauthorized', async () => {
+    const { client, sockets, last } = setup({ idleCloseMs: 5000 })
+    const stop = client.subscribe('a1', subscriber())
+    last().open()
+    stop()
+    last().serverClose(4401, 'session ended')
+    expect(client.status.value).toBe('unauthorized')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(client.status.value).toBe('unauthorized')
+
+    // Still waiting for reconnect(), not silently idle.
+    client.subscribe('a2', subscriber())
+    expect(sockets).toHaveLength(1)
+    expect(client.status.value).toBe('unauthorized')
+    client.reconnect()
+    expect(sockets).toHaveLength(2)
+  })
+
+  it('treats a failed upgrade as retryable when /me answers 503 (default session check)', async () => {
+    mockFetch(() => json(503, { code: 'unavailable', message: 'db down' }, { 'Retry-After': '1' }))
+    const { client, sockets, last, onUnauthorized } = setup({ checkSession: undefined })
+    client.subscribe('a1', subscriber())
+    last().fail()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(client.status.value).toBe('reconnecting')
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(sockets).toHaveLength(2)
+    vi.unstubAllGlobals()
+  })
+
+  it('treats a failed upgrade as logged out when /me answers 401 (default session check)', async () => {
+    mockFetch(() => json(401, { code: 'unauthorized', message: 'no session' }))
+    const { client, last, onUnauthorized } = setup({ checkSession: undefined })
+    client.subscribe('a1', subscriber())
+    last().fail()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(client.status.value).toBe('unauthorized')
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    vi.unstubAllGlobals()
+  })
+
+  it('treats a refused upgrade (e.g. 429, too many sockets) as a reconnect with backoff', async () => {
+    const { client, sockets, last, onUnauthorized } = setup()
+    client.subscribe('a1', subscriber())
+    last().fail() // the browser sees only a failed upgrade; /me still answers 200
+    await vi.advanceTimersByTimeAsync(0)
+    expect(client.status.value).toBe('reconnecting')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(sockets).toHaveLength(2)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+
+  it('goes idle when the last subscription goes during a session check', async () => {
+    const { client, sockets, last, checkSession, onUnauthorized } = setup()
+    const probe = deferred<boolean>()
+    checkSession.mockReturnValueOnce(probe.promise)
+    const stop = client.subscribe('a1', subscriber())
+    last().fail()
+    expect(client.status.value).toBe('reconnecting')
+    stop()
+    expect(client.status.value).toBe('idle')
+
+    probe.resolve(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(client.status.value).toBe('idle')
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(sockets).toHaveLength(1)
+  })
+
+  it('ignores a stale session check once a new socket was started', async () => {
+    const { client, sockets, last, checkSession, onUnauthorized } = setup()
+    const probe = deferred<boolean>()
+    checkSession.mockReturnValueOnce(probe.promise)
+    client.subscribe('a1', subscriber())
+    last().fail() // probe 1 in flight
+    client.subscribe('a2', subscriber()) // connects again right away
+    expect(sockets).toHaveLength(2)
+    last().open()
+    last().serverClose(1006) // backoff reconnect scheduled
+    expect(client.status.value).toBe('reconnecting')
+
+    probe.resolve(false) // answers for the first socket, long gone
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(client.status.value).toBe('reconnecting')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(sockets).toHaveLength(3)
+  })
+
+  it('replaces a socket that lived through an offline spell when the browser is back online', () => {
+    const { client, sockets, last } = setup()
+    client.subscribe('a1', subscriber(), { afterSeq: 3 })
+    const first = last()
+    first.open()
+    first.receive(events('a1', 4))
+
+    window.dispatchEvent(new Event('offline'))
+    expect(client.status.value).toBe('open') // nothing to do until we are back
+    window.dispatchEvent(new Event('online'))
+    expect(first.closedWith).toEqual({ code: 1000, reason: undefined })
+    expect(sockets).toHaveLength(2)
+    expect(client.status.value).toBe('reconnecting')
+
+    last().open()
+    expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a1', afterSeq: 4 }])
+    first.serverClose(1006) // the old socket's late close is ignored
+    expect(client.status.value).toBe('open')
+    client.close()
+  })
+
+  it('keeps an open socket on an online event without a preceding offline', () => {
+    const { client, sockets, last } = setup()
+    client.subscribe('a1', subscriber())
+    last().open()
+    window.dispatchEvent(new Event('online'))
+    expect(sockets).toHaveLength(1)
+    expect(last().closedWith).toBeUndefined()
+    client.close()
   })
 })

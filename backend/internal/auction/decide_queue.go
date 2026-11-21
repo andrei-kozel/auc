@@ -16,11 +16,10 @@ func decideSetLotAmount(s *Auction, c SetLotAmount, ctx DecideContext) ([]Payloa
 	}
 	// R1: the total changes only through a bid record, here a manual correction that may be
 	// negative (m1-design OP-1). The new total is c.Amount ≥ 0.
-	bid, err := manualBid(s, ctx, delta)
-	if err != nil {
+	if err := checkManualBid(s, ctx); err != nil {
 		return nil, err
 	}
-	return withUnlock(lot, BidPlaced{LotID: lot.ID, Bid: bid}), nil
+	return withUnlock(lot, BidPlaced{LotID: lot.ID, Bid: newManualBid(ctx, delta)}), nil
 }
 
 func decidePinLot(s *Auction, c PinLot) ([]Payload, error) {
@@ -109,9 +108,6 @@ func decideDeletePendingBid(s *Auction, c DeletePendingBid) ([]Payload, error) {
 func decideRequeueBid(s *Auction, c requeueBid, ctx DecideContext) ([]Payload, error) {
 	if _, where := s.findBid(c.Bid.ID); where != "" {
 		return nil, errorf(CodeConflict, "bid %s exists again", c.Bid.ID)
-	}
-	if err := checkBidCap(s, ctx, 1); err != nil {
-		return nil, err
 	}
 	return []Payload{BidQueued{Bid: cloneBid(c.Bid), Index: c.Index}}, nil
 }

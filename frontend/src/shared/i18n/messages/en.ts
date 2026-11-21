@@ -68,11 +68,11 @@ const en = {
   },
   account: {
     greeting: 'Hi, {name}',
-    handleLabel: 'Your handle',
     publicPageLabel: 'Public page',
     sessionsTitle: 'Sessions',
     logoutAllHint: 'Ends your sessions on every device, including this one.',
-    logoutFailed: 'Couldn’t log out. Try again.',
+    // Followed by apiErrorMessage, which already says what to do next.
+    logoutFailed: 'Couldn’t log out.',
   },
   connection: {
     live: 'Live',

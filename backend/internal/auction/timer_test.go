@@ -239,7 +239,7 @@ func TestExtensionIsUndoneSeparately(t *testing.T) {
 	if len(ev) != 2 {
 		t.Fatalf("events = %+v", ev)
 	}
-	if deps := Dependents(h.log, []int64{ev[0].Seq}); slices.Contains(deps, ev[1].Seq) {
+	if deps, err := Dependents(h.log, []int64{ev[0].Seq}); err != nil || slices.Contains(deps, ev[1].Seq) {
 		t.Fatal("the extension depends on the lot it was triggered by")
 	}
 	if _, err := h.undo(streamer, ev[0].Seq); err != nil {
@@ -326,7 +326,7 @@ func TestTimerEndedDoesNotBlockUndo(t *testing.T) {
 	start := h.do(streamer, StartTimer{})
 	h.now = h.now.Add(sec(61))
 	h.do(system, ExpireTimerCommand())
-	if deps := Dependents(h.log, []int64{start[0].Seq}); len(deps) != 0 {
+	if deps, err := Dependents(h.log, []int64{start[0].Seq}); err != nil || len(deps) != 0 {
 		t.Fatalf("dependents of the start = %v, want none (TimerEnded is a fact)", deps)
 	}
 	if _, err := h.undo(streamer, start[0].Seq); err != nil {

@@ -1,5 +1,9 @@
 # Local development and CI entry points. `make help` lists targets.
 # Settings come from .env (copy .env.example); every variable is exported to the recipes.
+# make, not a shell, reads .env: in a value `$` starts a make variable reference (write `$$`
+# for a literal one) and `#` starts a comment (write `\#`). Quotes do not help; they become
+# part of the value. A secret containing either is silently changed, so generate keys with
+# `make keygen` (base64, safe) or export such values from the shell instead.
 -include .env
 export
 
@@ -15,7 +19,7 @@ help: ## list targets
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | column -t -s "$$(printf '\t')"
 
 dev: dev-deps ## start Postgres, the backend and the frontend together; Ctrl-C stops all
-	@trap 'kill 0' INT TERM; \
+	@trap 'trap - INT TERM; kill 0; wait' INT TERM; \
 	(cd backend && go run -ldflags "$(GO_LDFLAGS)" ./cmd/api) & \
 	(cd frontend && npm run dev) & \
 	wait
@@ -75,4 +79,4 @@ ci-backend: dev-deps
 	$(MAKE) vuln
 
 ci-frontend:
-	cd frontend && npm ci && npm run lint:ci && npm run type-check && npm run test:unit -- --run && npm run build-only
+	cd frontend && npm ci && npm audit --audit-level=high && npm run lint:ci && npm run type-check && npm run test:unit -- --run && npm run build-only

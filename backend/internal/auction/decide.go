@@ -53,6 +53,9 @@ type Decision struct {
 // over ctx.Log), and auto-extend events are appended here (m1-design §2.7).
 func DecideCommand(s Auction, cmd Command, ctx DecideContext) (Decision, error) {
 	ctx = ctx.normalized()
+	if cmd == nil {
+		return Decision{}, errorf(CodeInvalid, "no command")
+	}
 	if u, ok := cmd.(Undo); ok {
 		return decideUndoCommand(s, u, ctx)
 	}
@@ -86,6 +89,9 @@ func decideUndoCommand(s Auction, u Undo, ctx DecideContext) (Decision, error) {
 }
 
 func decide(s Auction, cmd Command, ctx DecideContext, checkPermission bool) ([]Event, error) {
+	if cmd == nil {
+		return nil, errorf(CodeInvalid, "no command")
+	}
 	if _, ok := cmd.(expireTimer); ok {
 		ctx.Actor = Actor{Kind: ActorSystem}
 		if s.Status != StatusLive {
@@ -211,14 +217,16 @@ func decideAddLot(s *Auction, c AddLot, ctx DecideContext) ([]Payload, error) {
 	if err := checkLotCap(s, ctx, 1); err != nil {
 		return nil, err
 	}
+	if c.Amount > 0 {
+		if err := checkManualBid(s, ctx); err != nil {
+			return nil, err
+		}
+	}
+	// Ids are drawn only after every check has passed (M0 review).
 	lot := Lot{ID: ctx.NewID(), Number: s.NextLotNumber, Name: name, Type: s.Type, Bids: []Bid{}}
 	out := []Payload{LotAdded{Lot: lot, Index: len(s.Lots)}}
 	if c.Amount > 0 {
-		bid, err := manualBid(s, ctx, c.Amount)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, BidPlaced{LotID: lot.ID, Bid: bid})
+		out = append(out, BidPlaced{LotID: lot.ID, Bid: newManualBid(ctx, c.Amount)})
 	}
 	return out, nil
 }
@@ -270,11 +278,13 @@ func decideAddCost(s *Auction, c AddCost, ctx DecideContext) ([]Payload, error) 
 	if !ok {
 		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
 	}
-	bid, err := manualBid(s, ctx, c.Amount)
-	if err != nil {
+	if _, ok := addAmount(lot.Total, c.Amount); !ok {
+		return nil, errorf(CodeInvalid, "lot %s total would overflow", c.LotID)
+	}
+	if err := checkManualBid(s, ctx); err != nil {
 		return nil, err
 	}
-	return withUnlock(lot, BidPlaced{LotID: lot.ID, Bid: bid}), nil
+	return withUnlock(lot, BidPlaced{LotID: lot.ID, Bid: newManualBid(ctx, c.Amount)}), nil
 }
 
 // withUnlock appends the unlock that a manual amount edit of a locked lot implies (SPEC).
@@ -305,9 +315,6 @@ func decideRestoreLot(s *Auction, c restoreLot, ctx DecideContext) ([]Payload, e
 	if s.LotIndex(c.Lot.ID) >= 0 {
 		return nil, errorf(CodeConflict, "lot %s already exists", c.Lot.ID)
 	}
-	if err := checkLotCap(s, ctx, 1); err != nil {
-		return nil, err
-	}
 	where := s.bidLocations()
 	returned := toSet(c.Returned)
 	for _, b := range c.Lot.Bids {
@@ -318,9 +325,6 @@ func decideRestoreLot(s *Auction, c restoreLot, ctx DecideContext) ([]Payload, e
 		} else if where[b.ID] != "" {
 			return nil, errorf(CodeConflict, "bid %s exists again", b.ID)
 		}
-	}
-	if err := checkBidCap(s, ctx, len(c.Lot.Bids)-len(c.Returned)); err != nil {
-		return nil, err
 	}
 	if err := checkLockSum(CodeConflict, lockSum(s, nil, c.Lot.LockedBP)); err != nil {
 		return nil, err
@@ -335,8 +339,9 @@ func decidePlaceBidAt(s *Auction, c placeBidAt, ctx DecideContext) ([]Payload, e
 	if _, where := s.findBid(c.Bid.ID); where != "" {
 		return nil, errorf(CodeConflict, "bid %s already placed", c.Bid.ID)
 	}
-	if err := checkBidCap(s, ctx, 1); err != nil {
-		return nil, err
+	lot, _ := s.Lot(c.LotID)
+	if _, ok := addAmount(lot.Total, c.Bid.Amount); !ok {
+		return nil, errorf(CodeInvalid, "lot %s total would overflow", c.LotID)
 	}
 	pos := c.Index
 	return []Payload{BidPlaced{LotID: c.LotID, Bid: cloneBid(c.Bid), Position: &pos}}, nil
@@ -359,6 +364,12 @@ func (a *Auction) findBid(id string) (Bid, string) {
 }
 
 const pendingWhere = "pending"
+
+// hasBid reports whether a bid with the given id is in any lot or in the pending queue.
+func (a *Auction) hasBid(id string) bool {
+	_, where := a.findBid(id)
+	return where != ""
+}
 
 // bidLocations maps every bid id to where it is (a lot id or "pending"), for checks over
 // many bids at once.
@@ -435,14 +446,17 @@ func placedBy(ctx DecideContext) string {
 	return ctx.Actor.ID
 }
 
-// manualBid is a bid typed by the acting user, attributed to the user's own participant.
-func manualBid(s *Auction, ctx DecideContext, amount int64) (Bid, error) {
+// checkManualBid validates a new manual bid before any id is drawn for it.
+func checkManualBid(s *Auction, ctx DecideContext) error {
 	if ctx.ActorParticipantID == "" {
-		return Bid{}, errorf(CodeInvalid, "a manual bid needs the actor's participant")
+		return errorf(CodeInvalid, "a manual bid needs the actor's participant")
 	}
-	if err := checkBidCap(s, ctx, 1); err != nil {
-		return Bid{}, err
-	}
+	return checkBidCap(s, ctx, 1)
+}
+
+// newManualBid is a bid typed by the acting user, attributed to the user's own participant.
+// checkManualBid must have accepted it.
+func newManualBid(ctx DecideContext, amount int64) Bid {
 	return Bid{
 		ID:            ctx.NewID(),
 		ParticipantID: ctx.ActorParticipantID,
@@ -450,5 +464,5 @@ func manualBid(s *Auction, ctx DecideContext, amount int64) (Bid, error) {
 		Source:        SourceManual,
 		CreatedAt:     ctx.Now,
 		PlacedBy:      placedBy(ctx),
-	}, nil
+	}
 }

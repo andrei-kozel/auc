@@ -24,6 +24,18 @@ describe('sanitizeReturnTo', () => {
     expect(sanitizeReturnTo(value)).toBe('/')
   })
 
+  it('allows at most 512 bytes of UTF-8, like the backend', () => {
+    const ascii = `/${'a'.repeat(511)}`
+    expect(sanitizeReturnTo(ascii)).toBe(ascii)
+    expect(sanitizeReturnTo(`${ascii}a`)).toBe('/')
+
+    const cyrillic = `/${'я'.repeat(255)}` // 1 + 255 · 2 = 511 bytes
+    expect(sanitizeReturnTo(cyrillic)).toBe(cyrillic)
+    const tooMany = `/${'я'.repeat(256)}` // 513 bytes, though only 257 UTF-16 units
+    expect(tooMany.length).toBeLessThan(512)
+    expect(sanitizeReturnTo(tooMany)).toBe('/')
+  })
+
   it('rejects non-strings and uses the first value of a query array', () => {
     expect(sanitizeReturnTo(undefined)).toBe('/')
     expect(sanitizeReturnTo(null)).toBe('/')

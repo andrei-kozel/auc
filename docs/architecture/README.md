@@ -330,8 +330,8 @@ Concrete changes (in order of importance; nobody should start the engine before 
    `currency`, `externalId`, message; nicknames only when the streamer opted in) — a leaked field
    here is a privacy bug.
 2. **`internal/ws/hub.go`** — replace with `internal/realtime` (`hub.go`, `conn.go`,
-   `protocol.go`): `coder/websocket`, auth from session cookie *before* `Accept`, `OriginPatterns`
-   set to our domains, `conn.SetReadLimit(16<<10)`, one writer goroutine per socket fed by a
+   `protocol.go`): `coder/websocket`, an exact `Origin` match against `ALLOWED_ORIGINS` (full
+   scheme://host) *before* auth and `Accept`, then auth from session cookie, `conn.SetReadLimit(16<<10)`, one writer goroutine per socket fed by a
    bounded queue, ping every 25 s, resume protocol `{"type":"subscribe","auctionId":..,"afterSeq":N}`.
 3. **`cmd/api/main.go`** —
    - `http.Server.Shutdown` "does not attempt to close nor wait for hijacked connections such as

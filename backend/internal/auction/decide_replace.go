@@ -145,7 +145,6 @@ func decideReplaceLotsInverse(s *Auction, c replaceLots, ctx DecideContext) ([]P
 		p.Removed = append(p.Removed, lot.clone())
 		p.ReturnedBidIDs, p.DiscardedBidIDs = splitReturned(lot.Bids, p.ReturnedBidIDs, p.DiscardedBidIDs)
 	}
-	newRecords := 0
 	locks := make([]*int, 0, len(c.Add))
 	location := s.bidLocations()
 	for _, l := range c.Add {
@@ -160,17 +159,10 @@ func decideReplaceLotsInverse(s *Auction, c replaceLots, ctx DecideContext) ([]P
 				return nil, errorf(CodeConflict, "bid %s is no longer pending", b.ID)
 			case !b.returnsToQueue() && where != "":
 				return nil, errorf(CodeConflict, "bid %s exists again", b.ID)
-			case where == "":
-				newRecords++
 			}
 		}
 	}
-	if limit := ctx.Entitlements.maxLots(); len(s.Lots)-len(c.RemoveIDs)+len(c.Add) > limit {
-		return nil, limitError(LimitLots, "the auction would have more than %d lots", limit)
-	}
-	if limit := ctx.Entitlements.maxBids(); s.BidCount-len(p.DiscardedBidIDs)+newRecords > limit {
-		return nil, limitError(LimitBids, "the auction would have more than %d bids", limit)
-	}
+	// Lot and bid caps are checked once on the result of the whole undo (DecideUndo).
 	override := map[string]*int{}
 	for id := range removing {
 		override[id] = nil

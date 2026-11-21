@@ -10,7 +10,7 @@ export function apiErrorMessage(error: unknown, t: Translate): string {
       case CodeNetwork:
         return t('errors.network')
       case CodeRateLimited:
-        return error.retryAfter !== undefined
+        return error.retryAfter !== undefined && error.retryAfter > 0
           ? t('errors.rateLimited', { seconds: error.retryAfter })
           : t('errors.rateLimitedSoon')
       case CodeUnavailable:

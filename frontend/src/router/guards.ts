@@ -43,6 +43,12 @@ export async function authGuard(
   const needsAuth = needsStreamer || Boolean(meta.requiresAuth) || Boolean(meta.onboarding)
   if (!needsAuth && !meta.guestOnly) return true
 
+  // The API just failed (offline, 503): the login page shows that and offers a retry, so
+  // do not ask again on the way there.
+  if (meta.guestOnly && auth.loadError !== null) {
+    return auth.isAuthenticated ? afterAuth(to.query.returnTo) : true
+  }
+
   try {
     await auth.ensureLoaded()
   } catch {

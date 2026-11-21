@@ -141,6 +141,7 @@ func undoOldEventMatchesReplay(t *testing.T, seed uint64) bool {
 	h := g.h
 	for range 30 {
 		g.maybeInject()
+		g.maybePlacePaid()
 		actor, cmd := g.command()
 		_, _ = h.try(actor, cmd)
 	}
@@ -157,23 +158,36 @@ func undoOldEventMatchesReplay(t *testing.T, seed uint64) bool {
 	// group, is skipped.
 	g.rng.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
 	for _, target := range candidates[:min(5, len(candidates))] {
-		group, replay, ok := replayWithout(h.log, target.Seq)
-		if ok {
+		group := undoGroup(h.log, target.Seq)
+		// A paid bid's placement is not invertible, so neither is any group holding it.
+		if slices.ContainsFunc(group, func(seq int64) bool { return isPaidPlacement(h.log[seq-1]) }) {
+			before := h.state.Clone()
+			if _, err := h.undo(streamer, group...); CodeOf(err) != CodeNotInvertible {
+				t.Fatalf("undo %v holding a paid BidPlaced: err = %v, want not_invertible", group, err)
+			}
+			if !reflect.DeepEqual(before, h.state) {
+				t.Fatal("a refused undo changed the state")
+			}
+			continue
+		}
+		if replay, ok := replayWithout(h.log, group); ok {
 			return undoMatches(t, h, group, replay)
 		}
 	}
 	return false
 }
 
-// replayWithout returns the undo group of target (its command and dependents) and the state
-// replayed without it; ok is false when that is not possible.
-func replayWithout(log []Event, target int64) (group []int64, replay Auction, ok bool) {
-	group = append([]int64{target}, Dependents(log, []int64{target})...)
-	// Commands that produced several events are undone whole.
-	group = expandToCommands(log, group)
+// undoGroup is target with its dependents and the rest of every command involved.
+func undoGroup(log []Event, target int64) []int64 {
+	return expandToCommands(log, append([]int64{target}, dependents(log, []int64{target})...))
+}
+
+// replayWithout returns the state replayed without group; ok is false when that is not
+// possible.
+func replayWithout(log []Event, group []int64) (replay Auction, ok bool) {
 	for _, seq := range group {
 		if _, err := Invert(log[seq-1]); err != nil {
-			return nil, Auction{}, false // a fact that cannot be undone (TimerEnded, AuctionCreated)
+			return Auction{}, false // a fact that cannot be undone (TimerEnded, AuctionCreated)
 		}
 	}
 	for _, e := range log {
@@ -185,16 +199,23 @@ func replayWithout(log []Event, target int64) (group []int64, replay Auction, ok
 		if err != nil {
 			// Events address queue positions, so the log without the group may not replay
 			// at all; undo exists precisely for that case.
-			return nil, Auction{}, false
+			return Auction{}, false
 		}
 		replay = next
 	}
-	return group, replay, true
+	return replay, true
 }
 
 func undoMatches(t *testing.T, h *harness, group []int64, replay Auction) bool {
+	before := h.state.Clone()
 	if _, err := h.undo(streamer, group...); err != nil {
-		t.Fatalf("undo %v: %v", group, err)
+		// An inverse may no longer fit the current state (e.g. a re-lock above 100 % after
+		// other locks were added); the log without the group would then be an invalid
+		// state, so undo is right to refuse. Anything else is a bug.
+		if CodeOf(err) != CodeConflict || !reflect.DeepEqual(before, h.state) {
+			t.Fatalf("undo %v: %v", group, err)
+		}
+		return false
 	}
 	// Timers are compared by the undo tests; here a restored deadline that has passed comes
 	// back ended, which a replay cannot know.
@@ -233,7 +254,7 @@ func expandToCommands(log []Event, group []int64) []int64 {
 				}
 			}
 		}
-		for _, d := range Dependents(log, group) {
+		for _, d := range dependents(log, group) {
 			if !slices.Contains(group, d) {
 				group = append(group, d)
 			}
@@ -271,5 +292,128 @@ func TestUndoCommandBoundsAndTail(t *testing.T) {
 	undo, err := h.undo(streamer, ev[0].Seq, ev[0].Seq) // duplicates are folded
 	if err != nil || undo[len(undo)-1].Payload.(UndoApplied).Targets[0] != ev[0].Seq {
 		t.Fatalf("undo = %+v, %v", undo, err)
+	}
+}
+
+// --- ported from main (M0 review fixes) ------------------------------------------------------
+
+// TestUndoPaidBidPlacementIsRefused covers H9: a paid bid reached the lot from outside,
+// so undoing its placement must not delete it.
+func TestUndoPaidBidPlacementIsRefused(t *testing.T) {
+	h := newHarness(t)
+	h.do(streamer, AddLot{Name: "A"})
+	paid := h.placePaid(rand.New(rand.NewPCG(1, 1)), h.state.Lots[0].ID)
+	if _, err := Invert(paid); CodeOf(err) != CodeNotInvertible {
+		t.Fatalf("Invert(paid BidPlaced): err = %v, want not_invertible", err)
+	}
+	before := h.state.Clone()
+	if _, err := h.undo(streamer, paid.Seq); CodeOf(err) != CodeNotInvertible {
+		t.Fatalf("undo of a paid BidPlaced: err = %v, want not_invertible", err)
+	}
+	if !reflect.DeepEqual(before, h.state) {
+		t.Fatal("refused undo changed the state")
+	}
+	// Removing the paid bid is an explicit Delete; undoing that puts it back.
+	removed := h.do(streamer, RemoveBid{LotID: h.state.Lots[0].ID, BidID: paid.Payload.(BidPlaced).Bid.ID})
+	if _, err := h.undo(streamer, removed[0].Seq); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(normalize(before), normalize(h.state)) {
+		t.Fatalf("undo of RemoveBid did not restore the paid bid: %s", lotNames(h.state))
+	}
+}
+
+func TestUndoOnEndedAuction(t *testing.T) {
+	h := newHarness(t)
+	added := h.do(streamer, AddLot{Name: "A"})
+	h.do(streamer, RenameLot{LotID: h.state.Lots[0].ID, Name: "B"}) // a dependent
+	s := h.state.Clone()
+	s.Status = StatusEnded
+	if _, err := DecideUndo(s, h.log, []int64{added[0].Seq}, h.ctx(streamer)); CodeOf(err) != CodeEnded {
+		t.Fatalf("err = %v, want ended (before any dependents check)", err)
+	}
+	if _, err := DecideUndo(s, h.log, nil, h.ctx(streamer)); CodeOf(err) != CodeEnded {
+		t.Fatalf("no targets on an ended auction: err = %v, want ended", err)
+	}
+}
+
+// TestUndoChecksBidLimitOnResult covers L15: the limit applies to the state after the
+// whole undo, not to the steps in between.
+func TestUndoChecksBidLimitOnResult(t *testing.T) {
+	h := newHarness(t)
+	h.do(streamer, AddLot{Name: "A", Amount: 10}) // bid a
+	h.do(streamer, AddLot{Name: "B"})
+	lotA, lotB := h.state.Lots[0], h.state.Lots[1]
+	x := h.do(streamer, AddCost{LotID: lotA.ID, Amount: 5})                // bid b, 2 bids
+	y := h.do(streamer, RemoveBid{LotID: lotA.ID, BidID: lotA.Bids[0].ID}) // 1 bid
+	h.do(streamer, AddCost{LotID: lotB.ID, Amount: 5})                     // 2 bids, unrelated
+	rename := h.do(streamer, RenameLot{LotID: lotB.ID, Name: "B2"})        // unrelated
+	ctx := h.ctx(streamer)
+	ctx.Entitlements = Entitlements{MaxBids: 2}
+
+	// Undoing y alone would bring back a third bid.
+	if _, err := DecideUndo(h.state, h.log, []int64{y[0].Seq}, ctx); CodeOf(err) != CodeLimit {
+		t.Fatalf("undo above the limit: err = %v, want limit", err)
+	}
+	// Undoing x and y together passes through 3 bids but ends at 2.
+	events, err := DecideUndo(h.state, h.log, []int64{x[0].Seq, y[0].Seq}, ctx)
+	if err != nil {
+		t.Fatalf("net-zero undo at the limit: %v", err)
+	}
+	h.applyAll(events)
+	if h.state.BidCount != 2 {
+		t.Fatalf("BidCount = %d, want 2", h.state.BidCount)
+	}
+	// Above the limit already (a plan was lowered): an undo that adds no bid still works.
+	ctx = h.ctx(streamer)
+	ctx.Entitlements = Entitlements{MaxBids: 1}
+	if _, err := DecideUndo(h.state, h.log, []int64{rename[0].Seq}, ctx); err != nil {
+		t.Fatalf("undo that adds no bid above the limit: %v", err)
+	}
+}
+
+// TestUndoChecksLotLimitOnResult is the same rule for the lot cap (M1 extension of L15).
+func TestUndoChecksLotLimitOnResult(t *testing.T) {
+	h := newHarness(t)
+	h.ent = Entitlements{MaxLots: 2}
+	a := h.addLot("A", 0)
+	h.addLot("B", 0)
+	del := h.do(streamer, DeleteLot{LotID: a.ID})
+	c := h.do(streamer, AddLot{Name: "C"})
+	// Restoring A alone would make 3 lots; together with removing C it ends at 2.
+	if _, err := h.undo(streamer, del[0].Seq); CodeOf(err) != CodeLimit {
+		t.Fatalf("restore over the lot cap: err = %v, want limit", err)
+	}
+	if _, err := h.undo(streamer, del[0].Seq, c[0].Seq); err != nil {
+		t.Fatalf("net-zero lot undo at the cap: %v", err)
+	}
+	if len(h.state.Lots) != 2 {
+		t.Fatalf("lots = %s", lotNames(h.state))
+	}
+}
+
+func TestUndoRejectsBadLog(t *testing.T) {
+	h := newHarness(t)
+	h.do(streamer, AddLot{Name: "A"})
+	h.do(streamer, AddLot{Name: "B"})
+	target := []int64{h.log[1].Seq}
+	noPayload := slices.Clone(h.log)
+	noPayload[2].Payload = nil
+	swapped := []Event{h.log[0], h.log[2], h.log[1]}
+	cases := map[string][]Event{
+		"event without payload": noPayload,
+		"out of order":          swapped,
+		"does not reach s.Seq":  h.log[:2],
+	}
+	for name, log := range cases {
+		if _, err := DecideUndo(h.state, log, target, h.ctx(streamer)); CodeOf(err) != CodeInvalid {
+			t.Errorf("%s: err = %v, want invalid", name, err)
+		}
+	}
+	if _, err := Dependents(noPayload, target); CodeOf(err) != CodeInvalid {
+		t.Errorf("Dependents with an event without payload: err = %v, want invalid", err)
+	}
+	if refs := (Event{}).Touches(); refs != nil {
+		t.Errorf("Touches of an event without payload = %v, want nil", refs)
 	}
 }

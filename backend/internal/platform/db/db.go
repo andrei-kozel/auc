@@ -18,6 +18,10 @@ type Options struct {
 	MaxConns         int32
 	ApplicationName  string        // shows up in pg_stat_activity, e.g. "auc/api-1"
 	StatementTimeout time.Duration // server-side statement_timeout for every connection
+	// LockTimeout is the server-side lock_timeout; zero leaves the server default (none).
+	// Migration pools set it so DDL that cannot get its lock fails fast instead of queueing
+	// every other query on that table behind it.
+	LockTimeout time.Duration
 }
 
 // Open creates a pool and verifies that the database answers.
@@ -42,6 +46,9 @@ func Open(ctx context.Context, url string, opts Options) (*pgxpool.Pool, error) 
 	}
 	cfg.ConnConfig.RuntimeParams["statement_timeout"] = fmt.Sprint(timeout.Milliseconds())
 	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "30000"
+	if opts.LockTimeout > 0 {
+		cfg.ConnConfig.RuntimeParams["lock_timeout"] = fmt.Sprint(opts.LockTimeout.Milliseconds())
+	}
 	if opts.ApplicationName != "" {
 		cfg.ConnConfig.RuntimeParams["application_name"] = opts.ApplicationName
 	}

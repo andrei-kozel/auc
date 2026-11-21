@@ -1,6 +1,7 @@
 // Package httpx holds the HTTP middleware chain and JSON helpers shared by every route
-// group: recover → request id → real IP → access log → rate limit → body limit → handler
-// (docs/architecture/README.md, item 5).
+// group: request id → real IP → access log → recover → rate limit → body limit → handler
+// (docs/architecture/README.md, item 5). Recover sits inside the request id and the access
+// log so a panic is logged with its request id and counted as a 5xx.
 package httpx
 
 import (
@@ -9,10 +10,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"runtime/debug"
 	"strings"
+	"time"
+
+	"golang.org/x/time/rate"
 )
 
 // Middleware wraps a handler.
@@ -59,12 +65,28 @@ func WithRequestID(next http.Handler) http.Handler {
 
 // RealIP determines the client address. The header (CF-Connecting-IP) is trusted only when
 // the TCP peer is one of the trusted proxies; otherwise anyone could spoof it.
-func RealIP(trusted []netip.Prefix, header string) Middleware {
+//
+// The header must hold exactly one address. A list ("client, proxy", as X-Forwarded-For
+// carries) means CLIENT_IP_HEADER names the wrong header: its leftmost entry is whatever the
+// client sent, so the value is ignored, the peer address is used and a warning is logged at
+// most once a minute. logger may be nil.
+func RealIP(logger *slog.Logger, trusted []netip.Prefix, header string) Middleware {
+	warn := &rate.Sometimes{First: 1, Interval: time.Minute}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ip := peerIP(r.RemoteAddr)
 			if header != "" && ip.IsValid() && isTrusted(ip, trusted) {
-				if v := strings.TrimSpace(r.Header.Get(header)); v != "" {
+				v := strings.TrimSpace(r.Header.Get(header))
+				switch {
+				case v == "":
+				case strings.Contains(v, ","):
+					if logger != nil {
+						warn.Do(func() {
+							logger.WarnContext(r.Context(), "client IP header holds a list; using the peer address. CLIENT_IP_HEADER must name a single-address header such as CF-Connecting-IP",
+								"header", header)
+						})
+					}
+				default:
 					if fwd, err := netip.ParseAddr(v); err == nil {
 						ip = fwd.Unmap()
 					}
@@ -100,6 +122,7 @@ func TruncateIP(ip netip.Addr) string {
 	if !ip.IsValid() {
 		return ""
 	}
+	ip = ip.Unmap()
 	bits := 24
 	if ip.Is6() {
 		bits = 48
@@ -124,7 +147,8 @@ func Recover(logger *slog.Logger) Middleware {
 				if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 					panic(v)
 				}
-				logger.ErrorContext(r.Context(), "panic in handler", "panic", v, "request_id", RequestID(r.Context()), "route", r.Pattern)
+				logger.ErrorContext(r.Context(), "panic in handler", "panic", v, "request_id", RequestID(r.Context()),
+					"route", r.Pattern, "stack", string(debug.Stack()))
 				WriteError(w, http.StatusInternalServerError, "internal", "internal error")
 			}()
 			next.ServeHTTP(w, r)
@@ -222,15 +246,40 @@ func WriteError(w http.ResponseWriter, status int, code, message string) {
 	WriteJSON(w, status, errorBody{Code: code, Message: message})
 }
 
-// DecodeJSON reads a JSON body into v, rejecting unknown fields and trailing data.
+// DecodeJSON reads a JSON body into v, rejecting unknown fields and trailing data. Map its
+// error to a response with WriteDecodeError.
 func DecodeJSON(r *http.Request, v any) error {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return err
 	}
-	if dec.More() {
+	// dec.More is false before a stray "}" or "]", so decode once more and require EOF.
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return err
+		}
 		return errors.New("unexpected data after JSON body")
 	}
 	return nil
+}
+
+// DecodeErrorStatus is the HTTP status for an error from DecodeJSON: 413 when the body was
+// over the MaxBytes limit, 400 otherwise.
+func DecodeErrorStatus(err error) int {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return http.StatusRequestEntityTooLarge
+	}
+	return http.StatusBadRequest
+}
+
+// WriteDecodeError answers a request whose body DecodeJSON rejected.
+func WriteDecodeError(w http.ResponseWriter, err error) {
+	if status := DecodeErrorStatus(err); status == http.StatusRequestEntityTooLarge {
+		WriteError(w, status, "bad_request", "request body too large")
+		return
+	}
+	WriteError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
 }

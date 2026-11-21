@@ -1,6 +1,9 @@
 package auction
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestPickWinnerBoundaries(t *testing.T) {
 	weights := []int64{3, 0, 2} // tickets 0-2 -> 0, 3-4 -> 2; the empty slot never wins
@@ -11,16 +14,20 @@ func TestPickWinnerBoundaries(t *testing.T) {
 			t.Errorf("ticket %d: got %d, %v; want %d", ticket, got, err, w)
 		}
 	}
-	if WheelTotal(weights) != 5 {
-		t.Errorf("WheelTotal = %d, want 5", WheelTotal(weights))
+	if total, err := WheelTotal(weights); err != nil || total != 5 {
+		t.Errorf("WheelTotal = %d, %v; want 5", total, err)
 	}
 }
 
 func TestPickWinnerShareIsExact(t *testing.T) {
 	// Enumerating every ticket gives each slot exactly its weight: chance = share of total.
 	weights := []int64{1000, 500, 250, 1}
+	total, err := WheelTotal(weights)
+	if err != nil {
+		t.Fatal(err)
+	}
 	counts := make([]int64, len(weights))
-	for ticket := range WheelTotal(weights) {
+	for ticket := range total {
 		i, err := PickWinner(weights, ticket)
 		if err != nil {
 			t.Fatal(err)
@@ -36,17 +43,38 @@ func TestPickWinnerShareIsExact(t *testing.T) {
 
 func TestPickWinnerErrors(t *testing.T) {
 	cases := map[string]struct {
-		weights []int64
-		ticket  uint64
+		weights   []int64
+		ticket    uint64
+		badWeight bool // WheelTotal rejects the weights too
 	}{
-		"empty":        {nil, 0},
-		"all zero":     {[]int64{0, 0}, 0},
-		"negative":     {[]int64{5, -1}, 0},
-		"out of range": {[]int64{5}, 5},
+		"empty":        {nil, 0, true},
+		"all zero":     {[]int64{0, 0}, 0, true},
+		"negative":     {[]int64{5, -1}, 0, true},
+		"overflow":     {[]int64{math.MaxInt64, math.MaxInt64, 2}, 0, true},
+		"out of range": {[]int64{5}, 5, false},
 	}
 	for name, c := range cases {
-		if _, err := PickWinner(c.weights, c.ticket); err == nil {
-			t.Errorf("%s: no error", name)
+		if _, err := PickWinner(c.weights, c.ticket); CodeOf(err) != CodeInvalid {
+			t.Errorf("%s: PickWinner err = %v, want invalid", name, err)
 		}
+		_, err := WheelTotal(c.weights)
+		if c.badWeight && CodeOf(err) != CodeInvalid {
+			t.Errorf("%s: WheelTotal err = %v, want invalid", name, err)
+		}
+		if !c.badWeight && err != nil {
+			t.Errorf("%s: WheelTotal err = %v, want none", name, err)
+		}
+	}
+}
+
+func TestWheelTotalAtUint64Limit(t *testing.T) {
+	// Two MaxInt64 weights and one more ticket fill uint64 exactly; the last ticket still lands.
+	weights := []int64{math.MaxInt64, math.MaxInt64, 1}
+	total, err := WheelTotal(weights)
+	if err != nil || total != math.MaxUint64 {
+		t.Fatalf("WheelTotal = %d, %v; want MaxUint64", total, err)
+	}
+	if i, err := PickWinner(weights, math.MaxUint64-1); err != nil || i != 2 {
+		t.Fatalf("last ticket: got %d, %v; want slot 2", i, err)
 	}
 }

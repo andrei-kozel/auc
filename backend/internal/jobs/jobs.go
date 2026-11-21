@@ -52,7 +52,7 @@ func NewWorkerClient(d Deps) (*river.Client[pgx.Tx], error) {
 
 	client, err := river.NewClient(riverpgxv5.New(d.Pool), &river.Config{
 		Logger:     d.Logger,
-		Queues:     map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}},
+		Queues:     map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: maxWorkers(d.Pool.Config().MaxConns)}},
 		Workers:    workers,
 		JobTimeout: 5 * time.Minute,
 		PeriodicJobs: []*river.PeriodicJob{
@@ -67,4 +67,11 @@ func NewWorkerClient(d Deps) (*river.Client[pgx.Tx], error) {
 		return nil, fmt.Errorf("jobs: new client: %w", err)
 	}
 	return client, nil
+}
+
+// maxWorkers bounds River's concurrency well below the shared pool size: with all roles in
+// one process, jobs must not take every connection from HTTP handlers, and River's notifier
+// holds one connection for LISTEN. Half the pool minus that one, between 1 and 10.
+func maxWorkers(poolMaxConns int32) int {
+	return min(10, max(1, int(poolMaxConns)/2-1))
 }

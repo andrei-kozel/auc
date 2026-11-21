@@ -57,6 +57,11 @@ export function isApiError(error: unknown, code?: string): error is ApiError {
   return error instanceof ApiError && (code === undefined || error.code === code)
 }
 
+/** Not logged in (or no longer): the API answered 401, whatever the body says. */
+export function isUnauthorized(error: unknown): error is ApiError {
+  return isApiError(error) && error.status === 401
+}
+
 export interface RequestOptions {
   signal?: AbortSignal
   headers?: Record<string, string>
@@ -74,14 +79,22 @@ const statusCodes: Record<number, string> = {
   503: CodeUnavailable,
 }
 
-/** Parses `Retry-After` (delta seconds or an HTTP date) into whole seconds. */
+/**
+ * Parses `Retry-After` (delta seconds or an HTTP date) into whole seconds. Only a finite wait
+ * of at least one second counts; `0`, a date in the past and absurd values give `undefined`.
+ */
 export function parseRetryAfter(header: string | null, now = Date.now()): number | undefined {
   if (header === null || header.trim() === '') return undefined
   const trimmed = header.trim()
-  if (/^\d+$/.test(trimmed)) return Number(trimmed)
-  const date = Date.parse(trimmed)
-  if (Number.isNaN(date)) return undefined
-  return Math.max(0, Math.ceil((date - now) / 1000))
+  let seconds: number
+  if (/^\d+$/.test(trimmed)) {
+    seconds = Number(trimmed)
+  } else {
+    const date = Date.parse(trimmed)
+    if (Number.isNaN(date)) return undefined
+    seconds = Math.ceil((date - now) / 1000)
+  }
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined
 }
 
 type ErrorBodyWithDetails = ErrorBody & { [K in keyof ApiErrorDetails]?: unknown }
@@ -104,18 +117,47 @@ function detailsOf(body: ErrorBodyWithDetails): ApiErrorDetails {
   return details
 }
 
-async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text()
-  if (text === '') return undefined
+const isAbortError = (error: unknown) =>
+  error instanceof DOMException && error.name === 'AbortError'
+
+const isTimeoutError = (error: unknown) =>
+  error instanceof DOMException && error.name === 'TimeoutError'
+
+/**
+ * What a failed `fetch()` or body read rejects with: aborts pass through untouched (including a
+ * caller's `abort(reason)` with a custom reason), anything else is a network failure. A
+ * `TimeoutError` (e.g. `AbortSignal.timeout()`) counts as a network failure.
+ */
+function transportError(error: unknown, signal: AbortSignal | undefined): unknown {
+  if (isAbortError(error)) return error
+  if (signal?.aborted && !isTimeoutError(signal.reason)) return error
+  return new ApiError(0, CodeNetwork, error instanceof Error ? error.message : String(error))
+}
+
+/** The response body as text, with the same abort / network handling as `fetch()` itself. */
+async function readText(response: Response, signal: AbortSignal | undefined): Promise<string> {
   try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return undefined
+    return await response.text()
+  } catch (error) {
+    throw transportError(error, signal)
   }
 }
 
-async function toApiError(response: Response): Promise<ApiError> {
-  const body = await readJson(response)
+/** Lenient: an error body that cannot be read or parsed just yields a status-derived code. */
+async function toApiError(response: Response, signal: AbortSignal | undefined): Promise<ApiError> {
+  let text = ''
+  try {
+    text = await response.text()
+  } catch (error) {
+    // The status already says what went wrong; only an abort beats it.
+    if (transportError(error, signal) === error) throw error
+  }
+  let body: unknown
+  try {
+    body = text === '' ? undefined : (JSON.parse(text) as unknown)
+  } catch {
+    body = undefined
+  }
   const retryAfter = parseRetryAfter(response.headers.get('Retry-After'))
   if (isErrorBody(body)) {
     return new ApiError(
@@ -134,8 +176,8 @@ async function toApiError(response: Response): Promise<ApiError> {
 /**
  * Sends a same-origin JSON request. Bodies are JSON with `Content-Type: application/json`
  * (the backend's CSRF check requires it on state-changing requests). Resolves with the parsed
- * JSON, or `undefined` for 204 / empty bodies; rejects with `ApiError`. Aborts reject with the
- * original `AbortError`.
+ * JSON, or `undefined` for 204 / empty bodies; rejects with `ApiError` (a 2xx body that is not
+ * JSON is `internal`). Aborts reject with the original `AbortError` or abort reason.
  */
 export async function request<T>(
   method: Method,
@@ -154,13 +196,18 @@ export async function request<T>(
   try {
     response = await fetch(path, init)
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error
-    throw new ApiError(0, CodeNetwork, error instanceof Error ? error.message : String(error))
+    throw transportError(error, options.signal)
   }
 
-  if (!response.ok) throw await toApiError(response)
+  if (!response.ok) throw await toApiError(response, options.signal)
   if (response.status === 204) return undefined as T
-  return (await readJson(response)) as T
+  const text = await readText(response, options.signal)
+  if (text === '') return undefined as T
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    throw new ApiError(response.status, CodeInternal, `HTTP ${response.status}: invalid JSON body`)
+  }
 }
 
 export const api = {

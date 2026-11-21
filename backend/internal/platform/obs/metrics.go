@@ -61,10 +61,20 @@ func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.Registry, promhttp.HandlerOpts{Registry: m.Registry})
 }
 
-// ObserveHTTP records a finished request. The group comes from the path prefix, so label
-// values are a fixed small set.
+// ObserveHTTP records a finished request on the public listener. The group comes from the
+// path prefix, so label values are a fixed small set.
 func (m *Metrics) ObserveHTTP(r *http.Request, status int, d time.Duration) {
-	group := RouteGroup(r.URL.Path)
+	m.observe(RouteGroup(r.URL.Path), r, status, d)
+}
+
+// ObserveInternalHTTP records a finished request on the private /internal listener. Only
+// that listener reports the "internal" group, so outside probes of /internal/... on the
+// public listener cannot inflate it.
+func (m *Metrics) ObserveInternalHTTP(r *http.Request, status int, d time.Duration) {
+	m.observe("internal", r, status, d)
+}
+
+func (m *Metrics) observe(group string, r *http.Request, status int, d time.Duration) {
 	m.httpRequests.WithLabelValues(group, method(r.Method), statusClass(status)).Inc()
 	m.httpDuration.WithLabelValues(group).Observe(d.Seconds())
 }
@@ -86,7 +96,8 @@ func (m *Metrics) RegisterPool(pool *pgxpool.Pool) {
 	)
 }
 
-// RouteGroup maps a path to its route group.
+// RouteGroup maps a path on the public listener to its route group. /internal is not served
+// there, so it falls into "other"; see ObserveInternalHTTP.
 func RouteGroup(path string) string {
 	switch {
 	case strings.HasPrefix(path, "/api/public/"):
@@ -97,8 +108,6 @@ func RouteGroup(path string) string {
 		return "ws"
 	case strings.HasPrefix(path, "/webhooks/"):
 		return "webhooks"
-	case strings.HasPrefix(path, "/internal/"):
-		return "internal"
 	case path == "/healthz" || path == "/readyz":
 		return "health"
 	}

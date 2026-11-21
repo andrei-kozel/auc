@@ -6,27 +6,45 @@ import (
 	"auc/backend/internal/auction"
 )
 
-// tail is the in-memory end of the log: the last N events, used by undo (DecideContext.Log)
+// tail is the in-memory end of the log: the last events, used by undo (DecideContext.Log)
 // and by resume (their serialised LiveEvent). After a load only the events replayed past the
 // snapshot have a LiveEvent; older ones serve undo only, and a resume before them gets a
 // snapshot (m1-design §4.5, §6.2).
+//
+// It is bounded by count (TailSize) and by bytes (TailBytes): one lots.replace of 2,000
+// lots is ~750 KB, so a count alone would let clear/undo spam hold gigabytes. Above the
+// byte budget the oldest events go, but never below minKeep, so recent undo keeps working
+// (review finding 4). Events whose ops are a single `reset` keep no LiveEvent: a resume
+// across them gets a snapshot, which is no larger than the reset itself.
 type tail struct {
-	size    int
-	entries []tailEntry // ascending seq, consecutive
+	size, minKeep int
+	budget        int
+	bytes         int
+	entries       []tailEntry // ascending seq, consecutive
 }
 
 type tailEntry struct {
 	event auction.Event
 	live  json.RawMessage // dto.LiveEvent; nil when not available
+	size  int             // approximate memory: stored event JSON + LiveEvent JSON
 }
 
-func newTail(size int) *tail { return &tail{size: size} }
+func newTail(size, budget, minKeep int) *tail {
+	return &tail{size: size, budget: budget, minKeep: min(minKeep, size)}
+}
 
-func (t *tail) append(e auction.Event, live json.RawMessage) {
-	t.entries = append(t.entries, tailEntry{event: e, live: live})
-	if over := len(t.entries) - t.size; over > 0 {
+// append adds an event; eventBytes is the size of its stored JSON.
+func (t *tail) append(e auction.Event, live json.RawMessage, eventBytes int) {
+	entry := tailEntry{event: e, live: live, size: eventBytes + len(live)}
+	t.entries = append(t.entries, entry)
+	t.bytes += entry.size
+	drop := 0
+	for n := len(t.entries); n-drop > t.size || (t.bytes > t.budget && n-drop > t.minKeep); drop++ {
+		t.bytes -= t.entries[drop].size
+	}
+	if drop > 0 {
 		// Copy down instead of reslicing forever, so the backing array does not grow.
-		n := copy(t.entries, t.entries[over:])
+		n := copy(t.entries, t.entries[drop:])
 		clear(t.entries[n:])
 		t.entries = t.entries[:n]
 	}
@@ -63,5 +81,3 @@ func (t *tail) liveFrom(afterSeq, seq int64) ([]json.RawMessage, bool) {
 	}
 	return out, true
 }
-
-func (t *tail) reset() { t.entries = nil }

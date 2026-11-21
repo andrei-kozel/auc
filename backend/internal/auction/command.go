@@ -16,8 +16,11 @@ type Command interface {
 	permission() Permission
 }
 
+// AddLot with an amount also places a manual bid, so it needs Change amounts as well (M0
+// review H7). Any non-zero amount asks for it: a negative one is rejected as invalid
+// afterwards, but only for actors who could have sent a valid one.
 func (c AddLot) permission() Permission {
-	if c.Amount > 0 {
+	if c.Amount != 0 {
 		return PermEditLots | PermChangeAmounts
 	}
 	return PermEditLots

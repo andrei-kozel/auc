@@ -5,12 +5,15 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/httpx"
 )
 
@@ -18,6 +21,10 @@ import (
 type User struct {
 	ID   string
 	Role string
+	// SessionID identifies the session the request came in on (hex SHA-256 of the
+	// token). It is never the token itself. Sockets are bound to it so a single-device
+	// logout closes only that device's sockets.
+	SessionID string
 }
 
 // IsAdmin reports whether the user holds the admin role.
@@ -42,6 +49,7 @@ type SessionOptions struct {
 	TTL        time.Duration // sliding lifetime; default 30 days
 	TouchEvery time.Duration // how often a used session is extended; default 1 hour
 	CacheTTL   time.Duration // in-process cache of lookups; default 30 s (ADR-0011)
+	Logger     *slog.Logger  // logs session-store failures; default slog.Default()
 }
 
 // Sessions issues and checks opaque session cookies. Only the SHA-256 of a token is stored,
@@ -53,6 +61,9 @@ type Sessions struct {
 
 	mu    sync.Mutex
 	cache map[string]cacheEntry
+	// revocations counts sessions ended on this instance. A lookup that started before a
+	// revocation does not write its (possibly stale) database result back into the cache.
+	revocations uint64
 }
 
 type cacheEntry struct {
@@ -74,6 +85,9 @@ func NewSessions(store *Store, opts SessionOptions) *Sessions {
 	}
 	if opts.CacheTTL <= 0 {
 		opts.CacheTTL = 30 * time.Second
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
 	}
 	return &Sessions{store: store, opts: opts, now: time.Now, cache: map[string]cacheEntry{}}
 }
@@ -98,38 +112,44 @@ func (s *Sessions) Create(ctx context.Context, w http.ResponseWriter, userID, us
 }
 
 // Lookup resolves the session cookie on r. It returns ErrNotFound when there is none or it
-// has expired.
+// has expired, and another error when the session store cannot answer.
 func (s *Sessions) Lookup(r *http.Request) (User, error) {
-	c, err := r.Cookie(s.CookieName())
-	if err != nil || c.Value == "" || len(c.Value) > 64 {
+	token, ok := s.token(r)
+	if !ok {
 		return User{}, ErrNotFound
 	}
-	u, _, err := s.lookupToken(r.Context(), c.Value, nil)
+	u, _, err := s.lookupToken(r.Context(), token, nil)
 	return u, err
 }
 
 // lookupToken checks a token and, if w is non-nil, extends a session that is due.
+//
+// ErrNotFound means there is no such live session. Any other error means the store could
+// not answer; a still-valid cached entry is then served instead of failing the request.
 func (s *Sessions) lookupToken(ctx context.Context, token string, w http.ResponseWriter) (User, bool, error) {
 	hash := hashToken(token)
 	key := string(hash)
 	now := s.now()
 
 	s.mu.Lock()
-	e, ok := s.cache[key]
+	e, cached := s.cache[key]
+	gen := s.revocations
 	s.mu.Unlock()
-	if !ok || now.Sub(e.fetched) > s.opts.CacheTTL {
+	if !cached || now.Sub(e.fetched) > s.opts.CacheTTL {
 		ss, err := s.store.session(ctx, hash)
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrNotFound):
 			s.forget(key)
+			return User{}, false, ErrNotFound
+		case err != nil:
+			if cached && now.Before(e.expiresAt) {
+				// A transient store failure must not log out a user we already know.
+				return e.user, false, nil
+			}
 			return User{}, false, err
 		}
-		e = cacheEntry{user: User{ID: ss.UserID, Role: ss.Role}, lastSeen: ss.LastSeenAt, expiresAt: ss.ExpiresAt, fetched: now}
-		s.mu.Lock()
-		if len(s.cache) >= maxCacheEntries {
-			clear(s.cache)
-		}
-		s.cache[key] = e
-		s.mu.Unlock()
+		e = cacheEntry{user: User{ID: ss.UserID, Role: ss.Role, SessionID: hex.EncodeToString(hash)}, lastSeen: ss.LastSeenAt, expiresAt: ss.ExpiresAt, fetched: now}
+		s.put(key, e, gen)
 	}
 	if !now.Before(e.expiresAt) {
 		s.forget(key)
@@ -139,25 +159,67 @@ func (s *Sessions) lookupToken(ctx context.Context, token string, w http.Respons
 	touched := false
 	if w != nil && now.Sub(e.lastSeen) > s.opts.TouchEvery {
 		expires := now.Add(s.opts.TTL)
-		if err := s.store.touchSession(ctx, hash, expires); err == nil {
+		switch err := s.store.touchSession(ctx, hash, expires); {
+		case err == nil:
 			s.setCookie(w, token, expires)
 			e.lastSeen, e.expiresAt = now, expires
-			s.mu.Lock()
-			s.cache[key] = e
-			s.mu.Unlock()
+			s.put(key, e, gen)
 			touched = true
+		case errors.Is(err, ErrNotFound):
+			// Deleted or expired since it was cached (e.g. logged out on another instance).
+			s.forget(key)
+			return User{}, false, ErrNotFound
+		default:
+			// Not extended this time; the session is still valid, so serve the request.
+			s.opts.Logger.WarnContext(ctx, "session: extend", "err", err)
 		}
 	}
 	return e.user, touched, nil
 }
 
+// put caches e unless a session was revoked since the lookup that produced it started
+// (gen), so a lookup racing a logout cannot resurrect the session in the cache.
+func (s *Sessions) put(key string, e cacheEntry, gen uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.revocations != gen {
+		return
+	}
+	if len(s.cache) >= maxCacheEntries {
+		clear(s.cache)
+	}
+	s.cache[key] = e
+}
+
 // Attach is middleware that adds the session's user to the request context when the
-// cookie is valid, and extends sessions that are due. It never rejects a request.
-func (s *Sessions) Attach(next http.Handler) http.Handler {
+// cookie is valid, and extends sessions that are due. A missing, unknown or expired
+// session leaves the request anonymous; when the session store cannot answer, the request
+// is refused with 503 rather than silently treated as logged out.
+func (s *Sessions) Attach(next http.Handler) http.Handler { return s.attach(next, true) }
+
+// AttachNoTouch is Attach without the sliding extension. The auth lifecycle endpoints
+// (callback, logout, logout-all) use it, so they never refresh a session they are about to
+// replace or end, and their responses carry at most one session Set-Cookie.
+func (s *Sessions) AttachNoTouch(next http.Handler) http.Handler { return s.attach(next, false) }
+
+func (s *Sessions) attach(next http.Handler, touch bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if c, err := r.Cookie(s.CookieName()); err == nil && c.Value != "" && len(c.Value) <= 64 {
-			if u, _, err := s.lookupToken(r.Context(), c.Value, w); err == nil {
+		if token, ok := s.token(r); ok {
+			var tw http.ResponseWriter
+			if touch {
+				tw = w
+			}
+			u, _, err := s.lookupToken(r.Context(), token, tw)
+			switch {
+			case err == nil:
 				r = r.WithContext(WithUser(r.Context(), u))
+			case errors.Is(err, ErrNotFound):
+				// anonymous
+			default:
+				s.opts.Logger.ErrorContext(r.Context(), "session lookup", "err", err, "request_id", httpx.RequestID(r.Context()))
+				w.Header().Set("Retry-After", "5")
+				httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
+				return
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -168,37 +230,67 @@ func (s *Sessions) Attach(next http.Handler) http.Handler {
 func RequireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := UserFrom(r.Context()); !ok {
-			httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "log in first")
+			httpx.WriteError(w, http.StatusUnauthorized, dto.CodeUnauthorized, "log in first")
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// Destroy ends the session on r and clears the cookie.
+// Destroy ends the session on r and then clears the cookie. When the database delete
+// fails the cookie is kept, so the client can retry the logout.
 func (s *Sessions) Destroy(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
-	s.clearCookie(w)
-	c, err := r.Cookie(s.CookieName())
-	if err != nil || c.Value == "" {
-		return nil
+	if err := s.Revoke(ctx, r); err != nil {
+		return err
 	}
-	hash := hashToken(c.Value)
-	s.forget(string(hash))
-	return s.store.deleteSession(ctx, hash)
+	s.clearCookie(w)
+	return nil
 }
 
-// DestroyAll ends every session of a user ("log out everywhere"). Other instances may keep
-// serving cached lookups for up to CacheTTL (accepted in ADR-0011).
+// Revoke ends the session on r without touching the response. Callback uses it so the
+// response carries only the new session's cookie.
+func (s *Sessions) Revoke(ctx context.Context, r *http.Request) error {
+	token, ok := s.token(r)
+	if !ok {
+		return nil
+	}
+	hash := hashToken(token)
+	if err := s.store.deleteSession(ctx, hash); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	delete(s.cache, string(hash))
+	s.revocations++
+	s.mu.Unlock()
+	return nil
+}
+
+// DestroyAll ends every session of a user ("log out everywhere") and then clears the
+// cookie. Other instances may keep serving cached lookups for up to CacheTTL (accepted in
+// ADR-0011).
 func (s *Sessions) DestroyAll(ctx context.Context, w http.ResponseWriter, userID string) error {
-	s.clearCookie(w)
+	if err := s.store.deleteUserSessions(ctx, userID); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	for k, e := range s.cache {
 		if e.user.ID == userID {
 			delete(s.cache, k)
 		}
 	}
+	s.revocations++
 	s.mu.Unlock()
-	return s.store.deleteUserSessions(ctx, userID)
+	s.clearCookie(w)
+	return nil
+}
+
+// token returns the session token from r's cookie, if it has a plausible one.
+func (s *Sessions) token(r *http.Request) (string, bool) {
+	c, err := r.Cookie(s.CookieName())
+	if err != nil || c.Value == "" || len(c.Value) > 64 {
+		return "", false
+	}
+	return c.Value, true
 }
 
 func (s *Sessions) forget(key string) {
@@ -210,7 +302,7 @@ func (s *Sessions) forget(key string) {
 func (s *Sessions) setCookie(w http.ResponseWriter, token string, expires time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name: s.CookieName(), Value: token, Path: "/",
-		Expires: expires, MaxAge: int(time.Until(expires).Seconds()),
+		Expires: expires, MaxAge: int(expires.Sub(s.now()).Seconds()),
 		Secure: s.opts.Secure, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -227,6 +319,16 @@ func randomToken() string {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// SessionID returns the session id (see User.SessionID) of the cookie on r, or "" when
+// there is none. It does not check that the session exists.
+func (s *Sessions) SessionID(r *http.Request) string {
+	token, ok := s.token(r)
+	if !ok {
+		return ""
+	}
+	return hex.EncodeToString(hashToken(token))
 }
 
 func hashToken(token string) []byte {

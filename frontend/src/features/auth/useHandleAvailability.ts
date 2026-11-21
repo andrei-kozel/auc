@@ -7,6 +7,7 @@ import { localHandleProblem, type LocalHandleProblem } from './handle'
 export type HandleReason = string | LocalHandleProblem
 
 export type HandleCheck =
+  /** Nothing to show (yet): no handle, or one too short to check, until the pause ends. */
   | { state: 'empty' }
   | { state: 'pending'; handle: string }
   | { state: 'available'; handle: string }
@@ -79,7 +80,8 @@ export function useHandleAvailability(
         result.value = { state: 'unavailable', handle: value, reason: problem }
         return
       }
-      result.value = { state: 'pending', handle: value }
+      // Too short: no request runs, so do not say "Checking…"; the reason shows after the pause.
+      result.value = problem ? { state: 'empty' } : { state: 'pending', handle: value }
       timer = setTimeout(() => void run(value), delayMs)
     },
     { immediate: true },

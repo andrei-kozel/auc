@@ -5,8 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/netip"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -16,31 +17,41 @@ import (
 // conn is one socket. The handler goroutine reads; writeLoop is the only writer of data
 // frames. close may be called from any goroutine.
 type conn struct {
-	hub       *Hub
-	ws        *websocket.Conn
-	principal Principal
-	ip        netip.Addr
-	send      chan []byte
-	subs      map[string]func() // auction id → cancel; used only by the reader goroutine
-	ctx       context.Context
-	cancel    context.CancelFunc
-	limiter   *rate.Limiter
-	closeOnce sync.Once
+	hub         *Hub
+	ws          *websocket.Conn
+	principal   Principal
+	ip          netip.Prefix // ipKey of the client address
+	send        chan []byte
+	subs        map[string]func() // auction id → cancel; used only by the reader goroutine
+	ctx         context.Context
+	cancel      context.CancelFunc
+	limiter     *rate.Limiter // every client message
+	subsLimiter *rate.Limiter // subscribe messages: each may build a snapshot (or read the DB)
+	queued      atomic.Int64  // bytes in send
+	closing     atomic.Bool   // set by the first close; later ones are no-ops
 }
 
 // Enqueue implements Subscriber.
 func (c *conn) Enqueue(msg []byte) { c.enqueue(msg) }
 
-// enqueue queues a message without blocking. A full queue means the client is too slow:
-// close it with 4008 so it resubscribes instead of growing our memory.
+// enqueue queues a message without blocking. A queue that is full by count or by bytes
+// means the client is too slow: close it with 4008 so it resubscribes instead of growing
+// our memory. One message is always accepted into an empty queue.
 func (c *conn) enqueue(msg []byte) {
-	if c.ctx.Err() != nil {
+	if c.ctx.Err() != nil || c.closing.Load() {
 		return // closed: the subscription is being cancelled
+	}
+	n := int64(len(msg))
+	if total := c.queued.Add(n); total > c.hub.opts.SendQueueBytes && total != n {
+		c.queued.Add(-n)
+		c.closeAsync(CloseResync, "slow consumer")
+		return
 	}
 	select {
 	case c.send <- msg:
 	default:
-		go c.close(CloseResync, "slow consumer")
+		c.queued.Add(-n)
+		c.closeAsync(CloseResync, "slow consumer")
 	}
 }
 
@@ -52,6 +63,7 @@ func (c *conn) writeLoop() {
 		case <-c.ctx.Done():
 			return
 		case msg := <-c.send:
+			c.queued.Add(-int64(len(msg)))
 			ctx, cancel := context.WithTimeout(c.ctx, c.hub.opts.WriteTimeout)
 			err := c.ws.Write(ctx, websocket.MessageText, msg)
 			cancel()
@@ -60,6 +72,10 @@ func (c *conn) writeLoop() {
 				return
 			}
 		case <-ping.C:
+			if c.sessionEnded() {
+				c.closeAsync(CloseUnauthorized, "session ended")
+				return
+			}
 			ctx, cancel := context.WithTimeout(c.ctx, c.hub.opts.WriteTimeout)
 			err := c.ws.Ping(ctx)
 			cancel()
@@ -93,6 +109,10 @@ func (c *conn) readLoop() {
 			c.close(ClosePolicy, "malformed message")
 			return
 		}
+		if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) { // one JSON value per frame
+			c.close(ClosePolicy, "malformed message")
+			return
+		}
 		c.handle(msg)
 	}
 }
@@ -100,8 +120,14 @@ func (c *conn) readLoop() {
 func (c *conn) handle(msg ClientMessage) {
 	switch msg.Type {
 	case MsgSubscribe:
-		if msg.AuctionID == "" || len(msg.AuctionID) > 64 || msg.AfterSeq < 0 {
-			c.sendError(msg.AuctionID, ErrCodeBadRequest, "auctionId is required")
+		// Each subscribe may build a full snapshot or read the database, so it has its own
+		// budget on top of the message rate; refused attempts count too.
+		if !c.subsLimiter.Allow() {
+			c.sendError(msg.AuctionID, ErrCodeRateLimited, "too many subscribes")
+			return
+		}
+		if msg.AuctionID == "" || len(msg.AuctionID) > maxAuctionID || msg.AfterSeq < 0 {
+			c.sendError("", ErrCodeBadRequest, "auctionId is required") // never echo an oversized id
 			return
 		}
 		// A repeated subscribe replaces the old subscription (that is how a client resyncs).
@@ -141,15 +167,48 @@ func (c *conn) handle(msg ClientMessage) {
 	}
 }
 
+// maxAuctionID bounds the auction ids a client may send (and get echoed back).
+const maxAuctionID = 64
+
 func (c *conn) sendError(auctionID, code, message string) {
+	if len(auctionID) > maxAuctionID {
+		auctionID = ""
+	}
 	c.enqueue(mustJSON(ServerMessage{Type: MsgError, AuctionID: auctionID, Code: code, Message: message}))
 }
 
-// close performs the close handshake once. It may block for the handshake, so callers that
-// must not block run it in a goroutine.
+// close performs the close handshake, once per socket. It may block for the handshake;
+// callers that must not block use closeAsync.
 func (c *conn) close(code websocket.StatusCode, reason string) {
-	c.closeOnce.Do(func() {
-		_ = c.ws.Close(code, reason)
-		c.cancel()
-	})
+	if c.closing.CompareAndSwap(false, true) {
+		c.doClose(code, reason)
+	}
+}
+
+// closeAsync starts the close handshake in a goroutine. Only the first close of a socket
+// spawns one, so a burst of events to a slow consumer cannot pile up goroutines.
+func (c *conn) closeAsync(code websocket.StatusCode, reason string) {
+	if c.closing.CompareAndSwap(false, true) {
+		go c.doClose(code, reason)
+	}
+}
+
+func (c *conn) doClose(code websocket.StatusCode, reason string) {
+	_ = c.ws.Close(code, reason)
+	c.cancel()
+}
+
+// sessionEnded re-checks the socket's session (Principal.Valid). Only ErrUnauthenticated
+// ends it; a store that cannot answer keeps the socket open.
+func (c *conn) sessionEnded() bool {
+	if c.principal.Valid == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, 2*time.Second)
+	defer cancel()
+	err := c.principal.Valid(ctx)
+	if err != nil && !errors.Is(err, ErrUnauthenticated) && c.ctx.Err() == nil {
+		c.hub.logger.Warn("ws: re-check session", "err", err)
+	}
+	return errors.Is(err, ErrUnauthenticated)
 }

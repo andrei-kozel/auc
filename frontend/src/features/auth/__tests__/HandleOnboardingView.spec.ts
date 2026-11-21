@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import HandleOnboardingView from '../views/HandleOnboardingView.vue'
 import type { HandleAvailability, Me } from '@/shared/api/generated/dto'
-import { json, lastOf, mockFetch, type Handler } from '@/__tests__/fetchMock'
+import { deferred, json, lastOf, mockFetch, type Handler } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
 
 const newUser: Me = {
@@ -104,6 +104,40 @@ describe('HandleOnboardingView', () => {
     expect(input.element.value).toBe('myname')
   })
 
+  it('keeps the field lower-case when only the case changes', async () => {
+    api()
+    const { input } = await setup()
+    await input.setValue('foo')
+    await input.setValue('Foo') // lower-cases to the same value: no reactive change
+    expect(input.element.value).toBe('foo')
+  })
+
+  it('does not say "Checking…" for a handle too short to check', async () => {
+    const { requests } = api()
+    const { input, status } = await setup()
+    await input.setValue('ab')
+    expect(status()).toBe('')
+    await wait(300)
+    expect(status()).toBe('Use at least 3 characters.') // the reason, announced once known
+    expect(handleRequests(requests)).toEqual([])
+    await input.setValue('abc')
+    expect(status()).toBe('Checking…')
+  })
+
+  it('discards an availability answer for a handle the user already changed', async () => {
+    const slow = deferred<Response>()
+    const { requests } = api({ 'GET /api/v1/handles/first': () => slow.promise })
+    const { input, status, error } = await setup()
+    await input.setValue('first')
+    await wait(300)
+    await input.setValue('second')
+    slow.resolve(json(200, { handle: 'first', available: false, reason: 'handle_taken' }))
+    await wait(300)
+    expect(handleRequests(requests)).toEqual(['/api/v1/handles/first', '/api/v1/handles/second'])
+    expect(error().exists()).toBe(false)
+    expect(status()).toBe('This handle is available.')
+  })
+
   it('reports bad characters at once and short handles after the pause, without asking', async () => {
     const { requests } = api()
     const { input, error, submit } = await setup()
@@ -174,6 +208,48 @@ describe('HandleOnboardingView', () => {
     expect(router.currentRoute.value.path).toBe('/onboarding/handle')
   })
 
+  it('ignores a stale "taken" for a handle the user changed while submitting', async () => {
+    const claim = deferred<Response>()
+    api({ 'POST /api/v1/me/handle': () => claim.promise })
+    const { wrapper, input, error, status, router } = await setup()
+    await wait(300)
+    await wrapper.get('form').trigger('submit')
+    await input.setValue('another_one')
+    claim.resolve(json(409, { code: 'handle_taken', message: 'taken' }))
+    await flushPromises()
+    expect(error().exists()).toBe(false)
+    await wait(300)
+    expect(status()).toBe('This handle is available.')
+    expect(router.currentRoute.value.path).toBe('/onboarding/handle')
+  })
+
+  it('shows why when reloading the account fails after has_handle', async () => {
+    api({
+      'POST /api/v1/me/handle': () => json(409, { code: 'has_handle', message: 'done' }),
+      'GET /api/v1/me': () => json(503, { code: 'unavailable', message: 'down' }),
+    })
+    const { wrapper, router } = await setup()
+    await wait(300)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[data-test="submit-error"]').text()).toBe(
+      'The service is briefly unavailable. Try again in a moment.',
+    )
+    expect(router.currentRoute.value.path).toBe('/onboarding/handle')
+  })
+
+  it('goes to login when the account turns out to be logged out after has_handle', async () => {
+    api({
+      'POST /api/v1/me/handle': () => json(409, { code: 'has_handle', message: 'done' }),
+      'GET /api/v1/me': () => json(401, { code: 'unauthorized', message: 'no' }),
+    })
+    const { wrapper, router } = await setup()
+    await wait(300)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/login')
+  })
+
   it('moves on when the account already has a handle (another tab)', async () => {
     const { requests } = api({
       'POST /api/v1/me/handle': () => json(409, { code: 'has_handle', message: 'done' }),
@@ -200,6 +276,15 @@ describe('HandleOnboardingView', () => {
     const banner = wrapper.get('[data-test="submit-error"]')
     expect(banner.attributes('role')).toBe('alert')
     expect(banner.text()).toBe('Too many requests. Try again in 12 s.')
+  })
+
+  it('sends any 401 back to login, whatever its code', async () => {
+    api({ 'POST /api/v1/me/handle': () => json(401, { code: 'session_expired', message: 'no' }) })
+    const { wrapper, router } = await setup()
+    await wait(300)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/login')
   })
 
   it('sends an expired session back to login', async () => {

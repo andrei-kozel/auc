@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -152,5 +153,110 @@ func TestAuctionSchemaConstraints(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO auction_leases (auction_id, owner_instance, epoch, acquired_at, expires_at)
 		SELECT id, 'i', 0, now(), now() FROM auctions LIMIT 1`); err == nil {
 		t.Error("lease epoch 0 accepted")
+	}
+}
+
+// Concurrent starts (several api instances with MIGRATE_ON_START) apply goose and River
+// migrations one at a time under the advisory lock, and all succeed.
+func TestConcurrentUp(t *testing.T) {
+	url := dbtest.NewEmptyURL(t)
+	ctx := context.Background()
+	const n = 4
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { errs[i] = migrations.UpWithOwnPool(ctx, url, "auc-test-concurrent", quiet) })
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("Up %d: %v", i, err)
+		}
+	}
+
+	pool, err := db.Open(ctx, url, db.Options{MaxConns: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	st, err := migrations.List(ctx, pool, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range st {
+		if !s.Applied {
+			t.Errorf("migration %d not applied", s.Version)
+		}
+	}
+	var riverTables int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'river_job'`).Scan(&riverTables); err != nil || riverTables != 1 {
+		t.Fatalf("river_job tables = %d (err %v), want 1", riverTables, err)
+	}
+	var locks int
+	// pg_locks is cluster-wide: count only this test database, other packages run in parallel.
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&locks); err != nil || locks != 0 {
+		t.Errorf("%d advisory locks still held (err %v)", locks, err)
+	}
+}
+
+func TestIntegrityConstraints(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	exec := func(q string, args ...any) error { _, err := pool.Exec(ctx, q, args...); return err }
+
+	userA, userB := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	for _, u := range []uuid.UUID{userA, userB} {
+		if err := exec(`INSERT INTO users (id) VALUES ($1)`, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range [][2]string{{"twitch", ""}, {"", "123"}} {
+		if err := exec(`INSERT INTO user_logins (provider, provider_user_id, user_id, display_name) VALUES ($1, $2, $3, 'x')`, bad[0], bad[1], userA); err == nil {
+			t.Errorf("login %q/%q accepted", bad[0], bad[1])
+		}
+	}
+
+	if err := exec(`INSERT INTO streamers (user_id, handle) VALUES ($1, 'streamer_a'), ($2, 'streamer_b')`, userA, userB); err != nil {
+		t.Fatal(err)
+	}
+	partA := uuid.Must(uuid.NewV7())
+	if err := exec(`INSERT INTO participants (id, streamer_id, source, source_user_key, nickname) VALUES ($1, $2, 'manual', 'name:x', 'x')`, partA, userA); err != nil {
+		t.Fatal(err)
+	}
+	bid := `INSERT INTO bid_texts (bid_id, streamer_id, participant_id, message, received_at, expires_at) VALUES ($1, $2, $3, 'hi', now(), now() + interval '1 day')`
+	if err := exec(bid, uuid.Must(uuid.NewV7()), userA, partA); err != nil {
+		t.Fatalf("same-streamer bid text rejected: %v", err)
+	}
+	if err := exec(bid, uuid.Must(uuid.NewV7()), userB, partA); err == nil {
+		t.Error("a bid text of streamer B referencing streamer A's participant was accepted")
+	}
+}
+
+// TestAuctionsMigrationRunsAfterIntegrity: a database migrated on main has 00004 but not
+// 00003; Up must still apply 00003, and 00004's participant FK must not block it.
+func TestAuctionsMigrationRunsAfterIntegrity(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	if err := migrations.DownTo(ctx, pool, quiet, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.ApplyVersionForTest(ctx, pool, 4, true); err != nil {
+		t.Fatalf("apply 00004 alone: %v", err)
+	}
+	if err := migrations.Up(ctx, pool, quiet); err != nil {
+		t.Fatalf("Up with 00003 missing below 00004: %v", err)
+	}
+	st, err := migrations.List(ctx, pool, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range st {
+		if !s.Applied {
+			t.Errorf("migration %d not applied", s.Version)
+		}
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'bid_texts' AND column_name = 'auction_id'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("bid_texts.auction_id missing after the out-of-order Up (%v)", err)
 	}
 }

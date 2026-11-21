@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/realtime"
@@ -18,6 +20,7 @@ import (
 type envelope struct {
 	userID             string
 	clientCmdID        string
+	typ                string // wire type, for the heavy-command rate limit
 	expectSeq          int64
 	actor              auction.Actor
 	actorParticipantID string
@@ -63,13 +66,15 @@ type actor struct {
 	streamerID string
 	epoch      int64
 
-	state auction.Auction
-	view  *view
-	diff  *differ
-	tail  *tail
-	idem  *idem
-	rules auction.TimerRules
-	subs  map[*subscription]struct{}
+	state        auction.Auction
+	view         *view
+	diff         *differ
+	tail         *tail
+	idem         *idem
+	rules        auction.TimerRules
+	rulesVersion int // settings version of rules; older changes are ignored
+	subs         map[*subscription]struct{}
+	heavy        *rate.Limiter // lots.clear / lots.replace / undo per auction
 
 	mailbox chan *envelope
 	ctl     chan func(*actor)
@@ -80,18 +85,13 @@ type actor struct {
 	lastSnapshotSeq atomic.Int64
 	snapshotting    atomic.Bool
 	lastCommand     time.Time
-	dirty           bool       // a commit failed: state may be ahead of the database
-	stop            stopReason // set inside the goroutine to end the loop
+	dirty           bool        // a commit failed: state may be ahead of the database
+	stop            stopReason  // set inside the goroutine to end the loop
+	exiting         atomic.Bool // set when the loop ends; lookups wait for done instead
 }
 
-func (a *actor) stopping() bool {
-	select {
-	case <-a.done:
-		return true
-	default:
-		return false
-	}
-}
+// errActorGone: the actor stopped before running a query; the caller looks it up again.
+var errActorGone = errors.New("engine: actor stopped")
 
 // requestStop asks the actor to stop after its current batch. Never blocks.
 func (a *actor) requestStop(r stopReason) {
@@ -101,13 +101,15 @@ func (a *actor) requestStop(r stopReason) {
 	}
 }
 
-// query runs f in the actor goroutine between batches and waits for it.
+// query runs f in the actor goroutine between batches and waits for it. If ctx ends while
+// f is queued, f may still run later; callers whose f has effects must guard against that
+// (see Subscribe). errActorGone means f never ran.
 func (a *actor) query(ctx context.Context, f func(*actor)) error {
 	done := make(chan struct{})
 	select {
 	case a.ctl <- func(a *actor) { f(a); close(done) }:
 	case <-a.done:
-		return ErrUnavailable
+		return errActorGone
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -119,7 +121,7 @@ func (a *actor) query(ctx context.Context, f func(*actor)) error {
 		case <-done:
 			return nil
 		default:
-			return ErrUnavailable
+			return errActorGone
 		}
 	case <-ctx.Done():
 		return ctx.Err()
@@ -128,17 +130,13 @@ func (a *actor) query(ctx context.Context, f func(*actor)) error {
 
 // --- activation (m1-design §4.5) ------------------------------------------------------
 
-func (e *Engine) activate(ctx context.Context, id string) (*actor, auctionRow, error) {
-	row, err := e.st.auction(ctx, id)
-	if err != nil {
-		return nil, row, err
-	}
-	if row.Status == auction.StatusEnded {
-		return nil, row, errEnded
-	}
+// activate acquires the lease and loads the auction; get has already checked the row and
+// the caller's access.
+func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
+	id := row.ID
 	epoch, err := e.st.acquireLease(ctx, id, e.opts.InstanceID, e.opts.OwnerAddr, e.opts.LeaseTTL)
 	if err != nil {
-		return nil, row, err
+		return nil, err
 	}
 	a := &actor{
 		e: e, id: id, streamerID: row.StreamerID, epoch: epoch,
@@ -148,27 +146,40 @@ func (e *Engine) activate(ctx context.Context, id string) (*actor, auctionRow, e
 		stopc:   make(chan stopReason, 1),
 		done:    make(chan struct{}),
 		timer:   time.NewTimer(time.Hour),
+		heavy:   rate.NewLimiter(rate.Every(e.opts.HeavyEvery), e.opts.HeavyBurst),
 	}
 	a.timer.Stop()
 	if err := a.load(ctx); err != nil {
 		a.releaseLease()
-		return nil, row, err
+		return nil, err
 	}
 	sett, err := e.settings.Get(ctx, row.StreamerID)
 	if err != nil {
 		a.releaseLease()
-		return nil, row, err
+		return nil, err
 	}
-	a.rules = settings.TimerRules(sett)
+	a.rules, a.rulesVersion = settings.TimerRules(sett), sett.Version
 	a.lastCommand = time.Now()
 	e.logger.Info("auction actor started", "auction", id, "epoch", epoch, "seq", a.state.Seq)
-	return a, row, nil
+	return a, nil
+}
+
+// applyRules takes timer rules of a settings version newer than the current one.
+func (a *actor) applyRules(version int, rules auction.TimerRules) {
+	if version > a.rulesVersion {
+		a.rules, a.rulesVersion = rules, version
+	}
 }
 
 // load reads the latest snapshot and the events after it, replays them, rebuilds the tail
 // and the idempotency map, and loads names and messages.
 func (a *actor) load(ctx context.Context) error {
 	e := a.e
+	if e.hooks.load != nil {
+		if err := e.hooks.load(); err != nil {
+			return err
+		}
+	}
 	base, hasSnap, err := e.st.latestSnapshot(ctx, a.id)
 	if err != nil {
 		return err
@@ -202,8 +213,8 @@ func (a *actor) load(ctx context.Context) error {
 	// from the tail.
 	state := base
 	d := newDiffer(v, &state)
-	t := newTail(e.opts.TailSize)
-	m := newIdem(e.opts.IdemTTL, 4*e.opts.TailSize)
+	t := newTail(e.opts.TailSize, e.opts.TailBytes, e.opts.TailMinKeep)
+	m := newIdem(e.opts.IdemTTL, e.opts.IdemMax)
 	cutoff := e.opts.Now().Add(-e.opts.IdemTTL)
 	for _, se := range stored {
 		var live json.RawMessage
@@ -212,11 +223,13 @@ func (a *actor) load(ctx context.Context) error {
 			if err != nil {
 				return a.loadFailed(fmt.Errorf("replay seq %d: %w", se.Event.Seq, err))
 			}
-			if live, err = json.Marshal(liveEvent(se.Event, ops)); err != nil {
-				return err
+			if !isReset(ops) {
+				if live, err = json.Marshal(liveEvent(se.Event, ops)); err != nil {
+					return err
+				}
 			}
 		}
-		t.append(se.Event, live)
+		t.append(se.Event, live, se.size)
 		if se.ClientCmdID != "" && se.Event.At.After(cutoff) {
 			m.seed(se.Event.Actor.ID, se.ClientCmdID, se.Event.Seq, se.Event.At)
 		}
@@ -240,6 +253,7 @@ func (a *actor) loadFailed(err error) error {
 
 func (a *actor) run() {
 	defer a.exit()
+	a.checkRules()
 	a.armTimer()
 	idle := time.NewTicker(a.e.opts.IdleCheck)
 	defer idle.Stop()
@@ -251,6 +265,7 @@ func (a *actor) run() {
 			a.batch(nil, true)
 		case f := <-a.ctl:
 			f(a)
+			continue
 		case <-idle.C:
 			if a.idle() {
 				a.stop = stopIdle
@@ -258,16 +273,42 @@ func (a *actor) run() {
 		case r := <-a.stopc:
 			a.stop = r
 		}
+		a.checkRules()
+	}
+}
+
+// checkRules applies settings changes that arrived while this actor was not registered yet
+// (or whose delivery timed out).
+func (a *actor) checkRules() {
+	if r, ok := a.e.latestRules(a.streamerID); ok {
+		a.applyRules(r.version, r.rules)
 	}
 }
 
 func (a *actor) idle() bool {
+	a.pruneSubs()
 	return len(a.subs) == 0 && len(a.mailbox) == 0 && a.state.Timer.State != auction.TimerRunning &&
 		time.Since(a.lastCommand) >= a.e.opts.IdleAfter
 }
 
+// pruneSubs drops cancelled subscriptions (their cancel may not have reached ctl).
+func (a *actor) pruneSubs() {
+	for sub := range a.subs {
+		if sub.cancelled.Load() {
+			delete(a.subs, sub)
+		}
+	}
+}
+
 // exit runs in the actor goroutine when the loop ends.
+//
+// Commands still in the mailbox are not answered: Submit sees done, finds no reply and
+// retries, so a command racing an idle unload gets a fresh actor and one racing the end
+// gets 409 ended (review finding 7). Subscribers are told to resubscribe, except after the
+// end (the final frame was the last word) and on drain (the socket closes with 1012 next,
+// which carries the reconnect hint) (review finding 3).
 func (a *actor) exit() {
+	a.exiting.Store(true)
 	a.timer.Stop()
 	switch a.stop {
 	case stopDrain, stopIdle:
@@ -283,23 +324,17 @@ func (a *actor) exit() {
 		a.releaseLease()
 	case stopBroken:
 		a.releaseLease()
-	case stopFenced:
+	}
+	if a.stop != stopEnded && a.stop != stopDrain {
+		a.pruneSubs()
+		frame := errorFrame(a.id, realtime.ErrCodeUnavailable, "the auction restarted; subscribe again")
 		for sub := range a.subs {
-			sub.s.Enqueue(errorFrame(a.id, realtime.ErrCodeUnavailable, "the auction moved; subscribe again"))
+			sub.s.Enqueue(frame)
 		}
 	}
 	a.e.forget(a)
 	close(a.done)
-	// Commands that queued behind the stop were never processed.
-	for {
-		select {
-		case env := <-a.mailbox:
-			a.answer(env, reply{err: ErrUnavailable})
-		default:
-			a.e.logger.Info("auction actor stopped", "auction", a.id, "reason", a.stop.String(), "seq", a.state.Seq)
-			return
-		}
-	}
+	a.e.logger.Info("auction actor stopped", "auction", a.id, "reason", a.stop.String(), "seq", a.state.Seq)
 }
 
 func (a *actor) releaseLease() {
@@ -382,6 +417,7 @@ fill:
 		lives    []json.RawMessage
 		texts    []auction.BidText
 		saveLots []auction.SavedLot
+		resets   []bool
 		ended    bool
 	)
 	inBatch := map[idemKey]*envelope{}
@@ -405,6 +441,10 @@ fill:
 		}
 		if env.expectSeq != 0 && env.expectSeq != a.state.Seq {
 			env.res = reply{err: &ConflictError{Seq: a.state.Seq}}
+			continue
+		}
+		if e.isHeavy(env.typ) && !a.heavy.Allow() {
+			env.res = reply{err: ErrRateLimited}
 			continue
 		}
 		d, err := auction.DecideCommand(a.state, env.cmd, auction.DecideContext{
@@ -442,8 +482,13 @@ fill:
 			if err != nil {
 				panic(err) // our own DTOs always marshal
 			}
-			stored = append(stored, storedEvent{Event: ev, ClientCmdID: env.clientCmdID})
+			data, err := json.Marshal(ev) // encoded once: stored, and sized for the tail
+			if err != nil {
+				panic(err) // domain events always marshal
+			}
+			stored = append(stored, storedEvent{Event: ev, ClientCmdID: env.clientCmdID, Data: data, size: len(data)})
 			lives = append(lives, live)
+			resets = append(resets, isReset(ops))
 			log = append(log, ev)
 			ended = ended || auction.IsFinal(ev.Type)
 		}
@@ -473,7 +518,7 @@ fill:
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		start := time.Now()
-		err := e.st.commit(ctx, cb)
+		err := e.commit(ctx, cb)
 		cancel()
 		e.m.commitSeconds.Observe(time.Since(start).Seconds())
 		switch {
@@ -498,7 +543,11 @@ fill:
 			return
 		}
 		for i, se := range stored {
-			a.tail.append(se.Event, lives[i])
+			live := lives[i]
+			if resets[i] {
+				live = nil // a resume across a reset gets a snapshot; keep the tail small
+			}
+			a.tail.append(se.Event, live, se.size)
 		}
 		a.publish(eventsFrame(a.id, lives))
 	}
@@ -552,7 +601,11 @@ func (a *actor) resyncSubscribers() {
 }
 
 // subscribe sends the first frame (§6.2) and adds the subscriber; runs between batches.
+// A subscription cancelled before this runs (its Subscribe call timed out) is skipped.
 func (a *actor) subscribe(sub *subscription, afterSeq int64) {
+	if sub.cancelled.Load() {
+		return
+	}
 	if afterSeq > 0 {
 		if lives, ok := a.tail.liveFrom(afterSeq, a.state.Seq); ok {
 			sub.s.Enqueue(eventsFrame(a.id, lives))
@@ -583,3 +636,5 @@ func (a *actor) maybeSnapshot() {
 		a.lastSnapshotSeq.Store(st.Seq)
 	})
 }
+
+func isReset(ops []dto.Op) bool { return len(ops) == 1 && ops[0].Op == dto.OpReset }

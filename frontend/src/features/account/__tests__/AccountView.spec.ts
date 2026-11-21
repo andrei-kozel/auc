@@ -45,6 +45,25 @@ describe('AccountView', () => {
     expect(router.currentRoute.value.path).toBe('/')
     const toast = lastOf(useToast().toasts)
     expect(toast).toMatchObject({ tone: 'danger' })
-    expect(toast?.message).toContain('Couldn’t log out.')
+    expect(toast?.message).toBe(
+      'Couldn’t log out. The service is briefly unavailable. Try again in a moment.',
+    )
+  })
+
+  it('says "try again" only once in the logout error toast, in both languages', async () => {
+    mockApi({ 'POST /api/v1/auth/logout': () => json(500, { code: 'internal', message: 'x' }) })
+    const en = await mountView(AccountView, '/', { me })
+    await en.wrapper.get('[data-test="logout"]').trigger('click')
+    await flushPromises()
+    expect(lastOf(useToast().toasts)?.message).toBe(
+      'Couldn’t log out. Something went wrong. Try again.',
+    )
+
+    const ru = await mountView(AccountView, '/', { me, locale: 'ru' })
+    await ru.wrapper.get('[data-test="logout"]').trigger('click')
+    await flushPromises()
+    expect(lastOf(useToast().toasts)?.message).toBe(
+      'Не удалось выйти. Что-то пошло не так. Попробуйте ещё раз.',
+    )
   })
 })

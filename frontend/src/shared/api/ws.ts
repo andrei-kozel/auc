@@ -16,7 +16,6 @@
  *   })
  */
 import { readonly, shallowRef, type Ref } from 'vue'
-import { CodeUnauthorized } from './generated/dto'
 import {
   CloseForbidden,
   CloseResync,
@@ -30,7 +29,7 @@ import {
   type CloseReason,
 } from './generated/realtime'
 import { MsgEvents, MsgSettings, MsgSnapshot, type AuctionState, type LiveEvent } from './contract'
-import { api, isApiError } from './http'
+import { api, isUnauthorized } from './http'
 
 export type ConnectionStatus =
   /** No socket and nothing to connect for. */
@@ -117,7 +116,7 @@ export interface RealtimeClientOptions {
   /**
    * Called when a connection fails before it opens, to tell a 401 on the upgrade (which a
    * browser cannot see) from a network error. Resolve `false` when the session is gone.
-   * Default: `GET /api/v1/me`, false only on 401.
+   * Default: `GET /api/v1/me`, false only on 401 (a 503 or a network error is retried).
    */
   checkSession?: () => Promise<boolean>
   /** The session ended (4401 or a 401 on upgrade). Ask the user to log in again. */
@@ -178,7 +177,7 @@ async function defaultCheckSession(): Promise<boolean> {
     await api.get('/api/v1/me')
     return true
   } catch (error) {
-    return !isApiError(error, CodeUnauthorized)
+    return !isUnauthorized(error)
   }
 }
 
@@ -242,6 +241,8 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   let attempt = 0
   let offset = 0
   let unauthorized = false
+  /** The browser went offline while the socket existed: it may be dead without a close event. */
+  let suspect = false
   /** Bumped whenever pending async work (session checks) must be ignored. */
   let generation = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
@@ -267,10 +268,26 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     sub.sentOn = socket
   }
 
+  /** The socket is gone: nothing is subscribed on it any more. */
+  function forgetSocketSubscriptions(): void {
+    for (const sub of subs.values()) sub.sentOn = undefined
+  }
+
   function clearReconnect(): void {
     if (reconnectTimer !== undefined) clearTimeout(reconnectTimer)
     reconnectTimer = undefined
+  }
+
+  /** Listens for `online`/`offline` while the client has (or is getting) a connection. */
+  function watchNetwork(): void {
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+  }
+
+  function unwatchNetwork(): void {
     window.removeEventListener('online', onOnline)
+    window.removeEventListener('offline', onOffline)
+    suspect = false
   }
 
   function clearIdle(): void {
@@ -289,7 +306,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     const ws = socket
     socket = undefined
     socketOpen = false
-    for (const sub of subs.values()) sub.sentOn = undefined
+    forgetSocketSubscriptions()
     if (!ws) return
     detach(ws)
     try {
@@ -299,9 +316,31 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     }
   }
 
+  function onOffline(): void {
+    if (socket) suspect = true
+  }
+
+  /**
+   * Back online: skip a pending backoff wait, or replace a socket that lived through the
+   * offline spell (a half-open connection never fires `close`, so it would sit in 'open').
+   */
   function onOnline(): void {
-    if (reconnectTimer === undefined) return
-    clearReconnect()
+    if (unauthorized) return
+    if (reconnectTimer !== undefined) {
+      clearReconnect()
+      connect()
+      return
+    }
+    if (!socket || !suspect) return
+    suspect = false
+    closeSocket()
+    if (subs.size === 0) {
+      clearIdle()
+      unwatchNetwork()
+      status.value = 'idle'
+      return
+    }
+    status.value = 'reconnecting'
     connect()
   }
 
@@ -310,10 +349,8 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     status.value = 'reconnecting'
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined
-      window.removeEventListener('online', onOnline)
       connect()
     }, delay)
-    window.addEventListener('online', onOnline)
   }
 
   function scheduleBackoff(): void {
@@ -328,7 +365,11 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
       status.value = 'idle'
       return
     }
+    // A session check still running for an earlier socket no longer matters.
+    generation += 1
     if (status.value !== 'reconnecting') status.value = 'connecting'
+    watchNetwork()
+    suspect = false
     const ws = createSocket(resolveUrl())
     socket = ws
     socketOpen = false
@@ -358,6 +399,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 
   function goUnauthorized(): void {
     clearReconnect()
+    unwatchNetwork()
     unauthorized = true
     status.value = 'unauthorized'
     if (options.onUnauthorized) safely(options.onUnauthorized)
@@ -365,6 +407,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 
   function goForbidden(): void {
     clearReconnect()
+    unwatchNetwork()
     const dropped = [...subs.values()]
     subs.clear()
     status.value = 'forbidden'
@@ -374,18 +417,21 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   }
 
   function handleClose(code: number, reason: string): void {
+    // The socket is gone, so a pending idle close has nothing left to do (and must not
+    // overwrite 'unauthorized' or 'forbidden' with 'idle' later).
+    clearIdle()
     const wasOpen = socketOpen
     const ws = socket
     socket = undefined
     socketOpen = false
     if (ws) detach(ws)
-    for (const sub of subs.values()) sub.sentOn = undefined
+    forgetSocketSubscriptions()
     if (wasOpen && now() - openedAt >= backoff.stableMs) attempt = 0
 
     if (code === CloseUnauthorized) return goUnauthorized()
     if (code === CloseForbidden) return goForbidden()
     if (subs.size === 0) {
-      clearIdle()
+      unwatchNetwork()
       status.value = 'idle'
       return
     }
@@ -517,19 +563,22 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
       subs.delete(auctionId)
       if (socket && sub.sentOn === socket) send({ type: MsgUnsubscribe, auctionId })
       if (subs.size > 0) return
-      if (reconnectTimer !== undefined) {
-        clearReconnect()
-        status.value = 'idle'
-      }
+      clearReconnect()
       if (socket) {
         clearIdle()
         idleTimer = setTimeout(() => {
           idleTimer = undefined
           if (subs.size > 0) return
           closeSocket()
+          unwatchNetwork()
           status.value = 'idle'
         }, idleCloseMs)
+        return
       }
+      // No socket: waiting for a backoff timer or a session check. Neither matters any more.
+      generation += 1
+      unwatchNetwork()
+      if (!unauthorized) status.value = 'idle'
     }
   }
 
@@ -553,6 +602,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     clearIdle()
     subs.clear()
     closeSocket()
+    unwatchNetwork()
     unauthorized = false
     attempt = 0
     status.value = 'idle'
@@ -570,15 +620,33 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 
 let shared: RealtimeClient | undefined
 const settingsListeners = new Set<(version: number) => void>()
+const unauthorizedListeners = new Set<() => void>()
 
 /** The tab's realtime client (created on first use; it connects only when something subscribes). */
 export function getRealtimeClient(): RealtimeClient {
   shared ??= createRealtimeClient({
+    onUnauthorized: () => {
+      for (const listener of unauthorizedListeners) listener()
+    },
     onSettingsChanged: (version) => {
       for (const listener of settingsListeners) listener(version)
     },
   })
   return shared
+}
+
+/** The tab's realtime client if something already created it (so closing it creates nothing). */
+export function peekRealtimeClient(): RealtimeClient | undefined {
+  return shared
+}
+
+/**
+ * Runs `listener` whenever the tab's client finds the session ended (4401, or a 401 behind a
+ * failed upgrade). Returns a function that removes it.
+ */
+export function onRealtimeUnauthorized(listener: () => void): () => void {
+  unauthorizedListeners.add(listener)
+  return () => unauthorizedListeners.delete(listener)
 }
 
 /** Replaces the tab's client (tests, the dev fake). Pass undefined to go back to the default. */

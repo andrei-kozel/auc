@@ -66,11 +66,11 @@ const ru: MessageSchema = {
   },
   account: {
     greeting: 'Привет, {name}',
-    handleLabel: 'Ваше имя пользователя',
     publicPageLabel: 'Публичная страница',
     sessionsTitle: 'Сеансы',
     logoutAllHint: 'Завершает все ваши сеансы на всех устройствах, включая это.',
-    logoutFailed: 'Не удалось выйти. Попробуйте ещё раз.',
+    // Followed by apiErrorMessage, which already says what to do next.
+    logoutFailed: 'Не удалось выйти.',
   },
   connection: {
     live: 'В эфире',

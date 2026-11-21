@@ -166,6 +166,16 @@ func (g *generator) maybeInject() {
 	g.h.inject(BidQueued{Bid: b, Index: len(g.h.state.Pending)})
 }
 
+// maybePlacePaid sometimes puts a paid bid straight onto a lot, as a BidPlaced no command
+// produced (main's M0 review H9 scenario). It reports the event.
+func (g *generator) maybePlacePaid() (Event, bool) {
+	s := g.h.state
+	if g.rng.IntN(8) != 0 || s.Status != StatusLive || len(s.Lots) == 0 || s.BidCount >= g.h.ent.maxBids() {
+		return Event{}, false
+	}
+	return g.h.placePaid(g.rng, s.Lots[g.rng.IntN(len(s.Lots))].ID), true
+}
+
 // command returns a random command; it is often invalid in the current state, which the
 // properties must survive as well.
 func (g *generator) command() (Actor, Command) {
@@ -360,6 +370,16 @@ func undoNewestSeeds(t *testing.T, mu *sync.Mutex, undone map[EventType]int) {
 			g := newGenerator(t, seed)
 			for step := range 60 {
 				g.maybeInject()
+				if paid, ok := g.maybePlacePaid(); ok {
+					// Its placement cannot be undone, and refusing must leave the state alone.
+					before := g.h.state.Clone()
+					if _, err := g.h.undo(streamer, paid.Seq); CodeOf(err) != CodeNotInvertible {
+						t.Fatalf("step %d: undo of a paid BidPlaced: err = %v, want not_invertible", step, err)
+					}
+					if !reflect.DeepEqual(before, g.h.state) {
+						t.Fatalf("step %d: a refused undo changed the state", step)
+					}
+				}
 				actor, cmd := g.command()
 				before := g.h.state.Clone()
 				events, err := g.h.try(actor, cmd)
