@@ -668,3 +668,95 @@ func TestSettingsChangedReachesTheActor(t *testing.T) {
 		t.Fatalf("initial time after the settings change = %d", st.Timer.RemainingMs)
 	}
 }
+
+func TestEndAutosaveHistoryAndCustomType(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	e := h.engine("inst-1")
+
+	// A custom type takes its label from the settings (M1-09).
+	if _, err := e.Create(ctx, h.user, dto.CreateAuctionRequest{Name: "x", Type: "custom:board-games"}); auction.CodeOf(err) != auction.CodeInvalid {
+		t.Fatalf("unknown custom type: %v", err)
+	}
+	if _, err := h.pool.Exec(ctx, `INSERT INTO streamer_settings (streamer_id, version, settings) VALUES ($1, 1, '{"auctionTypes":[{"id":"board-games","name":"Board games"}]}')`, h.user); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := e.Create(ctx, h.user, dto.CreateAuctionRequest{Name: "Board night", Type: "custom:board-games"})
+	if err != nil || sum.TypeLabel != "Board games" {
+		t.Fatalf("custom create = %+v, %v", sum, err)
+	}
+	id := sum.ID
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "Catan", Amount: 300}))
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "Azul", Amount: 100}))
+
+	// lots.clear writes the table before it into the autosave slot, in the commit.
+	h.submit(e, id, cmdReq(auction.CmdLotsClear, auction.ClearLots{}))
+	var lotCount int
+	var total int64
+	if err := h.pool.QueryRow(ctx, `SELECT lot_count, total FROM saves WHERE streamer_id = $1 AND kind = 'autosave'`, h.user).Scan(&lotCount, &total); err != nil || lotCount != 2 || total != 400 {
+		t.Fatalf("autosave after clear: %d lots, total %d, %v", lotCount, total, err)
+	}
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "Catan", Amount: 300}))
+	catan := lotByName(h.state(e, id), "Catan").ID
+	sub := newSink()
+	cancel, err := e.Subscribe(ctx, realtime.Principal{UserID: h.user}, id, 0, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	res := h.submit(e, id, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{WinnerLotID: &catan}))
+	sub.waitFor(t, "AuctionEnded", func(f []realtime.ServerMessage) bool { return lastSeq(f) == res.Seq })
+
+	// The row, the final snapshot and the lease are written in the ending commit; the actor
+	// unloads, and the auction is read-only from then on (M1-08).
+	var status string
+	var finalSeq, snaps int64
+	var released bool
+	if err := h.pool.QueryRow(ctx, `SELECT a.status, a.final_seq, (SELECT count(*) FROM auction_snapshots s WHERE s.auction_id = a.id),
+		(SELECT expires_at <= now() FROM auction_leases l WHERE l.auction_id = a.id) FROM auctions a WHERE id = $1`, id).
+		Scan(&status, &finalSeq, &snaps, &released); err != nil {
+		t.Fatal(err)
+	}
+	if status != "ended" || finalSeq != res.Seq || snaps != 1 || !released {
+		t.Fatalf("after end: status %s, final_seq %d, %d snapshots, released %v", status, finalSeq, snaps, released)
+	}
+	waitUntil(t, func() bool { return len(e.liveActors()) == 0 })
+	if _, err := e.Submit(ctx, h.user, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "late"})); auction.CodeOf(err) != auction.CodeEnded {
+		t.Fatalf("command after end: %v", err)
+	}
+	st := h.state(e, id)
+	if st.Auction.Status != "ended" || st.Auction.Winner == nil || st.Auction.Winner.LotName != "Catan" || st.Seq != res.Seq {
+		t.Fatalf("ended state = %+v", st.Auction)
+	}
+	h.verify(e, id)
+	late := newSink()
+	if _, err := e.Subscribe(ctx, realtime.Principal{UserID: h.user}, id, 0, late); err != nil {
+		t.Fatal(err)
+	}
+	if f := late.all(); len(f) != 1 || f[0].Type != realtime.MsgSnapshot || f[0].Seq != res.Seq {
+		t.Fatalf("subscribe to an ended auction: %+v", f)
+	}
+	if _, table, err := e.Table(ctx, h.user, id); err != nil || len(table) != 1 || table[0].Amount != 300 {
+		t.Fatalf("table of an ended auction = %+v, %v", table, err)
+	}
+
+	// History: newest first with a cursor; a new live auction is allowed again.
+	if cur, _ := e.Current(ctx, h.user); cur != nil {
+		t.Fatalf("current after end = %+v", cur)
+	}
+	second := h.create(e, "Second", "games")
+	h.submit(e, second, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{}))
+	waitUntil(t, func() bool { return len(e.liveActors()) == 0 })
+	page, err := e.List(ctx, h.user, "", 1)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != second || page.NextCursor == "" || page.Items[0].Winner == nil || page.Items[0].Winner.Method != "none" {
+		t.Fatalf("first page = %+v, %v", page, err)
+	}
+	page, err = e.List(ctx, h.user, page.NextCursor, 1)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != id || page.NextCursor != "" ||
+		page.Items[0].TypeLabel != "Board games" || page.Items[0].Winner.LotName != "Catan" || *page.Items[0].Total != 300 {
+		t.Fatalf("second page = %+v, %v", page, err)
+	}
+	if _, err := e.List(ctx, h.user, "garbage", 1); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("bad cursor: %v", err)
+	}
+}
