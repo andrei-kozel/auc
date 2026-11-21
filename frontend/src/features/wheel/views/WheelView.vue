@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SettingsFailedNotice from '@/features/settings/components/SettingsFailedNotice.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -334,6 +335,7 @@ onBeforeUnmount(() => {
   <AppShell wide>
     <div class="wheel">
       <ConnectionBanner :status="auction.connection" @retry="retryConnection" />
+      <SettingsFailedNotice />
 
       <header class="wheel__header">
         <RouterLink to="/" class="wheel__back" :aria-label="t('wheel.backToBoard')">

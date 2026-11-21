@@ -369,6 +369,7 @@ const ru: MessageSchema = {
     progress: 'Осталось времени',
   },
   settings: {
+    hiddenUntilLoaded: 'Не удалось загрузить настройки, поэтому суммы и шансы скрыты.',
     remoteChanged: 'Пока вы редактировали, настройки изменили в другой вкладке или браузере.',
     useTheirs: 'Взять новые настройки',
     keepMine: 'Оставить мои изменения',
@@ -491,7 +492,6 @@ const ru: MessageSchema = {
     endedAt: 'Завершён {date}',
     winner: 'Победитель: {name} · {amount} б.',
     winnerHidden: 'Победитель: {name}',
-    settingsFailed: 'Не удалось загрузить настройки, поэтому суммы и шансы скрыты.',
     noWinner: 'Без победителя',
     counts: '{lots} · {bids} · {total} б.',
     loadMoreFailed: 'Не удалось загрузить ещё аукционы.',

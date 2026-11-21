@@ -10,6 +10,7 @@ import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import AppShell from '@/features/shell/AppShell.vue'
 import { useSettingsStore } from '@/features/settings/store'
+import SettingsFailedNotice from '@/features/settings/components/SettingsFailedNotice.vue'
 import { auctionTypeLabel, chipType, lotTypeLabel } from '@/features/auction/auctionTypes'
 import { chanceOf, sumEffective, tableOf, visibleLots } from '@/features/auction/derive'
 import { downloadText, lotsFileName, toLotsFile } from '@/features/auction/lotsFile'
@@ -28,10 +29,6 @@ const settingsStore = useSettingsStore()
  */
 const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
 
-/** Settings could not be loaded: amounts stay hidden; the banner says why and retries. */
-function retrySettings() {
-  void settingsStore.load().catch(() => {})
-}
 void settingsStore.ensureLoaded().catch(() => {})
 
 const state = shallowRef<AuctionState | null>(null)
@@ -118,19 +115,7 @@ function chanceText(lot: Lot): string {
     <div class="result">
       <RouterLink to="/history" class="result__back">← {{ t('history.back') }}</RouterLink>
 
-      <ABanner
-        v-if="settingsStore.status === 'error'"
-        tone="warning"
-        compact
-        data-test="history-settings-error"
-      >
-        {{ t('history.settingsFailed') }}
-        <template #actions>
-          <AButton variant="secondary" size="sm" @click="retrySettings">{{
-            t('common.retry')
-          }}</AButton>
-        </template>
-      </ABanner>
+      <SettingsFailedNotice />
 
       <section
         v-if="status === 'loading'"

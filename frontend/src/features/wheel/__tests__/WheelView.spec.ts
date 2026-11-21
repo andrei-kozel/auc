@@ -556,6 +556,9 @@ describe('WheelView — Hide amounts everywhere (review)', () => {
       routes: { 'GET /api/v1/settings': () => json(503, { code: 'unavailable', message: 'x' }) },
     })
     expect(wrapper.find('[data-test="wheel-slots"]').text()).not.toContain('%')
+    expect(wrapper.get('[data-test="settings-failed"]').text()).toContain(
+      'amounts and chances stay hidden',
+    )
   })
 
   it('a copied blind auction stays masked in the own list and on the own wheel', async () => {

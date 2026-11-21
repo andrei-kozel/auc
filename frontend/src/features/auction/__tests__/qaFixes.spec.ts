@@ -660,6 +660,24 @@ describe('amounts stay hidden until the settings are known (review)', () => {
     expect(wrapper.findAll('[data-test="lot-chance"]').every((c) => c.text() === '•••')).toBe(true)
   })
 
+  it('explains the masking and retries the settings (review)', async () => {
+    let fail = true
+    const { wrapper } = await mountBoard({
+      routes: {
+        'GET /api/v1/settings': () =>
+          fail ? json(503, { code: 'unavailable', message: 'x' }) : json(200, defaultSettings()),
+      },
+    })
+    expect(wrapper.get('[data-test="settings-failed"]').text()).toContain(
+      'amounts and chances stay hidden',
+    )
+    fail = false
+    await wrapper.get('[data-test="settings-failed"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="settings-failed"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-test="lot-total"]')[0]?.text()).not.toBe('•••••')
+  })
+
   it('shows them once the settings say amounts are visible', async () => {
     const settings = deferred<Response>()
     const { wrapper } = await mountBoard({

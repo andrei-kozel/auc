@@ -44,6 +44,20 @@ const titleId = `a-modal-${uid}-title`
 const descId = `a-modal-${uid}-desc`
 const panel = ref<HTMLElement>()
 let returnFocus: HTMLElement | null = null
+/**
+ * The element that opened the dialog, as `data-owner` on the panel (like APopover): focus in the
+ * dialog still counts as focus on whatever list item opened it (useFocusRecovery). Opened from
+ * inside another owned layer (a row's menu), the dialog belongs to that layer's owner.
+ */
+const ownerId = ref<string>()
+
+function ownerOf(el: HTMLElement | null): string | undefined {
+  if (!el || el === document.body || !el.isConnected) return undefined
+  const layer = el.closest('[data-owner]')
+  if (layer) return layer.getAttribute('data-owner') ?? undefined
+  if (!el.id) el.id = `a-modal-owner-${uid}`
+  return el.id
+}
 let locked = false
 
 function close() {
@@ -78,6 +92,7 @@ watch(
     if (typeof document === 'undefined') return
     if (isOpen) {
       returnFocus = document.activeElement as HTMLElement | null
+      ownerId.value = ownerOf(returnFocus)
       lockScroll()
       locked = true
       await nextTick()
@@ -121,6 +136,7 @@ onBeforeUnmount(() => {
           :class="`a-modal__panel--${size}`"
           role="dialog"
           aria-modal="true"
+          :data-owner="ownerId"
           :aria-labelledby="titleId"
           :aria-describedby="description ? descId : undefined"
           tabindex="-1"

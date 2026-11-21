@@ -10,6 +10,7 @@ import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useFormat } from '@/shared/i18n/format'
 import AppShell from '@/features/shell/AppShell.vue'
 import { useSettingsStore } from '@/features/settings/store'
+import SettingsFailedNotice from '@/features/settings/components/SettingsFailedNotice.vue'
 import { auctionTypeLabel, chipType } from '@/features/auction/auctionTypes'
 
 /** /history: the streamer's ended auctions, newest first (M1-08; private in M1). */
@@ -22,11 +23,6 @@ const settingsStore = useSettingsStore()
  * setting is on, and until the settings are known, so a blind auction never flashes its numbers.
  */
 const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
-
-/** Settings could not be loaded: amounts stay hidden; the banner says why and retries. */
-function retrySettings() {
-  void settingsStore.load().catch(() => {})
-}
 
 const items = shallowRef<AuctionSummary[]>([])
 const cursor = ref<string | undefined>()
@@ -84,19 +80,7 @@ onMounted(() => {
         <p class="history__lead">{{ t('history.lead') }}</p>
       </header>
 
-      <ABanner
-        v-if="settingsStore.status === 'error'"
-        tone="warning"
-        compact
-        data-test="history-settings-error"
-      >
-        {{ t('history.settingsFailed') }}
-        <template #actions>
-          <AButton variant="secondary" size="sm" @click="retrySettings">{{
-            t('common.retry')
-          }}</AButton>
-        </template>
-      </ABanner>
+      <SettingsFailedNotice />
 
       <section
         v-if="status === 'loading'"

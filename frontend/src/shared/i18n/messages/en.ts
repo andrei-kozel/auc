@@ -370,6 +370,7 @@ const en = {
     progress: 'Time left',
   },
   settings: {
+    hiddenUntilLoaded: 'Your settings couldn’t be loaded, so amounts and chances stay hidden.',
     remoteChanged: 'Your settings were changed in another tab or browser while you were editing.',
     useTheirs: 'Use the new settings',
     keepMine: 'Keep my changes',
@@ -490,7 +491,6 @@ const en = {
     endedAt: 'Ended {date}',
     winner: 'Winner: {name} · {amount} pts',
     winnerHidden: 'Winner: {name}',
-    settingsFailed: 'Your settings couldn’t be loaded, so amounts and chances stay hidden.',
     noWinner: 'No winner',
     counts: '{lots} · {bids} · {total} pts',
     loadMoreFailed: 'Couldn’t load more auctions.',

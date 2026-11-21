@@ -393,14 +393,14 @@ describe('history', () => {
     })
     const { wrapper } = await mountView(HistoryListView, '/history', { me })
     await flushPromises()
-    expect(wrapper.get('[data-test="history-settings-error"]').text()).toContain(
+    expect(wrapper.get('[data-test="settings-failed"]').text()).toContain(
       'amounts and chances stay hidden',
     )
     expect(wrapper.get('[data-test="history-item"]').text()).not.toContain('900')
     fail = false
-    await wrapper.get('[data-test="history-settings-error"] button').trigger('click')
+    await wrapper.get('[data-test="settings-failed"] button').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-test="history-settings-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="settings-failed"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="history-item"]').text()).toContain('Winner: Catan · 900 pts')
   })
 
@@ -415,6 +415,6 @@ describe('history', () => {
       props: { id: 'a1' },
     })
     await flushPromises()
-    expect(wrapper.find('[data-test="history-settings-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="settings-failed"]').exists()).toBe(true)
   })
 })

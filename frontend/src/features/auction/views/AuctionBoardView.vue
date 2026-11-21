@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SettingsFailedNotice from '@/features/settings/components/SettingsFailedNotice.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -207,6 +208,7 @@ watch(
   <AppShell wide>
     <div ref="boardEl" class="board">
       <ConnectionBanner :status="store.connection" @retry="retryConnection" />
+      <SettingsFailedNotice />
 
       <section
         v-if="store.phase === 'loading' || store.phase === 'idle'"
