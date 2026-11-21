@@ -1,0 +1,332 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { AInput, ASegmented, AStepper } from '@/shared/ui'
+import {
+  CenterImageBuiltins,
+  MaxCenterImageUrlLength,
+  MaxDividing,
+  MaxSpinMs,
+  MinSpinMs,
+  type CenterImage as CenterImageSetting,
+  type WheelSettings,
+} from '@/shared/api/contract'
+import { useFormat } from '@/shared/i18n/format'
+import CenterImage from '@/features/wheel/components/CenterImage.vue'
+import { validCentreUrl } from '@/features/wheel/centreUrl'
+import SettingRow from './SettingRow.vue'
+
+/**
+ * Settings → Wheel (M2-03): spin duration (fixed or random range), dividing 1–8 and the centre
+ * image (built-in or an https address with a live preview). Edits the settings draft; emits
+ * `valid` like the other sections.
+ */
+const model = defineModel<WheelSettings>({ required: true })
+const emit = defineEmits<{ valid: [ok: boolean] }>()
+
+const { t } = useI18n()
+const fmt = useFormat()
+const minSeconds = MinSpinMs / 1000
+const maxSeconds = MaxSpinMs / 1000
+
+function patch(change: (draft: WheelSettings) => void) {
+  const draft = structuredClone(model.value) as WheelSettings
+  change(draft)
+  model.value = draft
+}
+
+const mode = computed({
+  get: () => (model.value.duration.mode === 'random' ? 'random' : 'fixed'),
+  set: (value: 'fixed' | 'random') => patch((d) => (d.duration.mode = value)),
+})
+const modeOptions = computed(() => [
+  { value: 'fixed' as const, label: t('wheelSettings.fixed') },
+  { value: 'random' as const, label: t('wheelSettings.random') },
+])
+
+function seconds(key: 'fixedMs' | 'minMs' | 'maxMs') {
+  return computed({
+    get: () => Math.round(model.value.duration[key] / 1000),
+    set: (value: number) => patch((d) => (d.duration[key] = value * 1000)),
+  })
+}
+const fixedSeconds = seconds('fixedMs')
+const minRandom = seconds('minMs')
+const maxRandom = seconds('maxMs')
+const rangeInvalid = computed(
+  () => mode.value === 'random' && model.value.duration.maxMs < model.value.duration.minMs,
+)
+const secondsText = (n: number) => t('wheelSettings.secondsValue', { n: fmt.num(n) })
+
+const dividing = computed({
+  get: () => model.value.dividing,
+  set: (value: number) => patch((d) => (d.dividing = value)),
+})
+const dividingText = (n: number) =>
+  n <= 1 ? t('wheelSettings.dividingOff') : t('wheelSettings.dividingValue', { n })
+
+// ── centre image ──
+type Kind = 'none' | 'builtin' | 'url'
+const kind = computed<Kind>({
+  get: () => {
+    const value = model.value.centerImage.kind
+    return value === 'none' || value === 'url' ? value : 'builtin'
+  },
+  set: (value) =>
+    patch((d) => {
+      d.centerImage.kind = value
+      if (value === 'builtin' && !d.centerImage.builtin) d.centerImage.builtin = 'logo'
+    }),
+})
+const kindOptions = computed(() => [
+  { value: 'builtin' as const, label: t('wheelSettings.kindBuiltin') },
+  { value: 'url' as const, label: t('wheelSettings.kindUrl') },
+  { value: 'none' as const, label: t('wheelSettings.kindNone') },
+])
+
+function pickBuiltin(id: string) {
+  patch((d) => (d.centerImage.builtin = id))
+}
+
+const urlText = ref(model.value.centerImage.url ?? '')
+watch(
+  () => model.value.centerImage.url,
+  (url) => {
+    if ((url ?? '') !== urlText.value.trim()) urlText.value = url ?? ''
+  },
+)
+const urlValid = computed(() => validCentreUrl(urlText.value.trim()))
+const urlError = computed(() =>
+  kind.value === 'url' && urlText.value.trim() !== '' && !urlValid.value
+    ? t('wheelSettings.urlInvalid', { max: fmt.num(MaxCenterImageUrlLength) })
+    : undefined,
+)
+watch(urlText, (text) => {
+  const url = text.trim()
+  if (validCentreUrl(url) && url !== model.value.centerImage.url)
+    patch((d) => (d.centerImage.url = url))
+})
+
+const urlInvalid = computed(() => kind.value === 'url' && !urlValid.value)
+watch([rangeInvalid, urlInvalid], ([range, url]) => emit('valid', !range && !url), {
+  immediate: true,
+})
+
+/** The preview image's load result: only for the URL kind. */
+const previewState = ref<'loading' | 'loaded' | 'failed'>('loading')
+const preview = computed<CenterImageSetting>(() =>
+  kind.value === 'url' && urlValid.value
+    ? { kind: 'url', url: urlText.value.trim() }
+    : model.value.centerImage,
+)
+watch(
+  () => preview.value.url,
+  () => (previewState.value = 'loading'),
+)
+</script>
+
+<template>
+  <div class="wheel-settings">
+    <SettingRow
+      :title="t('wheelSettings.durationTitle')"
+      :description="t('wheelSettings.durationHint')"
+    >
+      <ASegmented
+        v-model="mode"
+        :options="modeOptions"
+        :label="t('wheelSettings.modeLabel')"
+        size="sm"
+        data-test="wheel-duration-mode"
+      />
+      <AStepper
+        v-if="mode === 'fixed'"
+        v-model="fixedSeconds"
+        :label="t('wheelSettings.seconds')"
+        :decrease-label="t('wheelSettings.shorter')"
+        :increase-label="t('wheelSettings.longer')"
+        :min="minSeconds"
+        :max="maxSeconds"
+        :format="secondsText"
+        data-test="wheel-fixed"
+      />
+      <template v-else>
+        <AStepper
+          v-model="minRandom"
+          :label="t('wheelSettings.minSeconds')"
+          :decrease-label="t('wheelSettings.shorter')"
+          :increase-label="t('wheelSettings.longer')"
+          :min="minSeconds"
+          :max="maxSeconds"
+          :format="secondsText"
+          data-test="wheel-min"
+        />
+        <AStepper
+          v-model="maxRandom"
+          :label="t('wheelSettings.maxSeconds')"
+          :decrease-label="t('wheelSettings.shorter')"
+          :increase-label="t('wheelSettings.longer')"
+          :min="minSeconds"
+          :max="maxSeconds"
+          :format="secondsText"
+          data-test="wheel-max"
+        />
+        <p v-if="rangeInvalid" class="wheel-settings__error" role="alert">
+          {{ t('wheelSettings.rangeError') }}
+        </p>
+      </template>
+    </SettingRow>
+
+    <SettingRow
+      :title="t('wheelSettings.dividingTitle')"
+      :description="t('wheelSettings.dividingHint')"
+    >
+      <AStepper
+        v-model="dividing"
+        :label="t('wheelSettings.dividingLabel')"
+        :decrease-label="t('wheelSettings.fewer')"
+        :increase-label="t('wheelSettings.more')"
+        :min="1"
+        :max="MaxDividing"
+        :format="dividingText"
+        data-test="wheel-dividing"
+      />
+    </SettingRow>
+
+    <SettingRow
+      :title="t('wheelSettings.centreTitle')"
+      :description="t('wheelSettings.centreHint')"
+    >
+      <ASegmented
+        v-model="kind"
+        :options="kindOptions"
+        :label="t('wheelSettings.kindLabel')"
+        size="sm"
+        data-test="wheel-centre-kind"
+      />
+      <fieldset v-if="kind === 'builtin'" class="wheel-settings__builtins">
+        <legend class="a-visually-hidden">{{ t('wheelSettings.builtinLabel') }}</legend>
+        <label
+          v-for="id in CenterImageBuiltins"
+          :key="id"
+          class="wheel-settings__builtin"
+          :class="{ 'wheel-settings__builtin--on': model.centerImage.builtin === id }"
+        >
+          <input
+            type="radio"
+            name="wheel-centre-builtin"
+            class="a-visually-hidden"
+            :value="id"
+            :checked="model.centerImage.builtin === id"
+            :data-test="`wheel-builtin-${id}`"
+            @change="pickBuiltin(id)"
+          />
+          <span class="wheel-settings__thumb" aria-hidden="true">
+            <CenterImage :image="{ kind: 'builtin', builtin: id }" />
+          </span>
+          <span class="wheel-settings__name">{{ t(`wheelSettings.builtins.${id}`) }}</span>
+        </label>
+      </fieldset>
+      <template v-else-if="kind === 'url'">
+        <AInput
+          v-model="urlText"
+          type="url"
+          :label="t('wheelSettings.urlLabel')"
+          :placeholder="t('wheelSettings.urlPlaceholder')"
+          :error="urlError"
+          :maxlength="MaxCenterImageUrlLength"
+          size="sm"
+          data-test="wheel-centre-url"
+        />
+        <div v-if="urlValid" class="wheel-settings__preview">
+          <span class="wheel-settings__hub">
+            <CenterImage
+              :image="preview"
+              @loaded="previewState = 'loaded'"
+              @failed="previewState = 'failed'"
+            />
+          </span>
+          <p
+            v-if="previewState === 'failed'"
+            class="wheel-settings__error"
+            role="status"
+            data-test="wheel-centre-failed"
+          >
+            {{ t('wheelSettings.previewFailed') }}
+          </p>
+          <p v-else-if="previewState === 'loaded'" class="wheel-settings__ok" role="status">
+            {{ t('wheelSettings.previewLoaded') }}
+          </p>
+        </div>
+      </template>
+    </SettingRow>
+  </div>
+</template>
+
+<style scoped>
+.wheel-settings {
+  display: flex;
+  flex-direction: column;
+}
+
+.wheel-settings__error {
+  color: var(--color-danger);
+  font-size: var(--font-size-md);
+}
+
+.wheel-settings__ok {
+  color: var(--color-text-2);
+  font-size: var(--font-size-md);
+}
+
+.wheel-settings__builtins {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.wheel-settings__builtin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.wheel-settings__builtin--on {
+  border: 2px solid var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.wheel-settings__builtin:focus-within {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.wheel-settings__thumb {
+  width: 40px;
+  height: 40px;
+}
+
+.wheel-settings__preview {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.wheel-settings__hub {
+  flex: 0 0 72px;
+  height: 72px;
+  border: 4px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-surface);
+}
+</style>

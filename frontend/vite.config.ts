@@ -1,6 +1,6 @@
 import { fileURLToPath, URL } from 'node:url'
 
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 
@@ -8,9 +8,40 @@ import vueDevTools from 'vite-plugin-vue-devtools'
 const apiUrl = process.env.AUC_API_URL ?? 'http://localhost:8080'
 const wsUrl = apiUrl.replace(/^http/, 'ws')
 
+/**
+ * Content Security Policy for production builds (m2-design §8.3, security.md). `img-src https:`
+ * lets the streamer's centre image come from any https host; `frame-ancestors` needs the HTTP
+ * header (Caddy). Not in dev: Vite's client needs inline scripts and HMR sockets there.
+ */
+export const contentSecurityPolicy = [
+  "default-src 'self'",
+  "img-src 'self' data: https:",
+  "connect-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "font-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ')
+
+function csp(): Plugin {
+  return {
+    name: 'auc-csp',
+    apply: 'build',
+    transformIndexHtml: () => [
+      {
+        tag: 'meta',
+        attrs: { 'http-equiv': 'Content-Security-Policy', content: contentSecurityPolicy },
+        injectTo: 'head-prepend',
+      },
+    ],
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [vue(), vueDevTools()],
+  plugins: [vue(), vueDevTools(), csp()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
