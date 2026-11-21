@@ -162,7 +162,7 @@ func (g *generator) maybeInject() {
 	}
 	g.paid++
 	b := Bid{ID: fmt.Sprintf("paid-%d", g.paid), ParticipantID: fmt.Sprint("p-viewer-", g.rng.IntN(4)),
-		Amount: int64(g.rng.IntN(900) + 1), Source: SourceTwitch, CreatedAt: g.h.now, PlacedBy: "auto"}
+		Amount: int64(g.rng.IntN(900) + 1), Source: SourceTwitch, CreatedAt: g.h.now}
 	g.h.inject(BidQueued{Bid: b, Index: len(g.h.state.Pending)})
 }
 

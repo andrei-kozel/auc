@@ -134,3 +134,14 @@ func TestLockChangesLeaderAndExtends(t *testing.T) {
 		t.Fatal("lock does not touch its lot")
 	}
 }
+
+func TestUndoLockThatNoLongerFitsIsConflict(t *testing.T) {
+	h := newHarness(t)
+	a, b := h.addLot("A", 0), h.addLot("B", 0)
+	h.do(streamer, LockLot{LotID: a.ID, LockedBP: ptr(6000)})
+	unlock := h.do(streamer, LockLot{LotID: a.ID})
+	h.do(streamer, LockLot{LotID: b.ID, LockedBP: ptr(5000)})
+	if _, err := h.undo(streamer, unlock[0].Seq); CodeOf(err) != CodeConflict {
+		t.Fatalf("undo of an unlock over 100 %%: err = %v, want conflict", err)
+	}
+}

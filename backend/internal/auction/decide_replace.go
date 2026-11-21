@@ -48,8 +48,9 @@ func decideReplaceLots(s *Auction, c ReplaceLots, ctx DecideContext) ([]Payload,
 	}
 	locks := make([]*int, 0, len(c.Lots))
 	newBids := 0
+	maxAmount := maxLotAmount(ctx)
 	for i, sl := range c.Lots {
-		lot, err := savedLot(s, sl, i)
+		lot, err := savedLot(s, sl, i, maxAmount)
 		if err != nil {
 			return nil, err
 		}
@@ -57,7 +58,7 @@ func decideReplaceLots(s *Auction, c ReplaceLots, ctx DecideContext) ([]Payload,
 			if ctx.ActorParticipantID == "" {
 				return nil, errorf(CodeInvalid, "a manual bid needs the actor's participant")
 			}
-			newBids++
+			newBids += bidChunks(sl.Amount)
 		}
 		locks = append(locks, lot.LockedBP)
 		p.Added = append(p.Added, lot)
@@ -72,30 +73,48 @@ func decideReplaceLots(s *Auction, c ReplaceLots, ctx DecideContext) ([]Payload,
 	if limit := ctx.Entitlements.maxBids(); s.BidCount-len(p.DiscardedBidIDs)+newBids > limit {
 		return nil, limitError(LimitBids, "the auction would have more than %d bids", limit)
 	}
-	// Ids and the bid records are made only after every check passed.
+	// Ids and the bid records are made only after every check passed. A total above
+	// MaxBidAmount (a saved table of a big lot) becomes several manual bids.
 	for i, sl := range c.Lots {
 		lot := &p.Added[i]
 		lot.ID = ctx.NewID()
-		if sl.Amount > 0 {
-			lot.Bids = []Bid{{
-				ID: ctx.NewID(), ParticipantID: ctx.ActorParticipantID, Amount: sl.Amount,
+		for left := sl.Amount; left > 0; left -= MaxBidAmount {
+			lot.Bids = append(lot.Bids, Bid{
+				ID: ctx.NewID(), ParticipantID: ctx.ActorParticipantID, Amount: min(left, MaxBidAmount),
 				Source: SourceManual, CreatedAt: ctx.Now, PlacedBy: placedBy(ctx),
-			}}
-			lot.Total = sl.Amount
+			})
 		}
+		lot.Total = sl.Amount
 	}
 	return []Payload{p}, nil
 }
 
+// bidChunks is the number of manual bids of at most MaxBidAmount that make up amount.
+func bidChunks(amount int64) int {
+	return int((amount + MaxBidAmount - 1) / MaxBidAmount)
+}
+
+// maxLotAmount bounds a saved lot's amount: every bid at the cap at MaxBidAmount.
+func maxLotAmount(ctx DecideContext) int64 {
+	n := int64(ctx.Entitlements.maxBids())
+	if n > (1<<63-1)/MaxBidAmount {
+		return 1<<63 - 1 - MaxBidAmount
+	}
+	return n * MaxBidAmount
+}
+
 // savedLot validates one SavedLot and turns it into a lot without id and bids. Lots take the
 // auction's type (lot types are edited in M6); pin, lock and links are copied.
-func savedLot(s *Auction, sl SavedLot, i int) (Lot, error) {
+//
+// SavedLot.Type and ReplaceLots.SourceName are deliberately ignored (team decision): a
+// loaded lot takes the auction's type, and the source name is not part of LotsReplaced.
+func savedLot(s *Auction, sl SavedLot, i int, maxAmount int64) (Lot, error) {
 	name, err := cleanText("lot name", sl.Name, MaxLotNameLength)
 	if err != nil {
 		return Lot{}, errorf(CodeInvalid, "lot %d: %v", i+1, err.(*Error).Msg)
 	}
-	if err := checkAmount(sl.Amount, 0); err != nil {
-		return Lot{}, errorf(CodeInvalid, "lot %d: amount must be 0..%d", i+1, MaxBidAmount)
+	if sl.Amount < 0 || sl.Amount > maxAmount {
+		return Lot{}, errorf(CodeInvalid, "lot %d: amount must be 0..%d", i+1, maxAmount)
 	}
 	if !validBP(sl.LockedBP) {
 		return Lot{}, errorf(CodeInvalid, "lot %d: lockedBp must be 1..%d", i+1, MaxBP-1)

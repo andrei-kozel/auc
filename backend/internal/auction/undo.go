@@ -23,7 +23,7 @@ func Invert(e Event) ([]Command, error) {
 	case LotPinned:
 		return []Command{PinLot{LotID: p.LotID, Pinned: p.From}}, nil
 	case LotLockChanged:
-		return []Command{LockLot{LotID: p.LotID, LockedBP: cloneBP(p.FromBP)}}, nil
+		return []Command{restoreLock{LotID: p.LotID, LockedBP: cloneBP(p.FromBP)}}, nil
 	case BidPlaced:
 		return []Command{RemoveBid{LotID: p.LotID, BidID: p.Bid.ID}}, nil
 	case BidRemoved:

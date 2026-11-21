@@ -153,7 +153,7 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 		return decideMergeLots(s, c, ctx)
 	// lock (M1-07)
 	case LockLot:
-		return decideLockLot(s, c)
+		return decideLockLot(s, c, CodeInvalid)
 	// end (M1-08)
 	case EndAuction:
 		return decideEndAuction(s, c, ctx)
@@ -179,6 +179,11 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 		return decideRemoveQueued(s, c)
 	case moveBid:
 		return decideMoveBid(s, c)
+	case restoreLock:
+		if s.LotIndex(c.LotID) < 0 {
+			return nil, errorf(CodeConflict, "lot %s no longer exists", c.LotID)
+		}
+		return decideLockLot(s, LockLot{LotID: c.LotID, LockedBP: c.LockedBP}, CodeConflict)
 	case unsplit:
 		return decideUnsplit(s, c)
 	case unmerge:

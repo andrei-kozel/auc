@@ -37,8 +37,11 @@ func stoppedAt(t Timer, ctx DecideContext) Timer {
 
 // autosaveOf is the lot table the engine writes to the streamer's autosave slot with the
 // command's events (m1-design §8.2): the table before clear/replace, the final table at end.
-// nil means "leave the slot alone".
+// nil means "leave the slot alone", also when there were no lots.
 func autosaveOf(before Auction, cmd Command) []SavedLot {
+	if len(before.Lots) == 0 {
+		return nil // an empty table would wipe a useful autosave
+	}
 	switch c := cmd.(type) {
 	case ClearLots, EndAuction: // AuctionEnded does not change the lots: before = after
 		return TableOf(before)

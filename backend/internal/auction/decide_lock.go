@@ -2,7 +2,9 @@ package auction
 
 // Locked-percentage lots (M1-07, m1-design §2.2).
 
-func decideLockLot(s *Auction, c LockLot) ([]Payload, error) {
+// decideLockLot checks lot.lock; sumCode is the code of a lock sum ≥ 100 % (invalid for a
+// command, conflict for an undo).
+func decideLockLot(s *Auction, c LockLot, sumCode Code) ([]Payload, error) {
 	lot, ok := s.Lot(c.LotID)
 	if !ok {
 		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
@@ -13,7 +15,7 @@ func decideLockLot(s *Auction, c LockLot) ([]Payload, error) {
 	if sameBP(lot.LockedBP, c.LockedBP) {
 		return nil, nil
 	}
-	if err := checkLockSum(CodeInvalid, lockSum(s, map[string]*int{lot.ID: c.LockedBP})); err != nil {
+	if err := checkLockSum(sumCode, lockSum(s, map[string]*int{lot.ID: c.LockedBP})); err != nil {
 		return nil, err
 	}
 	return []Payload{LotLockChanged{LotID: lot.ID, FromBP: cloneBP(lot.LockedBP), ToBP: cloneBP(c.LockedBP)}}, nil

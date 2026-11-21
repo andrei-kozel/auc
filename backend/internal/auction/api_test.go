@@ -22,6 +22,9 @@ func TestDecodeCommandKnowsEveryWireType(t *testing.T) {
 		t.Fatalf("ClientCommandTypes = %v\nwant %v", ClientCommandTypes, want)
 	}
 	for _, typ := range ClientCommandTypes {
+		if typ == CmdAuctionEnd {
+			continue // winnerLotId is a required key
+		}
 		if _, err := DecodeCommand(typ, json.RawMessage(`{}`)); err != nil {
 			t.Errorf("%s: decode {}: %v", typ, err)
 		}
@@ -42,6 +45,11 @@ func TestDecodeCommand(t *testing.T) {
 		{CmdLotLock, `{"lotId":"l","lockedBp":2550}`, LockLot{LotID: "l", LockedBP: ptr(2550)}, ""},
 		{CmdLotLock, `{"lotId":"l","lockedBp":null}`, LockLot{LotID: "l"}, ""},
 		{CmdAuctionEnd, `{"winnerLotId":null}`, EndAuction{}, ""},
+		{CmdAuctionEnd, `{"winnerLotId":"l1"}`, EndAuction{WinnerLotID: ptr("l1")}, ""},
+		{CmdAuctionEnd, `{}`, nil, CodeInvalid},
+		{CmdAuctionEnd, `null`, nil, CodeInvalid},
+		{CmdAuctionEnd, ``, nil, CodeInvalid},
+		{CmdAuctionEnd, `{"winnerLotID":null}`, nil, CodeInvalid},
 		{CmdQueueSplit, `{"bidId":"b","parts":[{"lotId":"a","amount":1}]}`, SplitBid{BidID: "b", Parts: []SplitPart{{"a", 1}}}, ""},
 		{CmdUndo, `{"seqs":[3,4]}`, Undo{Seqs: []int64{3, 4}}, ""},
 		{CmdLotsReplace, `{"mode":"append","reason":"import","lots":[{"name":"A","amount":5,"lockedBp":100}]}`,

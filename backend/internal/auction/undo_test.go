@@ -40,7 +40,7 @@ func TestUndoDeleteRestoresLotAndPendingBids(t *testing.T) {
 	h.do(streamer, AddLot{Name: "A", Amount: 100})
 	h.do(streamer, AddLot{Name: "B"})
 	lotID := h.state.Lots[0].ID
-	paid := Bid{ID: "bid-paid", Amount: 700, Source: SourceTwitch, CreatedAt: t0, PlacedBy: "auto"}
+	paid := Bid{ID: "bid-paid", ParticipantID: "p-viewer", Amount: 700, Source: SourceTwitch, CreatedAt: t0, PlacedBy: "auto"}
 	h.applyAll([]Event{{Seq: h.state.Seq + 1, Type: EventBidPlaced, V: 1, At: t0, Actor: Actor{Kind: ActorIntegration}, Payload: BidPlaced{LotID: lotID, Bid: paid}}})
 	before := h.state.Clone()
 
