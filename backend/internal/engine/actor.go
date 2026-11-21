@@ -211,7 +211,14 @@ func (a *actor) load(ctx context.Context) error {
 	if err := auction.Check(probe); err != nil {
 		return a.loadFailed(err)
 	}
-	v, err := e.newView(ctx, &probe)
+	// Names and messages of the bids in the state and of every bid the loaded events carry:
+	// undo restores deleted and cleared bids from the tail, and they must keep their
+	// nickname and message after a restart (M1 review H3).
+	events := make([]auction.Event, len(stored))
+	for i, se := range stored {
+		events[i] = se.Event
+	}
+	v, err := e.newView(ctx, &probe, tailBids(events))
 	if err != nil {
 		return err
 	}
@@ -641,6 +648,7 @@ func (a *actor) maybeSnapshot() {
 	if a.state.Seq-a.lastSnapshotSeq.Load() < int64(a.e.opts.SnapshotEvery) || !a.snapshotting.CompareAndSwap(false, true) {
 		return
 	}
+	a.pruneView()
 	st := a.state.Clone()
 	a.e.background.Go(func() {
 		defer a.snapshotting.Store(false)
@@ -653,6 +661,31 @@ func (a *actor) maybeSnapshot() {
 		a.e.m.snapshots.Inc()
 		a.lastSnapshotSeq.Store(st.Seq)
 	})
+}
+
+// pruneView forgets the names and messages no bid of the state or of the tail refers to
+// any more, so churn below the limits cannot grow the actor's memory without end (M1
+// review M10). The tail's bids stay: undo may restore them (H3).
+func (a *actor) pruneView() {
+	ids, keys := viewKeys(&a.state, tailBids(a.tail.events()))
+	keepID := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		keepID[id] = true
+	}
+	keepKey := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		keepKey[k] = true
+	}
+	for id := range a.view.names {
+		if !keepID[id] {
+			delete(a.view.names, id)
+		}
+	}
+	for k := range a.view.texts {
+		if !keepKey[k] {
+			delete(a.view.texts, k)
+		}
+	}
 }
 
 func isReset(ops []dto.Op) bool { return len(ops) == 1 && ops[0].Op == dto.OpReset }

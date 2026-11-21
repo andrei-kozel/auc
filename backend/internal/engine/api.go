@@ -212,8 +212,12 @@ func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.C
 	return dto.CommandResult{}, ErrUnavailable
 }
 
-// selfParticipant is a user's own manual participant, cached per streamer and user.
-type selfParticipant struct{ id, nickname string }
+// selfParticipant is a user's own manual participant, cached per streamer and user for
+// cacheTTL.
+type selfParticipant struct {
+	id, nickname string
+	at           time.Time
+}
 
 // placeholderParticipant stands in for participants during a precheck.
 const placeholderParticipant = "00000000-0000-7000-8000-000000000000"
@@ -259,8 +263,11 @@ func (e *Engine) prepare(ctx context.Context, a *actor, userID string, req dto.C
 		cmd = auction.BindParticipants(cmd, ids)
 	}
 	env.cmd = cmd
+	if !auction.NeedsActorParticipant(cmd) {
+		return env, nil // no manual bid by the user: no participant to resolve (review nit)
+	}
 	key := a.streamerID + "/" + userID
-	if v, ok := e.selfParticipants.Load(key); ok {
+	if v, ok := e.selfParticipants.Load(key); ok && time.Since(v.(selfParticipant).at) < cacheTTL {
 		// The name goes along every time: this actor (a new auction, a restart) may not
 		// know the participant yet (QA BUG-01).
 		self := v.(selfParticipant)
@@ -284,7 +291,7 @@ func (e *Engine) prepare(ctx context.Context, a *actor, userID string, req dto.C
 	if err != nil {
 		return nil, err
 	}
-	e.selfParticipants.Store(key, selfParticipant{id: id, nickname: nick})
+	e.selfParticipants.Store(key, selfParticipant{id: id, nickname: nick, at: time.Now()})
 	env.actorParticipantID = id
 	env.names[id] = nick
 	return env, nil
@@ -437,16 +444,19 @@ func (e *Engine) ended(ctx context.Context, row auctionRow) (auction.Auction, *v
 	if !ok {
 		return auction.Auction{}, nil, errNoSnapshot
 	}
-	v, err := e.newView(ctx, &s)
+	v, err := e.newView(ctx, &s, nil)
 	return s, v, err
 }
 
-func (e *Engine) newView(ctx context.Context, s *auction.Auction) (*view, error) {
-	names, err := e.st.names(ctx, onlyUUIDs(participantIDs(s)))
+// newView loads the names and messages of the bids in s and of extra (bids carried by the
+// tail's events, which undo can restore).
+func (e *Engine) newView(ctx context.Context, s *auction.Auction, extra []auction.Bid) (*view, error) {
+	ids, keys := viewKeys(s, extra)
+	names, err := e.st.names(ctx, onlyUUIDs(ids))
 	if err != nil {
 		return nil, err
 	}
-	texts, err := e.st.texts(ctx, onlyUUIDs(textKeys(s)))
+	texts, err := e.st.texts(ctx, onlyUUIDs(keys))
 	if err != nil {
 		return nil, err
 	}

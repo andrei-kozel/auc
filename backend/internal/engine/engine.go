@@ -171,6 +171,30 @@ type versionedRules struct {
 	version int
 	rules   auction.TimerRules
 	wheel   auction.WheelRules
+	at      time.Time // when it arrived, for sweepCaches
+}
+
+// cacheTTL bounds the engine's per-streamer caches (M1 review M10): a user's own participant
+// is looked up again after it (so a changed or erased nickname shows), and a settings
+// version is kept that long for actors that register after the change.
+const cacheTTL = 10 * time.Minute
+
+// sweepCaches drops cache entries older than cacheTTL, so the caches are bounded by the
+// streamers active in the last cacheTTL instead of growing with every streamer ever seen.
+func (e *Engine) sweepCaches(now time.Time) {
+	e.selfParticipants.Range(func(k, v any) bool {
+		if now.Sub(v.(selfParticipant).at) >= cacheTTL {
+			e.selfParticipants.CompareAndDelete(k, v)
+		}
+		return true
+	})
+	e.rulesMu.Lock()
+	for id, r := range e.rules {
+		if now.Sub(r.at) >= cacheTTL {
+			delete(e.rules, id)
+		}
+	}
+	e.rulesMu.Unlock()
 }
 
 // hooks let tests inject failures into the database paths.
@@ -233,6 +257,7 @@ func (e *Engine) renewLoop(ctx context.Context) {
 			return
 		case <-t.C:
 		}
+		e.sweepCaches(time.Now())
 		actors := e.liveActors()
 		if len(actors) == 0 {
 			lastOK = time.Now()
@@ -335,7 +360,7 @@ func waitGroup(ctx context.Context, wg *sync.WaitGroup) error {
 // actor. Older versions than the actor already has are ignored; an actor that registers
 // later picks the newest version up when it starts (review finding 8).
 func (e *Engine) SettingsChanged(streamerID string, version int, timer auction.TimerRules, wheel auction.WheelRules) {
-	r := versionedRules{version: version, rules: timer, wheel: wheel}
+	r := versionedRules{version: version, rules: timer, wheel: wheel, at: time.Now()}
 	e.rulesMu.Lock()
 	if cur, ok := e.rules[streamerID]; !ok || version > cur.version {
 		e.rules[streamerID] = r
