@@ -19,7 +19,7 @@ const root = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
 
 const triggerProps = computed(() => ({
-  'aria-expanded': String(open.value),
+  'aria-expanded': (open.value ? 'true' : 'false') as 'true' | 'false',
   'aria-controls': panelId,
   'aria-haspopup': 'dialog' as const,
 }))

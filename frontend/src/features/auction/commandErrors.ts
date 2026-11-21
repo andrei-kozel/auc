@@ -1,0 +1,51 @@
+import { isApiError } from '@/shared/api/http'
+import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
+import { CodeForbidden, CodeNotFound, CodeConflict } from '@/shared/api/generated/dto'
+import {
+  CodeBusy,
+  CodeDependents,
+  CodeEnded,
+  CodeInvalid,
+  CodeLimit,
+  CodeNotInvertible,
+  MaxNamedSaves,
+  type Limits,
+} from '@/shared/api/contract'
+
+type Translate = (key: string, named?: Record<string, unknown>) => string
+
+/** A user-facing message for a failed command or save (M1 design §4.9; M1-12 limits). */
+export function commandErrorMessage(error: unknown, t: Translate, limits?: Limits): string {
+  if (!isApiError(error)) return t('errors.unknown')
+  switch (error.code) {
+    case CodeInvalid:
+    case 'unknown_command':
+    case 'bad_request':
+      return t('commandErrors.invalid')
+    case CodeNotFound:
+      return t('commandErrors.notFound')
+    case CodeConflict:
+      return t('commandErrors.conflict')
+    case CodeLimit:
+      if (error.limit === 'bids')
+        return t('commandErrors.limitBids', { max: limits?.maxBids ?? 10000 })
+      if (error.limit === 'lots')
+        return t('commandErrors.limitLots', { max: limits?.maxLots ?? 2000 })
+      if (error.limit === 'saves') return t('commandErrors.limitSaves', { max: MaxNamedSaves })
+      return t('commandErrors.limit')
+    case CodeEnded:
+      return t('commandErrors.ended')
+    case CodeForbidden:
+      return t('commandErrors.forbidden')
+    case CodeNotInvertible:
+      return t('commandErrors.notInvertible')
+    case CodeDependents:
+      return t('commandErrors.dependents')
+    case CodeBusy:
+      return t('commandErrors.busy')
+    case 'no_auction':
+      return t('commandErrors.noAuction')
+    default:
+      return apiErrorMessage(error, t)
+  }
+}

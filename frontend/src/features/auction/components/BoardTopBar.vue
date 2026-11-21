@@ -1,0 +1,308 @@
+<script setup lang="ts">
+import { computed, nextTick, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  ABadge,
+  AButton,
+  AChip,
+  AIconButton,
+  AInput,
+  APopover,
+  ASelect,
+  AStatusPill,
+  ATooltip,
+} from '@/shared/ui'
+import {
+  BuiltinAuctionTypes,
+  MaxAuctionNameLength,
+  type CustomAuctionType,
+} from '@/shared/api/contract'
+import { useFormat } from '@/shared/i18n/format'
+import { useAuctionStore } from '../store'
+import { useCommand } from '../useCommand'
+import { auctionTypeLabel, chipType, customPrefix } from '../auctionTypes'
+
+/** Board header (design 1): name, type, status, connection and the auction-level actions. */
+const props = withDefaults(defineProps<{ customTypes?: CustomAuctionType[] }>(), {
+  customTypes: () => [],
+})
+const emit = defineEmits<{ newAuction: []; endAuction: [] }>()
+
+const { t } = useI18n()
+const fmt = useFormat()
+const store = useAuctionStore()
+const rename = useCommand()
+const retype = useCommand()
+
+const meta = computed(() => store.live?.meta)
+const typeText = computed(() => auctionTypeLabel(meta.value?.type, meta.value?.typeLabel, t))
+
+const connection = computed(() => {
+  switch (store.connection) {
+    case 'open':
+      return { status: 'active' as const, text: t('connection.live') }
+    case 'connecting':
+    case 'idle':
+      return { status: 'idle' as const, text: t('connection.connecting') }
+    case 'reconnecting':
+      return { status: 'reconnecting' as const, text: t('connection.reconnecting') }
+    default:
+      return { status: 'error' as const, text: t('connection.offline') }
+  }
+})
+
+// ── rename ──
+const editing = ref(false)
+const draftName = ref('')
+const nameInput = ref<InstanceType<typeof AInput>>()
+
+async function startRename() {
+  draftName.value = meta.value?.name ?? ''
+  editing.value = true
+  await nextTick()
+  nameInput.value?.focus()
+}
+
+async function saveName() {
+  const name = draftName.value.trim()
+  if (!name || name === meta.value?.name) {
+    editing.value = false
+    return
+  }
+  const result = await rename.run('auction.rename', { name })
+  if (result) editing.value = false
+}
+
+// ── type ──
+const typeOpen = ref(false)
+const draftType = ref('')
+const typeOptions = computed(() => {
+  const options = [
+    ...BuiltinAuctionTypes.map((value) => ({
+      value: value as string,
+      label: t(`auctionTypes.${value}`),
+    })),
+    ...props.customTypes.map((c) => ({ value: `${customPrefix}${c.id}`, label: c.name })),
+  ]
+  // Keep the current custom type selectable even if it was deleted from settings.
+  const current = meta.value?.type
+  if (current && !options.some((o) => o.value === current))
+    options.push({ value: current, label: typeText.value })
+  return options
+})
+
+function openType(toggle: () => void) {
+  draftType.value = meta.value?.type ?? 'other'
+  toggle()
+}
+
+async function applyType(close: () => void) {
+  const type = draftType.value
+  const custom = props.customTypes.find((c) => `${customPrefix}${c.id}` === type)
+  const payload: { type: string; typeLabel?: string } = { type }
+  if (type.startsWith(customPrefix))
+    payload.typeLabel = custom?.name ?? (type === meta.value?.type ? meta.value.typeLabel : '')
+  const result = await retype.run('auction.setType', payload)
+  if (result) close()
+}
+</script>
+
+<template>
+  <header v-if="meta" class="top-bar">
+    <div class="top-bar__title">
+      <div class="top-bar__row">
+        <form
+          v-if="editing"
+          class="top-bar__rename"
+          data-test="auction-rename-form"
+          @submit.prevent="saveName"
+          @keydown.esc.stop="editing = false"
+        >
+          <AInput
+            ref="nameInput"
+            v-model="draftName"
+            :label="t('topBar.renameLabel')"
+            hide-label
+            :maxlength="MaxAuctionNameLength"
+            size="sm"
+          />
+          <AIconButton
+            type="submit"
+            icon="check"
+            variant="primary"
+            size="sm"
+            :label="t('topBar.save')"
+            :disabled="rename.busy.value"
+          />
+          <AIconButton
+            icon="x"
+            variant="ghost"
+            size="sm"
+            :label="t('topBar.cancel')"
+            @click="editing = false"
+          />
+        </form>
+        <template v-else>
+          <h1 class="top-bar__name" data-test="auction-name">{{ meta.name }}</h1>
+          <AIconButton
+            v-if="store.isLive"
+            icon="pencil"
+            variant="ghost"
+            size="sm"
+            :label="t('topBar.rename')"
+            data-test="auction-rename"
+            @click="startRename"
+          />
+        </template>
+
+        <APopover
+          v-if="store.isLive"
+          v-model:open="typeOpen"
+          :label="t('topBar.changeType')"
+          :width="260"
+        >
+          <template #trigger="{ toggle, triggerProps }">
+            <button
+              type="button"
+              class="top-bar__type"
+              v-bind="triggerProps"
+              :aria-label="`${t('topBar.changeType')}: ${typeText}`"
+              data-test="auction-type"
+              @click="openType(toggle)"
+            >
+              <AChip :type="chipType(meta.type)">{{ typeText }}</AChip>
+            </button>
+          </template>
+          <template #default="{ close }">
+            <form class="top-bar__type-form" @submit.prevent="applyType(close)">
+              <ASelect
+                v-model="draftType"
+                :label="t('topBar.typeLabel')"
+                :options="typeOptions"
+                size="sm"
+              />
+              <AButton type="submit" size="sm" :loading="retype.busy.value">
+                {{ t('topBar.applyType') }}
+              </AButton>
+            </form>
+          </template>
+        </APopover>
+        <AChip v-else :type="chipType(meta.type)">{{ typeText }}</AChip>
+
+        <ABadge v-if="store.isLive" tone="danger" dot="solid" size="md">{{
+          t('topBar.live')
+        }}</ABadge>
+        <ABadge v-else tone="neutral" size="md">{{ t('topBar.ended') }}</ABadge>
+      </div>
+      <p class="top-bar__meta a-num">
+        {{ t('topBar.meta', { lots: fmt.num(store.lotCount), bids: fmt.num(store.bidCount) }) }}
+      </p>
+    </div>
+
+    <AStatusPill
+      :status="connection.status"
+      :aria-label="t('topBar.connectionLabel', { status: connection.text })"
+      data-test="connection-pill"
+    >
+      {{ connection.text }}
+    </AStatusPill>
+
+    <div class="top-bar__actions">
+      <AButton
+        variant="secondary"
+        icon-start="plus"
+        data-test="top-new-auction"
+        @click="emit('newAuction')"
+      >
+        {{ t('topBar.newAuction') }}
+      </AButton>
+      <ATooltip :text="t('topBar.wheelSoon')">
+        <template #default="{ describedBy }">
+          <AButton icon-start="target" soft-disabled :aria-describedby="describedBy">
+            {{ t('topBar.spinWheel') }}
+          </AButton>
+        </template>
+      </ATooltip>
+      <AButton
+        v-if="store.isLive"
+        variant="danger"
+        icon-start="flag"
+        data-test="top-end-auction"
+        @click="emit('endAuction')"
+      >
+        {{ t('topBar.endAuction') }}
+      </AButton>
+    </div>
+  </header>
+</template>
+
+<style scoped>
+.top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
+  padding: var(--space-1) var(--space-1) 0;
+}
+
+.top-bar__title {
+  display: flex;
+  flex: 1 1 280px;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.top-bar__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.top-bar__name {
+  font-family: var(--font-display);
+  font-size: var(--font-size-6xl);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-heading);
+  overflow-wrap: anywhere;
+}
+
+.top-bar__rename {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 280px;
+}
+
+.top-bar__rename > :first-child {
+  flex: 1 1 auto;
+}
+
+.top-bar__type {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.top-bar__type-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.top-bar__meta {
+  color: var(--color-text-2);
+}
+
+.top-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+</style>

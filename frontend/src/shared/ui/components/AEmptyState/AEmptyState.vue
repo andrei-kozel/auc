@@ -9,7 +9,7 @@ withDefaults(
     icon?: IconName
     /** accent: an action is expected (no lots yet) · neutral: nothing to do (queue clear) */
     tone?: 'accent' | 'neutral'
-    headingLevel?: 2 | 3 | 4
+    headingLevel?: 1 | 2 | 3 | 4
   }>(),
   { description: undefined, icon: undefined, tone: 'neutral', headingLevel: 2 },
 )

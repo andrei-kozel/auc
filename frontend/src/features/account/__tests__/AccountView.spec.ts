@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import HomeView from '../HomeView.vue'
+import AccountView from '../AccountView.vue'
 import type { Me } from '@/shared/api/generated/dto'
 import { useToast } from '@/shared/ui'
 import { json, lastOf, mockApi, noContent } from '@/__tests__/fetchMock'
@@ -16,13 +16,12 @@ afterEach(() => {
   useToast().clearAll()
 })
 
-describe('HomeView', () => {
+describe('AccountView', () => {
   it('shows who is signed in, the handle and the public URL', async () => {
-    const { wrapper } = await mountView(HomeView, '/', { me })
+    const { wrapper } = await mountView(AccountView, '/', { me })
     expect(wrapper.get('[data-test="home-greeting"]').text()).toBe('Hi, Carlic')
     expect(wrapper.get('[data-test="home-handle"]').text()).toBe('@carlic_live')
     expect(wrapper.text()).toContain(`${window.location.host}/@carlic_live`)
-    expect(wrapper.text()).toContain('M1')
   })
 
   it.each([
@@ -30,7 +29,7 @@ describe('HomeView', () => {
     ['logout-all', '/api/v1/auth/logout-all'],
   ])('%s ends the session and goes to /login', async (button, path) => {
     const { requests } = mockApi({ [`POST ${path}`]: () => noContent() })
-    const { wrapper, router, auth } = await mountView(HomeView, '/', { me })
+    const { wrapper, router, auth } = await mountView(AccountView, '/', { me })
     await wrapper.get(`[data-test="${button}"]`).trigger('click')
     await flushPromises()
     expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([`POST ${path}`])
@@ -40,7 +39,7 @@ describe('HomeView', () => {
 
   it('shows an error toast when logging out fails', async () => {
     mockApi({ 'POST /api/v1/auth/logout': () => json(503, { code: 'unavailable', message: 'x' }) })
-    const { wrapper, router } = await mountView(HomeView, '/', { me })
+    const { wrapper, router } = await mountView(AccountView, '/', { me })
     await wrapper.get('[data-test="logout"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/')

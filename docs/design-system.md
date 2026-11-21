@@ -194,7 +194,7 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | `ATooltip` | `text` or `content` slot, `placement`, `delay`, `open`, `width` | | Default slot gets `describedBy` — bind it to the trigger's `aria-describedby`; shows on hover (delayed) and focus, Esc hides |
 | `AIcon` | `name` **req**, `size`, `label`, `strokeWidth` | | 51 icons; decorative unless `label` is given |
 | `ASpinner` | `size`, `label` | | Used by `AButton loading` |
-| `ALogo` | `label` **req** (wordmark, from i18n), `size` md·lg, `tone` accent·inherit | | Star mark from the Login/Onboarding boards; the mark is aria-hidden |
+| `ALogo` | `label` **req** (wordmark, from i18n), `size` md·lg, `tone` accent·inherit, `markOnly` | | Star mark from the Login/Onboarding boards; the mark is aria-hidden |
 
 Tests (Vitest, `__tests__/` next to each component) cover AButton, AInput, ACheckbox, ASwitch,
 ASlider, AStepper, ASegmented, ATabs, AModal, APopover, ATooltip, toasts, AScore, ATimer,

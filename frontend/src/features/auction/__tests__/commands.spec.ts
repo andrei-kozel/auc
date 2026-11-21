@@ -30,9 +30,7 @@ describe('sendCommand', () => {
       expectSeq: 7,
     })
     const sent = requests[0]?.body as { clientCmdId: string } | undefined
-    expect(sent?.clientCmdId).toMatch(
-      /^[A-Za-z0-9_-]{1,64}$/,
-    )
+    expect(sent?.clientCmdId).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
   })
 
   it('retries network errors and 503 busy/unavailable with the same clientCmdId', async () => {

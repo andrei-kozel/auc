@@ -2,7 +2,8 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { AAvatar, AButton, ACard, AEmptyState, ALogo, useToast } from '@/shared/ui'
+import { AAvatar, AButton, ACard, useToast } from '@/shared/ui'
+import AppShell from '@/features/shell/AppShell.vue'
 import LocaleSwitch from '@/shared/i18n/LocaleSwitch.vue'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useAuthStore } from '@/features/auth/store'
@@ -12,7 +13,6 @@ const router = useRouter()
 const toast = useToast()
 const { t } = useI18n()
 
-const app = computed(() => t('app.name'))
 const name = computed(() => auth.me?.user.displayName ?? '')
 const handle = computed(() => auth.me?.streamer?.handle ?? '')
 const publicUrl = computed(() => `${window.location.host}/@${handle.value}`)
@@ -26,7 +26,7 @@ async function logOut(scope: 'one' | 'all') {
     await router.replace('/login')
   } catch (error) {
     toast.show({
-      message: `${t('home.logoutFailed')} ${apiErrorMessage(error, t)}`,
+      message: `${t('account.logoutFailed')} ${apiErrorMessage(error, t)}`,
       tone: 'danger',
     })
   } finally {
@@ -36,13 +36,12 @@ async function logOut(scope: 'one' | 'all') {
 </script>
 
 <template>
-  <div class="home">
-    <header class="home__header">
-      <ALogo :label="app" />
-      <LocaleSwitch />
-    </header>
-
+  <AppShell>
     <main class="home__main">
+      <header class="home__header">
+        <LocaleSwitch />
+      </header>
+
       <ACard
         as="section"
         padding="lg"
@@ -54,28 +53,21 @@ async function logOut(scope: 'one' | 'all') {
           <AAvatar :name="name" size="lg" tone="accent" decorative />
           <div class="home__names">
             <h1 id="home-title" class="home__title" data-test="home-greeting">
-              {{ t('home.greeting', { name }) }}
+              {{ t('account.greeting', { name }) }}
             </h1>
             <p class="home__handle a-num" data-test="home-handle">@{{ handle }}</p>
           </div>
         </div>
         <dl class="home__facts">
           <div>
-            <dt class="a-text-label">{{ t('home.publicPageLabel') }}</dt>
+            <dt class="a-text-label">{{ t('account.publicPageLabel') }}</dt>
             <dd class="home__url">{{ publicUrl }}</dd>
           </div>
         </dl>
       </ACard>
 
-      <AEmptyState
-        :title="t('home.boardTitle')"
-        :description="t('home.boardSoon')"
-        icon="gavel"
-        :heading-level="2"
-      />
-
       <ACard as="section" padding="lg" radius="xl" aria-labelledby="home-sessions">
-        <h2 id="home-sessions" class="a-text-h2">{{ t('home.sessionsTitle') }}</h2>
+        <h2 id="home-sessions" class="a-text-h2">{{ t('account.sessionsTitle') }}</h2>
         <div class="home__actions">
           <AButton
             variant="secondary"
@@ -97,23 +89,13 @@ async function logOut(scope: 'one' | 'all') {
             {{ t('common.logoutAll') }}
           </AButton>
         </div>
-        <p class="a-text-small">{{ t('home.logoutAllHint') }}</p>
+        <p class="a-text-small">{{ t('account.logoutAllHint') }}</p>
       </ACard>
     </main>
-  </div>
+  </AppShell>
 </template>
 
 <style scoped>
-.home {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
-  min-height: 100dvh;
-  padding: var(--space-6) var(--layout-gutter);
-  background: var(--color-bg);
-}
-
-.home__header,
 .home__main {
   width: 100%;
   max-width: 720px;
@@ -122,9 +104,7 @@ async function logOut(scope: 'one' | 'all') {
 
 .home__header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
+  justify-content: flex-end;
 }
 
 .home__main {
@@ -175,10 +155,6 @@ async function logOut(scope: 'one' | 'all') {
 }
 
 @media (max-width: 640px) {
-  .home {
-    padding: var(--space-4) var(--space-3);
-  }
-
   .home__title {
     font-size: var(--font-size-4xl);
   }

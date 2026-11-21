@@ -3,8 +3,14 @@ import type { RouteRecordRaw } from 'vue-router'
 export const routes: RouteRecordRaw[] = [
   {
     path: '/',
-    name: 'home',
-    component: () => import('@/features/home/HomeView.vue'),
+    name: 'board',
+    component: () => import('@/features/auction/views/AuctionBoardView.vue'),
+    meta: { requiresStreamer: true },
+  },
+  {
+    path: '/account',
+    name: 'account',
+    component: () => import('@/features/account/AccountView.vue'),
     meta: { requiresStreamer: true },
   },
   {
