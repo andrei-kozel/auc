@@ -37,6 +37,13 @@ const (
 // DefaultDatabaseURL is the local docker-compose database. Refused in prod.
 const DefaultDatabaseURL = "postgres://auc:auc@localhost:5432/auc?sslmode=disable"
 
+// Auction limits (docs/architecture/m1-design.md §2.1); the same values as
+// auction.DefaultMaxBids and auction.DefaultMaxLots, kept here so config imports no domain code.
+const (
+	DefaultMaxBidsPerAuction = 10_000
+	DefaultMaxLotsPerAuction = 2_000
+)
+
 // DefaultTwitchIssuer is Twitch's OpenID Connect issuer.
 const DefaultTwitchIssuer = "https://id.twitch.tv/oauth2"
 
@@ -66,6 +73,10 @@ type Config struct {
 	RatePublicPerIP float64 // requests per second per client IP on /api/public
 	RateAPIPerIP    float64 // requests per second per client IP on /api/v1 and /ws upgrades
 	MaxBodyBytes    int64
+	// MaxBidsPerAuction and MaxLotsPerAuction are the auction entitlements in M1 (plans
+	// arrive with M9). They can only be lowered from the defaults, e.g. for limit tests.
+	MaxBidsPerAuction int
+	MaxLotsPerAuction int
 
 	// Storage
 	DatabaseURL    string
@@ -118,6 +129,8 @@ func load(lookup lookupFunc) (Config, error) {
 		RatePublicPerIP:    e.float("RATE_PUBLIC_PER_IP", 10),
 		RateAPIPerIP:       e.float("RATE_API_PER_IP", 30),
 		MaxBodyBytes:       int64(e.int("MAX_BODY_BYTES", 64<<10)),
+		MaxBidsPerAuction:  e.int("MAX_BIDS_PER_AUCTION", DefaultMaxBidsPerAuction),
+		MaxLotsPerAuction:  e.int("MAX_LOTS_PER_AUCTION", DefaultMaxLotsPerAuction),
 		DatabaseURL:        e.str("DATABASE_URL", DefaultDatabaseURL),
 		DBMaxConns:         int32(e.int("DB_MAX_CONNS", 10)),
 		MigrateOnStart:     e.bool("MIGRATE_ON_START", true),
@@ -160,6 +173,12 @@ func load(lookup lookupFunc) (Config, error) {
 
 	if cfg.MaxBodyBytes <= 0 {
 		e.fail("MAX_BODY_BYTES", errors.New("must be positive"))
+	}
+	if cfg.MaxBidsPerAuction <= 0 || cfg.MaxBidsPerAuction > DefaultMaxBidsPerAuction {
+		e.fail("MAX_BIDS_PER_AUCTION", fmt.Errorf("must be between 1 and %d", DefaultMaxBidsPerAuction))
+	}
+	if cfg.MaxLotsPerAuction <= 0 || cfg.MaxLotsPerAuction > DefaultMaxLotsPerAuction {
+		e.fail("MAX_LOTS_PER_AUCTION", fmt.Errorf("must be between 1 and %d", DefaultMaxLotsPerAuction))
 	}
 	if cfg.DBMaxConns <= 0 {
 		e.fail("DB_MAX_CONNS", errors.New("must be positive"))
