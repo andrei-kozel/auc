@@ -45,12 +45,11 @@ func IsFinal(t EventType) bool { return t == EventAuctionEnded }
 type EntityKind string
 
 const (
-	EntityLot      EntityKind = "lot"
-	EntityBid      EntityKind = "bid"
-	EntityTimer    EntityKind = "timer"
-	EntitySettings EntityKind = "settings"
-	EntityAuction  EntityKind = "auction"
-	EntityWheel    EntityKind = "wheel" // the auction wheel's latest spin (Auction.Spin)
+	EntityLot     EntityKind = "lot"
+	EntityBid     EntityKind = "bid"
+	EntityTimer   EntityKind = "timer"
+	EntityAuction EntityKind = "auction"
+	EntityWheel   EntityKind = "wheel" // the auction wheel's latest spin (Auction.Spin)
 )
 
 // EntityRef identifies one touched entity. The timer and the auction itself have an empty

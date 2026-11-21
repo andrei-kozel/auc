@@ -72,7 +72,7 @@ func decideUnsplit(s *Auction, c unsplit) ([]Payload, error) {
 			return nil, errorf(CodeConflict, "taking part %s back would make lot %s negative", part.Bid.ID, part.LotID)
 		}
 	}
-	return []Payload{SplitReverted(p)}, nil
+	return []Payload{SplitReverted(p.clone())}, nil
 }
 
 func decideMergeLots(s *Auction, c MergeLots, ctx DecideContext) ([]Payload, error) {
@@ -138,7 +138,30 @@ func decideUnmerge(s *Auction, c unmerge, ctx DecideContext) ([]Payload, error) 
 	if err := checkLockSum(CodeConflict, lockSum(s, nil, locks...)); err != nil {
 		return nil, err
 	}
-	return []Payload{MergeReverted(p)}, nil
+	return []Payload{MergeReverted(p.clone())}, nil
+}
+
+// clone deep-copies a split, so the SplitReverted an undo returns shares nothing with the
+// BidSplit in the log (M1 review L22).
+func (p BidSplit) clone() BidSplit {
+	out := p
+	out.Source = cloneBid(p.Source)
+	out.Parts = make([]SplitPartBid, len(p.Parts))
+	for i, part := range p.Parts {
+		out.Parts[i] = SplitPartBid{LotID: part.LotID, Bid: cloneBid(part.Bid)}
+	}
+	return out
+}
+
+// clone deep-copies a merge (see BidSplit.clone).
+func (p LotsMerged) clone() LotsMerged {
+	out := p
+	out.Sources = make([]MergeSource, len(p.Sources))
+	for i, src := range p.Sources {
+		out.Sources[i] = MergeSource{Lot: src.Lot.clone(), Index: src.Index}
+	}
+	out.MovedBidIDs = slices.Clone(p.MovedBidIDs)
+	return out
 }
 
 func bidIDs(bids []Bid) []string {

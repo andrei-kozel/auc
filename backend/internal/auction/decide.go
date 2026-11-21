@@ -61,6 +61,10 @@ func DecideCommand(s Auction, cmd Command, ctx DecideContext) (Decision, error) 
 	if cmd == nil {
 		return Decision{}, errorf(CodeInvalid, "no command")
 	}
+	if s.Status == StatusLive && ctx.Now.IsZero() {
+		// A caller bug: events would carry no time, and a timer or end would fail Check.
+		return Decision{}, errorf(CodeInvalid, "the decide context has no time")
+	}
 	if u, ok := cmd.(Undo); ok {
 		return decideUndoCommand(s, u, ctx)
 	}
@@ -83,6 +87,9 @@ func Decide(s Auction, cmd Command, ctx DecideContext) ([]Event, error) {
 }
 
 func decideUndoCommand(s Auction, u Undo, ctx DecideContext) (Decision, error) {
+	if s.Status != StatusLive { // first, like every other command (M1 review L25)
+		return Decision{}, errorf(CodeEnded, "auction %s is %s", s.ID, s.Status)
+	}
 	if len(u.Seqs) == 0 || len(u.Seqs) > MaxUndoTargets {
 		return Decision{}, errorf(CodeInvalid, "undo needs 1..%d seqs", MaxUndoTargets)
 	}

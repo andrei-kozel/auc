@@ -232,6 +232,9 @@ func isFact(t EventType) bool {
 // checkLog verifies that log is gap-free, in seq order and that every event has a payload.
 func checkLog(log []Event) error {
 	for i, e := range log {
+		if e.Seq < 1 {
+			return errorf(CodeInvalid, "log event has seq %d", e.Seq)
+		}
 		if e.Payload == nil {
 			return errorf(CodeInvalid, "log event %d has no payload", e.Seq)
 		}

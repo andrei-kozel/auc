@@ -71,7 +71,9 @@ func decideReplaceLots(s *Auction, c ReplaceLots, ctx DecideContext) ([]Payload,
 	if err := checkLockSum(CodeInvalid, sum); err != nil {
 		return nil, err
 	}
-	if limit := ctx.Entitlements.maxBids(); s.BidCount-len(p.DiscardedBidIDs)+table.newBids > limit {
+	// Like every cap check: only a load that adds bids is refused, so a table can still be
+	// cleared or reduced after a plan change left the auction above its cap (M1 review L24).
+	if limit, after := ctx.Entitlements.maxBids(), s.BidCount-len(p.DiscardedBidIDs)+table.newBids; after > limit && after > s.BidCount {
 		return nil, limitError(LimitBids, "the auction would have more than %d bids", limit)
 	}
 	// Ids and the bid records are made only after every check passed. A total above
@@ -90,9 +92,13 @@ func decideReplaceLots(s *Auction, c ReplaceLots, ctx DecideContext) ([]Payload,
 	return []Payload{p}, nil
 }
 
-// bidChunks is the number of manual bids of at most MaxBidAmount that make up amount.
+// bidChunks is the number of manual bids of at most MaxBidAmount that make up amount (0 for
+// amount ≤ 0). It never adds to amount, so it cannot overflow (M1 review L20).
 func bidChunks(amount int64) int {
-	return int((amount + MaxBidAmount - 1) / MaxBidAmount)
+	if amount <= 0 {
+		return 0
+	}
+	return int((amount-1)/MaxBidAmount) + 1
 }
 
 // maxLotAmount bounds a saved lot's amount: every bid at the cap at MaxBidAmount.
