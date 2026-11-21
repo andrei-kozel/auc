@@ -8,11 +8,17 @@ AUC_TEST_DATABASE_URL ?= postgres://auc:auc@localhost:$(AUC_PG_PORT)/auc?sslmode
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GO_LDFLAGS := -X main.version=$(VERSION)
 
-.PHONY: help dev-deps dev-login backend frontend migrate migrate-status gen test test-integration \
+.PHONY: help dev dev-deps dev-login backend frontend migrate migrate-status gen test test-integration \
         lint vuln build docker keygen ci ci-backend ci-frontend
 
 help: ## list targets
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | column -t -s "$$(printf '\t')"
+
+dev: dev-deps ## start Postgres, the backend and the frontend together; Ctrl-C stops all
+	@trap 'kill 0' INT TERM; \
+	(cd backend && go run -ldflags "$(GO_LDFLAGS)" ./cmd/api) & \
+	(cd frontend && npm run dev) & \
+	wait
 
 dev-deps: ## start Postgres (add `--profile scale` in docker compose for Redis)
 	docker compose up -d --wait postgres

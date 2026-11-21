@@ -46,12 +46,13 @@ Requirements: Go 1.27+, Node 22.18+ or 24.12+, Docker.
 
 ```bash
 cp .env.example .env      # then fill in TWITCH_CLIENT_ID/SECRET (below) and ENCRYPTION_KEY (make keygen)
-make dev-deps             # Postgres 17 in Docker
-make backend              # migrates, then serves the API on HTTP_ADDR (default :8080)
-make frontend             # Vite on http://localhost:5173, proxying /api and /ws to the backend
+make dev                  # Postgres in Docker, the backend and Vite together; Ctrl-C stops both
 ```
 
-Open <http://localhost:5173>. The design system preview is at `/design-system` (dev builds only).
+Open <http://localhost:5173>. `make dev` starts Postgres 17, then the backend (it migrates and
+serves the API on `HTTP_ADDR`, default `:8080`) and the Vite dev server, which proxies `/api` and
+`/ws` to it. To run them in separate terminals instead: `make dev-deps`, then `make backend` in
+one terminal and `make frontend` in another (each keeps running, so they cannot share one). The design system preview is at `/design-system` (dev builds only).
 
 **Twitch login.** Create an application at <https://dev.twitch.tv/console/apps> with the OAuth
 redirect URL `http://localhost:5173/api/v1/auth/twitch/callback`, and put its client id and secret
@@ -76,6 +77,7 @@ The server refuses `TWITCH_ISSUER` when `ENV=prod`, so this cannot reach product
 
 | Command | What it does |
 | --- | --- |
+| `make dev` | Postgres, backend and frontend together (Ctrl-C stops all) |
 | `make test` | Go and Vitest unit tests (Go tests that need Postgres are skipped) |
 | `make test-integration` | Every Go test against the compose Postgres, with `-race` |
 | `make lint` | `go vet`, `gofmt` check, oxlint and ESLint (no auto-fix) |

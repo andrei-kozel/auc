@@ -73,7 +73,7 @@ M2, M3 and M4 can run in parallel once M1 is done. The first target is **M0–M3
 - [x] M0-08 `.env.example` and secrets handling; integration tokens encrypted at rest
 - [x] M0-09 Design system in `frontend/src/shared/ui/` (tokens, base components, `/design-system` preview) from `docs/ui/`; documented in `docs/design-system.md`
 
-**Done when:** `make dev-deps backend frontend` gives a running app with Twitch login, and CI is green on every PR.
+**Done when:** `make dev` gives a running app with Twitch login, and CI is green on every PR.
 
 ## M1 — Live auction core
 
