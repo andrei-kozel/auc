@@ -34,7 +34,7 @@ watch(open, (isOpen) => {
   if (!isOpen) return
   cost.value = ''
   // Hidden amounts: do not prefill the real total (QA BUG-12).
-  total.value = settings.settings.display.hideAmounts ? '' : String(props.lot.total)
+  total.value = settings.effectiveHideAmounts ? '' : String(props.lot.total)
   costTried.value = false
   totalTried.value = false
   confirming.value = false

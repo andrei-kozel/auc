@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { evenSplit, findLot, largestRemainder, parseSplit, splitProblem } from '../split'
+import {
+  evenPercents,
+  evenSplit,
+  findLot,
+  largestRemainder,
+  parsePercent,
+  parseSplit,
+  splitProblem,
+  toPercents,
+} from '../split'
 
 const lots = [
   { id: 'a', number: 1, name: 'Game A' },
@@ -237,6 +246,37 @@ describe('parseSplit', () => {
     expect(parseSplit('  ,, ;', 100, lots)).toEqual([])
   })
 
+  it('reads a number glued to a word as part of the name (L34)', () => {
+    const withDigits = [...lots, { id: 'p', number: 8, name: '3D Pinball' }]
+    const rows = parseSplit('3D Pinball / 2D Fighter', 10, withDigits)
+    expect(rows.map((r) => [r.lotId ?? `?${r.target}`, r.amount])).toEqual([
+      ['p', 5],
+      ['?2D Fighter', 5],
+    ])
+  })
+
+  it('matches a lot whose whole name is a number before reading an amount (L34)', () => {
+    const numbered = [...lots, { id: 'n', number: 9, name: '1917' }]
+    expect(
+      parseSplit('1917, Game A', 10, numbered).map((r) => [r.lotId ?? `?${r.target}`, r.amount]),
+    ).toEqual([
+      ['n', 5],
+      ['a', 5],
+    ])
+  })
+
+  it('does not turn a very long number into Infinity (L34)', () => {
+    const rows = parseSplit(`${'9'.repeat(400)} Game A, Game B`, 10, lots)
+    expect(rows.every((r) => Number.isSafeInteger(r.amount))).toBe(true)
+  })
+
+  it('marks rows whose points were written', () => {
+    expect(parseSplit('30 Game A, rest Game B', 100, lots).map((r) => r.pointsWritten)).toEqual([
+      true,
+      undefined,
+    ])
+  })
+
   it('records the percentage on percent rows', () => {
     expect(parseSplit('25% Game A, 75% Game B', 200, lots)[0]).toMatchObject({
       percent: 25,
@@ -250,6 +290,23 @@ describe('helpers', () => {
     expect(largestRemainder([1, 1, 1], 100)).toEqual([34, 33, 33])
     expect(largestRemainder([25, 75], 3)).toEqual([1, 2])
     expect(largestRemainder([0, 0], 10)).toEqual([0, 0])
+  })
+
+  it('parsePercent accepts a trailing % and a decimal comma (M30)', () => {
+    expect(parsePercent('50%')).toBe(50)
+    expect(parsePercent(' 25,5 % ')).toBe(25.5)
+    expect(parsePercent('')).toBeUndefined()
+    expect(parsePercent('-5')).toBeUndefined()
+    expect(parsePercent('abc')).toBeUndefined()
+  })
+
+  it('toPercents keeps a complete split at exactly 100 (M30)', () => {
+    expect(toPercents([100, 100, 100], 300)).toEqual([33.34, 33.33, 33.33])
+    expect(toPercents([1, 1, 1], 3)).toEqual([33.34, 33.33, 33.33])
+    expect(largestRemainder([33.34, 33.33, 33.33], 3)).toEqual([1, 1, 1])
+    expect(toPercents([10, undefined], 100)).toEqual([10, undefined])
+    expect(evenPercents(3)).toEqual([33.34, 33.33, 33.33])
+    expect(evenPercents(2, 40)).toEqual([20, 20])
   })
 
   it('evenSplit gives the remainder to the first rows', () => {

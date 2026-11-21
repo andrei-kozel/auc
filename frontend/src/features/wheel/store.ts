@@ -6,7 +6,7 @@
  * streamer as a `wheel` user message, so all tabs play the same spin.
  */
 import { defineStore } from 'pinia'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { api, isApiError } from '@/shared/api/http'
 import { CodeConflict } from '@/shared/api/generated/dto'
 import { onRealtimeOpen, onWheelMessage, type WheelMessage } from '@/shared/api/ws'
@@ -267,9 +267,14 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
     void load().catch(() => {})
   }
 
-  onWheelMessage(onMessage)
-  onRealtimeOpen(() => {
+  const stopMessages = onWheelMessage(onMessage)
+  const stopOpen = onRealtimeOpen(() => {
     if (active > 0 && phase.value === 'ready' && !dirty.value) void load().catch(() => {})
+  })
+  // The module-level listener sets outlive the store; a disposed store must leave them.
+  onScopeDispose(() => {
+    stopMessages()
+    stopOpen()
   })
 
   /** The /wheel page is open: follow messages and reconnects. Returns the release function. */

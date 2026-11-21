@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AButton,
@@ -100,10 +100,27 @@ async function startEdit() {
   input.value?.focus()
 }
 
+const digits = ref<InstanceType<typeof ATimer>>()
+
+/** Leaves the time form and puts focus back on the digits that opened it. */
+async function stopEdit() {
+  editing.value = false
+  await nextTick()
+  ;(digits.value?.$el as HTMLElement | undefined)?.focus()
+}
+
+// The auction ended: the timer can no longer be set.
+watch(
+  () => props.readonly,
+  (off) => {
+    if (off) editing.value = false
+  },
+)
+
 async function submitEdit() {
   tried.value = true
   if (editError.value || parsed.value === undefined) return
-  if (await run('timer.set', { remainingMs: parsed.value })) editing.value = false
+  if (await run('timer.set', { remainingMs: parsed.value })) await stopEdit()
 }
 
 defineExpose({ toggle, reset, add })
@@ -124,7 +141,7 @@ defineExpose({ toggle, reset, add })
       novalidate
       data-test="timer-edit"
       @submit.prevent="submitEdit"
-      @keydown.esc.stop="editing = false"
+      @keydown.esc.stop="stopEdit"
     >
       <AInput
         ref="input"
@@ -133,17 +150,16 @@ defineExpose({ toggle, reset, add })
         :hint="t('timer.editHint')"
         :error="editError"
         numeric
-        inputmode="numeric"
+        autocomplete="off"
       />
       <div class="timer__edit-actions">
-        <AButton variant="ghost" size="sm" @click="editing = false">{{
-          t('timer.cancel')
-        }}</AButton>
+        <AButton variant="ghost" size="sm" @click="stopEdit">{{ t('timer.cancel') }}</AButton>
         <AButton type="submit" size="sm" :loading="busy">{{ t('timer.set') }}</AButton>
       </div>
     </form>
     <div v-else class="timer__clock" :class="{ 'timer__clock--up': timesUp }">
       <ATimer
+        ref="digits"
         :seconds="seconds"
         size="lg"
         :paused="timer.state !== 'running'"

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
-import { json, lastOf, stubLocalStorage } from '@/__tests__/fetchMock'
+import { deferred, json, lastOf, stubLocalStorage } from '@/__tests__/fetchMock'
+import { defaultSettings } from '@/features/settings/store'
 import type { AuctionSummary } from '@/shared/api/contract'
 import { cleanup, commands, mountBoard, page } from './boardHarness'
 import { bid, lot, meta, sampleState, state, timer } from '../__fixtures__/builders'
@@ -353,5 +354,364 @@ describe('QA round 2', () => {
     const scroller = wrapper.get('[data-test="queue-scroll"]')
     expect(scroller.find('[data-test="bid-card"]').exists()).toBe(true)
     expect(scroller.find('select[data-test="queue-sort"]').exists()).toBe(false)
+  })
+})
+
+describe('hide amounts covers every dialog and label (M1 review H9)', () => {
+  const save = (id: string, name: string, kind: string) => ({
+    id,
+    kind,
+    name,
+    auctionType: 'games',
+    typeLabel: '',
+    lotCount: 2,
+    total: 18_600,
+    createdAt: '2026-11-21T18:00:00Z',
+    updatedAt: '2026-11-21T18:00:00Z',
+  })
+
+  it('the lock popover starts empty and its label names no percentage', async () => {
+    const s = sampleState()
+    s.lots[1] = { ...s.lots[1]!, lockedBp: 2500 }
+    const { wrapper } = await mountBoard({ state: s, settings: hidden })
+    const triggers = wrapper.findAll('[data-test="lot-lock"]')
+    for (const trigger of triggers) expect(trigger.attributes('aria-label')).not.toMatch(/\d/)
+    for (const trigger of triggers) {
+      await trigger.trigger('click')
+      await flushPromises()
+      const input = page().get('input[data-test="lock-percent"]').element as HTMLInputElement
+      expect(input.value).toBe('')
+      await trigger.trigger('click')
+      await flushPromises()
+    }
+  })
+
+  it('without hiding, the lock popover still offers the current chance', async () => {
+    const { wrapper } = await mountBoard()
+    await wrapper.findAll('[data-test="lot-lock"]')[0]!.trigger('click')
+    await flushPromises()
+    const input = page().get('input[data-test="lock-percent"]').element as HTMLInputElement
+    expect(input.value).toMatch(/^\d+(\.\d+)?$/)
+  })
+
+  it('save totals are masked, the autosave of the blind table too', async () => {
+    const { wrapper } = await mountBoard({
+      settings: hidden,
+      routes: {
+        'GET /api/v1/saves': () =>
+          json(200, {
+            items: [save('s1', 'Friday', 'named'), save('auto', 'Autosave', 'autosave')],
+          }),
+      },
+    })
+    await wrapper.get('[data-test="tools-saves"]').trigger('click')
+    await flushPromises()
+    const items = [...document.querySelectorAll('[data-test="save-item"]')]
+    expect(items).toHaveLength(2)
+    for (const item of items) {
+      expect(item.textContent).toContain('•••••')
+      expect(item.textContent).not.toContain('18,600')
+    }
+  })
+
+  it('the import preview masks amounts', async () => {
+    const { wrapper } = await mountBoard({ settings: hidden })
+    await wrapper.get('[data-test="tools-import"]').trigger('click')
+    await flushPromises()
+    ;[...document.querySelectorAll<HTMLElement>('[role="tab"]')]
+      .find((t) => t.textContent?.trim() === 'Pasted list')
+      ?.click()
+    await flushPromises()
+    const list = document.querySelector<HTMLTextAreaElement>('textarea[data-test="import-list"]')!
+    list.value = 'Elden Ring, 1 500\nHades II, 700'
+    list.dispatchEvent(new Event('input'))
+    await flushPromises()
+    const preview = document.querySelector('[data-test="import-preview"]')?.textContent ?? ''
+    expect(preview).toContain('2 lots')
+    expect(preview).not.toMatch(/1,500|2,200|700/)
+  })
+
+  it('a CSV file read while hidden stays out of the visible text box (QA BUG-B)', async () => {
+    const { wrapper } = await mountBoard({ settings: hidden })
+    await wrapper.get('[data-test="tools-import"]').trigger('click')
+    await flushPromises()
+    ;[...document.querySelectorAll<HTMLElement>('[role="tab"]')]
+      .find((t) => t.textContent?.trim() === 'CSV')
+      ?.click()
+    await flushPromises()
+    const input = document.querySelector<HTMLInputElement>('[data-test="import-csv-file"]')!
+    Object.defineProperty(input, 'files', {
+      value: [new File(['name,cost\nElden Ring,1500\nHades,700'], 'lots.csv')],
+    })
+    input.dispatchEvent(new Event('change'))
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-test="import-csv-loaded"]')).not.toBeNull(),
+    )
+    const box = document.querySelector<HTMLTextAreaElement>('textarea[data-test="import-csv"]')!
+    expect(box.value).toBe('')
+    expect(document.querySelector('[data-test="import-csv-loaded"]')?.textContent).toContain(
+      'lots.csv (3 rows)',
+    )
+    const dialog = document.querySelector('[role="dialog"]')?.textContent ?? ''
+    expect(dialog).not.toMatch(/1500|1,500|700/)
+    expect(document.querySelector('[data-test="import-preview"]')?.textContent).toContain('2 lots')
+  })
+
+  it('queued bids keep the amount out of their label, the place menu and drag data', async () => {
+    const { wrapper } = await mountBoard({ settings: hidden })
+    const card = wrapper.findAll('[data-test="bid-card"]')[0]!
+    expect(card.attributes('aria-label')).toBe('Bid from night_owl_ru')
+    expect(card.get('[data-test="bid-place"]').attributes('aria-label') ?? '').not.toMatch(/\d/)
+    await card.get('[data-test="bid-place"]').trigger('click')
+    await flushPromises()
+    const dialog = document.querySelector('[role="dialog"]')
+    expect(dialog?.getAttribute('aria-label') ?? '').toBe(
+      'Place the bid from night_owl_ru in a lot',
+    )
+    const data = new Map<string, string>()
+    const event = new Event('dragstart', { bubbles: true }) as DragEvent
+    Object.defineProperty(event, 'dataTransfer', {
+      value: {
+        setData: (type: string, value: string) => data.set(type, value),
+        effectAllowed: 'none',
+      },
+    })
+    card.element.dispatchEvent(event)
+    expect(data.get('text/plain')).toBe('night_owl_ru')
+  })
+})
+
+describe('board state across auctions and endings (M1 review M28, L36)', () => {
+  const next: AuctionSummary = {
+    id: 'auc-2',
+    name: 'Saturday',
+    type: 'games',
+    typeLabel: '',
+    status: 'live',
+    createdAt: '2026-11-21T21:00:00Z',
+  }
+  const endedOp = (seq: number) => ({
+    seq,
+    type: 'AuctionEnded',
+    at: '',
+    actor: { kind: 'streamer' as const },
+    ops: [
+      {
+        op: 'auction' as const,
+        auction: meta({ status: 'ended', endedAt: '2026-11-21T20:00:00Z' }),
+      },
+    ],
+  })
+
+  it('a new auction closes dialogs, clears the search and the clear-all confirmation', async () => {
+    let calls = 0
+    const { wrapper, fake } = await mountBoard({
+      routes: {
+        'GET /api/v1/auctions/current': () => {
+          calls += 1
+          return calls === 1
+            ? json(200, {
+                auction: { ...next, id: 'auc-1', name: 'Friday games night' },
+              })
+            : json(200, { auction: next })
+        },
+      },
+    })
+    await wrapper.get('input[data-test="lot-search"]').setValue('elden')
+    await wrapper.get('[data-test="tools-clear"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-test="clear-confirm"]')).not.toBeNull()
+    emitAuctionAnnouncement({ auctionId: 'auc-2', status: 'live' })
+    await flushPromises()
+    expect(useAuctionStore().current?.id).toBe('auc-2')
+    expect(document.querySelector('[data-test="clear-confirm"]')).toBeNull()
+    const second = sampleState()
+    second.auction = meta({ id: 'auc-2', name: 'Saturday' })
+    fake.snapshot('auc-2', second)
+    await flushPromises()
+    expect((wrapper.get('input[data-test="lot-search"]').element as HTMLInputElement).value).toBe(
+      '',
+    )
+  })
+
+  it('a save name taken in another tab still offers the overwrite (M28)', async () => {
+    let lists = 0
+    const save = {
+      id: 's9',
+      kind: 'named',
+      name: 'Friday',
+      auctionType: 'games',
+      typeLabel: '',
+      lotCount: 1,
+      total: 1,
+      createdAt: '2026-11-21T18:00:00Z',
+      updatedAt: '2026-11-21T18:00:00Z',
+    }
+    const { wrapper } = await mountBoard({
+      routes: {
+        'GET /api/v1/saves': () => json(200, { items: (lists += 1) === 1 ? [] : [save] }),
+        'POST /api/v1/saves': () => json(409, { code: 'save_name_taken', message: 'x' }),
+      },
+    })
+    await wrapper.get('[data-test="tools-saves"]').trigger('click')
+    await flushPromises()
+    const input = document.querySelector<HTMLInputElement>('[data-test="save-create"] input')!
+    input.value = 'friday'
+    input.dispatchEvent(new Event('input'))
+    document
+      .querySelector('[data-test="save-create"]')
+      ?.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushPromises()
+    expect(document.querySelector('[data-test="save-overwrite-taken"]')?.textContent).toContain(
+      'Friday',
+    )
+  })
+
+  it('the import dialog forgets a too-big file when reopened (M28)', async () => {
+    const { wrapper } = await mountBoard()
+    await wrapper.get('[data-test="tools-import"]').trigger('click')
+    await flushPromises()
+    const input = document.querySelector<HTMLInputElement>('[data-test="import-file"]')!
+    const file = new File(['{}'], 'big.json')
+    Object.defineProperty(file, 'size', { value: 3 * 1024 * 1024 })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    input.dispatchEvent(new Event('change'))
+    await flushPromises()
+    expect(document.querySelector('[data-test="import-too-big"]')).not.toBeNull()
+    ;(document.querySelector('[data-test="modal-close"]') as HTMLButtonElement).click()
+    await flushPromises()
+    await wrapper.get('[data-test="tools-import"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-test="import-too-big"]')).toBeNull()
+  })
+
+  it('an ending closes inline rename and timer forms (L36)', async () => {
+    const { wrapper, fake } = await mountBoard()
+    await wrapper.get('[data-test="auction-rename"]').trigger('click')
+    await wrapper.findAll('[data-test="lot-rename"]')[0]!.trigger('click')
+    await wrapper.get('[data-test="timer-digits"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="auction-rename-form"]').exists()).toBe(true)
+    expect(wrapper.find('.lot-row__rename').exists()).toBe(true)
+    expect(wrapper.find('[data-test="timer-edit"]').exists()).toBe(true)
+    fake.events('auc-1', [endedOp(13)])
+    await flushPromises()
+    expect(wrapper.find('[data-test="auction-rename-form"]').exists()).toBe(false)
+    expect(wrapper.find('.lot-row__rename').exists()).toBe(false)
+    expect(wrapper.find('[data-test="timer-edit"]').exists()).toBe(false)
+  })
+
+  it('the timer field does not ask for a digits-only keyboard (L36)', async () => {
+    const { wrapper } = await mountBoard()
+    await wrapper.get('[data-test="timer-digits"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="timer-edit"] input').attributes('inputmode')).toBeUndefined()
+  })
+
+  it('Escape and Cancel give focus back to the control that opened the form (nit)', async () => {
+    const { wrapper } = await mountBoard()
+    document.body.append(wrapper.element)
+    await wrapper.get('[data-test="auction-rename"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="auction-rename-form"]').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="auction-rename"]').element)
+
+    await wrapper.findAll('[data-test="lot-rename"]')[0]!.trigger('click')
+    await flushPromises()
+    await wrapper.get('.lot-row__rename').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.findAll('[data-test="lot-rename"]')[0]!.element)
+
+    await wrapper.get('[data-test="timer-digits"]').trigger('click')
+    await flushPromises()
+    const cancel = wrapper
+      .findAll('[data-test="timer-edit"] button')
+      .find((b) => b.text() === 'Cancel')!
+    await cancel.trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="timer-digits"]').element)
+  })
+})
+
+describe('focus after deleting a lot from its own menu (review follow-up to M27)', () => {
+  it('moves focus to the row now in its place, not to the page', async () => {
+    const { wrapper, fake } = await mountBoard({
+      settings: {
+        display: {
+          showChances: true,
+          hideAmounts: false,
+          pinning: false,
+          queueSort: 'oldest',
+          lotSort: 'number',
+        },
+      },
+    })
+    document.body.append(wrapper.element)
+    const rows = () => wrapper.findAll('[data-test="lot-row"]')
+    const trigger = rows()[1]!.get('[data-test="lot-actions"]').element as HTMLButtonElement
+    trigger.focus()
+    trigger.click()
+    await flushPromises()
+    const panel = document.querySelector<HTMLElement>('[role="dialog"][data-owner]')!
+    expect(panel.contains(document.activeElement)).toBe(true)
+    // The delete's WebSocket event arrives before the HTTP reply closes the menu.
+    fake.events('auc-1', [
+      {
+        seq: 13,
+        type: 'LotDeleted',
+        at: '',
+        actor: { kind: 'streamer' },
+        ops: [{ op: 'lot.remove', lotId: 'lot-2' }],
+      },
+    ])
+    await flushPromises()
+    expect(document.activeElement).not.toBe(document.body)
+    expect(rows()[1]!.element.contains(document.activeElement)).toBe(true)
+    expect(rows()[1]!.attributes('data-lot-id')).toBe('lot-3')
+  })
+})
+
+describe('amounts stay hidden until the settings are known (review)', () => {
+  it('a board whose settings failed to load masks amounts and chances', async () => {
+    const { wrapper } = await mountBoard({
+      routes: { 'GET /api/v1/settings': () => json(503, { code: 'unavailable', message: 'x' }) },
+    })
+    expect(wrapper.findAll('[data-test="lot-total"]').map((n) => n.text())).toEqual([
+      '•••••',
+      '•••••',
+      '•••••',
+      '•••••',
+    ])
+    expect(wrapper.findAll('[data-test="lot-chance"]').every((c) => c.text() === '•••')).toBe(true)
+  })
+
+  it('explains the masking and retries the settings (review)', async () => {
+    let fail = true
+    const { wrapper } = await mountBoard({
+      routes: {
+        'GET /api/v1/settings': () =>
+          fail ? json(503, { code: 'unavailable', message: 'x' }) : json(200, defaultSettings()),
+      },
+    })
+    expect(wrapper.get('[data-test="settings-failed"]').text()).toContain(
+      'amounts and chances stay hidden',
+    )
+    fail = false
+    await wrapper.get('[data-test="settings-failed"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="settings-failed"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-test="lot-total"]')[0]?.text()).not.toBe('•••••')
+  })
+
+  it('shows them once the settings say amounts are visible', async () => {
+    const settings = deferred<Response>()
+    const { wrapper } = await mountBoard({
+      routes: { 'GET /api/v1/settings': () => settings.promise },
+    })
+    expect(wrapper.findAll('[data-test="lot-total"]')[0]?.text()).toBe('•••••')
+    settings.resolve(json(200, defaultSettings()))
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="lot-total"]')[0]?.text()).not.toBe('•••••')
   })
 })

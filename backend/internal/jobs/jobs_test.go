@@ -4,10 +4,12 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 
+	"auc/backend/internal/auth"
 	"auc/backend/internal/platform/db/dbtest"
 	"auc/backend/internal/wheel"
 )
@@ -68,5 +70,74 @@ func TestWheelExpireDeletesExpiredLists(t *testing.T) {
 	}
 	if _, err := NewWorkerClient(Deps{Pool: pool, Logger: logger, WheelStore: wheel.NewStore(pool, wheel.Options{})}); err != nil {
 		t.Fatalf("worker client with the wheel job: %v", err)
+	}
+}
+
+// M1 review L8: the periodic jobs are unique per period, so a restart (RunOnStart) or a
+// second replica does not queue a duplicate.
+func TestPeriodicJobsAreUnique(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler)
+	c, err := NewWorkerClient(Deps{Pool: pool, Logger: logger, WheelStore: wheel.NewStore(pool, wheel.Options{})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []river.JobArgs{SessionCleanupArgs{}, WheelExpireArgs{}} {
+		first, err := c.Insert(ctx, args, nil)
+		if err != nil || first.UniqueSkippedAsDuplicate {
+			t.Fatalf("%s first insert: %+v, %v", args.Kind(), first, err)
+		}
+		second, err := c.Insert(ctx, args, nil)
+		if err != nil || !second.UniqueSkippedAsDuplicate || second.Job.ID != first.Job.ID {
+			t.Fatalf("%s second insert was not deduplicated: %+v, %v", args.Kind(), second, err)
+		}
+	}
+}
+
+// Missing test of the M1 review: the worker client really runs the session cleanup.
+func TestWorkerRunsSessionCleanup(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler)
+	user := uuid.Must(uuid.NewV7()).String()
+	for _, q := range []string{
+		`INSERT INTO users (id) VALUES ($1)`,
+		`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (sha256($1::text::bytea), $1::uuid, now() - interval '1 hour')`,
+		`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (sha256(('live' || $1::text)::bytea), $1::uuid, now() + interval '1 hour')`,
+	} {
+		if _, err := pool.Exec(ctx, q, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := NewWorkerClient(Deps{Pool: pool, Logger: logger, AuthStore: auth.NewStore(pool), WheelStore: wheel.NewStore(pool, wheel.Options{})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if err := c.Start(runCtx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		stopCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		if err := c.Stop(stopCtx); err != nil {
+			t.Errorf("stop: %v", err)
+		}
+	}()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM sessions`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 1 {
+			return // the expired one is gone, the live one stays
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d sessions left; the cleanup (RunOnStart) did not run", n)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

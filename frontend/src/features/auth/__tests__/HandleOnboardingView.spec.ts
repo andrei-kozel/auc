@@ -198,6 +198,29 @@ describe('HandleOnboardingView', () => {
     expect(router.currentRoute.value.fullPath).toBe('/')
   })
 
+  it('never returns to the login page or the picker itself (L27)', async () => {
+    api({ 'POST /api/v1/me/handle': () => json(201, streamer('carlic_live')) })
+    const { wrapper, router } = await setup(
+      `/onboarding/handle?returnTo=${encodeURIComponent('/login/?returnTo=/history')}`,
+    )
+    await wait(300)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/history')
+  })
+
+  it('keeps the field read-only while the claim is out (nit)', async () => {
+    const claim = deferred<Response>()
+    api({ 'POST /api/v1/me/handle': () => claim.promise })
+    const { wrapper, input } = await setup()
+    await wait(300)
+    await wrapper.get('form').trigger('submit')
+    expect(input.attributes('readonly')).toBeDefined()
+    claim.resolve(json(409, { code: 'handle_taken', message: 'taken' }))
+    await flushPromises()
+    expect(input.attributes('readonly')).toBeUndefined()
+  })
+
   it('shows a handle taken meanwhile inline', async () => {
     api({ 'POST /api/v1/me/handle': () => json(409, { code: 'handle_taken', message: 'taken' }) })
     const { wrapper, router, error } = await setup()

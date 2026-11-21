@@ -27,8 +27,15 @@ const visibleBids = computed(() =>
 )
 const list = ref<HTMLElement>()
 const heading = ref<HTMLElement>()
-// After a placed/deleted card disappears, keep focus on the card now in its place.
-useFocusRecovery(list, 'li', visibleBids, () => heading.value)
+const addToggle = ref<InstanceType<typeof AButton>>()
+// After a placed/deleted card disappears, keep focus on the card now in its place; after the
+// last one, on "Add bid" (else the heading), never on the page itself.
+useFocusRecovery(
+  list,
+  'li',
+  visibleBids,
+  () => (addToggle.value?.$el as HTMLElement | undefined) ?? heading.value,
+)
 const hidden = computed(() => Math.max(0, props.bids.length - shown.value))
 const form = ref<InstanceType<typeof AddQueueBidForm>>()
 
@@ -90,6 +97,7 @@ defineExpose({ focusAdd, focusQueue })
     <template v-if="!readonly">
       <AButton
         v-if="!adding"
+        ref="addToggle"
         variant="ghost"
         size="sm"
         icon-start="plus"

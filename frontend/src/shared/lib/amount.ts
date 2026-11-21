@@ -5,6 +5,8 @@
  * when the text is not a whole number.
  */
 export function parseAmount(text: string): number | undefined {
+  // A grouping "," or "." next to a space is a list, not a number ("7, 100", "1 ,000").
+  if (/[.,]\s|\s[.,]/u.test(text.trim())) return undefined
   let value = text
     .trim()
     .replace(/[\s  _']/g, '')
@@ -16,10 +18,12 @@ export function parseAmount(text: string): number | undefined {
   } else if (value.startsWith('+')) {
     value = value.slice(1)
   }
-  if (/^\d{1,3}([.,]\d{3})+$/.test(value)) value = value.replace(/[.,]/g, '')
+  // One grouping separator throughout: "1,000,000" or "1.000.000", never "1,000.000".
+  if (/^\d{1,3}([.,])\d{3}(?:\1\d{3})*$/.test(value)) value = value.replace(/[.,]/g, '')
   if (!/^\d+$/.test(value)) return undefined
   const result = sign * Number(value)
-  return Number.isSafeInteger(result) ? result : undefined
+  if (!Number.isSafeInteger(result)) return undefined
+  return result === 0 ? 0 : result // "-0" is 0
 }
 
 /**
@@ -28,7 +32,8 @@ export function parseAmount(text: string): number | undefined {
  */
 export function parseDuration(text: string): number | undefined {
   const value = text.trim()
-  if (/^\d+$/.test(value)) return Number(value) * 60_000
+  const safe = (ms: number) => (Number.isSafeInteger(ms) ? ms : undefined)
+  if (/^\d+$/.test(value)) return safe(Number(value) * 60_000)
   const parts = value.split(':')
   if (parts.length < 2 || parts.length > 3) return undefined
   if (!parts.every((part) => /^\d+$/.test(part))) return undefined
@@ -36,8 +41,8 @@ export function parseDuration(text: string): number | undefined {
   const [a = 0, b = 0, c] = numbers
   if (c === undefined) {
     if (b > 59) return undefined
-    return (a * 60 + b) * 1000
+    return safe((a * 60 + b) * 1000)
   }
   if (b > 59 || c > 59) return undefined
-  return (a * 3600 + b * 60 + c) * 1000
+  return safe((a * 3600 + b * 60 + c) * 1000)
 }

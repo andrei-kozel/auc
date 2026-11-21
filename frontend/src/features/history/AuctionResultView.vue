@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
 import { ABanner, AButton, AChip, ASkeleton, ATable, ATd, ATh, ATr } from '@/shared/ui'
@@ -7,8 +7,10 @@ import { api, isApiError } from '@/shared/api/http'
 import { CodeAuctionNotFound, type AuctionState, type Lot } from '@/shared/api/contract'
 import { CodeNotFound } from '@/shared/api/generated/dto'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
-import { useFormat } from '@/shared/i18n/format'
+import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import AppShell from '@/features/shell/AppShell.vue'
+import { useSettingsStore } from '@/features/settings/store'
+import SettingsFailedNotice from '@/features/settings/components/SettingsFailedNotice.vue'
 import { auctionTypeLabel, chipType, lotTypeLabel } from '@/features/auction/auctionTypes'
 import { chanceOf, sumEffective, tableOf, visibleLots } from '@/features/auction/derive'
 import { downloadText, lotsFileName, toLotsFile } from '@/features/auction/lotsFile'
@@ -20,10 +22,20 @@ const props = defineProps<{ id: string }>()
 const { t } = useI18n()
 const fmt = useFormat()
 const router = useRouter()
+const settingsStore = useSettingsStore()
+/**
+ * Hide amounts covers history too (product owner): amounts and chances are masked while the
+ * setting is on, and until the settings are known, so a blind auction never flashes its numbers.
+ */
+const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
+
+void settingsStore.ensureLoaded().catch(() => {})
 
 const state = shallowRef<AuctionState | null>(null)
 const status = ref<'loading' | 'ready' | 'error'>('loading')
 const failure = ref('')
+/** The error may go away by itself (network, server busy): offer Retry. */
+const retryable = ref(false)
 
 const lots = computed<Lot[]>(() =>
   state.value ? visibleLots(state.value.lots, { pinning: false, lotSort: 'amount' }) : [],
@@ -39,18 +51,31 @@ const bidCount = computed(() =>
 )
 const total = computed(() => lots.value.reduce((s, lot) => s + lot.total, 0))
 
+let request: AbortController | undefined
+
 async function load(id: string) {
+  // Only the latest request may answer: /history/a1 → /history/a2 must never show a1 under a2.
+  request?.abort()
+  const mine = new AbortController()
+  request = mine
   status.value = 'loading'
   try {
-    state.value = await api.get<AuctionState>(`/api/v1/auctions/${encodeURIComponent(id)}`)
+    const result = await api.get<AuctionState>(`/api/v1/auctions/${encodeURIComponent(id)}`, {
+      signal: mine.signal,
+    })
+    if (request !== mine) return
+    state.value = result
     status.value = 'ready'
   } catch (error) {
-    failure.value =
-      isApiError(error, CodeAuctionNotFound) || isApiError(error, CodeNotFound)
-        ? t('history.notFound')
-        : isApiError(error) && error.status === 403
-          ? t('board.forbidden')
-          : `${t('history.resultLoadFailed')} ${apiErrorMessage(error, t)}`
+    if (request !== mine || mine.signal.aborted) return
+    const notFound = isApiError(error, CodeAuctionNotFound) || isApiError(error, CodeNotFound)
+    const forbidden = isApiError(error) && error.status === 403
+    failure.value = notFound
+      ? t('history.notFound')
+      : forbidden
+        ? t('board.forbidden')
+        : `${t('history.resultLoadFailed')} ${apiErrorMessage(error, t)}`
+    retryable.value = !notFound && !forbidden
     status.value = 'error'
   }
 }
@@ -60,6 +85,11 @@ watch(
   (id) => void load(id),
   { immediate: true },
 )
+
+onBeforeUnmount(() => {
+  request?.abort()
+  request = undefined
+})
 
 function exportLots() {
   const auction = meta.value
@@ -74,6 +104,7 @@ function exportLots() {
 }
 
 function chanceText(lot: Lot): string {
+  if (hideAmounts.value) return maskedAmount
   const chance = chanceOf(lot, sum.value)
   return chance === null ? '—' : `${fmt.pct(chance)}%`
 }
@@ -83,6 +114,8 @@ function chanceText(lot: Lot): string {
   <AppShell>
     <div class="result">
       <RouterLink to="/history" class="result__back">← {{ t('history.back') }}</RouterLink>
+
+      <SettingsFailedNotice />
 
       <section
         v-if="status === 'loading'"
@@ -94,9 +127,14 @@ function chanceText(lot: Lot): string {
         <ASkeleton v-for="n in 5" :key="n" shape="block" height="40px" />
       </section>
 
-      <ABanner v-else-if="status === 'error'" tone="danger" data-test="result-error">{{
-        failure
-      }}</ABanner>
+      <ABanner v-else-if="status === 'error'" tone="danger" data-test="result-error"
+        >{{ failure }}
+        <template v-if="retryable" #actions>
+          <AButton variant="secondary" size="sm" data-test="result-retry" @click="load(id)">{{
+            t('common.retry')
+          }}</AButton>
+        </template>
+      </ABanner>
 
       <template v-else-if="state && meta">
         <header class="result__header">
@@ -117,7 +155,7 @@ function chanceText(lot: Lot): string {
               t('history.counts', {
                 lots: fmt.count('lots', lots.length),
                 bids: fmt.count('bids', bidCount),
-                total: fmt.num(total),
+                total: fmt.amount(total, hideAmounts),
               })
             }}
           </p>
@@ -139,14 +177,17 @@ function chanceText(lot: Lot): string {
         >
           {{
             winner?.lotName
-              ? t('history.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
+              ? hideAmounts
+                ? t('history.winnerHidden', { name: winner.lotName })
+                : t('history.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
               : t('history.noWinner')
           }}
           <template v-if="winner?.lotName" #meta>
             <span data-test="result-method">{{
               winner.method === 'wheel' ? t('history.methodWheel') : t('history.methodTopBid')
             }}</span>
-            <template v-if="chances">
+            <!-- Chances reveal the standings: hidden with the amounts. -->
+            <template v-if="!hideAmounts && chances">
               ·
               <span class="a-num" data-test="result-chance">{{
                 t('history.chance', { chance: fmt.pct(chances.chance) })
@@ -156,7 +197,7 @@ function chanceText(lot: Lot): string {
                 t('history.atOrBelow', { chance: fmt.pct(chances.atOrBelow) })
               }}</span>
             </template>
-            <template v-else> · {{ t('history.chanceUnknown') }}</template>
+            <template v-else-if="!hideAmounts"> · {{ t('history.chanceUnknown') }}</template>
           </template>
         </ABanner>
 
@@ -167,6 +208,7 @@ function chanceText(lot: Lot): string {
               variant="secondary"
               size="sm"
               icon-start="external-link"
+              :disabled="lots.length === 0"
               data-test="result-export"
               @click="exportLots"
             >
@@ -203,8 +245,12 @@ function chanceText(lot: Lot): string {
                     lotTypeLabel(lot.type, meta, t)
                   }}</AChip></ATd
                 >
-                <ATd numeric>{{ fmt.num(lot.total) }}</ATd>
-                <ATd numeric>{{ chanceText(lot) }}</ATd>
+                <ATd numeric
+                  ><span :class="{ 'a-hidden-amount': hideAmounts }" data-test="result-total">{{
+                    fmt.amount(lot.total, hideAmounts)
+                  }}</span></ATd
+                >
+                <ATd numeric data-test="result-chance-cell">{{ chanceText(lot) }}</ATd>
               </ATr>
             </tbody>
           </ATable>

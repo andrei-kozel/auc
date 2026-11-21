@@ -20,13 +20,33 @@ type Handler struct {
 	OnChange func(userID string, s dto.Settings)
 }
 
+// user is the logged-in user; without one (a route mounted without auth.RequireUser) it
+// answers 401 and returns false.
+func user(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
+	u, ok := auth.UserFrom(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, dto.CodeUnauthorized, "log in first")
+	}
+	return u, ok
+}
+
+// unavailable logs a database failure and answers 503 with Retry-After, like the engine
+// routes (m1-design §4.9), so clients retry.
+func (h *Handler) unavailable(w http.ResponseWriter, r *http.Request, op string, err error) {
+	h.Logger.ErrorContext(r.Context(), "settings: "+op, "err", err, "request_id", httpx.RequestID(r.Context()))
+	w.Header().Set("Retry-After", "1")
+	httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
+}
+
 // Get handles GET /api/v1/settings.
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
-	u, _ := auth.UserFrom(r.Context())
+	u, ok := user(w, r)
+	if !ok {
+		return
+	}
 	s, err := h.Store.Get(r.Context(), u.ID)
 	if err != nil {
-		h.Logger.ErrorContext(r.Context(), "settings: get", "err", err, "request_id", httpx.RequestID(r.Context()))
-		httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
+		h.unavailable(w, r, "get", err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, s)
@@ -34,7 +54,10 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 
 // Put handles PUT /api/v1/settings.
 func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
-	u, _ := auth.UserFrom(r.Context())
+	u, ok := user(w, r)
+	if !ok {
+		return
+	}
 	// Wheel is a pointer here so a body without it (a client from before M2) keeps the stored
 	// wheel settings instead of failing validation or resetting them.
 	var body struct {
@@ -42,7 +65,7 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 		Wheel *dto.WheelSettings `json:"wheel"`
 	}
 	if err := httpx.DecodeJSON(r, &body); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, dto.CodeBadRequest, "invalid JSON body")
+		httpx.WriteDecodeError(w, err) // 413 for an over-limit body, else 400
 		return
 	}
 	in := body.Settings
@@ -52,8 +75,7 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 		// The wheel of the stored version: if that is not in.Version, Put refuses anyway.
 		cur, err := h.Store.Get(r.Context(), u.ID)
 		if err != nil {
-			h.Logger.ErrorContext(r.Context(), "settings: put", "err", err, "request_id", httpx.RequestID(r.Context()))
-			httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
+			h.unavailable(w, r, "put", err)
 			return
 		}
 		in.Wheel = cur.Wheel
@@ -75,8 +97,7 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusForbidden, dto.CodeHandleRequired, "pick a handle first")
 		return
 	case err != nil:
-		h.Logger.ErrorContext(r.Context(), "settings: put", "err", err, "request_id", httpx.RequestID(r.Context()))
-		httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
+		h.unavailable(w, r, "put", err)
 		return
 	}
 	if h.OnChange != nil {

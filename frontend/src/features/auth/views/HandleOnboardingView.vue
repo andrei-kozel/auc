@@ -12,7 +12,7 @@ import {
   CodeHandleTaken,
   CodeHasHandle,
 } from '@/shared/api/generated/dto'
-import { sanitizeReturnTo } from '@/shared/lib/returnTo'
+import { afterAuthTarget } from '@/shared/lib/returnTo'
 import { useAuthStore } from '../store'
 import { localHandleProblem } from '../handle'
 import { useHandleAvailability, type HandleReason } from '../useHandleAvailability'
@@ -23,7 +23,7 @@ const auth = useAuthStore()
 const { t } = useI18n()
 
 const app = computed(() => t('app.name'))
-const returnTo = computed(() => sanitizeReturnTo(route.query.returnTo))
+const returnTo = computed(() => afterAuthTarget(route.query.returnTo))
 const host = window.location.host
 
 const handle = ref((auth.me?.suggestedHandle ?? '').toLowerCase())
@@ -176,6 +176,7 @@ async function logOut() {
             autocomplete="off"
             autocapitalize="none"
             spellcheck="false"
+            :readonly="submitting"
             data-test="handle-input"
             @input="lowerCaseField"
           >

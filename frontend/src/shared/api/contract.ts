@@ -149,6 +149,13 @@ export const MaxTypeLabelLength = 40
 export const MaxNicknameLength = 64
 export const MaxMessageLength = 500
 export const MaxBidAmount = 1_000_000_000
+/** Bid records per auction at the server's default config (MAX_BIDS_PER_AUCTION). */
+export const MaxBidsPerAuction = 10_000
+/**
+ * Largest amount of one saved or imported lot (domain ValidateSavedLots: MaxBids × MaxBidAmount,
+ * 1e13), so a big lot exported from the board imports back.
+ */
+export const MaxSavedLotAmount = MaxBidsPerAuction * MaxBidAmount
 export const MaxTimerMs = 86_400_000
 export const MaxSplitParts = 20
 export const MaxMergeSources = 50

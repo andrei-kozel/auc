@@ -50,6 +50,12 @@ function onKeydown(action: HotkeyAction, event: KeyboardEvent) {
     : ''
   recording.value = null
 }
+
+function reset() {
+  resetHotkeys()
+  recording.value = null
+  message.value = ''
+}
 </script>
 
 <template>
@@ -75,7 +81,7 @@ function onKeydown(action: HotkeyAction, event: KeyboardEvent) {
   </ul>
   <p class="hotkeys__message" aria-live="polite" data-test="hotkey-message">{{ message }}</p>
   <div>
-    <AButton variant="ghost" size="sm" icon-start="reset" @click="resetHotkeys">{{
+    <AButton variant="ghost" size="sm" icon-start="reset" @click="reset">{{
       t('hotkeys.reset')
     }}</AButton>
   </div>

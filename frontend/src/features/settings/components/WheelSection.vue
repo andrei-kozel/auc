@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, toRaw, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AInput, ASegmented, AStepper } from '@/shared/ui'
 import {
@@ -21,6 +21,10 @@ import SettingRow from './SettingRow.vue'
  * image (built-in or an https address with a live preview). Edits the settings draft; emits
  * `valid` like the other sections.
  */
+const props = defineProps<{
+  /** Changes when the draft is replaced wholesale (discard, use the other tab's settings). */
+  resetKey?: number
+}>()
 const model = defineModel<WheelSettings>({ required: true })
 const emit = defineEmits<{ valid: [ok: boolean] }>()
 
@@ -112,6 +116,17 @@ const urlInvalid = computed(() => kind.value === 'url' && !urlValid.value)
 watch([rangeInvalid, urlInvalid], ([range, url]) => emit('valid', !range && !url), {
   immediate: true,
 })
+
+// The draft was replaced: drop an address that was being typed and report validity again (the
+// parent cleared its list of invalid sections).
+watch(
+  () => props.resetKey,
+  async () => {
+    urlText.value = model.value.centerImage.url ?? ''
+    await nextTick()
+    emit('valid', !rangeInvalid.value && !urlInvalid.value)
+  },
+)
 
 /**
  * The preview loads only a complete, valid https address, and only once typing paused, so the

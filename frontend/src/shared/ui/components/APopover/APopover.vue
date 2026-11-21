@@ -22,6 +22,11 @@ const props = withDefaults(
 const open = defineModel<boolean>('open', { default: false })
 const uid = useId()
 const panelId = `a-popover-${uid}`
+/**
+ * The panel is teleported out of the trigger's subtree; `data-owner` names the root that owns
+ * it, so focus inside the panel can still count as focus "in" the owner (useFocusRecovery).
+ */
+const ownerId = `a-popover-owner-${uid}`
 const root = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
 
@@ -140,7 +145,9 @@ function onPanelKeydown(event: KeyboardEvent) {
 }
 
 let frame = 0
-function onViewportChange() {
+function onViewportChange(event: Event) {
+  // Scrolling a list inside the panel does not move the trigger.
+  if (event.type === 'scroll' && panel.value?.contains(event.target as Node | null)) return
   if (frame) return
   frame = requestAnimationFrame(() => {
     frame = 0
@@ -156,14 +163,31 @@ function listen(on: boolean) {
   window[method]('resize', onViewportChange)
 }
 
+/**
+ * Moves focus into the panel once it can take it: the panel is `visibility: hidden` until it has
+ * been placed, and browsers do not focus hidden elements, so wait for the render that shows it
+ * (and one more frame if it is still hidden). Focus goes to the first focusable item, else the
+ * panel itself.
+ */
+async function focusPanel() {
+  await nextTick()
+  const el = panel.value
+  if (!open.value || !el) return
+  if (getComputedStyle(el).visibility === 'hidden')
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  if (!open.value || panel.value !== el) return
+  ;(focusableIn(el)[0] ?? el).focus()
+}
+
 watch(open, async (isOpen) => {
   if (typeof document === 'undefined') return
   if (isOpen) {
     placed.value = false
     listen(true)
     await nextTick()
+    if (!open.value) return // closed again before it rendered
     reposition()
-    panel.value?.focus()
+    await focusPanel()
   } else {
     listen(false)
   }
@@ -176,7 +200,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <span ref="root" class="a-popover" @keydown="onKeydown">
+  <span :id="ownerId" ref="root" class="a-popover" @keydown="onKeydown">
     <slot name="trigger" :toggle="toggle" :open="open" :trigger-props="triggerProps" />
     <Teleport :to="to" defer>
       <Transition name="a-popover">
@@ -189,6 +213,7 @@ onBeforeUnmount(() => {
           :style="panelStyle"
           role="dialog"
           :aria-label="label"
+          :data-owner="ownerId"
           tabindex="-1"
           @keydown="onPanelKeydown"
         >

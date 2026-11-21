@@ -1,5 +1,7 @@
 package auction
 
+import "strings"
+
 // Permission is a bit set of moderator permissions (ADR-0011). The streamer holds all of
 // them; presets (Helper, Moderator, Co-host) arrive with M4-02.
 type Permission uint32
@@ -24,6 +26,27 @@ const (
 
 // AllPermissions is what the streamer and the system hold.
 const AllPermissions = permEnd - 1
+
+// permissionNames are the names used in error messages, in bit order.
+var permissionNames = [...]string{
+	"placeBids", "editLots", "split", "delete", "changeAmounts", "reviewAI", "timer",
+	"pickWinner", "refunds", "viewAmounts", "undoOthers", "groupLots", "editSettings",
+}
+
+// String lists the permissions in p by name ("editLots+changeAmounts"); "none" when empty.
+// Error messages use it instead of a bit mask.
+func (p Permission) String() string {
+	var out []string
+	for i, name := range permissionNames {
+		if p&(1<<i) != 0 {
+			out = append(out, name)
+		}
+	}
+	if len(out) == 0 {
+		return "none"
+	}
+	return strings.Join(out, "+")
+}
 
 // Has reports whether every bit of want is set.
 func (p Permission) Has(want Permission) bool { return p&want == want }

@@ -122,6 +122,56 @@ describe('render isolation', () => {
     expect(rendered().length).toBeLessThan(60)
   })
 
+  const numberSort = {
+    display: {
+      showChances: true,
+      hideAmounts: false,
+      pinning: true,
+      queueSort: 'oldest' as const,
+      lotSort: 'number' as const,
+    },
+  }
+
+  /** jsdom has no layout: stand in for the browser's scroll position. */
+  function scrollTo(wrapper: VueWrapper, top: number) {
+    const scroller = wrapper.get('.a-table-scroll').element as HTMLElement
+    Object.defineProperty(scroller, 'scrollTop', { configurable: true, writable: true, value: top })
+    scroller.dispatchEvent(new Event('scroll'))
+    return scroller
+  }
+
+  it('starts from the top again after a search turns windowing off and back on (H8)', async () => {
+    const { wrapper } = await mountBoard({ state: bigState(500, 0), settings: numberSort })
+    const rendered = () => wrapper.findAll('[data-test="lot-name"]').map((n) => n.text())
+    scrollTo(wrapper, 47 * 300)
+    await vi.waitFor(() => expect(rendered()).toContain('Lot 300'))
+
+    const search = wrapper.get('input[data-test="lot-search"]')
+    await search.setValue('Lot 1') // 111 matches: no windowing, the table no longer scrolls
+    await flushPromises()
+    expect(rendered()).toHaveLength(111)
+    scrollTo(wrapper, 0) // what the browser does to an element that stopped scrolling
+
+    await search.setValue('')
+    await flushPromises()
+    expect(rendered()[0]).toBe('Lot 0')
+    expect(rendered().length).toBeGreaterThan(0)
+    expect(rendered().length).toBeLessThan(60)
+  })
+
+  it('keeps rows on screen when the table shrinks while scrolled down (H8)', async () => {
+    const { wrapper, fake } = await mountBoard({ state: bigState(500, 0), settings: numberSort })
+    const rendered = () => wrapper.findAll('[data-test="lot-name"]').map((n) => n.text())
+    const scroller = scrollTo(wrapper, 47 * 413)
+    await vi.waitFor(() => expect(rendered()).toContain('Lot 413'))
+
+    fake.snapshot('auc-1', bigState(210, 0))
+    await flushPromises()
+    expect(rendered()).toContain('Lot 209')
+    expect(rendered().length).toBeGreaterThan(10)
+    expect(scroller.scrollTop).toBeLessThanOrEqual(210 * 47)
+  })
+
   it('shows the queue 50 cards at a time', async () => {
     const { wrapper } = await mountBoard({ state: bigState(3, 120) })
     expect(wrapper.findAllComponents(BidCard)).toHaveLength(50)

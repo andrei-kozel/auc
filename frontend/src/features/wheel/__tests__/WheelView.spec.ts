@@ -622,3 +622,61 @@ describe('WheelView — design update (wheel page)', () => {
     expect(wrapper.find('[data-test="wheel-settings-open"]').text()).toBe('8–16 s')
   })
 })
+
+describe('WheelView — Hide amounts everywhere (review)', () => {
+  const hidden = { display: { ...defaultSettings().display, hideAmounts: true } }
+
+  it('masks chances while the settings failed to load', async () => {
+    const { wrapper } = await mountWheel({
+      routes: { 'GET /api/v1/settings': () => json(503, { code: 'unavailable', message: 'x' }) },
+    })
+    expect(wrapper.find('[data-test="wheel-slots"]').text()).not.toContain('%')
+    expect(wrapper.get('[data-test="settings-failed"]').text()).toContain(
+      'amounts and chances stay hidden',
+    )
+  })
+
+  it('a copied blind auction stays masked in the own list and on the own wheel', async () => {
+    const { wrapper } = await mountWheel({ path: '/wheel?source=own', settings: hidden })
+    await wrapper.find('[data-test="own-copy"]').trigger('click')
+    await flushPromises()
+    expect(page().find('[data-test="own-copy-hidden"]').text()).toContain('stay masked')
+    await page().find('[data-test="own-ask-confirm"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="own-amount-masked"]').map((n) => n.text())).toEqual([
+      '•••••',
+      '•••••',
+      '•••••',
+    ])
+    expect(wrapper.find('[data-test="own-table"] input[inputmode="numeric"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="own-total"]').text()).toContain('•••••')
+    expect(wrapper.get('[data-test="own-total"]').text()).not.toContain('1,000')
+    expect(wrapper.find('[data-test="wheel-slots"]').text()).not.toContain('%')
+
+    // "Show amounts" unmasks the editor only, for editing.
+    await wrapper.get('[data-test="own-show-amounts"] button').trigger('click')
+    expect(wrapper.findAll('[data-test="own-amount-masked"]')).toHaveLength(0)
+    expect(wrapper.get('[data-test="own-total"]').text()).toContain('1,000')
+    expect(wrapper.find('[data-test="wheel-slots"]').text()).not.toContain('%')
+  })
+
+  it('"Show amounts" is off again when the page is opened again', async () => {
+    const first = await mountWheel({ path: '/wheel?source=own', settings: hidden })
+    await first.wrapper.find('[data-test="own-copy"]').trigger('click')
+    await flushPromises()
+    await page().find('[data-test="own-ask-confirm"]').trigger('click')
+    await flushPromises()
+    await first.wrapper.get('[data-test="own-show-amounts"] button').trigger('click')
+    expect(first.wrapper.findAll('[data-test="own-amount-masked"]')).toHaveLength(0)
+    first.wrapper.unmount()
+    const second = await mountWheel({
+      path: '/wheel?source=own',
+      settings: hidden,
+      routes: {
+        'GET /api/v1/wheel': () =>
+          json(200, { version: 1, items: [{ name: 'A', amount: 5 }], spin: null }),
+      },
+    })
+    expect(second.wrapper.findAll('[data-test="own-amount-masked"]')).toHaveLength(1)
+  })
+})

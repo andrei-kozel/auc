@@ -136,7 +136,6 @@ func load(lookup lookupFunc) (Config, error) {
 		MaxBidsPerAuction:  e.int("MAX_BIDS_PER_AUCTION", DefaultMaxBidsPerAuction),
 		MaxLotsPerAuction:  e.int("MAX_LOTS_PER_AUCTION", DefaultMaxLotsPerAuction),
 		DatabaseURL:        e.str("DATABASE_URL", DefaultDatabaseURL),
-		DBMaxConns:         int32(e.int("DB_MAX_CONNS", 10)),
 		MigrateOnStart:     e.bool("MIGRATE_ON_START", true),
 		RedisURL:           e.str("REDIS_URL", ""),
 		EncryptionKey:      e.str("ENCRYPTION_KEY", ""),
@@ -194,8 +193,18 @@ func load(lookup lookupFunc) (Config, error) {
 	if cfg.MaxLotsPerAuction <= 0 || cfg.MaxLotsPerAuction > DefaultMaxLotsPerAuction {
 		e.fail("MAX_LOTS_PER_AUCTION", fmt.Errorf("must be between 1 and %d", DefaultMaxLotsPerAuction))
 	}
-	if cfg.DBMaxConns <= 0 {
-		e.fail("DB_MAX_CONNS", errors.New("must be positive"))
+	// Checked before the int32 conversion, so a huge value cannot wrap to a valid one.
+	if n := e.int("DB_MAX_CONNS", 10); n <= 0 || n > math.MaxInt32 {
+		e.fail("DB_MAX_CONNS", fmt.Errorf("must be between 1 and %d", math.MaxInt32))
+	} else {
+		cfg.DBMaxConns = int32(n)
+	}
+	if cfg.ShutdownTimeout <= 0 {
+		e.fail("SHUTDOWN_TIMEOUT", errors.New("must be positive"))
+	}
+	// The readiness wait is the first drain step: it must leave time for the others.
+	if cfg.DrainDelay < 0 || (cfg.ShutdownTimeout > 0 && cfg.DrainDelay >= cfg.ShutdownTimeout) {
+		e.fail("DRAIN_DELAY", errors.New("must be at least 0 and shorter than SHUTDOWN_TIMEOUT"))
 	}
 	if cfg.InternalAddr != "" && len(cfg.InternalSecret) < 32 {
 		e.fail("INTERNAL_SECRET", errors.New("must be at least 32 characters when INTERNAL_ADDR is set"))
@@ -288,7 +297,8 @@ func parseOrigins(e envReader, raw string) []string {
 			continue
 		}
 		u, err := url.Parse(o)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" ||
+			u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
 			e.fail("ALLOWED_ORIGINS", fmt.Errorf("%q is not an origin like https://example.com", o))
 			continue
 		}

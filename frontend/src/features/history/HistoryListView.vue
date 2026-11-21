@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, ref, shallowRef } from 'vue'
 import { winnerChances } from './winnerFacts'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
@@ -9,18 +9,28 @@ import type { AuctionList, AuctionSummary } from '@/shared/api/contract'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useFormat } from '@/shared/i18n/format'
 import AppShell from '@/features/shell/AppShell.vue'
+import { useSettingsStore } from '@/features/settings/store'
+import SettingsFailedNotice from '@/features/settings/components/SettingsFailedNotice.vue'
 import { auctionTypeLabel, chipType } from '@/features/auction/auctionTypes'
 
 /** /history: the streamer's ended auctions, newest first (M1-08; private in M1). */
 const { t } = useI18n()
 const fmt = useFormat()
 const router = useRouter()
+const settingsStore = useSettingsStore()
+/**
+ * Hide amounts covers history too (product owner): amounts and chances are masked while the
+ * setting is on, and until the settings are known, so a blind auction never flashes its numbers.
+ */
+const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
 
 const items = shallowRef<AuctionSummary[]>([])
 const cursor = ref<string | undefined>()
 const status = ref<'loading' | 'ready' | 'error'>('loading')
 const loadingMore = ref(false)
 const failure = ref('')
+/** Why the last "Load more" failed; the list and the button (to retry) stay. */
+const moreFailure = ref('')
 
 async function fetchPage(after?: string): Promise<AuctionList> {
   const query = new URLSearchParams({ status: 'ended', limit: '20' })
@@ -42,20 +52,24 @@ async function load() {
 }
 
 async function loadMore() {
-  if (!cursor.value) return
+  if (!cursor.value || loadingMore.value) return
   loadingMore.value = true
+  moreFailure.value = ''
   try {
     const page = await fetchPage(cursor.value)
     items.value = [...items.value, ...(page.items ?? [])]
     cursor.value = page.nextCursor || undefined
   } catch (error) {
-    failure.value = apiErrorMessage(error, t)
+    moreFailure.value = apiErrorMessage(error, t)
   } finally {
     loadingMore.value = false
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void settingsStore.ensureLoaded().catch(() => {})
+  void load()
+})
 </script>
 
 <template>
@@ -65,6 +79,8 @@ onMounted(load)
         <h1 class="a-text-h1">{{ t('history.title') }}</h1>
         <p class="history__lead">{{ t('history.lead') }}</p>
       </header>
+
+      <SettingsFailedNotice />
 
       <section
         v-if="status === 'loading'"
@@ -98,9 +114,11 @@ onMounted(load)
           <li v-for="item in items" :key="item.id" class="history__item" data-test="history-item">
             <div class="history__main">
               <h2 class="history__name">
-                <RouterLink :to="`/history/${item.id}`" class="history__link">{{
-                  item.name
-                }}</RouterLink>
+                <RouterLink
+                  :to="{ name: 'history-result', params: { id: item.id } }"
+                  class="history__link"
+                  >{{ item.name }}</RouterLink
+                >
               </h2>
               <p class="history__meta">
                 <AChip :type="chipType(item.type)">{{
@@ -115,10 +133,12 @@ onMounted(load)
               <p class="history__winner">
                 <template v-if="item.winner?.lotName">
                   {{
-                    t('history.winner', {
-                      name: item.winner.lotName,
-                      amount: fmt.num(item.winner.total),
-                    })
+                    hideAmounts
+                      ? t('history.winnerHidden', { name: item.winner.lotName })
+                      : t('history.winner', {
+                          name: item.winner.lotName,
+                          amount: fmt.num(item.winner.total),
+                        })
                   }}
                 </template>
                 <template v-else>{{ t('history.noWinner') }}</template>
@@ -128,7 +148,7 @@ onMounted(load)
                   item.winner.method === 'wheel'
                     ? t('history.methodWheel')
                     : t('history.methodTopBid')
-                }}<template v-if="winnerChances(item.winner)">
+                }}<template v-if="!hideAmounts && winnerChances(item.winner)">
                   ·
                   <span class="a-num">{{
                     t('history.chance', {
@@ -142,13 +162,16 @@ onMounted(load)
                   t('history.counts', {
                     lots: fmt.count('lots', item.lotCount ?? 0),
                     bids: fmt.count('bids', item.bidCount ?? 0),
-                    total: fmt.num(item.total ?? 0),
+                    total: fmt.amount(item.total ?? 0, hideAmounts),
                   })
                 }}
               </p>
             </div>
           </li>
         </ul>
+        <ABanner v-if="moreFailure" tone="danger" compact data-test="history-more-error">
+          {{ t('history.loadMoreFailed') }} {{ moreFailure }}
+        </ABanner>
         <AButton
           v-if="cursor"
           variant="secondary"

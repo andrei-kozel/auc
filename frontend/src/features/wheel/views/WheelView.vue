@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SettingsFailedNotice from '@/features/settings/components/SettingsFailedNotice.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -93,7 +94,9 @@ const sourceOptions = computed(() => [
 const isAuction = computed(() => sourceModel.value === 'auction')
 
 const wheelSettings = computed(() => settingsStore.settings.wheel)
-const hideAmounts = computed(() => isAuction.value && settingsStore.settings.display.hideAmounts)
+// One rule for both wheels: chances reveal the standings (the own list may hold a blind
+// auction's copied totals).
+const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
 
 // ── the spin being played ──
 const activeSpin = computed<Spin | null>(() => (isAuction.value ? auction.spin : own.spin))
@@ -358,6 +361,7 @@ onBeforeUnmount(() => {
   <AppShell wide>
     <div class="wheel">
       <ConnectionBanner :status="auction.connection" @retry="retryConnection" />
+      <SettingsFailedNotice />
 
       <header class="wheel__header">
         <RouterLink to="/" class="wheel__back" :aria-label="t('wheel.backToBoard')">

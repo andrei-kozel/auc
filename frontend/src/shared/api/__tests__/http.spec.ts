@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, CodeNetwork, api, isApiError, isUnauthorized, parseRetryAfter } from '../http'
+import {
+  ApiError,
+  CodeNetwork,
+  api,
+  isApiError,
+  isUnauthorized,
+  parseRetryAfter,
+  requestTimeout,
+} from '../http'
 import { CodeInternal } from '../generated/dto'
 import { json, mockFetch, noContent } from '@/__tests__/fetchMock'
 
@@ -107,6 +115,40 @@ describe('http', () => {
       status: 0,
       code: CodeNetwork,
     })
+  })
+
+  it('gives up on a request that never answers (default timeout, nit)', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_input: unknown, init: RequestInit = {}) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+          }),
+      ),
+    )
+    const pending = failure(api.get('/x'))
+    await vi.advanceTimersByTimeAsync(requestTimeout.ms)
+    expect(await pending).toMatchObject({ status: 0, code: CodeNetwork })
+    vi.useRealTimers()
+  })
+
+  it('still lets the caller abort before the timeout', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_input: unknown, init: RequestInit = {}) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+          }),
+      ),
+    )
+    const controller = new AbortController()
+    const reason = new Error('navigated away')
+    const pending = api.get('/x', { signal: controller.signal })
+    controller.abort(reason)
+    await expect(pending).rejects.toBe(reason)
   })
 
   it('rejects a 2xx body that is not JSON as internal instead of resolving undefined', async () => {

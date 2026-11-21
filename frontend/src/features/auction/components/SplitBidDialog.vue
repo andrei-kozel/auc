@@ -17,11 +17,21 @@ import { parseAmount } from '@/shared/lib/amount'
 import { useCommand } from '../useCommand'
 import { useSettingsStore } from '@/features/settings/store'
 import { sourceLabel } from '../sources'
-import { largestRemainder, parseSplit, splitProblem, type SplitRow } from '../split'
+import {
+  evenPercents,
+  largestRemainder,
+  parsePercent,
+  parseSplit,
+  splitProblem,
+  toPercents,
+  type SplitRow,
+} from '../split'
 
 /**
  * Split bid (design 2, M1-06): suggestions parsed from the message, rows in points or percent,
  * Apply only when every row has a distinct lot, there are ≥ 2 rows and Σ = the bid amount.
+ * With "Hide amounts" on the dialog works in percent only and never shows anything from which the
+ * bid amount can be worked out (raw points, a share of the total, the progress maximum).
  */
 const props = defineProps<{ bid: Bid | undefined; lots: Lot[] }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -30,7 +40,7 @@ const { t } = useI18n()
 const fmt = useFormat()
 const { run, busy } = useCommand()
 const toast = useToast()
-const hideAmounts = computed(() => useSettingsStore().settings.display.hideAmounts)
+const hideAmounts = computed(() => useSettingsStore().effectiveHideAmounts)
 const uid = useId()
 const whyId = `split-why-${uid}`
 
@@ -62,15 +72,39 @@ function row(lotId = '', value = ''): Row {
   return { key: nextKey++, lotId, value }
 }
 
+/**
+ * Percentages to prefill while amounts are hidden. Written percentages are kept and "rest"/even
+ * rows share what is left equally; rows with written points get no value, because their share of
+ * the bid would reveal its amount.
+ */
+function hiddenValues(rows: SplitRow[]): string[] {
+  if (rows.some((r) => r.pointsWritten)) return rows.map(() => '')
+  const written = rows.reduce((s, r) => s + (r.percent ?? 0), 0)
+  const even = evenPercents(
+    rows.filter((r) => r.percent === undefined).length,
+    Math.max(0, 100 - written),
+  )
+  let e = 0
+  return rows.map((r) => String(r.percent ?? even[e++] ?? ''))
+}
+
 function useSuggestion() {
-  mode.value = 'points'
-  const rowsFromMessage = suggestion.value.map((r) => row(r.lotId ?? '', String(r.amount)))
+  mode.value = hideAmounts.value ? 'percent' : 'points'
+  const values = hideAmounts.value
+    ? hiddenValues(suggestion.value)
+    : suggestion.value.map((r) => String(r.amount))
+  const rowsFromMessage = suggestion.value.map((r, i) => row(r.lotId ?? '', values[i] ?? ''))
   while (rowsFromMessage.length < 2) rowsFromMessage.push(row())
   rows.value = rowsFromMessage
 }
 
 watch(open, (isOpen) => {
   if (isOpen) useSuggestion()
+})
+
+// Amounts hidden from another tab while the dialog is open: leave points mode at once.
+watch(hideAmounts, (hidden) => {
+  if (hidden && open.value && mode.value === 'points') setMode('percent')
 })
 
 // The bid was placed, split or deleted elsewhere (another tab, a moderator): close with a notice.
@@ -88,10 +122,7 @@ watch(
 /** Points per row (percent rows converted with largest remainder when they sum to 100). */
 const points = computed<(number | undefined)[]>(() => {
   if (mode.value === 'points') return rows.value.map((r) => parseAmount(r.value))
-  const percents = rows.value.map((r) => {
-    const value = Number(r.value.trim().replace(',', '.'))
-    return r.value.trim() && Number.isFinite(value) && value >= 0 ? value : undefined
-  })
+  const percents = rows.value.map((r) => parsePercent(r.value))
   if (percents.some((p) => p === undefined)) return percents.map(() => undefined)
   const sum = percents.reduce<number>((s, p) => s + (p ?? 0), 0)
   if (Math.abs(sum - 100) < 1e-9) return largestRemainder(percents as number[], total.value)
@@ -116,7 +147,12 @@ const why = computed(() => {
     case 'tooMany':
       return t('split.problems.tooMany', { max: MaxSplitParts })
     case 'sum':
-      return t('split.problems.sum', { total: fmt.amount(total.value, hideAmounts.value) })
+      return mode.value === 'percent' && hideAmounts.value
+        ? t('split.problems.sumPercent')
+        : t('split.problems.sum', { total: fmt.amount(total.value, hideAmounts.value) })
+    case 'amount':
+      // "At least 1 pt" would tell a small bid apart while amounts are hidden.
+      return hideAmounts.value ? t('split.problems.amountHidden') : t('split.problems.amount')
     default:
       return t(`split.problems.${problem.value}`)
   }
@@ -124,21 +160,29 @@ const why = computed(() => {
 
 function share(index: number): string {
   const p = points.value[index]
-  if (p === undefined || total.value <= 0) return '—'
+  // A row's share of the bid next to its points would reveal the bid amount.
+  if (hideAmounts.value || p === undefined || total.value <= 0) return '—'
   return t('split.share', { percent: fmt.pct((p / total.value) * 100) })
 }
 
+/**
+ * The percentages typed so far: the progress bar while amounts are hidden. Driven by what was
+ * typed, not by the points derived from it, whose rounding would hint at the bid amount.
+ */
+const typedPercent = computed(() =>
+  rows.value.reduce((sum, r) => sum + (parsePercent(r.value) ?? 0), 0),
+)
+const assignedPercent = computed(() => Math.min(100, Math.max(0, typedPercent.value)))
+
 function setMode(next: 'points' | 'percent') {
   if (next === mode.value) return
-  // Carry the current values over so switching does not lose work.
+  if (next === 'points' && hideAmounts.value) return
+  // Carry the current values over so switching does not lose work. A complete split stays
+  // complete: percentages are distributed so they add up to exactly 100.
+  const values = next === 'percent' ? toPercents(points.value, total.value) : points.value
   rows.value = rows.value.map((r, i) => {
-    const p = points.value[i]
-    if (p === undefined) return { ...r, value: '' }
-    const value =
-      next === 'percent'
-        ? String(Math.round((p / Math.max(1, total.value)) * 10000) / 100)
-        : String(p)
-    return { ...r, value }
+    const value = values[i]
+    return { ...r, value: value === undefined ? '' : String(value) }
   })
   mode.value = next
 }
@@ -166,7 +210,7 @@ async function apply() {
 }
 
 const modeOptions = computed(() => [
-  { value: 'points' as const, label: t('split.modePoints') },
+  { value: 'points' as const, label: t('split.modePoints'), disabled: hideAmounts.value },
   { value: 'percent' as const, label: t('split.modePercent') },
 ])
 
@@ -208,18 +252,16 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
 
       <div v-if="suggestion.length" class="split__suggestion" data-test="split-suggestion">
         <span class="split__suggestion-label">{{ t('split.parsed') }}</span>
-        <span
-          v-for="(s, i) in suggestion"
-          :key="i"
-          class="split__chip a-num"
-          :class="{ 'a-hidden-amount': hideAmounts }"
-        >
+        <span v-for="(s, i) in suggestion" :key="i" class="split__chip a-num">
           {{
             s.lotId
               ? (lots.find((l) => l.id === s.lotId)?.name ?? s.target)
               : t('split.unknownLot', { name: s.target })
           }}
-          · {{ fmt.amount(s.amount, hideAmounts) }}
+          ·
+          <span :class="{ 'a-hidden-amount': hideAmounts }">{{
+            fmt.amount(s.amount, hideAmounts)
+          }}</span>
         </span>
         <AButton variant="ghost" size="sm" @click="useSuggestion">{{
           t('split.useSuggestion')
@@ -301,10 +343,13 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
         </span>
       </div>
       <AProgress
-        :value="Math.max(0, Math.min(total, assigned))"
-        :max="Math.max(1, total)"
+        :value="hideAmounts ? assignedPercent : Math.max(0, Math.min(total, assigned))"
+        :max="hideAmounts ? 100 : Math.max(1, total)"
+        :value-text="
+          hideAmounts ? t('split.share', { percent: fmt.pct(assignedPercent) }) : undefined
+        "
         :label="t('split.remaining')"
-        :tone="left < 0 ? 'danger' : 'accent'"
+        :tone="(hideAmounts ? typedPercent > 100 : left < 0) ? 'danger' : 'accent'"
         size="sm"
       />
 

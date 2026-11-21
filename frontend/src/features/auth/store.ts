@@ -126,15 +126,18 @@ export const useAuthStore = defineStore('auth', () => {
   /** Claims the public handle; rejects with `ApiError` (handle_invalid, handle_taken, …). */
   async function claimHandle(handle: string): Promise<Me> {
     const body: ClaimHandleRequest = { handle }
+    const current = epoch
     try {
       const result = await api.post<Me>('/api/v1/me/handle', body)
+      // Logged out (or the session ended) while this was out: do not sign back in.
+      if (current !== epoch) return result
       invalidatePending()
       me.value = result
       status.value = 'authenticated'
       loadError.value = null
       return result
     } catch (error) {
-      if (isUnauthorized(error)) {
+      if (isUnauthorized(error) && current === epoch) {
         invalidatePending()
         setAnonymous()
       }

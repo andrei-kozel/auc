@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ATable, ATh, useFocusRecovery } from '@/shared/ui'
 import type { Lot } from '@/shared/api/contract'
@@ -60,13 +60,21 @@ function onScroll(event: Event) {
 }
 
 const start = computed(() =>
-  virtual.value ? Math.max(0, Math.floor(scrollTop.value / rowHeight.value) - overscan) : 0,
+  virtual.value
+    ? Math.min(
+        Math.max(0, Math.floor(scrollTop.value / rowHeight.value) - overscan),
+        Math.max(0, props.lots.length - 1),
+      )
+    : 0,
 )
 const end = computed(() =>
   virtual.value
-    ? Math.min(
-        props.lots.length,
-        Math.ceil((scrollTop.value + viewport.value) / rowHeight.value) + overscan,
+    ? Math.max(
+        start.value,
+        Math.min(
+          props.lots.length,
+          Math.ceil((scrollTop.value + viewport.value) / rowHeight.value) + overscan,
+        ),
       )
     : props.lots.length,
 )
@@ -74,14 +82,68 @@ const rows = computed(() => (virtual.value ? props.lots.slice(start.value, end.v
 const padTop = computed(() => start.value * rowHeight.value)
 const padBottom = computed(() => (props.lots.length - end.value) * rowHeight.value)
 
-const tableEl = computed(() => scroller())
-// After a deleted or merged lot's row disappears, keep focus on the row now in its place.
-useFocusRecovery(tableEl, 'tr[data-test="lot-row"]', rows)
+/** Keeps the remembered scroll position inside the table after the lot count drops. */
+function clampScroll() {
+  const max = Math.max(0, props.lots.length * rowHeight.value - viewport.value)
+  if (scrollTop.value <= max) return
+  scrollTop.value = max
+  const el = scroller()
+  if (el) el.scrollTop = max
+}
 
-onMounted(() => void nextTick(measure))
+const tableEl = computed(() => scroller())
+// After a deleted or merged lot's row disappears, keep focus on the row now in its place. A row
+// that only scrolled out of the window still exists and is left alone.
+useFocusRecovery(
+  tableEl,
+  'tr[data-test="lot-row"]',
+  () => props.lots,
+  undefined,
+  (item) => {
+    const id = (item as HTMLElement).dataset.lotId
+    return id !== undefined && props.lots.some((lot) => lot.id === id)
+  },
+)
+
+// The scroll container's height follows the window (max-height uses dvh): re-measure on resize.
+let resize: ResizeObserver | undefined
+function observe(on: boolean) {
+  resize?.disconnect()
+  resize = undefined
+  const el = scroller()
+  if (!on || !el || typeof ResizeObserver === 'undefined') return
+  resize = new ResizeObserver(() => measure())
+  resize.observe(el)
+}
+
+onMounted(() =>
+  nextTick(() => {
+    measure()
+    observe(virtual.value)
+  }),
+)
+onBeforeUnmount(() => observe(false))
 watch(virtual, (on) => {
-  if (on) void nextTick(measure)
+  if (!on) {
+    // A short table does not scroll: forget the old position, or switching back to windowing
+    // would render the slice for a scroll offset the element no longer has (a blank table).
+    scrollTop.value = 0
+    observe(false)
+    return
+  }
+  void nextTick(() => {
+    const el = scroller()
+    scrollTop.value = el?.scrollTop ?? 0
+    measure()
+    observe(true)
+  })
 })
+watch(
+  () => props.lots.length,
+  () => {
+    if (virtual.value) clampScroll()
+  },
+)
 </script>
 
 <template>

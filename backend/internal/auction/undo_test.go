@@ -160,11 +160,11 @@ func undoOldEventMatchesReplay(t *testing.T, seed uint64) bool {
 	g.rng.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
 	for _, target := range candidates[:min(10, len(candidates))] {
 		group := undoGroup(h.log, target.Seq)
-		// A paid bid's placement is not invertible, so neither is any group holding it.
-		if slices.ContainsFunc(group, func(seq int64) bool { return isPaidPlacement(h.log[seq-1]) }) {
+		// A paid bid's arrival (placed or queued) is not invertible, so neither is any group holding it.
+		if slices.ContainsFunc(group, func(seq int64) bool { return isPaidArrival(h.log[seq-1]) }) {
 			before := h.state.Clone()
 			if _, err := h.undo(streamer, group...); CodeOf(err) != CodeNotInvertible {
-				t.Fatalf("undo %v holding a paid BidPlaced: err = %v, want not_invertible", group, err)
+				t.Fatalf("undo %v holding a paid arrival: err = %v, want not_invertible", group, err)
 			}
 			if !reflect.DeepEqual(before, h.state) {
 				t.Fatal("a refused undo changed the state")
@@ -325,6 +325,58 @@ func TestUndoPaidBidPlacementIsRefused(t *testing.T) {
 	}
 	if !reflect.DeepEqual(normalize(before), normalize(h.state)) {
 		t.Fatalf("undo of RemoveBid did not restore the paid bid: %s", lotNames(h.state))
+	}
+}
+
+// TestUndoPaidBidQueuedIsRefused covers M1 review H1: a paid bid that entered the queue from
+// outside (the M3 inbox) must not be deleted by undoing its arrival — not by the streamer, and
+// not by a moderator who may undo others' events and change amounts but may not delete.
+func TestUndoPaidBidQueuedIsRefused(t *testing.T) {
+	h := newHarness(t)
+	h.addLot("A", 0)
+	paid := Bid{ID: "paid-1", ParticipantID: "p-viewer", Amount: 500, Source: SourceTwitch, CreatedAt: t0}
+	h.inject(BidQueued{Bid: paid, Index: 0})
+	queued := h.log[len(h.log)-1]
+	if _, err := Invert(queued); CodeOf(err) != CodeNotInvertible {
+		t.Fatalf("Invert(paid BidQueued): err = %v, want not_invertible", err)
+	}
+	undoer := Actor{Kind: ActorModerator, ID: "mod-c", Permissions: PermChangeAmounts | PermUndoOthers | PermPlaceBids}
+	before := h.state.Clone()
+	for _, a := range []Actor{streamer, undoer} {
+		if _, err := h.undo(a, queued.Seq); CodeOf(err) != CodeNotInvertible {
+			t.Fatalf("undo of a paid BidQueued by %s: err = %v, want not_invertible", a.ID, err)
+		}
+	}
+	if !reflect.DeepEqual(before, h.state) {
+		t.Fatal("refused undo changed the state")
+	}
+	if _, err := h.try(undoer, DeletePendingBid{BidID: paid.ID}); CodeOf(err) != CodeForbidden {
+		t.Fatalf("queue.delete without Delete: err = %v, want forbidden", err)
+	}
+
+	// Once placed, its arrival has a dependent (the move); the arrival is still refused as
+	// not_invertible, not answered with a dependents list to confirm (M1 review L21).
+	moved := h.do(undoer, PlacePendingBid{BidID: paid.ID, LotID: h.lotByName("A").ID})
+	if _, err := h.undo(streamer, queued.Seq); CodeOf(err) != CodeNotInvertible {
+		t.Fatalf("undo of a placed paid BidQueued: err = %v, want not_invertible", err)
+	}
+	if _, err := h.undo(streamer, queued.Seq, moved[0].Seq); CodeOf(err) != CodeNotInvertible {
+		t.Fatalf("undo of a paid BidQueued with its move: err = %v, want not_invertible", err)
+	}
+	// Undoing the placement alone returns the paid bid to the queue.
+	if _, err := h.undo(undoer, moved[0].Seq); err != nil || h.state.PendingIndex(paid.ID) < 0 {
+		t.Fatalf("undo of the placement: err = %v, pending %+v", err, h.state.Pending)
+	}
+
+	// A manual queue entry is undoable: by its author with Change amounts, by others only
+	// with Undo others as well (ADR-0004).
+	own := h.do(modA, AddPendingBid{Nickname: "v", Amount: 10})
+	other := Actor{Kind: ActorModerator, ID: "mod-d", Permissions: PermChangeAmounts}
+	if _, err := h.undo(other, own[0].Seq); CodeOf(err) != CodeForbidden {
+		t.Fatalf("undo of another's queue.add without Undo others: err = %v, want forbidden", err)
+	}
+	if _, err := h.undo(modA, own[0].Seq); err != nil {
+		t.Fatalf("undo of own queue.add: %v", err)
 	}
 }
 

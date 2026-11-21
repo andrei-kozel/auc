@@ -4,10 +4,18 @@ import { useToast } from '@/shared/ui'
 import { json, mockApi, stubLocalStorage } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
 import type { Me } from '@/shared/api/generated/dto'
-import { bindingOf, defaultHotkeys, resetLocalSettingsCache, useLocalSettings } from '../local'
+import {
+  bindingOf,
+  defaultHotkeys,
+  hasModifier,
+  resetLocalSettingsCache,
+  useLocalSettings,
+} from '../local'
 import { defaultSettings } from '../store'
 import SettingsView from '../SettingsView.vue'
 import { cleanup, commands, mountBoard } from '@/features/auction/__tests__/boardHarness'
+import { setRealtimeClient } from '@/shared/api/ws'
+import { createFakeRealtime } from '@/features/auction/__fixtures__/fakeRealtime'
 
 const me: Me = {
   user: { id: 'u-1', displayName: 'Carlic', role: 'user' },
@@ -15,6 +23,7 @@ const me: Me = {
 }
 
 beforeEach(() => {
+  setRealtimeClient(createFakeRealtime())
   stubLocalStorage()
   resetLocalSettingsCache()
 })
@@ -37,6 +46,24 @@ describe('bindingOf', () => {
     expect(bindingOf(key('AltLeft', 'Alt', { altKey: true }))).toBeUndefined()
     expect(bindingOf(key('F2', 'F2'))).toBe('F2')
   })
+
+  it('uses the physical key for punctuation and names Space (M22)', () => {
+    // On ЙЦУКЕН these keys type Cyrillic letters.
+    expect(bindingOf(key('BracketLeft', 'х', { altKey: true }))).toBe('Alt+[')
+    expect(bindingOf(key('Semicolon', 'ж', { altKey: true }))).toBe('Alt+;')
+    expect(bindingOf(key('Comma', 'б', { ctrlKey: true }))).toBe('Ctrl+,')
+    expect(bindingOf(key('Space', ' ', { altKey: true }))).toBe('Alt+Space')
+    expect(bindingOf(key('Numpad5', '5', { altKey: true }))).toBe('Alt+5')
+  })
+
+  it('needs modifiers and one key (M22)', () => {
+    expect(hasModifier('Alt+S')).toBe(true)
+    expect(hasModifier('Ctrl+Shift+=')).toBe(true)
+    expect(hasModifier('+')).toBe(false)
+    expect(hasModifier('foo+bar')).toBe(false)
+    expect(hasModifier('Alt+')).toBe(false)
+    expect(hasModifier('S')).toBe(false)
+  })
 })
 
 describe('local hotkeys', () => {
@@ -49,6 +76,34 @@ describe('local hotkeys', () => {
     expect(useLocalSettings().hotkeys.value.timerToggle).toBe('Alt+R')
     useLocalSettings().resetHotkeys()
     expect(useLocalSettings().hotkeys.value).toEqual(defaultHotkeys)
+  })
+
+  it('drops stored bindings without a real modifier and duplicates (M22)', () => {
+    localStorage.setItem(
+      'auc.hotkeys',
+      JSON.stringify({ timerToggle: '+', timerReset: 'Alt+Q', focusSearch: 'foo+bar' }),
+    )
+    const { hotkeys } = useLocalSettings()
+    expect(hotkeys.value.timerToggle).toBe('Alt+S')
+    expect(hotkeys.value.focusSearch).toBe('Alt+F')
+    // Alt+Q stays with the first action that has it; focusQueue gets a free default.
+    expect(hotkeys.value.timerReset).toBe('Alt+Q')
+    const values = Object.values(hotkeys.value)
+    expect(new Set(values).size).toBe(values.length)
+    expect(hotkeys.value.focusQueue).toBe('Alt+R')
+  })
+
+  it('Reset clears the message (nit)', async () => {
+    mockApi({ 'GET /api/v1/settings': () => json(200, defaultSettings()) })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    const change = wrapper.findAll('[data-test="hotkey-change"]')[0]!
+    await change.trigger('click')
+    await change.trigger('keydown', { code: 'KeyP', key: 'p' })
+    expect(wrapper.get('[data-test="hotkey-message"]').text()).not.toBe('')
+    const reset = wrapper.findAll('#hotkeys button').find((b) => b.text() === 'Reset to defaults')!
+    await reset.trigger('click')
+    expect(wrapper.get('[data-test="hotkey-message"]').text()).toBe('')
   })
 
   it('ignores stored garbage', () => {

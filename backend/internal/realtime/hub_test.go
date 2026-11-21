@@ -197,7 +197,9 @@ func errorCode(t *testing.T, resp *http.Response) string {
 		return ""
 	}
 	var body struct{ Code string }
-	_ = json.NewDecoder(resp.Body).Decode(&body)
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Errorf("error body: %v", err)
+	}
 	return body.Code
 }
 
@@ -721,4 +723,68 @@ func TestSocketClosesWhenItsSessionEnds(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("socket outlived its session")
 	}
+}
+
+// M1 review L12: a large frame (a snapshot) is not refused just because a small frame such
+// as hello is still queued.
+func TestOversizedFrameBehindASmallOne(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := &conn{hub: &Hub{opts: Options{SendQueueBytes: 1 << 10}}, send: make(chan []byte, 4), ctx: ctx, cancel: cancel}
+	c.enqueue(make([]byte, 65))     // hello
+	c.enqueue(make([]byte, 64<<10)) // a snapshot far above the 1 KiB budget
+	if c.closing.Load() || len(c.send) != 2 {
+		t.Fatalf("closing %v, %d queued; want both frames queued", c.closing.Load(), len(c.send))
+	}
+}
+
+// Realtime nit: a negative afterSeq gets its own message, with the auction id.
+func TestNegativeAfterSeqIsNamed(t *testing.T) {
+	f := newFixture(t, Options{}, nil)
+	c := f.mustDial(t, "u1")
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1", AfterSeq: -1})
+	if m := read(t, c); m.Type != MsgError || m.Code != ErrCodeBadRequest || m.AuctionID != "auction-1" || !strings.Contains(m.Message, "afterSeq") {
+		t.Fatalf("got %+v", m)
+	}
+}
+
+// Missing tests of the M1 review: the subscription cap per socket, binary frames and a
+// client that stops answering pings.
+func TestMaxSubscriptionsPerSocket(t *testing.T) {
+	f := newFixture(t, Options{MaxSubscriptions: 1}, nil)
+	c := f.mustDial(t, "owner")
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	if m := read(t, c); m.Type != MsgSnapshot {
+		t.Fatalf("first subscribe: %+v", m)
+	}
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "secret"})
+	if m := read(t, c); m.Type != MsgError || m.Code != ErrCodeRateLimited || m.AuctionID != "secret" {
+		t.Fatalf("second subscription: %+v", m)
+	}
+	// Re-subscribing to the same auction replaces it and is not refused.
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1", AfterSeq: 1})
+	if m := read(t, c); m.Type != MsgSnapshot {
+		t.Fatalf("resubscribe: %+v", m)
+	}
+}
+
+func TestBinaryFrameClosesWithPolicy(t *testing.T) {
+	f := newFixture(t, Options{}, nil)
+	c := f.mustDial(t, "u1")
+	if err := c.Write(context.Background(), websocket.MessageBinary, []byte(`{"type":"unsubscribe"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if code, reason := readUntilClosed(t, c); code != ClosePolicy || reason != "text frames only" {
+		t.Fatalf("close = %d %q", code, reason)
+	}
+}
+
+func TestUnansweredPingsCloseTheSocket(t *testing.T) {
+	f := newFixture(t, Options{PingInterval: 50 * time.Millisecond, WriteTimeout: 200 * time.Millisecond}, nil)
+	f.mustDial(t, "u1") // never reads again, so it never answers a ping
+	eventually(t, "the socket to be dropped", func() bool {
+		f.hub.mu.Lock()
+		defer f.hub.mu.Unlock()
+		return len(f.hub.conns) == 0
+	})
 }

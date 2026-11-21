@@ -86,7 +86,7 @@ func decideTimer(s *Auction, cmd Command, ctx DecideContext) ([]Payload, error) 
 		to = restorable(c.To, now)
 
 	default:
-		return nil, errorf(CodeInvalid, "not a timer command: %T", cmd)
+		return nil, errorf(CodeInvalid, "%s is not a timer command", commandName(cmd))
 	}
 	if to.Equal(from) {
 		return out, nil
@@ -160,6 +160,12 @@ func autoExtend(before Auction, cmd Command, events []Event, ctx DecideContext) 
 	if from.State != TimerRunning {
 		return Event{}, false
 	}
+	// Rules beyond 24 h are clamped before they become durations, which would overflow for
+	// absurd values (M1 review L23; settings already bound them).
+	r.SkipAboveMs = min(r.SkipAboveMs, MaxTimerMs)
+	r.ExtendOnNewLotMs = min(r.ExtendOnNewLotMs, MaxTimerMs)
+	r.ExtendOnBidMs = min(r.ExtendOnBidMs, MaxTimerMs)
+	r.ExtendOnLeaderChangeMs = min(r.ExtendOnLeaderChangeMs, MaxTimerMs)
 	remaining := from.EndsAt.Sub(now)
 	if remaining <= 0 || (r.SkipAboveMs > 0 && remaining > ms(r.SkipAboveMs)) {
 		return Event{}, false

@@ -30,8 +30,11 @@ const match = computed(() => {
   return key ? store.lotByName.get(key) : undefined
 })
 const lotCount = computed(() => store.lotCount)
+// With amounts hidden the amount stays out of the accessible name and the drag data too.
 const label = computed(() =>
-  t('queue.cardLabel', { amount: amount.value, nickname: props.bid.nickname }),
+  props.hideAmounts
+    ? t('queue.cardLabelHidden', { nickname: props.bid.nickname })
+    : t('queue.cardLabel', { amount: amount.value, nickname: props.bid.nickname }),
 )
 const sourceText = computed(() => sourceLabel(props.bid.source, t))
 
@@ -66,7 +69,10 @@ function remove() {
 function onDragStart(event: DragEvent) {
   if (props.readonly || !event.dataTransfer) return
   event.dataTransfer.setData(BidDragType, props.bid.id)
-  event.dataTransfer.setData('text/plain', `${props.bid.nickname}: ${amount.value}`)
+  event.dataTransfer.setData(
+    'text/plain',
+    props.hideAmounts ? props.bid.nickname : `${props.bid.nickname}: ${amount.value}`,
+  )
   event.dataTransfer.effectAllowed = 'move'
   draggingBid.value = props.bid
 }
@@ -121,7 +127,7 @@ function onDragEnd() {
         {{ t('queue.toLot', { name: match.name }) }}
       </AButton>
       <NewLotFromBidPopover :bid="bid" :busy="busy" @create="createLot" />
-      <PlaceInLotPopover :bid="bid" :busy="busy" @place="place" />
+      <PlaceInLotPopover :bid="bid" :busy="busy" :hide-amounts="hideAmounts" @place="place" />
       <AButton
         variant="secondary"
         size="sm"

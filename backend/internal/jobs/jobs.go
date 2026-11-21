@@ -24,6 +24,12 @@ type SessionCleanupArgs struct{}
 // Kind implements river.JobArgs.
 func (SessionCleanupArgs) Kind() string { return "auth.session_cleanup" }
 
+// InsertOpts makes the job unique per period, so restarts and leader changes (the periodic
+// job runs on start) do not queue duplicates (M0 L14, M1 review L8).
+func (SessionCleanupArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{UniqueOpts: river.UniqueOpts{ByPeriod: 5 * time.Hour}}
+}
+
 type sessionCleanupWorker struct {
 	river.WorkerDefaults[SessionCleanupArgs]
 	store  *auth.Store
@@ -47,6 +53,11 @@ type WheelExpireArgs struct{}
 
 // Kind implements river.JobArgs.
 func (WheelExpireArgs) Kind() string { return "wheel.expire" }
+
+// InsertOpts makes the job unique per period, like SessionCleanupArgs.
+func (WheelExpireArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{UniqueOpts: river.UniqueOpts{ByPeriod: 20 * time.Hour}}
+}
 
 type wheelExpireWorker struct {
 	river.WorkerDefaults[WheelExpireArgs]
@@ -102,8 +113,10 @@ func NewWorkerClient(d Deps) (*river.Client[pgx.Tx], error) {
 }
 
 // maxWorkers bounds River's concurrency well below the shared pool size: with all roles in
-// one process, jobs must not take every connection from HTTP handlers, and River's notifier
-// holds one connection for LISTEN. Half the pool minus that one, between 1 and 10.
+// one process, jobs must not take every connection from HTTP handlers and the auction
+// engine. Half the pool, less one for River's own fetch, completion and maintenance queries,
+// between 1 and 10. (River's LISTEN connection is hijacked out of the pool, so it does not
+// count against DB_MAX_CONNS; a pool of 1 works.)
 func maxWorkers(poolMaxConns int32) int {
 	return min(10, max(1, int(poolMaxConns)/2-1))
 }

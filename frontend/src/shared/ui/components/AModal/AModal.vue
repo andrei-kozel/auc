@@ -17,7 +17,7 @@ const props = withDefaults(
     placement?: 'center' | 'end'
     icon?: IconName
     iconTone?: 'accent' | 'warning' | 'danger'
-    /** Prevent closing on scrim click / Escape (e.g. while saving). */
+    /** Prevent closing on scrim click, Escape or the close button (e.g. while saving). */
     persistent?: boolean
     /** Selector inside the dialog to focus first; defaults to the first focusable element. */
     initialFocus?: string
@@ -44,12 +44,31 @@ const titleId = `a-modal-${uid}-title`
 const descId = `a-modal-${uid}-desc`
 const panel = ref<HTMLElement>()
 let returnFocus: HTMLElement | null = null
+/**
+ * The element that opened the dialog, as `data-owner` on the panel (like APopover): focus in the
+ * dialog still counts as focus on whatever list item opened it (useFocusRecovery). Opened from
+ * inside another owned layer (a row's menu), the dialog belongs to that layer's owner.
+ */
+const ownerId = ref<string>()
+
+function ownerOf(el: HTMLElement | null): string | undefined {
+  if (!el || el === document.body || !el.isConnected) return undefined
+  const layer = el.closest('[data-owner]')
+  if (layer) return layer.getAttribute('data-owner') ?? undefined
+  if (!el.id) el.id = `a-modal-owner-${uid}`
+  return el.id
+}
 let locked = false
 
 function close() {
   if (!open.value) return
   open.value = false
   emit('close')
+}
+
+/** The header close button: like Escape, it waits while the dialog is persistent. */
+function onCloseButton() {
+  if (!props.persistent) close()
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -73,9 +92,12 @@ watch(
     if (typeof document === 'undefined') return
     if (isOpen) {
       returnFocus = document.activeElement as HTMLElement | null
+      ownerId.value = ownerOf(returnFocus)
       lockScroll()
       locked = true
       await nextTick()
+      // Closed again before it rendered: the close branch already restored everything.
+      if (!open.value) return
       const root = panel.value
       if (!root) return
       const target =
@@ -114,6 +136,7 @@ onBeforeUnmount(() => {
           :class="`a-modal__panel--${size}`"
           role="dialog"
           aria-modal="true"
+          :data-owner="ownerId"
           :aria-labelledby="titleId"
           :aria-describedby="description ? descId : undefined"
           tabindex="-1"
@@ -129,7 +152,9 @@ onBeforeUnmount(() => {
               :label="closeLabel"
               variant="subtle"
               size="md"
-              @click="close"
+              :soft-disabled="persistent"
+              data-test="modal-close"
+              @click="onCloseButton"
             />
           </header>
           <p v-if="description" :id="descId" class="a-modal__description">{{ description }}</p>

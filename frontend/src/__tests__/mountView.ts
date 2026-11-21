@@ -33,6 +33,7 @@ export async function mountView(
       { path: '/', component: Stub },
       { path: '/login', component: Stub },
       { path: '/onboarding/handle', component: Stub },
+      { path: '/history/:id', name: 'history-result', component: Stub },
       { path: '/:rest(.*)*', component: Stub },
     ],
   })

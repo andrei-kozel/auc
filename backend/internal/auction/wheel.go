@@ -342,7 +342,7 @@ func ValidateWheelItems(items []WheelItem) ([]WheelItem, error) {
 	out := make([]WheelItem, len(items))
 	var total int64
 	for i, it := range items {
-		name, err := cleanText("name", it.Name, MaxLotNameLength)
+		name, err := CleanText("name", it.Name, MaxLotNameLength)
 		if err != nil {
 			return nil, itemError(i, err)
 		}

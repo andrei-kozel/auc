@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { json, mockApi } from '@/__tests__/fetchMock'
+import { deferred, json, mockApi, type Handler } from '@/__tests__/fetchMock'
+import { defaultSettings } from '@/features/settings/store'
 import { mountView } from '@/__tests__/mountView'
 import type { Me } from '@/shared/api/generated/dto'
 import type { AuctionSummary } from '@/shared/api/contract'
@@ -31,9 +32,18 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** The history routes plus the streamer's settings (Hide amounts off unless asked). */
+function historyApi(routes: Record<string, Handler>, hideAmounts = false) {
+  return mockApi({
+    'GET /api/v1/settings': () =>
+      json(200, { ...defaultSettings(), display: { ...defaultSettings().display, hideAmounts } }),
+    ...routes,
+  })
+}
+
 describe('history', () => {
   it('lists ended auctions with winner and loads more pages', async () => {
-    const { requests } = mockApi({
+    const { requests } = historyApi({
       'GET /api/v1/auctions?status=ended&limit=20': () =>
         json(200, { items: [ended('a1', 'Friday')], nextCursor: 'c2' }),
       'GET /api/v1/auctions?status=ended&limit=20&cursor=c2': () =>
@@ -54,11 +64,11 @@ describe('history', () => {
     await flushPromises()
     expect(wrapper.findAll('[data-test="history-item"]')[1]?.text()).toContain('No winner')
     expect(wrapper.find('[data-test="history-more"]').exists()).toBe(false)
-    expect(requests).toHaveLength(2)
+    expect(requests.filter((r) => r.url.startsWith('/api/v1/auctions'))).toHaveLength(2)
   })
 
   it('shows the wheel as the method, with the chance (M2-05)', async () => {
-    mockApi({
+    historyApi({
       'GET /api/v1/auctions?status=ended&limit=20': () =>
         json(200, {
           items: [
@@ -89,14 +99,14 @@ describe('history', () => {
   })
 
   it('shows an empty state', async () => {
-    mockApi({ 'GET /api/v1/auctions?status=ended&limit=20': () => json(200, { items: [] }) })
+    historyApi({ 'GET /api/v1/auctions?status=ended&limit=20': () => json(200, { items: [] }) })
     const { wrapper } = await mountView(HistoryListView, '/history', { me })
     await flushPromises()
     expect(wrapper.find('[data-test="history-empty"]').exists()).toBe(true)
   })
 
   it('shows the final table of an auction, winner first', async () => {
-    mockApi({
+    historyApi({
       'GET /api/v1/auctions/a1': () =>
         json(
           200,
@@ -126,7 +136,7 @@ describe('history', () => {
   })
 
   it('shows both chances of a wheel winner on the result page', async () => {
-    mockApi({
+    historyApi({
       'GET /api/v1/auctions/a1': () =>
         json(
           200,
@@ -163,7 +173,7 @@ describe('history', () => {
   })
 
   it('explains a missing auction', async () => {
-    mockApi({
+    historyApi({
       'GET /api/v1/auctions/zz': () => json(404, { code: 'auction_not_found', message: 'x' }),
     })
     const { wrapper } = await mountView(AuctionResultView, '/history/zz', {
@@ -175,7 +185,7 @@ describe('history', () => {
   })
 
   it('explains a forbidden auction', async () => {
-    mockApi({ 'GET /api/v1/auctions/zz': () => json(403, { code: 'forbidden', message: 'x' }) })
+    historyApi({ 'GET /api/v1/auctions/zz': () => json(403, { code: 'forbidden', message: 'x' }) })
     const { wrapper } = await mountView(AuctionResultView, '/history/zz', {
       me,
       props: { id: 'zz' },
@@ -184,5 +194,227 @@ describe('history', () => {
     expect(wrapper.get('[data-test="result-error"]').text()).toBe(
       'You don’t have access to this auction.',
     )
+  })
+
+  it('says when "Load more" fails and keeps the list and the button (H14)', async () => {
+    let fail = true
+    historyApi({
+      'GET /api/v1/auctions?status=ended&limit=20': () =>
+        json(200, { items: [ended('a1', 'Friday')], nextCursor: 'c2' }),
+      'GET /api/v1/auctions?status=ended&limit=20&cursor=c2': () =>
+        fail
+          ? json(503, { code: 'unavailable', message: 'x' })
+          : json(200, { items: [ended('a2', 'Thursday')] }),
+    })
+    const { wrapper } = await mountView(HistoryListView, '/history', { me })
+    await flushPromises()
+    await wrapper.get('[data-test="history-more"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="history-more-error"]').text()).toContain(
+      'Couldn’t load more auctions.',
+    )
+    expect(wrapper.findAll('[data-test="history-item"]')).toHaveLength(1)
+    fail = false
+    await wrapper.get('[data-test="history-more"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="history-more-error"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-test="history-item"]')).toHaveLength(2)
+  })
+
+  it('links each item to its result by route name', async () => {
+    historyApi({
+      'GET /api/v1/auctions?status=ended&limit=20': () =>
+        json(200, { items: [ended('a/1', 'Friday')] }),
+    })
+    const { wrapper } = await mountView(HistoryListView, '/history', { me })
+    await flushPromises()
+    expect(wrapper.get('[data-test="history-item"] a').attributes('href')).toBe('/history/a%2F1')
+  })
+
+  it('a late answer for the previous auction never replaces the current one (H15)', async () => {
+    const first = deferred<Response>()
+    const result = (id: string, name: string) =>
+      json(200, state({ seq: 4, auction: meta({ id, name, status: 'ended' }) }))
+    historyApi({
+      'GET /api/v1/auctions/a1': () => first.promise,
+      'GET /api/v1/auctions/a2': () => result('a2', 'Second'),
+    })
+    const { wrapper } = await mountView(AuctionResultView, '/history/a1', {
+      me,
+      props: { id: 'a1' },
+    })
+    await wrapper.setProps({ id: 'a2' })
+    await flushPromises()
+    expect(wrapper.get('[data-test="result-name"]').text()).toBe('Second')
+    first.resolve(await result('a1', 'First'))
+    await flushPromises()
+    expect(wrapper.get('[data-test="result-name"]').text()).toBe('Second')
+  })
+
+  it('offers Retry after a transient error, and no export of an empty table (L30)', async () => {
+    let fail = true
+    historyApi({
+      'GET /api/v1/auctions/a1': () =>
+        fail
+          ? json(503, { code: 'unavailable', message: 'x' })
+          : json(200, state({ seq: 2, auction: meta({ id: 'a1', status: 'ended' }), lots: [] })),
+    })
+    const { wrapper } = await mountView(AuctionResultView, '/history/a1', {
+      me,
+      props: { id: 'a1' },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-test="result-error"]').text()).toContain(
+      'Couldn’t load this auction.',
+    )
+    fail = false
+    await wrapper.get('[data-test="result-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="result-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="result-export"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('offers no Retry for a missing auction', async () => {
+    historyApi({
+      'GET /api/v1/auctions/zz': () => json(404, { code: 'auction_not_found', message: 'x' }),
+    })
+    const { wrapper } = await mountView(AuctionResultView, '/history/zz', {
+      me,
+      props: { id: 'zz' },
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="result-retry"]').exists()).toBe(false)
+  })
+
+  describe('with Hide amounts on (product owner: one rule everywhere)', () => {
+    it('the list masks winner amounts, totals and chances', async () => {
+      historyApi(
+        {
+          'GET /api/v1/auctions?status=ended&limit=20': () =>
+            json(200, {
+              items: [
+                {
+                  ...ended('a1', 'Friday'),
+                  winner: {
+                    lotId: 'l1',
+                    lotName: 'Catan',
+                    total: 300,
+                    effective: 300,
+                    method: 'wheel',
+                    poolTotal: 1200,
+                    atOrBelow: 500,
+                    spinSeq: 33,
+                  },
+                },
+              ],
+            }),
+        },
+        true,
+      )
+      const { wrapper } = await mountView(HistoryListView, '/history', { me })
+      await flushPromises()
+      const item = wrapper.get('[data-test="history-item"]').text()
+      expect(item).toContain('Winner: Catan')
+      expect(item).toContain('Picked by the wheel')
+      expect(item).toContain('3 lots · 12 bids · ••••• pts')
+      expect(item).not.toMatch(/300|1,500|25\.00/)
+    })
+
+    it('the result page masks totals, chances and the winner’s amount', async () => {
+      historyApi(
+        {
+          'GET /api/v1/auctions/a1': () =>
+            json(
+              200,
+              state({
+                seq: 40,
+                auction: meta({
+                  id: 'a1',
+                  status: 'ended',
+                  winner: {
+                    lotId: 'l1',
+                    lotName: 'A',
+                    total: 100,
+                    effective: 100,
+                    method: 'wheel',
+                    poolTotal: 400,
+                    atOrBelow: 100,
+                    spinSeq: 39,
+                  },
+                }),
+                lots: [lot('l1', 1, 'A', [bid('b1', 100)]), lot('l2', 2, 'B', [bid('b2', 300)])],
+              }),
+            ),
+        },
+        true,
+      )
+      const { wrapper } = await mountView(AuctionResultView, '/history/a1', {
+        me,
+        props: { id: 'a1' },
+      })
+      await flushPromises()
+      expect(wrapper.get('[data-test="result-winner"]').text()).toContain('Winner: A')
+      expect(wrapper.find('[data-test="result-chance"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="result-at-or-below"]').exists()).toBe(false)
+      expect(wrapper.findAll('[data-test="result-total"]').map((n) => n.text())).toEqual([
+        '•••••',
+        '•••••',
+      ])
+      expect(wrapper.findAll('[data-test="result-chance-cell"]').map((n) => n.text())).toEqual([
+        '•••••',
+        '•••••',
+      ])
+      expect(wrapper.text()).not.toMatch(/100|300|400|25\.00|75\.00/)
+    })
+
+    it('keeps amounts masked while the settings are unknown', async () => {
+      const settings = deferred<Response>()
+      mockApi({
+        'GET /api/v1/settings': () => settings.promise,
+        'GET /api/v1/auctions?status=ended&limit=20': () =>
+          json(200, { items: [ended('a1', 'Friday')] }),
+      })
+      const { wrapper } = await mountView(HistoryListView, '/history', { me })
+      await flushPromises()
+      expect(wrapper.get('[data-test="history-item"]').text()).not.toContain('900')
+      settings.resolve(json(200, defaultSettings()))
+      await flushPromises()
+      expect(wrapper.get('[data-test="history-item"]').text()).toContain('Winner: Catan · 900 pts')
+    })
+  })
+
+  it('explains hidden amounts when the settings failed, and retries them (review)', async () => {
+    let fail = true
+    mockApi({
+      'GET /api/v1/settings': () =>
+        fail ? json(503, { code: 'unavailable', message: 'x' }) : json(200, defaultSettings()),
+      'GET /api/v1/auctions?status=ended&limit=20': () =>
+        json(200, { items: [ended('a1', 'Friday')] }),
+    })
+    const { wrapper } = await mountView(HistoryListView, '/history', { me })
+    await flushPromises()
+    expect(wrapper.get('[data-test="settings-failed"]').text()).toContain(
+      'amounts and chances stay hidden',
+    )
+    expect(wrapper.get('[data-test="history-item"]').text()).not.toContain('900')
+    fail = false
+    await wrapper.get('[data-test="settings-failed"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="settings-failed"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="history-item"]').text()).toContain('Winner: Catan · 900 pts')
+  })
+
+  it('shows the same notice on the result page', async () => {
+    mockApi({
+      'GET /api/v1/settings': () => json(503, { code: 'unavailable', message: 'x' }),
+      'GET /api/v1/auctions/a1': () =>
+        json(200, state({ seq: 2, auction: meta({ id: 'a1', status: 'ended' }) })),
+    })
+    const { wrapper } = await mountView(AuctionResultView, '/history/a1', {
+      me,
+      props: { id: 'a1' },
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="settings-failed"]').exists()).toBe(true)
   })
 })

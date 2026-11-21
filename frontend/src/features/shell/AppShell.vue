@@ -79,9 +79,9 @@ const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
         </li>
       </ul>
     </nav>
-    <div class="shell__main" :class="{ 'shell__main--wide': wide }">
+    <main class="shell__main" :class="{ 'shell__main--wide': wide }">
       <slot />
-    </div>
+    </main>
   </div>
 </template>
 

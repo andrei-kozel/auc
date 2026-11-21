@@ -8,7 +8,7 @@ import { useFormat } from '@/shared/i18n/format'
 import { matchesSearch } from '../derive'
 
 /** Keyboard alternative to dragging a queued bid onto a lot (M1-05 accessibility). */
-defineProps<{ bid: Bid; busy?: boolean }>()
+const props = defineProps<{ bid: Bid; busy?: boolean; hideAmounts?: boolean }>()
 const emit = defineEmits<{ place: [lotId: string] }>()
 
 const { t } = useI18n()
@@ -22,6 +22,14 @@ const matches = computed(() =>
   open.value ? store.orderedLots.filter((lot) => matchesSearch(lot, query.value)).slice(0, 50) : [],
 )
 const noLots = computed(() => store.lotCount === 0)
+const label = computed(() =>
+  props.hideAmounts
+    ? t('queue.placeLabelHidden', { nickname: props.bid.nickname })
+    : t('queue.placeLabel', {
+        amount: fmt.num(props.bid.amount ?? 0),
+        nickname: props.bid.nickname,
+      }),
+)
 
 watch(open, (isOpen) => {
   if (isOpen) query.value = ''
@@ -34,11 +42,7 @@ function place(lotId: string, close: () => void) {
 </script>
 
 <template>
-  <APopover
-    v-model:open="open"
-    :label="t('queue.placeLabel', { amount: fmt.num(bid.amount ?? 0), nickname: bid.nickname })"
-    :width="280"
-  >
+  <APopover v-model:open="open" :label="label" :width="280">
     <template #trigger="{ toggle, triggerProps }">
       <AButton
         variant="secondary"

@@ -23,6 +23,7 @@ const en = {
     network: 'Can’t reach the server. Check your connection and try again.',
     rateLimited: 'Too many requests. Try again in {seconds} s.',
     rateLimitedSoon: 'Too many requests. Wait a moment and try again.',
+    tooLarge: 'That is too large to send. Try fewer lots or a smaller file.',
     unavailable: 'The service is briefly unavailable. Try again in a moment.',
     unknown: 'Something went wrong. Try again.',
   },
@@ -104,7 +105,6 @@ const en = {
     other: 'Other',
   },
   board: {
-    title: 'Auction board',
     loading: 'Loading the auction…',
     noneTitle: 'No live auction',
     noneDescription: 'Start a new auction to open the lot table, the timer and the bid queue.',
@@ -196,16 +196,12 @@ const en = {
     renameLabel: 'Lot name',
     save: 'Save',
     cancel: 'Cancel',
-    points: '{amount} pts',
     dropHere: 'Drop to add {amount} pts here',
-    dropTarget: 'Drop a bid on {name}',
     pin: 'Pin {name}',
     moreActions: 'More actions for {name}',
     actionsTitle: 'Lot #{number}',
-    addCost: 'Add cost',
     addCostLabel: 'Points to add',
     add: 'Add',
-    setAmount: 'Set total',
     setAmountLabel: 'New total',
     setAmountHint: 'Changes the total with one manual bid; viewer bids stay.',
     set: 'Set',
@@ -253,6 +249,7 @@ const en = {
     emptyDescription:
       'Bids you add by hand land here. Channel points and donations come with integrations.',
     cardLabel: 'Bid of {amount} pts from {nickname}',
+    cardLabelHidden: 'Bid from {nickname}',
     pts: 'pts',
     noMessage: 'No message',
     dragHandle: 'Drag onto a lot',
@@ -262,6 +259,7 @@ const en = {
     create: 'Create',
     placeIn: 'Place in lot…',
     placeLabel: 'Place {amount} pts from {nickname} in a lot',
+    placeLabelHidden: 'Place the bid from {nickname} in a lot',
     placeSearch: 'Find a lot',
     noLots: 'No lots to place in.',
     randomLot: 'Random lot',
@@ -308,6 +306,7 @@ const en = {
   lock: {
     open: 'Lock the winning chance of {name}',
     openLocked: '{name} is locked at {percent}%. Change or unlock',
+    openLockedHidden: '{name} has a locked chance. Change or unlock',
     title: 'Lock winning chance',
     description:
       'A locked lot keeps this share of all chances; the other lots share the rest. Locked shares must add up to less than 100%.',
@@ -316,13 +315,11 @@ const en = {
     lock: 'Lock',
     unlock: 'Unlock',
     sumTooHigh: 'Locked shares must add up to less than 100%.',
-    lockedAt: 'Locked at {percent}%',
   },
   summary: {
     label: 'Summary',
     total: 'Total collected',
     totalValue: '{amount} pts',
-    bidders: 'Unique bidders',
     bids: 'Bid records',
     ofLimit: '{count} of {max}',
     lots: 'Lots',
@@ -373,6 +370,7 @@ const en = {
     progress: 'Time left',
   },
   settings: {
+    hiddenUntilLoaded: 'Your settings couldn’t be loaded, so amounts and chances stay hidden.',
     remoteChanged: 'Your settings were changed in another tab or browser while you were editing.',
     useTheirs: 'Use the new settings',
     keepMine: 'Keep my changes',
@@ -387,6 +385,8 @@ const en = {
     unsaved: 'You have unsaved changes.',
     conflict:
       'Your settings were changed in another tab or browser. The newer version is loaded; make your change again.',
+    conflictKept:
+      'Your settings were changed in another tab or browser before you saved. Your edits are kept: keep them or use the new settings.',
     fixErrors: 'Fix the highlighted fields first.',
     durationInvalid: 'Type a time like 1:30 or 1:02:03.',
     durationRange: 'Between {min} and {max}.',
@@ -426,13 +426,11 @@ const en = {
     vanished: 'This bid was placed or deleted elsewhere.',
     title: 'Split bid',
     close: 'Close',
-    from: '{nickname} · {source} · {time}',
     toSplit: 'pts to split',
     noMessage: 'No message',
     parsed: 'Parsed from message',
     useSuggestion: 'Use suggestion',
     unknownLot: '{name} (no such lot)',
-    rest: 'rest',
     splitInto: 'Split into',
     mode: 'Split by',
     modePoints: 'Points',
@@ -455,7 +453,9 @@ const en = {
       lot: 'Pick a lot for every row.',
       duplicate: 'Each lot can appear only once.',
       amount: 'Every row needs at least 1 pt.',
+      amountHidden: 'Every row needs a larger share.',
       sum: 'Rows must add up to {total} pts.',
+      sumPercent: 'Rows must add up to 100%.',
     },
     ready: 'Ready to split {total} pts into {lots}.',
     cancel: 'Cancel',
@@ -480,7 +480,6 @@ const en = {
     conflict: 'The auction changed while this was open. Check the winner and confirm again.',
     stale:
       '{name} is no longer on top. Ending with it will be refused; pick again or confirm to check.',
-    ended: 'The auction has ended.',
   },
   history: {
     title: 'History',
@@ -493,9 +492,10 @@ const en = {
     listLabel: 'Ended auctions',
     endedAt: 'Ended {date}',
     winner: 'Winner: {name} · {amount} pts',
+    winnerHidden: 'Winner: {name}',
     noWinner: 'No winner',
     counts: '{lots} · {bids} · {total} pts',
-    open: 'Open {name}',
+    loadMoreFailed: 'Couldn’t load more auctions.',
     loadMore: 'Load more',
     back: 'All auctions',
     resultLoadFailed: 'Couldn’t load this auction.',
@@ -530,6 +530,7 @@ const en = {
     max: 'At most {max} custom types.',
   },
   tableTools: {
+    undoGone: 'That auction is no longer open, so the clear can’t be undone here.',
     undoReady: 'You can undo the clear now.',
     undoWait: 'Too many changes at once. Undo in {seconds} s.',
     label: 'Lot table tools',
@@ -549,12 +550,14 @@ const en = {
     exported: 'Exported {lots}.',
   },
   saves: {
+    overBids:
+      'This table needs more than {max} bids, more than an auction can hold. Save fewer or smaller lots.',
+    overLots: 'This table has more than {max} lots, more than an auction can hold.',
     title: 'Saves',
     description:
       'A save keeps lot names and totals only: no bid records and no nicknames. Loading one adds a single manual bid per lot.',
     close: 'Close',
     saveCurrent: 'Save the current table',
-    nameLabel: 'Save name',
     save: 'Save',
     overwriteExisting: 'Overwrite “{name}”',
     nameTaken: 'A save with this name exists.',
@@ -584,7 +587,6 @@ const en = {
     confirmDelete: 'Delete for good',
     deleted: '“{name}” deleted. It is kept in the safety copy until the next delete or overwrite.',
     actionsFor: 'Actions for {name}',
-    readonly: 'Read-only slot',
   },
   importLots: {
     title: 'Import lots',
@@ -599,6 +601,7 @@ const en = {
     listPlaceholder: 'Elden Ring, 1500\nHades II\nFrieren, 300',
     csvLabel: 'CSV file',
     csvPaste: 'or paste CSV text',
+    csvFileLoaded: 'Loaded {name} ({rows}). Its contents stay hidden while amounts are hidden.',
     nameColumn: 'Name column',
     costColumn: 'Cost column',
     noCost: 'No cost (0)',
@@ -607,9 +610,13 @@ const en = {
     preview: 'Preview',
     previewSummary: '{lots} · {total} pts',
     previewMore: 'and {count} more',
-    tooMany: 'An auction holds at most {max} lots; this import has {count}.',
+    tooMany: 'An auction holds at most {max} lots; this would make {count}.',
+    tooManyBids:
+      'An auction holds at most {max} bids; these amounts would make {count} (one bid per 1,000,000,000 points or part).',
     issues: {
-      link: 'Line {line}: a link that isn’t http(s) was dropped; the lot is kept.',
+      link: 'Line {line}: a link that can’t be used was dropped (http(s) only, at most 10 per lot); the lot is kept.',
+      locked:
+        'Line {line}: its locked chance was dropped; locked shares must add up to less than 100%.',
       tooBig: 'This is too big to import (at most 2 MB).',
       json: 'This file isn’t valid JSON.',
       format: 'This isn’t an auc lots file.',
@@ -796,6 +803,12 @@ const en = {
     copyFromAuction: 'Copy lots from the auction',
     copyTitle: 'Replace your list?',
     copyDescription: 'Your {items} are replaced with the {lots} of the auction that have points.',
+    copyHidden:
+      'Hide amounts is on: the copied amounts stay masked here and on the wheel. Use “Show amounts” to edit them.',
+    showAmounts: 'Show amounts',
+    showAmountsHint:
+      'Only in this list and only until you leave the page. Viewers of your stream would see them.',
+    amountHiddenLabel: 'Points of entry {n} (hidden)',
     copyConfirm: 'Replace',
     copied: 'Copied {lots} from the auction.',
     nothingToCopy: 'No lot in the auction has points yet.',
@@ -890,6 +903,7 @@ const en = {
     bidRecords: '{n} bid record | {n} bid records',
     contributors: '{n} contributor | {n} contributors',
     moreProblems: 'and {n} more problem | and {n} more problems',
+    rows: '{n} row | {n} rows',
   },
 }
 

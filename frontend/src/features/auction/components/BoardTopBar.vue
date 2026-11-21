@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ABadge,
@@ -63,6 +63,7 @@ const connection = computed(() => {
 const editing = ref(false)
 const draftName = ref('')
 const nameInput = ref<InstanceType<typeof AInput>>()
+const renameTrigger = ref<InstanceType<typeof AIconButton>>()
 
 async function startRename() {
   draftName.value = meta.value?.name ?? ''
@@ -71,15 +72,30 @@ async function startRename() {
   nameInput.value?.focus()
 }
 
+/** Leaves the rename form and puts focus back on its pencil button. */
+async function stopRename() {
+  editing.value = false
+  await nextTick()
+  ;(renameTrigger.value?.$el as HTMLElement | undefined)?.focus()
+}
+
+// The auction ended (here or elsewhere): it can no longer be renamed.
+watch(
+  () => store.isLive,
+  (live) => {
+    if (!live) editing.value = false
+  },
+)
+
 async function saveName() {
   if (rename.busy.value) return
   const name = draftName.value.trim()
   if (!name || name === meta.value?.name) {
-    editing.value = false
+    await stopRename()
     return
   }
   const result = await rename.run('auction.rename', { name })
-  if (result) editing.value = false
+  if (result) await stopRename()
 }
 
 // ── type ──
@@ -125,7 +141,7 @@ async function applyType(close: () => void) {
           class="top-bar__rename"
           data-test="auction-rename-form"
           @submit.prevent="saveName"
-          @keydown.esc.stop="editing = false"
+          @keydown.esc.stop="stopRename"
         >
           <AInput
             ref="nameInput"
@@ -148,13 +164,14 @@ async function applyType(close: () => void) {
             variant="ghost"
             size="sm"
             :label="t('topBar.cancel')"
-            @click="editing = false"
+            @click="stopRename"
           />
         </form>
         <template v-else>
           <h1 class="top-bar__name" data-test="auction-name">{{ meta.name }}</h1>
           <AIconButton
             v-if="store.isLive"
+            ref="renameTrigger"
             icon="pencil"
             variant="ghost"
             size="sm"

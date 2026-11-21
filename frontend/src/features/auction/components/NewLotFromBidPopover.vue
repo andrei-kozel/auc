@@ -13,8 +13,11 @@ const open = ref(false)
 const name = ref('')
 
 watch(open, (isOpen) => {
-  if (isOpen)
-    name.value = (props.bid.message || props.bid.nickname).trim().slice(0, MaxLotNameLength)
+  if (isOpen) {
+    // Cut by characters (code points), as the server counts them: never half an emoji.
+    const text = (props.bid.message || props.bid.nickname).trim()
+    name.value = [...text].slice(0, MaxLotNameLength).join('').trim()
+  }
 })
 
 function submit(close: () => void) {

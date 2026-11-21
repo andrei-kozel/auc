@@ -8,6 +8,7 @@ import (
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/platform/db"
 )
 
 // ErrorCode maps an engine or domain error to its stable code (m1-design §4.9); nil is "ok".
@@ -35,7 +36,10 @@ func ErrorCode(err error) string {
 		return dto.CodeBusy
 	case errors.Is(err, ErrRateLimited):
 		return dto.CodeRateLimited
-	case errors.Is(err, ErrUnavailable), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, ErrUnavailable), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded),
+		db.IsTransient(err):
+		// A database blip anywhere (not only in the commit) is 503 + Retry-After, so the
+		// client retries with the same clientCmdId (m1-design §4.9, M1 review M12).
 		return dto.CodeUnavailable
 	}
 	switch auction.CodeOf(err) {

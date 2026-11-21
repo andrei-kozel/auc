@@ -35,6 +35,7 @@ export function commandErrorMessage(
   if (!isApiError(error)) return t('errors.unknown')
   if (error.status === 401) return t('commandErrors.sessionEnded')
   if (isUnreachable(error)) return t('commandErrors.unreachable')
+  if (error.status === 413) return t('errors.tooLarge')
   switch (error.code) {
     case CodeInvalid:
     case 'unknown_command':
@@ -78,4 +79,21 @@ export function commandErrorMessage(
     default:
       return apiErrorMessage(error, t)
   }
+}
+
+/**
+ * A failed save write: a table over the lot or bid limit cannot be stored (the server answers
+ * 409 limit with "lots" or "bids"); anything else as for commands.
+ */
+export function saveErrorMessage(
+  error: unknown,
+  t: Translate,
+  limits?: Limits,
+  num: (value: number) => string = String,
+): string {
+  if (isApiError(error, CodeLimit) && error.limit === 'bids')
+    return t('saves.overBids', { max: num(limits?.maxBids ?? 10000) })
+  if (isApiError(error, CodeLimit) && error.limit === 'lots')
+    return t('saves.overLots', { max: num(limits?.maxLots ?? 2000) })
+  return commandErrorMessage(error, t, limits, num)
 }

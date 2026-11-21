@@ -24,7 +24,7 @@ type Summary struct {
 type Stats struct {
 	LotCount int
 	BidCount int
-	Total    int64 // sum of all lot totals (pending bids not included)
+	Total    int64 // sum of all lot totals (pending bids not included), saturated at MaxInt64
 	FinalSeq int64
 }
 
@@ -52,7 +52,9 @@ func SummaryOf(s Auction) Summary {
 	}
 	out.Stats = Stats{LotCount: len(s.Lots), BidCount: s.BidCount, FinalSeq: s.Seq}
 	for _, l := range s.Lots {
-		out.Stats.Total += l.Total
+		// Saturates instead of wrapping (M1 review L26). Unreachable with the caps (totals are
+		// at most ~1e13), and lot totals are never negative (Check).
+		out.Stats.Total = satAdd(out.Stats.Total, l.Total)
 	}
 	return out
 }

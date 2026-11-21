@@ -12,9 +12,10 @@ import {
   type SaveSummary,
 } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
+import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
-import { commandErrorMessage } from '../commandErrors'
+import { saveErrorMessage } from '../commandErrors'
 import { savesApi } from '../saves'
 import { downloadText, lotsFileName, toLotsFile } from '../lotsFile'
 
@@ -30,6 +31,8 @@ const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
 const load = useCommand()
+/** Blind auction: totals of saves (the autosave holds the live table) are masked too. */
+const hideAmounts = computed(() => useSettingsStore().effectiveHideAmounts)
 
 const saves = shallowRef<SaveSummary[]>([])
 const status = ref<'loading' | 'ready' | 'error'>('loading')
@@ -51,7 +54,7 @@ const nameError = computed(() => {
 })
 
 function fail(error: unknown) {
-  toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
+  toast.show({ message: saveErrorMessage(error, t, store.live?.limits, fmt.num), tone: 'danger' })
 }
 
 async function refresh() {
@@ -98,13 +101,19 @@ async function saveCurrent() {
     tried.value = false
     await refresh()
   } catch (error) {
-    if (isApiError(error, CodeSaveNameTaken))
-      taken.value =
-        saves.value.find(
-          (s) =>
-            s.kind === SaveKindNamed && s.name.toLocaleLowerCase() === trimmed.toLocaleLowerCase(),
-        ) ?? null
-    else fail(error)
+    if (!isApiError(error, CodeSaveNameTaken)) {
+      fail(error)
+      return
+    }
+    const named = () =>
+      saves.value.find(
+        (s) =>
+          s.kind === SaveKindNamed && s.name.toLocaleLowerCase() === trimmed.toLocaleLowerCase(),
+      ) ?? null
+    // Saved in another tab since the list was loaded: refresh it to offer the overwrite.
+    if (!named()) await refresh()
+    taken.value = named()
+    if (!taken.value) fail(error)
   } finally {
     busy.value = null
   }
@@ -192,6 +201,7 @@ async function exportSave(save: SaveSummary) {
     :close-label="t('saves.close')"
     size="lg"
     icon="book"
+    :persistent="busy !== null || load.busy.value"
   >
     <div class="saves">
       <form class="saves__create" novalidate data-test="save-create" @submit.prevent="saveCurrent">
@@ -257,7 +267,7 @@ async function exportSave(save: SaveSummary) {
               {{
                 t('saves.summary', {
                   lots: fmt.count('lots', save.lotCount),
-                  total: fmt.num(save.total),
+                  total: fmt.amount(save.total, hideAmounts),
                   date: fmt.dateTime(save.updatedAt),
                 })
               }}

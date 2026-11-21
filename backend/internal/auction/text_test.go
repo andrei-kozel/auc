@@ -82,6 +82,11 @@ func TestMessageRules(t *testing.T) {
 		{"c1\u0085x", "", true},
 		{"del\x7f", "", true},
 		{"\xff", "", true},
+		{"rlo \u202Egnp.exe", "", true}, // M1 review M2: bidi overrides and isolates
+		{"lre\u202A", "", true},
+		{"pdi\u2069", "", true},
+		{"fsi\u2068x", "", true},
+		{"rlm \u200F and zwj \u200D stay", "rlm \u200F and zwj \u200D stay", false}, // marks, not overrides
 		{strings.Repeat("m", MaxMessageLength), strings.Repeat("m", MaxMessageLength), false},
 		{strings.Repeat("m", MaxMessageLength+1), "", true},
 	}
@@ -99,6 +104,9 @@ func TestMessageRules(t *testing.T) {
 	if _, err := h.try(streamer, AddPendingBid{Nickname: "v", Message: "x\x00", Amount: 1}); CodeOf(err) != CodeInvalid {
 		t.Fatalf("NUL message: err = %v", err)
 	}
+	if _, err := h.try(streamer, AddPendingBid{Nickname: "v", Message: "x\u202E", Amount: 1}); CodeOf(err) != CodeInvalid {
+		t.Fatalf("bidi override in a message: err = %v", err)
+	}
 }
 
 func TestLinkRules(t *testing.T) {
@@ -114,6 +122,9 @@ func TestLinkRules(t *testing.T) {
 		{"x", "javascript:alert(1)"},
 		{"x", "data:text/html,hi"},
 		{"x", "https://"},
+		{"x", "https://:80"}, // M1 review L26: a port without a host
+		{"x", "http://:443/path"},
+		{"x", "https://@/x"},
 		{"x", "https:///path"},
 		{"x", "https:example.com"},
 		{"x", "//example.com/x"},

@@ -179,6 +179,12 @@ async function toApiError(response: Response, signal: AbortSignal | undefined): 
 }
 
 /**
+ * A request still unanswered after this long fails as a network error (ms), so nothing waits
+ * forever on a connection that went silent. Replaced in tests.
+ */
+export const requestTimeout = { ms: 30_000 }
+
+/**
  * Sends a same-origin JSON request. Bodies are JSON with `Content-Type: application/json`
  * (the backend's CSRF check requires it on state-changing requests). Resolves with the parsed
  * JSON, or `undefined` for 204 / empty bodies; rejects with `ApiError` (a 2xx body that is not
@@ -190,28 +196,48 @@ export async function request<T>(
   body?: unknown,
   options: RequestOptions = {},
 ): Promise<T> {
+  // The caller's signal (if any) and the default timeout, as one signal.
+  const controller = new AbortController()
+  const signal = controller.signal
+  const timer = setTimeout(
+    () => controller.abort(new DOMException('The request timed out.', 'TimeoutError')),
+    requestTimeout.ms,
+  )
+  const forwardAbort = () => controller.abort(options.signal?.reason)
+  if (options.signal?.aborted) forwardAbort()
+  else options.signal?.addEventListener('abort', forwardAbort, { once: true })
+
   const headers: Record<string, string> = { Accept: 'application/json', ...options.headers }
-  const init: RequestInit = { method, credentials: 'same-origin', headers, signal: options.signal }
+  const init: RequestInit = { method, credentials: 'same-origin', headers, signal }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     init.body = JSON.stringify(body)
   }
 
-  let response: Response
   try {
-    response = await fetch(path, init)
-  } catch (error) {
-    throw transportError(error, options.signal)
-  }
+    let response: Response
+    try {
+      response = await fetch(path, init)
+    } catch (error) {
+      throw transportError(error, signal)
+    }
 
-  if (!response.ok) throw await toApiError(response, options.signal)
-  if (response.status === 204) return undefined as T
-  const text = await readText(response, options.signal)
-  if (text === '') return undefined as T
-  try {
-    return JSON.parse(text) as T
-  } catch {
-    throw new ApiError(response.status, CodeInternal, `HTTP ${response.status}: invalid JSON body`)
+    if (!response.ok) throw await toApiError(response, signal)
+    if (response.status === 204) return undefined as T
+    const text = await readText(response, signal)
+    if (text === '') return undefined as T
+    try {
+      return JSON.parse(text) as T
+    } catch {
+      throw new ApiError(
+        response.status,
+        CodeInternal,
+        `HTTP ${response.status}: invalid JSON body`,
+      )
+    }
+  } finally {
+    clearTimeout(timer)
+    options.signal?.removeEventListener('abort', forwardAbort)
   }
 }
 

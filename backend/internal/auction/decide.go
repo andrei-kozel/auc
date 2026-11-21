@@ -61,6 +61,10 @@ func DecideCommand(s Auction, cmd Command, ctx DecideContext) (Decision, error) 
 	if cmd == nil {
 		return Decision{}, errorf(CodeInvalid, "no command")
 	}
+	if s.Status == StatusLive && ctx.Now.IsZero() {
+		// A caller bug: events would carry no time, and a timer or end would fail Check.
+		return Decision{}, errorf(CodeInvalid, "the decide context has no time")
+	}
 	if u, ok := cmd.(Undo); ok {
 		return decideUndoCommand(s, u, ctx)
 	}
@@ -83,6 +87,9 @@ func Decide(s Auction, cmd Command, ctx DecideContext) ([]Event, error) {
 }
 
 func decideUndoCommand(s Auction, u Undo, ctx DecideContext) (Decision, error) {
+	if s.Status != StatusLive { // first, like every other command (M1 review L25)
+		return Decision{}, errorf(CodeEnded, "auction %s is %s", s.ID, s.Status)
+	}
 	if len(u.Seqs) == 0 || len(u.Seqs) > MaxUndoTargets {
 		return Decision{}, errorf(CodeInvalid, "undo needs 1..%d seqs", MaxUndoTargets)
 	}
@@ -107,7 +114,7 @@ func decide(s Auction, cmd Command, ctx DecideContext, checkPermission bool) ([]
 		return nil, errorf(CodeEnded, "auction %s is %s", s.ID, s.Status)
 	}
 	if checkPermission && !ctx.Actor.Permissions.Has(cmd.permission()) {
-		return nil, errorf(CodeForbidden, "%T needs permission %b", cmd, cmd.permission())
+		return nil, errorf(CodeForbidden, "%s needs the permissions %s", commandName(cmd), cmd.permission()&^ctx.Actor.Permissions)
 	}
 	payloads, err := decidePayloads(&s, cmd, ctx)
 	if err != nil || len(payloads) == 0 {
@@ -211,13 +218,13 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 	case replaceLots:
 		return decideReplaceLotsInverse(s, c, ctx)
 	}
-	return nil, errorf(CodeInvalid, "unknown command %T", cmd)
+	return nil, errorf(CodeInvalid, "unknown command")
 }
 
 // --- lots ---------------------------------------------------------------------------------
 
 func decideAddLot(s *Auction, c AddLot, ctx DecideContext) ([]Payload, error) {
-	name, err := cleanText("name", c.Name, MaxLotNameLength)
+	name, err := CleanText("name", c.Name, MaxLotNameLength)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +253,7 @@ func decideRenameLot(s *Auction, c RenameLot) ([]Payload, error) {
 	if !ok {
 		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
 	}
-	name, err := cleanText("name", c.Name, MaxLotNameLength)
+	name, err := CleanText("name", c.Name, MaxLotNameLength)
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +322,7 @@ func decideRemoveBid(s *Auction, c RemoveBid) ([]Payload, error) {
 	if j < 0 {
 		return nil, errorf(CodeNotFound, "bid %s in lot %s", c.BidID, c.LotID)
 	}
-	if lot.Total-lot.Bids[j].Amount < 0 {
+	if t, ok := subAmount(lot.Total, lot.Bids[j].Amount); !ok || t < 0 {
 		return nil, errorf(CodeConflict, "removing bid %s would make lot %s negative", c.BidID, c.LotID)
 	}
 	return []Payload{BidRemoved{LotID: lot.ID, Bid: cloneBid(lot.Bids[j]), Index: j}}, nil
@@ -343,15 +350,19 @@ func decideRestoreLot(s *Auction, c restoreLot, ctx DecideContext) ([]Payload, e
 }
 
 func decidePlaceBidAt(s *Auction, c placeBidAt, ctx DecideContext) ([]Payload, error) {
-	if s.LotIndex(c.LotID) < 0 {
-		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
+	lot, ok := s.Lot(c.LotID)
+	if !ok {
+		return nil, errorf(CodeConflict, "lot %s no longer exists", c.LotID) // an inverse: the state moved on
 	}
 	if _, where := s.findBid(c.Bid.ID); where != "" {
 		return nil, errorf(CodeConflict, "bid %s already placed", c.Bid.ID)
 	}
-	lot, _ := s.Lot(c.LotID)
-	if _, ok := addAmount(lot.Total, c.Bid.Amount); !ok {
+	total, ok := addAmount(lot.Total, c.Bid.Amount)
+	if !ok {
 		return nil, errorf(CodeInvalid, "lot %s total would overflow", c.LotID)
+	}
+	if total < 0 {
+		return nil, errorf(CodeConflict, "putting bid %s back would make lot %s negative", c.Bid.ID, c.LotID)
 	}
 	pos := c.Index
 	return []Payload{BidPlaced{LotID: c.LotID, Bid: cloneBid(c.Bid), Position: &pos}}, nil

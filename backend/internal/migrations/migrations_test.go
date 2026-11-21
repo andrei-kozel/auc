@@ -298,13 +298,15 @@ func TestWheelSchema(t *testing.T) {
 		t.Error("unknown end method accepted")
 	}
 	if err := exec(`UPDATE auctions SET status = 'ended', ended_at = now(), end_method = 'wheel', final_seq = 3,
-		winner_effective = 300, winner_pool = 1000, winner_at_or_below = 400, winner_spin_seq = 2 WHERE id = $1`, id); err != nil {
+		winner_lot_id = $2, winner_effective = 300, winner_pool = 1000, winner_at_or_below = 400, winner_spin_seq = 2 WHERE id = $1`,
+		id, uuid.Must(uuid.NewV7())); err != nil {
 		t.Fatalf("wheel ending rejected: %v", err)
 	}
 	if err := migrations.DownTo(ctx, pool, quiet, 4); err == nil {
 		t.Fatal("rolling back 00005 with a wheel ending succeeded")
 	}
-	if err := exec(`UPDATE auctions SET end_method = 'none' WHERE id = $1`, id); err != nil {
+	// 00006 was rolled back on the way; 00005's down failed and is still applied.
+	if err := exec(`UPDATE auctions SET end_method = 'none', winner_lot_id = NULL WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrations.DownTo(ctx, pool, quiet, 4); err != nil {
@@ -313,5 +315,110 @@ func TestWheelSchema(t *testing.T) {
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'wheel_lists'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("wheel_lists after rollback: %d (err %v)", n, err)
+	}
+}
+
+// M1 review L9, L10 (00006): bid messages stay within the streamer's auctions; live rows
+// carry no result; a winner method names its lot; saves counts are not negative.
+func TestReviewIntegrityConstraints(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	exec := func(q string, args ...any) error { _, err := pool.Exec(ctx, q, args...); return err }
+	alice, bob := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	for i, u := range []uuid.UUID{alice, bob} {
+		if err := exec(`INSERT INTO users (id) VALUES ($1)`, u); err != nil {
+			t.Fatal(err)
+		}
+		if err := exec(`INSERT INTO streamers (user_id, handle) VALUES ($1, $2)`, u, []string{"alice_s", "bob_s"}[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bobsAuction, part := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	if err := exec(`INSERT INTO auctions (id, streamer_id, name, type, created_at) VALUES ($1, $2, 'Bob', 'games', now())`, bobsAuction, bob); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec(`INSERT INTO participants (id, streamer_id, source, source_user_key, nickname) VALUES ($1, $2, 'manual', 'name:x', 'x')`, part, alice); err != nil {
+		t.Fatal(err)
+	}
+	text := `INSERT INTO bid_texts (bid_id, streamer_id, auction_id, participant_id, message, received_at, expires_at)
+		VALUES ($1, $2, $3, $4, 'hi', now(), now() + interval '1 day')`
+	if err := exec(text, uuid.Must(uuid.NewV7()), alice, bobsAuction, part); err == nil {
+		t.Error("a message of alice's participant was filed under bob's auction")
+	}
+	if err := exec(text, uuid.Must(uuid.NewV7()), alice, nil, part); err != nil {
+		t.Errorf("a message without an auction (M3 inbox) was refused: %v", err)
+	}
+
+	// Live rows carry no result.
+	if err := exec(`UPDATE auctions SET lot_count = 3 WHERE id = $1`, bobsAuction); err == nil {
+		t.Error("a live auction with a lot count accepted")
+	}
+	if err := exec(`UPDATE auctions SET winner_lot_id = $2 WHERE id = $1`, bobsAuction, uuid.Must(uuid.NewV7())); err == nil {
+		t.Error("a live auction with a winner accepted")
+	}
+	// A winner method names its lot; 'none' names none.
+	end := `UPDATE auctions SET status = 'ended', ended_at = now(), final_seq = 2, end_method = $2, winner_lot_id = $3 WHERE id = $1`
+	if err := exec(end, bobsAuction, "topBid", nil); err == nil {
+		t.Error("topBid ending without a winner lot accepted")
+	}
+	if err := exec(end, bobsAuction, "none", uuid.Must(uuid.NewV7())); err == nil {
+		t.Error("'none' ending with a winner lot accepted")
+	}
+	if err := exec(end, bobsAuction, "topBid", uuid.Must(uuid.NewV7())); err != nil {
+		t.Errorf("valid topBid ending refused: %v", err)
+	}
+	// Deleting the auction deletes its messages (composite key, still cascading).
+	bobsPart := uuid.Must(uuid.NewV7())
+	if err := exec(`INSERT INTO participants (id, streamer_id, source, source_user_key, nickname) VALUES ($1, $2, 'manual', 'name:y', 'y')`, bobsPart, bob); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec(text, uuid.Must(uuid.NewV7()), bob, bobsAuction, bobsPart); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec(`DELETE FROM auctions WHERE id = $1`, bobsAuction); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM bid_texts WHERE streamer_id = $1`, bob).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d messages left after the auction was deleted (err %v)", n, err)
+	}
+
+	save := `INSERT INTO saves (id, streamer_id, kind, name, lots, lot_count, total) VALUES ($1, $2, 'named', $3, '[]', $4, $5)`
+	if err := exec(save, uuid.Must(uuid.NewV7()), alice, "neg count", -1, 0); err == nil {
+		t.Error("negative lot_count accepted")
+	}
+	if err := exec(save, uuid.Must(uuid.NewV7()), alice, "neg total", 0, -5); err == nil {
+		t.Error("negative total accepted")
+	}
+}
+
+// M1 review fix-review: 00006 adds its constraints NOT VALID (short locks) and 00008
+// validates them, so after Up every one of them is validated.
+func TestReviewConstraintsAreValidated(t *testing.T) {
+	pool := dbtest.New(t)
+	rows, err := pool.Query(context.Background(), `SELECT conname, convalidated FROM pg_constraint WHERE conname = ANY($1)`,
+		[]string{"bid_texts_auction_same_streamer_fkey", "auctions_live_no_result", "auctions_winner_lot", "saves_counts_nonnegative", "auctions_streamer_id_id_key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for rows.Next() {
+		var name string
+		var ok bool
+		if err := rows.Scan(&name, &ok); err != nil {
+			t.Fatal(err)
+		}
+		got[name] = ok
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 5 {
+		t.Fatalf("constraints found: %v", got)
+	}
+	for name, ok := range got {
+		if !ok {
+			t.Errorf("%s is not validated", name)
+		}
 	}
 }

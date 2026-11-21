@@ -90,7 +90,8 @@ async function submit() {
 async function openLive() {
   open.value = false
   await router.push('/')
-  await store.load()
+  // A failed load shows its own error state on the board.
+  await store.load().catch(() => {})
 }
 
 async function pickHandle() {

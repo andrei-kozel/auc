@@ -23,7 +23,7 @@ import (
 )
 
 // flow runs the auth handlers behind a test server with a fake Twitch, mounted as the
-// router mounts them (lifecycle endpoints without the sliding touch).
+// router mounts them (login without session middleware, logout without the sliding touch).
 type flow struct {
 	t        *testing.T
 	store    *Store
@@ -49,8 +49,8 @@ func newFlow(t *testing.T) *flow {
 	}
 	s, h := f.sessions, f.handler
 	mux := http.NewServeMux()
-	mux.Handle("GET /api/v1/auth/{provider}/login", s.Attach(http.HandlerFunc(h.LoginStart)))
-	mux.Handle("GET /api/v1/auth/{provider}/callback", s.AttachNoTouch(http.HandlerFunc(h.Callback)))
+	mux.Handle("GET /api/v1/auth/{provider}/login", http.HandlerFunc(h.LoginStart)) // no session middleware (M1 review M15)
+	mux.Handle("GET /api/v1/auth/{provider}/callback", http.HandlerFunc(h.Callback))
 	mux.Handle("POST /api/v1/auth/logout", s.AttachNoTouch(http.HandlerFunc(h.Logout)))
 	mux.Handle("POST /api/v1/auth/logout-all", s.AttachNoTouch(RequireUser(http.HandlerFunc(h.LogoutAll))))
 	mux.Handle("GET /api/v1/me", s.Attach(RequireUser(http.HandlerFunc(h.Me))))

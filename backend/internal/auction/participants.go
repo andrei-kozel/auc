@@ -1,6 +1,9 @@
 package auction
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // AnonymousNickname is the display name of an empty typed nickname (and of erased participants).
 const AnonymousNickname = "Anonymous"
@@ -47,4 +50,21 @@ func BindParticipants(cmd Command, ids []string) Command {
 		return c
 	}
 	return cmd
+}
+
+// NeedsActorParticipant reports whether DecideCommand may read DecideContext.
+// ActorParticipantID for cmd: only commands that can place a manual bid by the acting user
+// (lot.add with an amount, lot.addCost, lot.setAmount, lots.replace with an amount). For any
+// other command the engine may leave it empty and skip resolving the user's participant.
+// Undo never creates new manual bids (inverses reuse the logged bids).
+func NeedsActorParticipant(cmd Command) bool {
+	switch c := cmd.(type) {
+	case AddLot:
+		return c.Amount != 0
+	case AddCost, SetLotAmount:
+		return true
+	case ReplaceLots:
+		return slices.ContainsFunc(c.Lots, func(l SavedLot) bool { return l.Amount != 0 })
+	}
+	return false
 }

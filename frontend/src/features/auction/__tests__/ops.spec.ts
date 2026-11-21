@@ -30,6 +30,27 @@ function withSpin(value: OpsFixture['after']): OpsFixture['after'] {
 }
 
 describe('applyOps', () => {
+  it('a names op only renames by its own keys (L37)', () => {
+    const start = state({
+      seq: 1,
+      lots: [lot('l1', 1, 'A', [bid('b1', 100, { participantId: 'toString', nickname: 'tos' })])],
+      pending: [bid('q1', 5, { participantId: 'constructor', nickname: 'ctor' })],
+    })
+    const after = toState(
+      applyOps(fromState(start), [
+        {
+          seq: 2,
+          type: 'Test',
+          at: '',
+          actor: { kind: 'system' },
+          ops: [{ op: 'names', names: {} }],
+        },
+      ]),
+    )
+    expect(after.lots[0]?.bids[0]?.nickname).toBe('tos')
+    expect(after.pending[0]?.nickname).toBe('ctor')
+  })
+
   it.each(opsScenarios.map((f) => [f.name, f] as const))('hand-written: %s', (_name, fixture) => {
     const after = applyOps(fromState(fixture.before), fixture.events)
     expect(toState(after)).toEqual(fixture.after)

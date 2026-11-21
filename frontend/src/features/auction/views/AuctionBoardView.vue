@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SettingsFailedNotice from '@/features/settings/components/SettingsFailedNotice.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -69,6 +70,8 @@ useFitToViewport(side, {
 })
 
 const display = computed(() => settingsStore.settings.display)
+/** Amounts and chances hidden (also while the settings are unknown). */
+const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
 const readonly = computed(() => store.phase !== 'live')
 /** Lots being renamed inline stay visible even if they stop matching the search. */
 const editingIds = ref<ReadonlySet<string>>(new Set())
@@ -88,6 +91,21 @@ const visible = computed(() =>
   }),
 )
 const sortedQueue = computed(() => store.sortedPending(display.value.queueSort))
+
+// Another auction replaced this one (announced from another tab): dialogs, the search and inline
+// edits belonged to the old table.
+watch(
+  () => store.current?.id,
+  (id, previous) => {
+    if (previous === undefined || id === previous) return
+    endOpen.value = false
+    bidsOpen.value = false
+    mergeOpen.value = false
+    splitOpen.value = false
+    search.value = ''
+    editingIds.value = new Set()
+  },
+)
 const winner = computed(() => store.live?.meta.winner)
 const winnerChance = computed(() => winnerChances(winner.value))
 
@@ -123,7 +141,7 @@ async function dropBid(lotId: string, bidId: string) {
   const result = await place.run('queue.place', { bidId, lotId })
   if (result && lot && bid)
     toast.show({
-      message: display.value.hideAmounts
+      message: hideAmounts.value
         ? t('queue.placedToastHidden', { name: lot.name })
         : t('queue.placedToast', { amount: fmt.num(bid.amount ?? 0), name: lot.name }),
       tone: 'success',
@@ -190,6 +208,7 @@ watch(
   <AppShell wide>
     <div ref="boardEl" class="board">
       <ConnectionBanner :status="store.connection" @retry="retryConnection" />
+      <SettingsFailedNotice />
 
       <section
         v-if="store.phase === 'loading' || store.phase === 'idle'"
@@ -243,7 +262,7 @@ watch(
           <strong>{{ t('ended.title') }}</strong>
           {{
             winner?.lotName
-              ? display.hideAmounts
+              ? hideAmounts
                 ? winner.method === 'wheel'
                   ? t('ended.winnerWheelHidden', { name: winner.lotName })
                   : t('ended.winnerHidden', { name: winner.lotName })
@@ -264,7 +283,7 @@ watch(
           </template>
         </ABanner>
 
-        <BoardSummary :hide-amounts="display.hideAmounts" />
+        <BoardSummary :hide-amounts="hideAmounts" />
 
         <template v-if="store.isLive && store.live.limits">
           <ABanner
@@ -320,7 +339,7 @@ watch(
               v-if="visible.length"
               :lots="visible"
               :show-chances="display.showChances"
-              :hide-amounts="display.hideAmounts"
+              :hide-amounts="hideAmounts"
               :readonly="readonly"
               :static="store.lotCount > 100"
               @drop-bid="dropBid"
@@ -367,7 +386,7 @@ watch(
               :bids="sortedQueue"
               :sort="display.queueSort"
               :readonly="readonly"
-              :hide-amounts="display.hideAmounts"
+              :hide-amounts="hideAmounts"
               @update:sort="setQueueSort"
               @split="(bid) => openSplit(bid.id)"
             />
@@ -377,7 +396,7 @@ watch(
         <LotBidsDialog
           v-model:open="bidsOpen"
           :lot="bidsLotId ? store.live.lots[bidsLotId] : undefined"
-          :hide-amounts="display.hideAmounts"
+          :hide-amounts="hideAmounts"
           :readonly="readonly"
         />
         <EndAuctionDialog v-model:open="endOpen" @go-to-queue="queue?.focusQueue()" />

@@ -9,6 +9,11 @@ import (
 // idem remembers command results by (user, clientCmdId) for a TTL, so a retried command
 // returns its original result instead of applying twice (ADR-0003 item 7). It is seeded from
 // the stored client_cmd_id of the tail on load, so retries stay safe across a restart.
+//
+// Errors are remembered too, rate_limited and conflict included (m1-design §4.4, by
+// design): a clientCmdId names one attempt, and its answer never changes within the TTL.
+// Clients send a new id for a new attempt (ours does; M1 review H4.1). A hit is answered
+// from the map and not stored again, so its TTL is never extended (H4.2).
 // Owned by one actor goroutine; not safe for concurrent use.
 type idem struct {
 	ttl     time.Duration

@@ -7,6 +7,12 @@ const { t } = createAppI18n('en').global
 const message = (error: unknown) => apiErrorMessage(error, t)
 
 describe('apiErrorMessage', () => {
+  it('says a 413 body is too large (server answers bad_request with 413)', () => {
+    expect(message(new ApiError(413, 'bad_request', 'request body too large'))).toBe(
+      'That is too large to send. Try fewer lots or a smaller file.',
+    )
+  })
+
   it('explains a network failure', () => {
     expect(message(new ApiError(0, CodeNetwork, 'Failed to fetch'))).toBe(
       'Can’t reach the server. Check your connection and try again.',

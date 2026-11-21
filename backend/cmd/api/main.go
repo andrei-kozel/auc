@@ -43,9 +43,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	switch cmd {
 	case "version":
+		if len(args) > 0 {
+			return errors.New("usage: api version")
+		}
 		fmt.Fprintln(stdout, version)
 		return nil
 	case "keygen":
+		if len(args) > 1 {
+			return errors.New("usage: api keygen [kid]")
+		}
 		kid := "k1"
 		if len(args) > 0 {
 			kid = args[0]
@@ -57,6 +63,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stdout, spec)
 		return nil
 	case "serve":
+		if len(args) > 0 {
+			return errors.New("usage: api [serve] (settings come from the environment)")
+		}
 	case "migrate":
 		if len(args) > 1 || (len(args) == 1 && args[0] != "up" && args[0] != "status") {
 			return errors.New("usage: api migrate [up|status]")
@@ -90,7 +99,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 	case "migrate":
 		return migrate(ctx, cfg, logger, args, stdout)
 	case "admin":
-		return admin(ctx, cfg, logger, args, stdout)
+		// The audit record is written whatever LOG_LEVEL says (M1 review L6).
+		audit := slog.New(slog.NewJSONHandler(logOut, &slog.HandlerOptions{Level: slog.LevelInfo})).
+			With("instance", cfg.InstanceID)
+		return admin(ctx, cfg, audit, args, stdout)
 	default:
 		return app.Run(ctx, cfg, logger)
 	}
@@ -122,7 +134,8 @@ func migrate(ctx context.Context, cfg config.Config, logger *slog.Logger, args [
 	return nil
 }
 
-func admin(ctx context.Context, cfg config.Config, logger *slog.Logger, args []string, stdout io.Writer) error {
+// admin runs `api admin grant`; audit is a logger that always writes info records.
+func admin(ctx context.Context, cfg config.Config, audit *slog.Logger, args []string, stdout io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	pool, err := db.Open(ctx, cfg.DatabaseURL, db.Options{MaxConns: 1, ApplicationName: "auc/admin"})
@@ -135,7 +148,7 @@ func admin(ctx context.Context, cfg config.Config, logger *slog.Logger, args []s
 		return err
 	}
 	// Audit trail: granting admin is the most privileged change in the system.
-	logger.InfoContext(ctx, "audit: admin role granted",
+	audit.InfoContext(ctx, "audit: admin role granted",
 		"audit", true, "action", "admin.grant", "actor", "cli", "target", args[1], "user_id", id)
 	fmt.Fprintf(stdout, "user %s is now an admin\n", id)
 	return nil

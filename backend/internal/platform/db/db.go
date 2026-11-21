@@ -6,11 +6,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/puddle/v2"
 )
 
 // Options tune the pool. Zero values get safe defaults.
@@ -44,10 +49,18 @@ func Open(ctx context.Context, url string, opts Options) (*pgxpool.Pool, error) 
 	if timeout == 0 {
 		timeout = 5 * time.Second
 	}
-	cfg.ConnConfig.RuntimeParams["statement_timeout"] = fmt.Sprint(timeout.Milliseconds())
+	stmt, err := millis(timeout)
+	if err != nil {
+		return nil, fmt.Errorf("db: statement timeout: %w", err)
+	}
+	cfg.ConnConfig.RuntimeParams["statement_timeout"] = stmt
 	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "30000"
-	if opts.LockTimeout > 0 {
-		cfg.ConnConfig.RuntimeParams["lock_timeout"] = fmt.Sprint(opts.LockTimeout.Milliseconds())
+	if opts.LockTimeout != 0 {
+		lock, err := millis(opts.LockTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("db: lock timeout: %w", err)
+		}
+		cfg.ConnConfig.RuntimeParams["lock_timeout"] = lock
 	}
 	if opts.ApplicationName != "" {
 		cfg.ConnConfig.RuntimeParams["application_name"] = opts.ApplicationName
@@ -66,6 +79,19 @@ func Open(ctx context.Context, url string, opts Options) (*pgxpool.Pool, error) 
 	return pool, nil
 }
 
+// millis is a positive timeout as a server parameter in whole milliseconds, rounded up: a
+// sub-millisecond value must not become "0", which disables the timeout (M0 L9).
+func millis(d time.Duration) (string, error) {
+	if d < 0 {
+		return "", fmt.Errorf("negative duration %s", d)
+	}
+	ms := d.Milliseconds()
+	if d%time.Millisecond != 0 {
+		ms++
+	}
+	return strconv.FormatInt(ms, 10), nil
+}
+
 // IsUniqueViolation reports whether err is a unique-constraint violation, optionally on the
 // named constraint.
 func IsUniqueViolation(err error, constraint string) bool {
@@ -74,6 +100,34 @@ func IsUniqueViolation(err error, constraint string) bool {
 		return false
 	}
 	return constraint == "" || pgErr.ConstraintName == constraint
+}
+
+// IsTransient reports whether err is a database failure a retry may cure: the connection
+// could not be made or was lost, the pool is closed (shutdown), the server is shutting down
+// or out of resources, a statement or lock timed out, or a serialization failure or
+// deadlock. Constraint violations, bad data and programming errors are not transient.
+func IsTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch c := pgErr.Code; {
+		case strings.HasPrefix(c, "08"), // connection exception
+			strings.HasPrefix(c, "53"),  // insufficient resources
+			strings.HasPrefix(c, "57P"), // admin/crash shutdown, cannot connect now
+			c == "57014",                // query_canceled: statement_timeout
+			c == "40001", c == "40P01",  // serialization failure, deadlock
+			c == "55P03": // lock_not_available: lock_timeout
+			return true
+		}
+		return false
+	}
+	var connErr *pgconn.ConnectError
+	var netErr net.Error
+	return errors.As(err, &connErr) || errors.As(err, &netErr) || pgconn.Timeout(err) ||
+		pgconn.SafeToRetry(err) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, puddle.ErrClosedPool)
 }
 
 // IsNoRows reports whether err means a query returned no row.

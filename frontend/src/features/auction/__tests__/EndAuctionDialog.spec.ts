@@ -96,4 +96,29 @@ describe('EndAuctionDialog', () => {
     expect(body.payload).toEqual({ winnerLotId: 'a' })
     expect(body.expectSeq).toBe(9)
   })
+
+  it('falls back to the new top lot when the chosen one is deleted meanwhile (M28)', async () => {
+    const { api, fake } = await openEnd([
+      lot('a', 1, 'A', [bid('b1', 100)]),
+      lot('b', 2, 'B', [bid('b2', 300)]),
+    ])
+    fake.events('auc-1', [
+      {
+        seq: 10,
+        type: 'LotDeleted',
+        at: '',
+        actor: { kind: 'streamer' },
+        ops: [{ op: 'lot.remove', lotId: 'b' }],
+      },
+    ])
+    await flushPromises()
+    const checked = document.querySelector<HTMLInputElement>(
+      '[data-test="end-option"] input:checked',
+    )
+    expect(checked).not.toBeNull()
+    expect(options().map((o) => o.textContent?.trim())).toEqual(['A — 100 pts · 100.00%'])
+    submit()
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([{ type: 'auction.end', payload: { winnerLotId: 'a' } }])
+  })
 })

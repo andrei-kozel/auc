@@ -5,6 +5,7 @@ import {
   looksLikeHeader,
   lotsFileName,
   parseCsv,
+  bidsNeeded,
   parseLotList,
   parseLotsFile,
   toLotsFile,
@@ -92,6 +93,35 @@ describe('pasted list', () => {
     ])
   })
 
+  it('reads "," as a thousands separator in the amount (M26)', () => {
+    expect(parseLotList('Hades, 1,000\nHades, Part II, 2,500\nDune; 1.000.000').lots).toEqual([
+      { name: 'Hades', amount: 1000 },
+      { name: 'Hades, Part II', amount: 2500 },
+      { name: 'Dune', amount: 1_000_000 },
+    ])
+  })
+
+  it('keeps numbers in names and never glues list items into one amount (review)', () => {
+    expect(
+      parseLotList('Warhammer 40,000, 500\nFinal Fantasy VII, 7, 100\nBlade Runner 2049; 1 000')
+        .lots,
+    ).toEqual([
+      { name: 'Warhammer 40,000', amount: 500 },
+      { name: 'Final Fantasy VII, 7', amount: 100 },
+      { name: 'Blade Runner 2049', amount: 1000 },
+    ])
+  })
+
+  it('refuses a line whose amount is not valid instead of folding it into the name (M26)', () => {
+    expect(parseLotList('Game, 99999999999999999999\nGame, 1,5000')).toEqual({
+      lots: [],
+      issues: [
+        { line: 1, code: 'amount' },
+        { line: 2, code: 'amount' },
+      ],
+    })
+  })
+
   it('flags lines without a name; empty input', () => {
     expect(parseLotList(',300').issues).toEqual([{ line: 1, code: 'name' }])
     expect(parseLotList('  \n ')).toEqual({ lots: [], issues: [{ code: 'empty' }] })
@@ -159,5 +189,105 @@ describe('import safety', () => {
       ['http://imdb.com/title/tt1'],
     ])
     expect(result.issues).toEqual([{ line: 1, code: 'link', warning: true }])
+  })
+
+  it('keeps locked shares below 100 % in total (M26)', () => {
+    const text = JSON.stringify({
+      format: 'auc.lots',
+      version: 1,
+      name: 'x',
+      auctionType: 'games',
+      lots: [
+        { name: 'A', amount: 1, lockedBp: 6000 },
+        { name: 'B', amount: 1, lockedBp: 4000 },
+        { name: 'C', amount: 1, lockedBp: 3999 },
+      ],
+    })
+    const result = parseLotsFile(text)
+    expect(result.lots.map((l) => l.lockedBp)).toEqual([6000, undefined, 3999])
+    expect(result.issues).toEqual([{ line: 2, code: 'locked', warning: true }])
+  })
+
+  it('checks links as the server does: kind, host, characters, count (M26)', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ kind: 'web', url: `https://e.com/${i}` }))
+    const text = JSON.stringify({
+      format: 'auc.lots',
+      version: 1,
+      name: 'x',
+      auctionType: 'games',
+      lots: [
+        {
+          name: 'A',
+          amount: 1,
+          links: [
+            { kind: 'Steam!', url: 'https://store.steampowered.com' },
+            { kind: 'web', url: 'https://:80' },
+            { kind: 'web', url: 'https://e.com/a b' },
+            { kind: 'web', url: 'https://e.com/\u202e' },
+            { kind: 'steam', url: 'https://store.steampowered.com/app/1' },
+          ],
+        },
+        { name: 'B', amount: 1, links: many },
+      ],
+    })
+    const result = parseLotsFile(text)
+    expect(result.lots[0]?.links).toEqual([
+      { kind: 'steam', url: 'https://store.steampowered.com/app/1' },
+    ])
+    expect(result.lots[1]?.links).toHaveLength(10)
+    expect(result.issues).toEqual([
+      { line: 1, code: 'link', warning: true },
+      { line: 2, code: 'link', warning: true },
+    ])
+  })
+
+  it('a lot above one bid’s maximum survives export → import, up to MaxBids × MaxBidAmount', () => {
+    const big = 10_000 * 1_000_000_000
+    const file = toLotsFile(
+      {
+        name: 'Big',
+        auctionType: 'games',
+        lots: [
+          { name: 'Huge', amount: big },
+          { name: 'Large', amount: 5_000_000_000 },
+        ],
+      },
+      now,
+    )
+    const result = parseLotsFile(JSON.stringify(file))
+    expect(result.issues).toEqual([])
+    expect(result.lots.map((l) => l.amount)).toEqual([big, 5_000_000_000])
+    const over = parseLotsFile(
+      JSON.stringify({ ...file, lots: [{ name: 'Too much', amount: big + 1 }] }),
+    )
+    expect(over.issues).toEqual([{ line: 1, code: 'amount' }])
+    expect(parseLotList('Huge, 5 000 000 000').lots).toEqual([
+      { name: 'Huge', amount: 5_000_000_000 },
+    ])
+  })
+
+  it('checks against the auction’s bid cap and the locks already in the table (review)', () => {
+    const file = (lots: unknown[]) =>
+      JSON.stringify({ format: 'auc.lots', version: 1, name: 'x', auctionType: 'games', lots })
+    const capped = parseLotsFile(
+      file([
+        { name: 'A', amount: 100 * 1_000_000_000 },
+        { name: 'B', amount: 100 * 1_000_000_000 + 1 },
+      ]),
+      { maxBids: 100 },
+    )
+    expect(capped.lots.map((l) => l.name)).toEqual(['A'])
+    expect(capped.issues).toEqual([{ line: 2, code: 'amount' }])
+    const locks = parseLotsFile(file([{ name: 'A', amount: 1, lockedBp: 4000 }]), {
+      lockedBase: 6000,
+    })
+    expect(locks.lots[0]?.lockedBp).toBeUndefined()
+    expect(locks.issues).toEqual([{ line: 1, code: 'locked', warning: true }])
+    expect(
+      bidsNeeded([
+        { name: 'A', amount: 0 },
+        { name: 'B', amount: 2_500_000_000 },
+      ]),
+    ).toBe(3)
   })
 })

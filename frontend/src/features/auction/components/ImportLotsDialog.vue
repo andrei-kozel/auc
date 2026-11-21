@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AButton,
@@ -12,13 +12,15 @@ import {
   ATextarea,
   useToast,
 } from '@/shared/ui'
-import { MaxSaveNameLength } from '@/shared/api/contract'
-import { useFormat } from '@/shared/i18n/format'
+import { MaxBidsPerAuction, MaxSaveNameLength } from '@/shared/api/contract'
+import { maskedAmount, useFormat } from '@/shared/i18n/format'
+import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
-import { commandErrorMessage } from '../commandErrors'
+import { saveErrorMessage } from '../commandErrors'
 import { savesApi } from '../saves'
 import {
+  bidsNeeded,
   csvToLots,
   looksLikeHeader,
   parseCsv,
@@ -40,15 +42,28 @@ const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
 const command = useCommand()
+const hideAmounts = computed(() => useSettingsStore().effectiveHideAmounts)
 
 type Source = 'file' | 'list' | 'csv'
 type Destination = 'append' | 'replace' | 'save'
 
 const source = ref<Source>('file')
-const fileResult = shallowRef<ImportResult | null>(null)
+/** The chosen file's text (parsed against the destination's limits below). */
+const fileText = ref<string | null>(null)
+const fileTitle = ref('')
 const fileName = ref('')
 const list = ref('')
 const csvText = ref('')
+/**
+ * A CSV file read while amounts are hidden: kept here instead of in the visible text box, where
+ * its amounts would be readable on stream (QA BUG-B). Typing into the box replaces it.
+ */
+const csvFile = ref<{ name: string; text: string } | null>(null)
+/** The CSV being imported: the hidden file's text, else what is in the box. */
+const csvSource = computed(() => csvFile.value?.text ?? csvText.value)
+watch(csvText, (text) => {
+  if (text !== '') csvFile.value = null
+})
 const nameColumn = ref<string>('0')
 const costColumn = ref<string>('none')
 const header = ref(false)
@@ -69,12 +84,15 @@ const canTouchTable = computed(() => store.phase === 'live')
 watch(open, (isOpen) => {
   if (!isOpen) return
   source.value = 'file'
-  fileResult.value = null
+  fileText.value = null
+  fileTitle.value = ''
   fileName.value = ''
   list.value = ''
   csvText.value = ''
+  csvFile.value = null
   header.value = false
   readError.value = false
+  tooBig.value = false
   destination.value = canTouchTable.value ? 'append' : 'save'
   saveName.value = ''
 })
@@ -86,16 +104,24 @@ const tabs = computed(() => [
 ])
 
 const textTooBig = computed(
-  () => list.value.length > MaxImportBytes || csvText.value.length > MaxImportBytes,
+  () => list.value.length > MaxImportBytes || csvSource.value.length > MaxImportBytes,
 )
 const csvRows = computed(() =>
-  csvText.value.trim() && csvText.value.length <= MaxImportBytes ? parseCsv(csvText.value) : [],
+  csvSource.value.trim() && csvSource.value.length <= MaxImportBytes
+    ? parseCsv(csvSource.value)
+    : [],
 )
 const columnCount = computed(() => csvRows.value.reduce((n, row) => Math.max(n, row.length), 0))
+/** A column's first cell as a hint; numbers are masked while amounts are hidden. */
+function columnSample(cell: string): string {
+  if (hideAmounts.value && /\d/.test(cell)) return maskedAmount
+  return cell.slice(0, 24)
+}
+
 const columnOptions = computed(() =>
   Array.from({ length: columnCount.value }, (_, i) => ({
     value: String(i),
-    label: t('importLots.column', { n: i + 1, sample: (csvRows.value[0]?.[i] ?? '').slice(0, 24) }),
+    label: t('importLots.column', { n: i + 1, sample: columnSample(csvRows.value[0]?.[i] ?? '') }),
   })),
 )
 const costOptions = computed(() => [
@@ -122,13 +148,22 @@ watch(csvRows, (rows) => {
   header.value = looksLikeHeader(rows, costIndex === -1 ? null : costIndex)
 })
 
+const appending = computed(() => destination.value === 'append')
+/** Checked against the live auction's caps; appended lots also count what is already there. */
+const importLimits = computed(() => ({
+  maxBids: store.live?.limits.maxBids,
+  lockedBase: appending.value
+    ? store.orderedLots.reduce((sum, lot) => sum + (lot.lockedBp ?? 0), 0)
+    : 0,
+}))
+
 const result = computed<ImportResult | null>(() => {
   switch (source.value) {
     case 'file':
-      return fileResult.value
+      return fileText.value === null ? null : parseLotsFile(fileText.value, importLimits.value)
     case 'list':
       return list.value.trim() && list.value.length <= MaxImportBytes
-        ? parseLotList(list.value)
+        ? parseLotList(list.value, importLimits.value)
         : null
     case 'csv':
       if (!csvRows.value.length) return null
@@ -136,6 +171,7 @@ const result = computed<ImportResult | null>(() => {
         nameColumn: Number(nameColumn.value),
         costColumn: costColumn.value === 'none' ? null : Number(costColumn.value),
         header: header.value,
+        ...importLimits.value,
       })
   }
   return null
@@ -144,13 +180,18 @@ const result = computed<ImportResult | null>(() => {
 const lots = computed(() => result.value?.lots ?? [])
 const total = computed(() => lots.value.reduce((s, lot) => s + lot.amount, 0))
 const maxLots = computed(() => store.live?.limits.maxLots ?? 2000)
-const tooMany = computed(() => lots.value.length > maxLots.value)
+const maxBids = computed(() => store.live?.limits.maxBids ?? MaxBidsPerAuction)
+const lotsAfter = computed(() => lots.value.length + (appending.value ? store.lotCount : 0))
+const bidsAfter = computed(() => bidsNeeded(lots.value) + (appending.value ? store.bidCount : 0))
+const tooMany = computed(() => lotsAfter.value > maxLots.value)
+const tooManyBids = computed(() => bidsAfter.value > maxBids.value)
 const shownIssues = computed(() => (result.value?.issues ?? []).slice(0, 5))
 const moreIssues = computed(() => Math.max(0, (result.value?.issues.length ?? 0) - 5))
 const canImport = computed(
   () =>
     lots.value.length > 0 &&
     !tooMany.value &&
+    !tooManyBids.value &&
     (destination.value !== 'save' || saveName.value.trim() !== '') &&
     (destination.value === 'save' || canTouchTable.value),
 )
@@ -173,13 +214,20 @@ async function readFile(event: Event, kind: 'file' | 'csv') {
   try {
     const text = await file.text()
     if (kind === 'file') {
-      fileResult.value = parseLotsFile(text)
+      fileText.value = text
       fileName.value = file.name
-      if (fileResult.value.name && !saveName.value)
-        saveName.value = truncate(fileResult.value.name, MaxSaveNameLength)
+      fileTitle.value = parseLotsFile(text).name ?? ''
+      if (fileTitle.value && !saveName.value)
+        saveName.value = truncate(fileTitle.value, MaxSaveNameLength)
     } else {
       columnsTouched.value = false
-      csvText.value = text
+      if (hideAmounts.value) {
+        csvText.value = ''
+        csvFile.value = { name: file.name, text }
+      } else {
+        csvFile.value = null
+        csvText.value = text
+      }
     }
   } catch {
     readError.value = true
@@ -206,17 +254,18 @@ async function runImport() {
       })
       open.value = false
     } catch (error) {
-      toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
+      toast.show({
+        message: saveErrorMessage(error, t, store.live?.limits, fmt.num),
+        tone: 'danger',
+      })
     } finally {
       saving.value = false
     }
     return
   }
   const sourceName =
-    truncate(
-      source.value === 'file' ? fileResult.value?.name || fileName.value : '',
-      MaxSaveNameLength,
-    ) || undefined
+    truncate(source.value === 'file' ? fileTitle.value || fileName.value : '', MaxSaveNameLength) ||
+    undefined
   const payload = {
     mode: destination.value,
     reason: 'import' as const,
@@ -282,6 +331,14 @@ async function runImport() {
               :rows="5"
               data-test="import-csv"
             />
+            <p v-if="csvFile" class="import__muted" role="status" data-test="import-csv-loaded">
+              {{
+                t('importLots.csvFileLoaded', {
+                  name: csvFile.name,
+                  rows: fmt.count('rows', csvRows.length),
+                })
+              }}
+            </p>
             <div v-if="columnCount > 0" class="import__columns">
               <ASelect
                 v-model="nameColumn"
@@ -325,29 +382,39 @@ async function runImport() {
           {{
             t('importLots.previewSummary', {
               lots: fmt.count('lots', lots.length),
-              total: fmt.num(total),
+              total: fmt.amount(total, hideAmounts),
             })
           }}
         </p>
         <ol v-if="lots.length" class="import__lots">
           <li v-for="(lot, i) in lots.slice(0, 8)" :key="i" class="import__lot">
             <span>{{ lot.name }}</span>
-            <span class="a-num">{{ fmt.num(lot.amount) }}</span>
+            <span class="a-num" :class="{ 'a-hidden-amount': hideAmounts }">{{
+              fmt.amount(lot.amount, hideAmounts)
+            }}</span>
           </li>
         </ol>
         <p v-if="lots.length > 8" class="import__muted">
           {{ t('importLots.previewMore', { count: lots.length - 8 }) }}
         </p>
         <ul v-if="shownIssues.length" class="import__issues" data-test="import-issues">
-          <li v-for="(issue, i) in shownIssues" :key="i" class="import__issue">
+          <li
+            v-for="(issue, i) in shownIssues"
+            :key="i"
+            class="import__issue"
+            :class="{ 'import__issue--warning': issue.warning }"
+          >
             {{ issueText(issue) }}
           </li>
           <li v-if="moreIssues" class="import__issue">
             {{ fmt.count('moreProblems', moreIssues) }}
           </li>
         </ul>
-        <p v-if="tooMany" class="import__issue" role="alert">
-          {{ t('importLots.tooMany', { max: fmt.num(maxLots), count: fmt.num(lots.length) }) }}
+        <p v-if="tooMany" class="import__issue" role="alert" data-test="import-too-many">
+          {{ t('importLots.tooMany', { max: fmt.num(maxLots), count: fmt.num(lotsAfter) }) }}
+        </p>
+        <p v-if="tooManyBids" class="import__issue" role="alert" data-test="import-too-many-bids">
+          {{ t('importLots.tooManyBids', { max: fmt.num(maxBids), count: fmt.num(bidsAfter) }) }}
         </p>
       </section>
 
@@ -370,7 +437,13 @@ async function runImport() {
       </div>
 
       <div class="import__actions">
-        <AButton variant="ghost" @click="open = false">{{ t('tableTools.cancel') }}</AButton>
+        <AButton
+          variant="ghost"
+          :disabled="saving || command.busy.value"
+          data-test="import-cancel"
+          @click="open = false"
+          >{{ t('tableTools.cancel') }}</AButton
+        >
         <AButton
           :disabled="!canImport"
           :loading="saving || command.busy.value"

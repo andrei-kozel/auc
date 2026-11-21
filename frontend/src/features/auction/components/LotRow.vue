@@ -46,6 +46,22 @@ onBeforeUnmount(() => {
 })
 const draft = ref('')
 const input = ref<InstanceType<typeof AInput>>()
+const renameTrigger = ref<InstanceType<typeof AIconButton>>()
+
+/** Leaves the rename form and puts focus back on its pencil button. */
+async function stopRename() {
+  editing.value = false
+  await nextTick()
+  ;(renameTrigger.value?.$el as HTMLElement | undefined)?.focus()
+}
+
+// The auction ended (here or elsewhere): the table is read-only now.
+watch(
+  () => props.readonly,
+  (off) => {
+    if (off) editing.value = false
+  },
+)
 const dropping = ref(false)
 
 const contributors = computed(() => contributorsOf(props.lot))
@@ -73,10 +89,10 @@ async function saveName() {
   if (rename.busy.value) return
   const name = draft.value.trim()
   if (!name || name === props.lot.name) {
-    editing.value = false
+    await stopRename()
     return
   }
-  if (await rename.run('lot.rename', { lotId: props.lot.id, name })) editing.value = false
+  if (await rename.run('lot.rename', { lotId: props.lot.id, name })) await stopRename()
 }
 
 function togglePin() {
@@ -127,7 +143,7 @@ function onDrop(event: DragEvent) {
         v-if="editing"
         class="lot-row__rename"
         @submit.prevent="saveName"
-        @keydown.esc.stop="editing = false"
+        @keydown.esc.stop="stopRename"
       >
         <div class="lot-row__rename-input">
           <AInput
@@ -152,7 +168,7 @@ function onDrop(event: DragEvent) {
           variant="ghost"
           size="sm"
           :label="t('lots.cancel')"
-          @click="editing = false"
+          @click="stopRename"
         />
       </form>
       <div v-else class="lot-row__name">
@@ -168,6 +184,7 @@ function onDrop(event: DragEvent) {
         >
         <AIconButton
           v-if="!readonly"
+          ref="renameTrigger"
           class="lot-row__edit"
           icon="pencil"
           variant="ghost"
@@ -223,7 +240,7 @@ function onDrop(event: DragEvent) {
           data-test="lot-pin"
           @click="togglePin"
         />
-        <LockPercentPopover :lot="lot" />
+        <LockPercentPopover :lot="lot" :hide-amounts="hideAmounts" />
         <LotActionsMenu :lot="lot" @bids="emit('bids')" @merge="emit('merge')" />
       </template>
       <AIconButton

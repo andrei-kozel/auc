@@ -105,15 +105,6 @@ function computeContributors(lot: Lot): Contributor[] {
   return [...byId.values()].sort((a, b) => b.amount - a.amount)
 }
 
-/** Distinct participants across the auction (lots and queue). */
-export function uniqueBidders(live: LiveAuction): number {
-  const ids = new Set<string>()
-  for (const b of live.pending) ids.add(b.participantId)
-  for (const id of live.lotOrder)
-    for (const b of live.lots[id]?.bids ?? []) ids.add(b.participantId)
-  return ids.size
-}
-
 export interface VisibleLotsOptions {
   search?: string
   pinning?: boolean

@@ -95,6 +95,9 @@ type cursor struct {
 
 // List returns the user's ended auctions, newest first.
 func (e *Engine) List(ctx context.Context, userID, rawCursor string, limit int) (dto.AuctionList, error) {
+	if limit <= 0 {
+		return dto.AuctionList{}, badRequest("limit must be positive") // M1 review L14
+	}
 	var after *cursor
 	if rawCursor != "" {
 		c, err := decodeCursor(rawCursor)
@@ -123,7 +126,13 @@ func encodeCursor(c cursor) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(c.EndedAt.UTC().Format(time.RFC3339Nano) + "|" + c.ID))
 }
 
+// maxCursor bounds a cursor: an RFC 3339 time, "|" and a UUID, base64url (review nit).
+const maxCursor = 128
+
 func decodeCursor(s string) (cursor, error) {
+	if len(s) > maxCursor {
+		return cursor{}, errors.New("cursor too long")
+	}
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
 		return cursor{}, err
@@ -168,7 +177,7 @@ func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.C
 		// Commands that create participants are validated against the current state first,
 		// so a rejected command leaves no participant row behind (review finding 9).
 		if refs := auction.ParticipantRefs(cmd); len(refs) > 0 && !prechecked {
-			err := e.precheck(ctx, a, userID, cmd, len(refs))
+			err := e.precheck(ctx, a, userID, req.ClientCmdID, cmd, len(refs))
 			if errors.Is(err, errActorGone) {
 				continue
 			}
@@ -212,22 +221,35 @@ func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.C
 	return dto.CommandResult{}, ErrUnavailable
 }
 
-// selfParticipant is a user's own manual participant, cached per streamer and user.
-type selfParticipant struct{ id, nickname string }
+// selfParticipant is a user's own manual participant, cached per streamer and user for
+// cacheTTL.
+type selfParticipant struct {
+	id, nickname string
+	at           time.Time
+}
 
 // placeholderParticipant stands in for participants during a precheck.
 const placeholderParticipant = "00000000-0000-7000-8000-000000000000"
 
 // precheck decides cmd against the current state with placeholder participants and
-// discards the result; it only reports whether the command would be rejected.
-func (e *Engine) precheck(ctx context.Context, a *actor, userID string, cmd auction.Command, refs int) error {
+// discards the result; it only reports whether the command would be rejected. A retry of a
+// command the actor already answered (idempotency hit) is not prechecked: the actor returns
+// the original answer, even when the state has moved on, e.g. to MaxBids (M1 review M5).
+func (e *Engine) precheck(ctx context.Context, a *actor, userID, clientCmdID string, cmd auction.Command, refs int) error {
 	ids := make([]string, refs)
 	for i := range ids {
 		ids[i] = placeholderParticipant
 	}
 	probe := auction.BindParticipants(cmd, ids)
-	var derr error
+	var (
+		derr error
+		seq  int64
+	)
 	err := a.query(ctx, func(a *actor) {
+		seq = a.state.Seq
+		if _, hit := a.idem.get(userID, clientCmdID, e.now()); hit {
+			return
+		}
 		_, derr = auction.DecideCommand(a.state, probe, auction.DecideContext{
 			Now: e.now(), Actor: streamerActor(userID), Entitlements: e.opts.Entitlements, Rules: a.rules,
 			ActorParticipantID: placeholderParticipant, NewID: e.opts.NewID,
@@ -236,6 +258,9 @@ func (e *Engine) precheck(ctx context.Context, a *actor, userID string, cmd auct
 	})
 	if err != nil {
 		return err
+	}
+	if auction.CodeOf(derr) == auction.CodeConflict {
+		return &ConflictError{Seq: seq, Err: derr} // with the seq, like the actor's answer
 	}
 	return derr
 }
@@ -259,8 +284,11 @@ func (e *Engine) prepare(ctx context.Context, a *actor, userID string, req dto.C
 		cmd = auction.BindParticipants(cmd, ids)
 	}
 	env.cmd = cmd
+	if !auction.NeedsActorParticipant(cmd) {
+		return env, nil // no manual bid by the user: no participant to resolve (review nit)
+	}
 	key := a.streamerID + "/" + userID
-	if v, ok := e.selfParticipants.Load(key); ok {
+	if v, ok := e.selfParticipants.Load(key); ok && time.Since(v.(selfParticipant).at) < cacheTTL {
 		// The name goes along every time: this actor (a new auction, a restart) may not
 		// know the participant yet (QA BUG-01).
 		self := v.(selfParticipant)
@@ -284,7 +312,7 @@ func (e *Engine) prepare(ctx context.Context, a *actor, userID string, req dto.C
 	if err != nil {
 		return nil, err
 	}
-	e.selfParticipants.Store(key, selfParticipant{id: id, nickname: nick})
+	e.selfParticipants.Store(key, selfParticipant{id: id, nickname: nick, at: time.Now()})
 	env.actorParticipantID = id
 	env.names[id] = nick
 	return env, nil
@@ -437,16 +465,19 @@ func (e *Engine) ended(ctx context.Context, row auctionRow) (auction.Auction, *v
 	if !ok {
 		return auction.Auction{}, nil, errNoSnapshot
 	}
-	v, err := e.newView(ctx, &s)
+	v, err := e.newView(ctx, &s, nil)
 	return s, v, err
 }
 
-func (e *Engine) newView(ctx context.Context, s *auction.Auction) (*view, error) {
-	names, err := e.st.names(ctx, onlyUUIDs(participantIDs(s)))
+// newView loads the names and messages of the bids in s and of extra (bids carried by the
+// tail's events, which undo can restore).
+func (e *Engine) newView(ctx context.Context, s *auction.Auction, extra []auction.Bid) (*view, error) {
+	ids, keys := viewKeys(s, extra)
+	names, err := e.st.names(ctx, onlyUUIDs(ids))
 	if err != nil {
 		return nil, err
 	}
-	texts, err := e.st.texts(ctx, onlyUUIDs(textKeys(s)))
+	texts, err := e.st.texts(ctx, onlyUUIDs(keys))
 	if err != nil {
 		return nil, err
 	}
