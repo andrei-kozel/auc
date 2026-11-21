@@ -157,7 +157,11 @@ function onDrop(event: DragEvent) {
           @click="startRename"
         />
         <span v-if="dropping && draggingBid" class="lot-row__drop-hint a-num">
-          {{ t('lots.dropHere', { amount: fmt.num(draggingBid.amount ?? 0) }) }}
+          {{
+            hideAmounts
+              ? t('lots.dropHereHidden')
+              : t('lots.dropHere', { amount: fmt.num(draggingBid.amount ?? 0) })
+          }}
         </span>
       </div>
     </ATd>

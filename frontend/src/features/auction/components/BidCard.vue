@@ -40,7 +40,9 @@ async function place(lotId: string) {
   const result = await run('queue.place', { bidId: props.bid.id, lotId })
   if (result && lot)
     toast.show({
-      message: t('queue.placedToast', { amount: amount.value, name: lot.name }),
+      message: props.hideAmounts
+        ? t('queue.placedToastHidden', { name: lot.name })
+        : t('queue.placedToast', { amount: amount.value, name: lot.name }),
       tone: 'success',
     })
 }

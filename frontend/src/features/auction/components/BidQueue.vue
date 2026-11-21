@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABadge, AButton, AEmptyState, ASelect } from '@/shared/ui'
+import { ABadge, AButton, AEmptyState, ASelect, useFocusRecovery } from '@/shared/ui'
 import type { Bid } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import BidCard from './BidCard.vue'
@@ -25,6 +25,10 @@ const shown = ref(pageSize)
 const visibleBids = computed(() =>
   props.bids.length > shown.value ? props.bids.slice(0, shown.value) : props.bids,
 )
+const list = ref<HTMLElement>()
+const heading = ref<HTMLElement>()
+// After a placed/deleted card disappears, keep focus on the card now in its place.
+useFocusRecovery(list, 'li', visibleBids, () => heading.value)
 const hidden = computed(() => Math.max(0, props.bids.length - shown.value))
 const form = ref<InstanceType<typeof AddQueueBidForm>>()
 
@@ -47,7 +51,9 @@ defineExpose({ focusAdd })
 <template>
   <section class="queue" :aria-labelledby="'queue-title'" data-test="bid-queue">
     <div class="queue__head">
-      <h2 id="queue-title" class="queue__title">{{ t('queue.title') }}</h2>
+      <h2 id="queue-title" ref="heading" class="queue__title" tabindex="-1">
+        {{ t('queue.title') }}
+      </h2>
       <ABadge
         tone="accent"
         variant="solid"
@@ -92,7 +98,7 @@ defineExpose({ focusAdd })
       icon="coins"
       :heading-level="3"
     />
-    <ol v-else class="queue__list" :aria-label="t('queue.listLabel')">
+    <ol v-else ref="list" class="queue__list" :aria-label="t('queue.listLabel')">
       <li v-for="bid in visibleBids" :key="bid.id">
         <BidCard
           :bid="bid"

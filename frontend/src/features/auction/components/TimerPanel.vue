@@ -140,15 +140,16 @@ defineExpose({ toggle, reset, add })
         :paused="timer.state !== 'running'"
         :urgent="running && seconds <= 10"
         :editable="!readonly"
-        :label="
-          readonly ? t('timer.labelReadonly', { time: shown }) : t('timer.label', { time: shown })
-        "
+        :label="readonly ? undefined : t('timer.label')"
         data-test="timer-digits"
         @edit="startEdit"
       />
     </div>
 
-    <AProgress :value="progress" :label="t('timer.progress')" :value-text="shown" size="sm" />
+    <!-- Decorative: the digits carry the value; a live progressbar would chatter every tick. -->
+    <div aria-hidden="true">
+      <AProgress :value="progress" :label="t('timer.progress')" size="sm" />
+    </div>
 
     <p v-if="showTotalTime" class="timer__total a-num" data-test="timer-total">
       {{ t('timer.total', { time: total }) }}

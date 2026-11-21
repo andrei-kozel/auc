@@ -5,7 +5,7 @@ import { json, lastOf, mockApi } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
 import type { Me } from '@/shared/api/generated/dto'
 import SettingsView from '../SettingsView.vue'
-import { defaultSettings } from '../store'
+import { defaultSettings, useSettingsStore } from '../store'
 
 const me: Me = {
   user: { id: 'u-1', displayName: 'Carlic', role: 'user' },
@@ -97,5 +97,51 @@ describe('SettingsView', () => {
     await flushPromises()
     const put = requests.find((r) => r.method === 'PUT')?.body as ReturnType<typeof defaultSettings>
     expect(put.auctionTypes).toEqual([{ id: 'board-games', name: 'Board games' }])
+  })
+
+  it('keeps unsaved edits when settings change elsewhere and lets the user choose', async () => {
+    let version = 1
+    const { requests } = mockApi({
+      'GET /api/v1/settings': () => json(200, { ...defaultSettings(), version }),
+      'PUT /api/v1/settings': (r) => json(200, { ...(r.body as object), version: 3 }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+    version = 2
+    await useSettingsStore().load()
+    await flushPromises()
+    expect(wrapper.get('[data-test="settings-remote"]').text()).toContain('changed in another tab')
+    expect(wrapper.get('[data-test="settings-pinning"] button').attributes('aria-checked')).toBe(
+      'false',
+    )
+    const keep = wrapper.get('[data-test="settings-remote"]').findAll('button')[1]!
+    await keep.trigger('click')
+    await wrapper.get('[data-test="settings-save"]').trigger('click')
+    await flushPromises()
+    const put = requests.find((r) => r.method === 'PUT')?.body as ReturnType<typeof defaultSettings>
+    expect(put.version).toBe(2)
+    expect(put.display.pinning).toBe(false)
+  })
+
+  it('follows remote changes while the draft is untouched', async () => {
+    let version = 1
+    mockApi({
+      'GET /api/v1/settings': () =>
+        json(200, {
+          ...defaultSettings(),
+          version,
+          display: { ...defaultSettings().display, pinning: version === 1 },
+        }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    version = 2
+    await useSettingsStore().load()
+    await flushPromises()
+    expect(wrapper.find('[data-test="settings-remote"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="settings-pinning"] button').attributes('aria-checked')).toBe(
+      'false',
+    )
   })
 })

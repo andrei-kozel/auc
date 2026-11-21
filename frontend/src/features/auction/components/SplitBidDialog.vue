@@ -1,11 +1,21 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, AIconButton, AInput, AModal, AProgress, ASegmented, ASelect } from '@/shared/ui'
+import {
+  AButton,
+  AIconButton,
+  AInput,
+  AModal,
+  AProgress,
+  ASegmented,
+  ASelect,
+  useToast,
+} from '@/shared/ui'
 import { MaxSplitParts, type Bid, type Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { parseAmount } from '@/shared/lib/amount'
 import { useCommand } from '../useCommand'
+import { useSettingsStore } from '@/features/settings/store'
 import { sourceLabel } from '../sources'
 import { largestRemainder, parseSplit, splitProblem, type SplitRow } from '../split'
 
@@ -19,6 +29,8 @@ const open = defineModel<boolean>('open', { default: false })
 const { t } = useI18n()
 const fmt = useFormat()
 const { run, busy } = useCommand()
+const toast = useToast()
+const hideAmounts = computed(() => useSettingsStore().settings.display.hideAmounts)
 const uid = useId()
 const whyId = `split-why-${uid}`
 
@@ -54,6 +66,18 @@ function useSuggestion() {
 watch(open, (isOpen) => {
   if (isOpen) useSuggestion()
 })
+
+// The bid was placed, split or deleted elsewhere (another tab, a moderator): close with a notice.
+// While our own split is in flight its events may arrive first; that is not "elsewhere".
+watch(
+  () => props.bid,
+  (bid, previous) => {
+    if (open.value && previous && !bid && !busy.value) {
+      open.value = false
+      toast.show({ message: t('split.vanished') })
+    }
+  },
+)
 
 /** Points per row (percent rows converted with largest remainder when they sum to 100). */
 const points = computed<(number | undefined)[]>(() => {
@@ -162,14 +186,25 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
           <p v-else class="split__message split__muted">{{ t('split.noMessage') }}</p>
         </div>
         <div class="split__total">
-          <p class="split__total-value a-num" data-test="split-total">{{ fmt.num(total) }}</p>
+          <p
+            class="split__total-value a-num"
+            :class="{ 'a-hidden-amount': hideAmounts }"
+            data-test="split-total"
+          >
+            {{ fmt.num(total) }}
+          </p>
           <p class="split__muted">{{ t('split.toSplit') }}</p>
         </div>
       </div>
 
       <div v-if="suggestion.length" class="split__suggestion" data-test="split-suggestion">
         <span class="split__suggestion-label">{{ t('split.parsed') }}</span>
-        <span v-for="(s, i) in suggestion" :key="i" class="split__chip a-num">
+        <span
+          v-for="(s, i) in suggestion"
+          :key="i"
+          class="split__chip a-num"
+          :class="{ 'a-hidden-amount': hideAmounts }"
+        >
           {{
             s.lotId
               ? (lots.find((l) => l.id === s.lotId)?.name ?? s.target)
@@ -240,7 +275,11 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
 
       <div class="split__remaining">
         <span>{{ t('split.remaining') }}</span>
-        <span class="split__remaining-value a-num" data-test="split-remaining">
+        <span
+          class="split__remaining-value a-num"
+          :class="{ 'a-hidden-amount': hideAmounts }"
+          data-test="split-remaining"
+        >
           {{
             left >= 0
               ? t('split.remainingValue', { left: fmt.num(left), total: fmt.num(total) })

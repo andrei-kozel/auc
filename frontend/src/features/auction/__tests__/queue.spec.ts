@@ -155,4 +155,42 @@ describe('bid queue', () => {
       message: 'This auction has reached its limit of 10,000 bids.',
     })
   })
+
+  it('keeps amounts out of the placed toast when amounts are hidden', async () => {
+    const { wrapper } = await mountBoard({
+      settings: {
+        display: {
+          showChances: true,
+          hideAmounts: true,
+          pinning: true,
+          queueSort: 'oldest',
+          lotSort: 'amount',
+        },
+      },
+    })
+    await cards(wrapper)[0]!.get('[data-test="bid-to-lot"]').trigger('click')
+    await flushPromises()
+    expect(lastOf(useToast().toasts)?.message).toBe('Added to Elden Ring')
+  })
+
+  it('moves focus to the next card when the focused card disappears', async () => {
+    const { wrapper, fake } = await mountBoard()
+    document.body.append(wrapper.element)
+    const remove = cards(wrapper)[1]!.get('[data-test="bid-delete"]').element as HTMLButtonElement
+    remove.focus()
+    expect(document.activeElement).toBe(remove)
+    fake.events('auc-1', [
+      {
+        seq: 13,
+        type: 'BidRemoved',
+        at: '',
+        actor: { kind: 'streamer' },
+        ops: [{ op: 'bid.remove', bidId: 'q-2' }],
+      },
+    ])
+    await flushPromises()
+    const next = cards(wrapper)[1]!
+    expect(next.attributes('aria-label')).toContain('pixel_pete')
+    expect(next.element.contains(document.activeElement)).toBe(true)
+  })
 })

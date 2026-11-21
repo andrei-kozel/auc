@@ -165,6 +165,7 @@ const en = {
     connectionLabel: 'Live updates: {status}',
   },
   lots: {
+    dropHereHidden: 'Drop to add here',
     title: 'Lots',
     count: '{count} lots',
     tableCaption: 'Lots of this auction',
@@ -227,6 +228,7 @@ const en = {
     sum: 'Sum',
   },
   queue: {
+    placedToastHidden: 'Added to {name}',
     title: 'Incoming bids',
     count: '{count} in queue',
     listLabel: 'Queued bids',
@@ -328,6 +330,7 @@ const en = {
     shown: 'Showing {shown} of {total}',
   },
   ended: {
+    winnerHidden: 'Winner: {name}.',
     title: 'This auction has ended',
     winner: 'Winner: {name} with {amount} pts.',
     noWinner: 'Ended without a winner.',
@@ -340,8 +343,7 @@ const en = {
     paused: 'Paused',
     stopped: 'Stopped',
     timesUp: 'Time’s up',
-    label: 'Time left {time}. Click to type a time',
-    labelReadonly: 'Time left {time}',
+    label: 'Time left. Activate to type an exact time',
     editLabel: 'Time left (m:ss or h:mm:ss)',
     editHint: 'Enter sets it, Esc cancels.',
     editInvalid: 'Type a time like 1:30 or 1:02:03 (at most 24 hours).',
@@ -358,6 +360,9 @@ const en = {
     progress: 'Time left',
   },
   settings: {
+    remoteChanged: 'Your settings were changed in another tab or browser while you were editing.',
+    useTheirs: 'Use the new settings',
+    keepMine: 'Keep my changes',
     title: 'Settings',
     lead: 'Timer, display and auction types are saved to your account. Appearance and hotkeys stay in this browser.',
     sections: 'Settings sections',
@@ -404,6 +409,7 @@ const en = {
     },
   },
   split: {
+    vanished: 'This bid was placed or deleted elsewhere.',
     title: 'Split bid',
     close: 'Close',
     from: '{nickname} · {source} · {time}',
@@ -453,7 +459,9 @@ const en = {
     noWinnerHint: 'Shown as ended without a winner in your history.',
     cancel: 'Cancel',
     confirm: 'End auction',
-    conflict: 'The top lot changed a moment ago. Look at the board and try again.',
+    conflict: 'The auction changed while this was open. Check the winner and confirm again.',
+    stale:
+      '{name} is no longer on top. Ending with it will be refused; pick again or confirm to check.',
     ended: 'The auction has ended.',
   },
   history: {

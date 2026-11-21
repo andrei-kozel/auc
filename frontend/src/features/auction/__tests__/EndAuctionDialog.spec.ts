@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
 import { lastOf } from '@/__tests__/fetchMock'
 import { cleanup, commands, mountBoard } from './boardHarness'
-import { bid, lot, state } from '../__fixtures__/builders'
+import { bid, header, lot, state } from '../__fixtures__/builders'
 
 afterEach(() => {
   cleanup()
@@ -59,7 +59,41 @@ describe('EndAuctionDialog', () => {
     submit()
     await flushPromises()
     expect(lastOf(useToast().toasts)?.message).toBe(
-      'The top lot changed a moment ago. Look at the board and try again.',
+      'The auction changed while this was open. Check the winner and confirm again.',
     )
+  })
+
+  it('keeps the chosen winner when the top changes and lets the server decide (expectSeq)', async () => {
+    const { api, fake } = await openEnd([
+      lot('a', 1, 'A', [bid('b1', 100)]),
+      lot('b', 2, 'B', [bid('b2', 90)]),
+    ])
+    fake.events('auc-1', [
+      {
+        seq: 10,
+        type: 'BidPlaced',
+        at: '',
+        actor: { kind: 'streamer' },
+        ops: [
+          { op: 'lot.update', header: { ...header(lot('b', 2, 'B')), total: 500, effective: 500 } },
+        ],
+      },
+    ])
+    await flushPromises()
+    expect(document.querySelector('[data-test="end-stale"]')?.textContent).toContain(
+      'A is no longer on top',
+    )
+    const checked = document.querySelector<HTMLInputElement>(
+      '[data-test="end-option"] input:checked',
+    )
+    expect(checked?.value).toBe('a')
+    submit()
+    await flushPromises()
+    const body = api.requests.find((r) => r.url.endsWith('/commands'))?.body as {
+      expectSeq?: number
+      payload: unknown
+    }
+    expect(body.payload).toEqual({ winnerLotId: 'a' })
+    expect(body.expectSeq).toBe(9)
   })
 })

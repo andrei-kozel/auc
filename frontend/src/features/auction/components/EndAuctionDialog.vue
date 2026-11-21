@@ -7,6 +7,7 @@ import { CodeConflict } from '@/shared/api/generated/dto'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { topLots } from '../derive'
+import { useSettingsStore } from '@/features/settings/store'
 
 /**
  * Ends the auction (M1-08): by the top lot (on a tie, one of the tied lots) or without a
@@ -19,18 +20,29 @@ const fmt = useFormat()
 const store = useAuctionStore()
 const { run, busy } = useCommand()
 
+const settings = useSettingsStore()
+const hideAmounts = computed(() => settings.settings.display.hideAmounts)
+
 const none = '__none__'
 const choice = ref<string>(none)
+/** The auction seq the user was looking at when they chose; sent as expectSeq. */
+const seenSeq = ref<number | undefined>()
 const top = computed(() => topLots(store.orderedLots))
+/** The chosen lot if it is no longer on top (the user's choice is kept; the server decides). */
+const stale = computed(() => {
+  if (choice.value === none || top.value.some((lot) => lot.id === choice.value)) return undefined
+  return store.lotById(choice.value)
+})
+const options = computed(() => (stale.value ? [...top.value, stale.value] : top.value))
 
 watch(open, (isOpen) => {
-  if (isOpen) choice.value = top.value[0]?.id ?? none
+  if (!isOpen) return
+  choice.value = top.value[0]?.id ?? none
+  seenSeq.value = store.live?.seq
 })
 
-// The top can change while the dialog is open; keep the choice valid.
-watch(top, (lots) => {
-  if (choice.value !== none && !lots.some((lot) => lot.id === choice.value))
-    choice.value = lots[0]?.id ?? none
+watch(choice, () => {
+  seenSeq.value = store.live?.seq
 })
 
 function chanceText(lotId: string): string {
@@ -43,9 +55,11 @@ async function confirm() {
   const result = await run(
     'auction.end',
     { winnerLotId },
-    { errors: { [CodeConflict]: t('endAuction.conflict') } },
+    { expectSeq: seenSeq.value, errors: { [CodeConflict]: t('endAuction.conflict') } },
   )
   if (result) open.value = false
+  // After a conflict the user has now seen the current board: the next confirm may go through.
+  else seenSeq.value = store.live?.seq
 }
 </script>
 
@@ -64,13 +78,16 @@ async function confirm() {
         <legend class="end__legend">{{ t('endAuction.winnerLegend') }}</legend>
         <p v-if="top.length > 1" class="end__note">{{ t('endAuction.tie') }}</p>
         <p v-else-if="top.length === 0" class="end__note">{{ t('endAuction.noTop') }}</p>
-        <label v-for="lot in top" :key="lot.id" class="end__option" data-test="end-option">
+        <p v-if="stale" class="end__warning" role="status" data-test="end-stale">
+          {{ t('endAuction.stale', { name: stale.name }) }}
+        </p>
+        <label v-for="lot in options" :key="lot.id" class="end__option" data-test="end-option">
           <input v-model="choice" type="radio" name="winner" :value="lot.id" />
           <span class="a-num">
             {{
               t('endAuction.topLot', {
                 name: lot.name,
-                amount: fmt.num(lot.effective),
+                amount: hideAmounts ? '•••••' : fmt.num(lot.effective),
                 chance: chanceText(lot.id),
               })
             }}
@@ -125,6 +142,11 @@ async function confirm() {
 
 .end__hint {
   display: block;
+}
+
+.end__warning {
+  color: var(--color-warning);
+  font-size: var(--font-size-md);
 }
 
 .end__option {

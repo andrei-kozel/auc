@@ -8,7 +8,7 @@ import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { CodeAuctionNotFound } from '@/shared/api/contract'
 import { CodeForbidden } from '@/shared/api/generated/dto'
 import AppShell from '@/features/shell/AppShell.vue'
-import { useSettingsStore } from '@/features/settings/store'
+import { SettingsConflictError, useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import ConnectionBanner from '../components/ConnectionBanner.vue'
 import NewAuctionDialog from '../components/NewAuctionDialog.vue'
@@ -94,7 +94,9 @@ async function dropBid(lotId: string, bidId: string) {
   const result = await place.run('queue.place', { bidId, lotId })
   if (result && lot && bid)
     toast.show({
-      message: t('queue.placedToast', { amount: fmt.num(bid.amount ?? 0), name: lot.name }),
+      message: display.value.hideAmounts
+        ? t('queue.placedToastHidden', { name: lot.name })
+        : t('queue.placedToast', { amount: fmt.num(bid.amount ?? 0), name: lot.name }),
       tone: 'success',
     })
 }
@@ -105,7 +107,13 @@ async function setQueueSort(value: string) {
       draft.display.queueSort = value
     })
   } catch (error) {
-    toast.show({ message: commandErrorMessage(error, t), tone: 'danger' })
+    toast.show({
+      message:
+        error instanceof SettingsConflictError
+          ? t('settings.conflict')
+          : commandErrorMessage(error, t, undefined, fmt.num),
+      tone: 'danger',
+    })
   }
 }
 
@@ -187,7 +195,9 @@ onBeforeUnmount(() => {
           <strong>{{ t('ended.title') }}</strong>
           {{
             winner?.lotName
-              ? t('ended.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
+              ? display.hideAmounts
+                ? t('ended.winnerHidden', { name: winner.lotName })
+                : t('ended.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
               : t('ended.noWinner')
           }}
           {{ t('ended.readonly') }}

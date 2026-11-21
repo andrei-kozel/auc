@@ -32,15 +32,34 @@ const invalid = reactive(new Set<string>())
 
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(store.settings))
 
+/** Settings changed in another tab or browser while this draft has unsaved edits. */
+const remoteChanged = ref(false)
+
 watch(
   () => store.settings,
   (next, previous) => {
-    // Take the newer settings unless the user has edited the draft since the previous ones.
-    const untouched = JSON.stringify(draft.value) === JSON.stringify(previous)
-    if (untouched || draft.value.version !== next.version)
-      draft.value = structuredClone(next) as Settings
+    const draftJson = JSON.stringify(draft.value)
+    if (draftJson === JSON.stringify(next)) {
+      remoteChanged.value = false
+      return
+    }
+    // Untouched: simply follow. Edited: keep the edits and let the user choose.
+    if (draftJson === JSON.stringify(previous)) draft.value = structuredClone(next) as Settings
+    else remoteChanged.value = true
   },
 )
+
+function useTheirs() {
+  draft.value = structuredClone(store.settings) as Settings
+  invalid.clear()
+  remoteChanged.value = false
+}
+
+function keepMine() {
+  // Saving now replaces the newer settings with this draft.
+  draft.value = { ...draft.value, version: store.settings.version }
+  remoteChanged.value = false
+}
 
 function valid(field: string, ok: boolean) {
   if (ok) invalid.delete(field)
@@ -100,6 +119,7 @@ async function save() {
 function discard() {
   draft.value = structuredClone(store.settings) as Settings
   invalid.clear()
+  remoteChanged.value = false
 }
 
 function reload() {
@@ -143,6 +163,18 @@ onMounted(reload)
           </section>
 
           <template v-else>
+            <ABanner v-if="remoteChanged" tone="warning" data-test="settings-remote">
+              {{ t('settings.remoteChanged') }}
+              <template #actions>
+                <AButton variant="secondary" size="sm" @click="useTheirs">{{
+                  t('settings.useTheirs')
+                }}</AButton>
+                <AButton variant="ghost" size="sm" @click="keepMine">{{
+                  t('settings.keepMine')
+                }}</AButton>
+              </template>
+            </ABanner>
+
             <section id="timer" class="settings__card" aria-labelledby="settings-timer">
               <h2 id="settings-timer" class="settings__h2">{{ t('settings.timer.title') }}</h2>
               <SettingRow :title="t('settings.timer.initial')">

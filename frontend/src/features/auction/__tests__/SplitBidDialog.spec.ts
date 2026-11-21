@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
+import { lastOf } from '@/__tests__/fetchMock'
 import { cleanup, commands, mountBoard } from './boardHarness'
 import { bid, lot, state } from '../__fixtures__/builders'
 
@@ -117,5 +118,22 @@ describe('SplitBidDialog', () => {
     const selects = all<HTMLSelectElement>('[data-test="split-row"] select')
     expect(selects.map((s) => s.value)).toEqual(['c', 'a'])
     expect(one<HTMLButtonElement>('[data-test="split-apply"]')!.disabled).toBe(false)
+  })
+
+  it('closes with a notice when the bid is placed or deleted elsewhere', async () => {
+    const { fake } = await openSplit('30 Game A, 70 Game B')
+    expect(all('[data-test="split-row"]')).toHaveLength(2)
+    fake.events('auc-1', [
+      {
+        seq: 6,
+        type: 'BidRemoved',
+        at: '',
+        actor: { kind: 'streamer' },
+        ops: [{ op: 'bid.remove', bidId: 'q1' }],
+      },
+    ])
+    await flushPromises()
+    expect(all('[data-test="split-row"]')).toHaveLength(0)
+    expect(lastOf(useToast().toasts)?.message).toBe('This bid was placed or deleted elsewhere.')
   })
 })

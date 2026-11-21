@@ -6,6 +6,7 @@ import { MaxMergeSources, type Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { matchesSearch } from '../derive'
 import { useCommand } from '../useCommand'
+import { useSettingsStore } from '@/features/settings/store'
 
 /**
  * Merges lots into a target (M1-06, not in the UI design): the sources disappear and their
@@ -17,6 +18,7 @@ const open = defineModel<boolean>('open', { default: false })
 const { t } = useI18n()
 const fmt = useFormat()
 const { run, busy } = useCommand()
+const hideAmounts = computed(() => useSettingsStore().settings.display.hideAmounts)
 
 const query = ref('')
 const selected = ref<Set<string>>(new Set())
@@ -82,11 +84,17 @@ async function apply() {
           <span class="merge__option">
             <span class="merge__number a-num">#{{ lot.number }}</span>
             <span class="merge__name">{{ lot.name }}</span>
-            <span class="merge__amount a-num">{{ fmt.num(lot.total) }}</span>
+            <span class="merge__amount a-num" :class="{ 'a-hidden-amount': hideAmounts }">{{
+              fmt.num(lot.total)
+            }}</span>
           </span>
         </ACheckbox>
       </fieldset>
-      <p class="merge__summary a-num" aria-live="polite">
+      <p
+        class="merge__summary a-num"
+        :class="{ 'a-hidden-amount': hideAmounts }"
+        aria-live="polite"
+      >
         {{ t('merge.selected', { count: chosen.length, amount: fmt.num(moved) }) }}
         <template v-if="target && chosen.length">
           · {{ t('merge.result', { name: target.name, amount: fmt.num(target.total + moved) }) }}

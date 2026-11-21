@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ATable, ATh } from '@/shared/ui'
+import { ATable, ATh, useFocusRecovery } from '@/shared/ui'
 import type { Lot } from '@/shared/api/contract'
 import { useAuctionStore } from '../store'
 import LotRow from './LotRow.vue'
@@ -72,6 +72,10 @@ const end = computed(() =>
 const rows = computed(() => (virtual.value ? props.lots.slice(start.value, end.value) : props.lots))
 const padTop = computed(() => start.value * rowHeight.value)
 const padBottom = computed(() => (props.lots.length - end.value) * rowHeight.value)
+
+const tableEl = computed(() => scroller())
+// After a deleted or merged lot's row disappears, keep focus on the row now in its place.
+useFocusRecovery(tableEl, 'tr[data-test="lot-row"]', rows)
 
 onMounted(() => void nextTick(measure))
 watch(virtual, (on) => {
