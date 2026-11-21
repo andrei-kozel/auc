@@ -125,7 +125,7 @@ func lockMigrations(ctx context.Context, pool *pgxpool.Pool) (func() error, erro
 	}
 	for _, q := range []string{`SET lock_timeout = 0`, `SET statement_timeout = 0`} {
 		if _, err := conn.Exec(ctx, q); err != nil {
-			_ = conn.Conn().Close(context.WithoutCancel(ctx)) // do not return it with changed settings
+			closeConn(ctx, conn) // do not return it with changed settings
 			conn.Release()
 			return nil, fmt.Errorf("migrations: prepare lock connection: %w", err)
 		}
@@ -133,7 +133,7 @@ func lockMigrations(ctx context.Context, pool *pgxpool.Pool) (func() error, erro
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, advisoryLockKey); err != nil {
 		// The session may hold the lock if the error came after it was granted; closing the
 		// connection releases it for certain.
-		_ = conn.Conn().Close(context.WithoutCancel(ctx))
+		closeConn(ctx, conn)
 		conn.Release()
 		return nil, fmt.Errorf("migrations: take lock: %w", err)
 	}
@@ -156,6 +156,14 @@ func lockMigrations(ctx context.Context, pool *pgxpool.Pool) (func() error, erro
 		}
 		return nil
 	}, nil
+}
+
+// closeConn closes a pooled connection's session, bounded like the unlock (M1 review L11),
+// even when ctx is already done.
+func closeConn(ctx context.Context, conn *pgxpool.Conn) {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_ = conn.Conn().Close(cctx)
 }
 
 // List reports which application migrations are applied.
