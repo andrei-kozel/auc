@@ -5,6 +5,7 @@ import { AIconButton, AModal, ASourceBadge } from '@/shared/ui'
 import type { Bid, Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { useCommand } from '../useCommand'
+import { sourceLabel } from '../sources'
 
 /**
  * Every bid record of a lot (SPEC "Bid data model"): who put what in, and the remove action
@@ -19,10 +20,6 @@ const { run, busy } = useCommand()
 
 const bids = computed<Bid[]>(() => props.lot?.bids ?? [])
 const sum = computed(() => bids.value.reduce((s, b) => s + (b.amount ?? 0), 0))
-
-function sourceLabel(source: string): string {
-  return source === 'manual' ? t('sources.manual') : source
-}
 
 async function removeBid(bid: Bid) {
   if (!props.lot) return
@@ -58,7 +55,7 @@ async function removeBid(bid: Bid) {
             <td>
               <span class="lot-bids__who">
                 <strong>{{ bid.nickname }}</strong>
-                <ASourceBadge :source="bid.source" :label="sourceLabel(bid.source)" />
+                <ASourceBadge :source="bid.source" :label="sourceLabel(bid.source, t)" />
               </span>
             </td>
             <td class="lot-bids__message">

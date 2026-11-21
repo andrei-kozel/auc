@@ -6,6 +6,7 @@ import { MaxSplitParts, type Bid, type Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { parseAmount } from '@/shared/lib/amount'
 import { useCommand } from '../useCommand'
+import { sourceLabel } from '../sources'
 import { largestRemainder, parseSplit, splitProblem, type SplitRow } from '../split'
 
 /**
@@ -136,9 +137,7 @@ const modeOptions = computed(() => [
   { value: 'percent' as const, label: t('split.modePercent') },
 ])
 
-const sourceLabel = computed(() =>
-  props.bid?.source === 'manual' ? t('sources.manual') : (props.bid?.source ?? ''),
-)
+const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
 </script>
 
 <template>
@@ -156,7 +155,7 @@ const sourceLabel = computed(() =>
           <p>
             <strong>{{ bid.nickname }}</strong>
             <span class="split__muted">
-              · {{ sourceLabel }} · <span class="a-num">{{ fmt.time(bid.createdAt) }}</span></span
+              · {{ sourceText }} · <span class="a-num">{{ fmt.time(bid.createdAt) }}</span></span
             >
           </p>
           <p v-if="bid.message" class="split__message">“{{ bid.message }}”</p>

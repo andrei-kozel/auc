@@ -263,6 +263,9 @@ const en = {
     placedToast: 'Added {amount} pts to {name}',
   },
   sources: {
+    twitch: 'Twitch',
+    donationalerts: 'Donation Alerts',
+    donatepay: 'DonatePay',
     manual: 'Manual',
   },
   contributors: {

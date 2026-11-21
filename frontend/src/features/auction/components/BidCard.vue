@@ -6,6 +6,7 @@ import type { Bid, Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { exactLotMatch } from '../derive'
 import { useCommand } from '../useCommand'
+import { sourceLabel } from '../sources'
 import { BidDragType } from '../amountInput'
 import { draggingBid } from '../dragState'
 import PlaceInLotPopover from './PlaceInLotPopover.vue'
@@ -25,9 +26,7 @@ const match = computed(() => exactLotMatch(props.lots, props.bid.message))
 const label = computed(() =>
   t('queue.cardLabel', { amount: amount.value, nickname: props.bid.nickname }),
 )
-const sourceLabel = computed(() =>
-  props.bid.source === 'manual' ? t('sources.manual') : props.bid.source,
-)
+const sourceText = computed(() => sourceLabel(props.bid.source, t))
 
 async function place(lotId: string) {
   const lot = props.lots.find((l) => l.id === lotId)
@@ -92,7 +91,7 @@ function onDragEnd() {
       }}</span>
       <span class="bid-card__unit">{{ t('queue.pts') }}</span>
       <span class="bid-card__spacer" />
-      <ASourceBadge :source="bid.source" :label="sourceLabel" />
+      <ASourceBadge :source="bid.source" :label="sourceText" />
     </div>
     <p class="bid-card__who">
       <strong>{{ bid.nickname }}</strong>

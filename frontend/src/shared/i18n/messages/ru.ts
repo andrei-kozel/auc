@@ -262,6 +262,9 @@ const ru: MessageSchema = {
     placedToast: 'Добавлено {amount} б. в «{name}»',
   },
   sources: {
+    twitch: 'Twitch',
+    donationalerts: 'Donation Alerts',
+    donatepay: 'DonatePay',
     manual: 'Вручную',
   },
   contributors: {
