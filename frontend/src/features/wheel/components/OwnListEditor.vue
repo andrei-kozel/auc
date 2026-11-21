@@ -1,0 +1,660 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { AButton, AIconButton, AInput, AModal, ATextarea, useToast } from '@/shared/ui'
+import { MaxBidAmount, MaxWheelItems, type WheelItem } from '@/shared/api/contract'
+import { parseAmount } from '@/shared/lib/amount'
+import { useFormat } from '@/shared/i18n/format'
+import { useAuctionStore } from '@/features/auction/store'
+import { useCommand } from '@/features/auction/useCommand'
+import { useOwnWheelStore } from '../store'
+import {
+  cleanWheelName,
+  MaxWheelImportBytes,
+  parseWheelFile,
+  parseWheelText,
+  validWheelAmount,
+  type WheelImportResult,
+} from '../importList'
+
+/**
+ * The own wheel list (M2-04): edit names and amounts, paste `name,amount` lines, import a
+ * `.txt`/`.csv` file, copy the auction's lots, clear, and add the list to the auction as lots.
+ * Every change saves itself after a pause (the store).
+ */
+const { t } = useI18n()
+const fmt = useFormat()
+const toast = useToast()
+const wheel = useOwnWheelStore()
+const auction = useAuctionStore()
+const addCommand = useCommand()
+
+const items = computed(() => wheel.items)
+const room = computed(() => Math.max(0, MaxWheelItems - items.value.length))
+
+// ── row edits ──
+function update(index: number, change: Partial<WheelItem>) {
+  const next = [...items.value]
+  const current = next[index]
+  if (!current) return
+  next[index] = { ...current, ...change }
+  wheel.setItems(next)
+}
+
+function renameAt(index: number, event: Event) {
+  const input = event.target as HTMLInputElement
+  const name = cleanWheelName(input.value)
+  const current = items.value[index]
+  if (!current) return
+  if (!name) {
+    input.value = current.name
+    toast.show({ message: t('ownList.addInvalid', { max: fmt.num(MaxBidAmount) }), tone: 'danger' })
+    return
+  }
+  input.value = name
+  if (name !== current.name) update(index, { name })
+}
+
+function setAmountAt(index: number, event: Event) {
+  const input = event.target as HTMLInputElement
+  const amount = parseAmount(input.value)
+  const current = items.value[index]
+  if (!current) return
+  if (!validWheelAmount(amount)) {
+    input.value = String(current.amount)
+    toast.show({ message: t('ownList.addInvalid', { max: fmt.num(MaxBidAmount) }), tone: 'danger' })
+    return
+  }
+  input.value = String(amount)
+  if (amount !== current.amount) update(index, { amount })
+}
+
+function removeAt(index: number) {
+  wheel.setItems(items.value.filter((_, i) => i !== index))
+}
+
+// ── add one ──
+const newName = ref('')
+const newAmount = ref('1')
+const addError = ref('')
+const nameInput = ref<InstanceType<typeof AInput>>()
+
+function addOne() {
+  const name = cleanWheelName(newName.value)
+  const amount = newAmount.value.trim() === '' ? 1 : parseAmount(newAmount.value)
+  if (!name || !validWheelAmount(amount) || room.value === 0) {
+    addError.value = t('ownList.addInvalid', { max: fmt.num(MaxBidAmount) })
+    return
+  }
+  addError.value = ''
+  wheel.setItems([...items.value, { name, amount }])
+  newName.value = ''
+  newAmount.value = '1'
+  nameInput.value?.focus()
+}
+
+// ── paste and file ──
+const pasted = ref('')
+const importResult = ref<WheelImportResult | null>(null)
+const fileError = ref('')
+
+function append(result: WheelImportResult) {
+  importResult.value = result
+  if (result.items.length === 0) {
+    if (result.issues.length === 0 && result.overflow === 0)
+      toast.show({ message: t('ownList.nothingImported') })
+    return
+  }
+  wheel.setItems([...items.value, ...result.items])
+  toast.show({
+    message: t('ownList.imported', { items: fmt.count('items', result.items.length) }),
+    tone: 'success',
+  })
+}
+
+function addPasted() {
+  append(parseWheelText(pasted.value, room.value))
+  if (importResult.value && importResult.value.issues.length === 0) pasted.value = ''
+}
+
+async function readFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  fileError.value = ''
+  if (!file) return
+  try {
+    if (file.size > MaxWheelImportBytes) {
+      fileError.value = t('ownList.fileTooBig', { size: fmt.num(MaxWheelImportBytes / 1024) })
+      return
+    }
+    append(parseWheelFile(file.name, await file.text(), room.value))
+  } catch {
+    fileError.value = t('ownList.readFailed')
+  } finally {
+    input.value = ''
+  }
+}
+
+const shownIssues = computed(() => importResult.value?.issues.slice(0, 5) ?? [])
+const moreIssues = computed(() => Math.max(0, (importResult.value?.issues.length ?? 0) - 5))
+
+// ── copy, clear, add to auction ──
+type Ask = 'copy' | 'clear' | 'add'
+const asking = ref<Ask | null>(null)
+const askOpen = computed({
+  get: () => asking.value !== null,
+  set: (value: boolean) => {
+    if (!value) asking.value = null
+  },
+})
+
+const auctionItems = computed<WheelItem[]>(() =>
+  auction.orderedLots
+    .filter((lot) => lot.effective > 0)
+    .slice(0, MaxWheelItems)
+    .map((lot) => ({ name: lot.name, amount: Math.min(lot.effective, MaxBidAmount) })),
+)
+const canUseAuction = computed(() => auction.isLive)
+
+function copyFromAuction() {
+  if (auctionItems.value.length === 0) {
+    toast.show({ message: t('ownList.nothingToCopy') })
+    return
+  }
+  if (items.value.length > 0) asking.value = 'copy'
+  else doCopy()
+}
+
+function doCopy() {
+  const copied = auctionItems.value
+  wheel.setItems(copied)
+  asking.value = null
+  toast.show({
+    message: t('ownList.copied', { lots: fmt.count('lots', copied.length) }),
+    tone: 'success',
+  })
+}
+
+function doClear() {
+  wheel.setItems([])
+  asking.value = null
+}
+
+const limits = computed(() => auction.live?.limits)
+const lotsAfter = computed(() => auction.lotCount + items.value.length)
+const bidsAfter = computed(() => auction.bidCount + items.value.length)
+const overLots = computed(() => !!limits.value && lotsAfter.value > limits.value.maxLots)
+const overBids = computed(() => !!limits.value && bidsAfter.value > limits.value.maxBids)
+
+async function doAdd() {
+  if (overLots.value || overBids.value) return
+  const lots = items.value.map((item) => ({ name: item.name, amount: item.amount }))
+  const result = await addCommand.run('lots.replace', {
+    mode: 'append',
+    reason: 'import',
+    sourceName: 'wheel',
+    lots,
+  })
+  if (!result) return
+  asking.value = null
+  toast.show({
+    message: t('ownList.added', { lots: fmt.count('lots', lots.length) }),
+    tone: 'success',
+  })
+}
+
+const status = computed(() => {
+  if (wheel.saving) return t('ownList.saving')
+  if (wheel.dirty) return t('ownList.unsaved')
+  return t('ownList.saved')
+})
+</script>
+
+<template>
+  <section class="own" aria-labelledby="own-list-title" data-test="own-list">
+    <header class="own__head">
+      <div>
+        <h2 id="own-list-title" class="own__title">{{ t('ownList.title') }}</h2>
+        <p class="own__lead">{{ t('ownList.lead') }}</p>
+      </div>
+      <p class="own__status" role="status" data-test="own-status">
+        {{ status }}
+        <span v-if="wheel.expiresAt && !wheel.dirty" class="own__expires">
+          · {{ t('ownList.expires', { date: fmt.date(wheel.expiresAt) }) }}
+        </span>
+      </p>
+    </header>
+
+    <form class="own__add" data-test="own-add" @submit.prevent="addOne">
+      <AInput
+        ref="nameInput"
+        v-model="newName"
+        :label="t('ownList.addName')"
+        size="sm"
+        maxlength="200"
+        class="own__add-name"
+      />
+      <AInput
+        v-model="newAmount"
+        :label="t('ownList.addAmount')"
+        size="sm"
+        numeric
+        inputmode="numeric"
+        class="own__add-amount"
+      />
+      <AButton type="submit" size="sm" icon-start="plus" :soft-disabled="room === 0">
+        {{ t('ownList.add') }}
+      </AButton>
+      <p v-if="addError" class="own__error" role="alert">{{ addError }}</p>
+    </form>
+
+    <p v-if="items.length === 0" class="own__empty">{{ t('ownList.empty') }}</p>
+    <div v-else class="own__table-wrap">
+      <table class="own__table" data-test="own-table">
+        <caption class="a-visually-hidden">
+          {{
+            t('ownList.tableCaption')
+          }}
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">{{ t('ownList.colName') }}</th>
+            <th scope="col" class="own__num">{{ t('ownList.colAmount') }}</th>
+            <th scope="col">
+              <span class="a-visually-hidden">{{ t('ownList.colActions') }}</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(item, index) in items" :key="`${index}:${item.name}`" class="own__row">
+            <td>
+              <input
+                class="own__cell"
+                :value="item.name"
+                maxlength="200"
+                :aria-label="t('ownList.nameLabel', { n: index + 1 })"
+                @change="renameAt(index, $event)"
+              />
+            </td>
+            <td class="own__num">
+              <input
+                class="own__cell own__cell--num a-num"
+                :value="item.amount"
+                inputmode="numeric"
+                :aria-label="t('ownList.amountLabel', { n: index + 1 })"
+                @change="setAmountAt(index, $event)"
+              />
+            </td>
+            <td class="own__actions-cell">
+              <AIconButton
+                icon="trash"
+                size="sm"
+                variant="ghost"
+                :label="t('ownList.remove', { name: item.name })"
+                @click="removeAt(index)"
+              />
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="own__total a-num">
+      {{
+        t('ownList.total', {
+          items: fmt.count('items', items.length),
+          total: fmt.num(wheel.total),
+        })
+      }}
+    </p>
+
+    <details class="own__import">
+      <summary>{{ t('ownList.pasteTitle') }}</summary>
+      <div class="own__import-body">
+        <ATextarea
+          v-model="pasted"
+          :label="t('ownList.pasteLabel')"
+          :placeholder="t('ownList.pastePlaceholder')"
+          :rows="5"
+          data-test="own-paste"
+        />
+        <AButton
+          size="sm"
+          variant="secondary"
+          :soft-disabled="!pasted.trim()"
+          data-test="own-paste-add"
+          @click="pasted.trim() && addPasted()"
+        >
+          {{ t('ownList.pasteAdd') }}
+        </AButton>
+        <label class="own__file">
+          <span>{{ t('ownList.fileLabel') }}</span>
+          <input
+            type="file"
+            accept=".txt,.csv,text/plain,text/csv"
+            data-test="own-file"
+            @change="readFile"
+          />
+        </label>
+        <p v-if="fileError" class="own__error" role="alert">{{ fileError }}</p>
+        <ul
+          v-if="shownIssues.length || importResult?.overflow"
+          class="own__issues"
+          data-test="own-issues"
+        >
+          <li v-for="issue in shownIssues" :key="`${issue.line}-${issue.code}`">
+            {{
+              t(`ownList.issues.${issue.code}`, { line: issue.line, max: fmt.num(MaxBidAmount) })
+            }}
+          </li>
+          <li v-if="moreIssues">{{ fmt.count('moreProblems', moreIssues) }}</li>
+          <li v-if="importResult?.overflow">
+            {{
+              t(
+                'ownList.overflow',
+                { n: fmt.num(importResult.overflow), max: fmt.num(MaxWheelItems) },
+                importResult.overflow,
+              )
+            }}
+          </li>
+        </ul>
+      </div>
+    </details>
+
+    <div class="own__tools">
+      <AButton
+        size="sm"
+        variant="secondary"
+        icon-start="split"
+        :soft-disabled="!canUseAuction"
+        data-test="own-copy"
+        @click="canUseAuction && copyFromAuction()"
+      >
+        {{ t('ownList.copyFromAuction') }}
+      </AButton>
+      <AButton
+        size="sm"
+        variant="secondary"
+        icon-start="gavel"
+        :soft-disabled="!canUseAuction || items.length === 0"
+        data-test="own-add-to-auction"
+        @click="canUseAuction && items.length > 0 && (asking = 'add')"
+      >
+        {{ t('ownList.addToAuction') }}
+      </AButton>
+      <AButton
+        size="sm"
+        variant="ghost"
+        icon-start="trash"
+        :soft-disabled="items.length === 0"
+        data-test="own-clear"
+        @click="items.length > 0 && (asking = 'clear')"
+      >
+        {{ t('ownList.clear') }}
+      </AButton>
+    </div>
+    <p v-if="!canUseAuction" class="own__hint">{{ t('ownList.noAuction') }}</p>
+
+    <AModal
+      v-model:open="askOpen"
+      :title="
+        asking === 'copy'
+          ? t('ownList.copyTitle')
+          : asking === 'clear'
+            ? t('ownList.clearTitle')
+            : t('ownList.addTitle')
+      "
+      :close-label="t('ownList.close')"
+      :persistent="addCommand.busy.value"
+      size="sm"
+    >
+      <div class="own__ask" data-test="own-ask">
+        <template v-if="asking === 'copy'">
+          <p>
+            {{
+              t('ownList.copyDescription', {
+                items: fmt.count('items', items.length),
+                lots: fmt.count('lots', auctionItems.length),
+              })
+            }}
+          </p>
+        </template>
+        <template v-else-if="asking === 'clear'">
+          <p>{{ t('ownList.clearDescription', { items: fmt.count('items', items.length) }) }}</p>
+        </template>
+        <template v-else-if="asking === 'add' && limits">
+          <p>
+            {{
+              t('ownList.addDescription', {
+                items: fmt.count('items', items.length),
+                name: auction.meta?.name ?? '',
+              })
+            }}
+          </p>
+          <p class="a-num">
+            {{
+              t('ownList.addLots', {
+                count: fmt.num(auction.lotCount),
+                added: fmt.num(items.length),
+                max: fmt.num(limits.maxLots),
+              })
+            }}
+          </p>
+          <p class="a-num">
+            {{
+              t('ownList.addBids', {
+                count: fmt.num(auction.bidCount),
+                added: fmt.num(items.length),
+                max: fmt.num(limits.maxBids),
+              })
+            }}
+          </p>
+          <p v-if="overLots" class="own__error" role="alert" data-test="own-over-lots">
+            {{ t('ownList.addOverLots', { max: fmt.num(limits.maxLots) }) }}
+          </p>
+          <p v-if="overBids" class="own__error" role="alert">
+            {{ t('ownList.addOverBids', { max: fmt.num(limits.maxBids) }) }}
+          </p>
+        </template>
+        <div class="own__ask-actions">
+          <AButton variant="ghost" :disabled="addCommand.busy.value" @click="asking = null">
+            {{ t('ownList.cancel') }}
+          </AButton>
+          <AButton v-if="asking === 'copy'" data-test="own-ask-confirm" @click="doCopy">
+            {{ t('ownList.copyConfirm') }}
+          </AButton>
+          <AButton
+            v-else-if="asking === 'clear'"
+            variant="danger"
+            data-test="own-ask-confirm"
+            @click="doClear"
+          >
+            {{ t('ownList.clearConfirm') }}
+          </AButton>
+          <AButton
+            v-else
+            :loading="addCommand.busy.value"
+            :soft-disabled="overLots || overBids"
+            data-test="own-ask-confirm"
+            @click="doAdd"
+          >
+            {{ t('ownList.addConfirm', { items: fmt.count('items', items.length) }) }}
+          </AButton>
+        </div>
+      </div>
+    </AModal>
+  </section>
+</template>
+
+<style scoped>
+.own {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.own__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.own__title {
+  font-family: var(--font-display);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+.own__lead,
+.own__status,
+.own__hint,
+.own__total,
+.own__empty {
+  color: var(--color-text-2);
+  font-size: var(--font-size-md);
+}
+
+.own__add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.own__add-name {
+  flex: 1 1 180px;
+}
+
+.own__add-amount {
+  flex: 0 1 96px;
+}
+
+.own__error {
+  flex: 1 1 100%;
+  color: var(--color-danger);
+  font-size: var(--font-size-md);
+}
+
+.own__table-wrap {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+}
+
+.own__table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.own__table th {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-raised);
+  padding: var(--space-1-5) var(--space-2);
+  background: var(--color-surface-2);
+  color: var(--color-text-2);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  text-align: left;
+}
+
+.own__row {
+  border-top: 1px solid var(--color-border);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
+}
+
+.own__table td {
+  padding: var(--space-0-5) var(--space-1);
+}
+
+.own__num {
+  width: 110px;
+}
+
+.own__actions-cell {
+  width: 40px;
+}
+
+.own__cell {
+  width: 100%;
+  height: var(--control-height-sm);
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-md);
+}
+
+.own__cell:hover {
+  border-color: var(--color-border-strong);
+}
+
+.own__cell:focus-visible {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-2);
+}
+
+.own__cell--num {
+  text-align: right;
+}
+
+.own__import summary {
+  cursor: pointer;
+  font-weight: var(--font-weight-semibold);
+}
+
+.own__import-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+  padding-top: var(--space-2-5);
+}
+
+.own__import-body > :first-child {
+  align-self: stretch;
+}
+
+.own__file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+}
+
+.own__issues {
+  margin: 0;
+  padding-left: var(--space-5);
+  color: var(--color-danger);
+  font-size: var(--font-size-md);
+}
+
+.own__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.own__ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.own__ask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+</style>

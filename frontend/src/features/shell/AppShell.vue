@@ -17,6 +17,7 @@ const name = computed(() => auth.me?.user.displayName ?? '')
 
 const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
   { to: '/', icon: 'gavel', key: 'nav.board', exact: true },
+  { to: '/wheel', icon: 'target', key: 'nav.wheel' },
   { to: '/history', icon: 'clock', key: 'nav.history' },
 ]
 </script>

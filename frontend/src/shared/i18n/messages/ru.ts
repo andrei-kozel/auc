@@ -168,7 +168,6 @@ const ru: MessageSchema = {
     applyType: 'Применить',
     newAuction: 'Новый аукцион',
     spinWheel: 'Крутить колесо',
-    wheelSoon: 'Колесо появится в следующем этапе (M2).',
     endAuction: 'Завершить аукцион',
     connectionLabel: 'Обновления: {status}',
   },

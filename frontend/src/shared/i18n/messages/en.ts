@@ -169,7 +169,6 @@ const en = {
     applyType: 'Apply',
     newAuction: 'New auction',
     spinWheel: 'Spin wheel',
-    wheelSoon: 'The wheel arrives in the next milestone (M2).',
     endAuction: 'End auction',
     connectionLabel: 'Live updates: {status}',
   },
