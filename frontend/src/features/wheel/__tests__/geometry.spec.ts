@@ -40,8 +40,18 @@ interface Vector {
   samples: { p: number; rotationDeg: number }[]
 }
 
-/** Tolerance against the Go reference (degrees). */
-const TOLERANCE_DEG = 1e-9
+/** Eased samples against the Go reference (degrees). */
+const SAMPLE_TOLERANCE_DEG = 1e-9
+
+/** Angles: same IEEE operations as the Go reference, so ~1e-12 relative. */
+function expectClose(actual: number, expected: number) {
+  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1e-12 * Math.max(1, Math.abs(expected)))
+}
+
+function mod360(value: number): number {
+  const m = value % 360
+  return m < 0 ? m + 360 : m
+}
 
 function vectors(): Vector[] {
   if (!existsSync(vectorDir)) return []
@@ -217,7 +227,7 @@ describe('rotation (§2.4)', () => {
 
 describe('domain reference vectors', () => {
   it('finds them (a missing directory must fail, not skip)', () => {
-    expect(golden.length).toBeGreaterThanOrEqual(8)
+    expect(golden.length).toBeGreaterThanOrEqual(13)
   })
 
   it.each(golden.map((v) => [v.name, v] as const))('%s', (_name, vector) => {
@@ -229,15 +239,19 @@ describe('domain reference vectors', () => {
     expect(slotOfTicket(weights, spin.ticket).slot).toBe(spin.winnerIndex)
     expect(stopPosOf(weights, segments, spin.dividing, spin.ticket)).toBe(vector.stopPos)
     const angles = { ...spin, stopPos: vector.stopPos }
-    expect(Math.abs(startDegOf(angles) - vector.startDeg)).toBeLessThanOrEqual(TOLERANCE_DEG)
-    expect(Math.abs(endDegOf(angles) - vector.endDeg)).toBeLessThanOrEqual(TOLERANCE_DEG)
+    // The angles use the same IEEE operations as Go: equal to ~1e-12 relative (in practice
+    // bit for bit), so a stop one position off or a dropped +0.5 cannot hide in a tolerance.
+    expectClose(startDegOf(angles), vector.startDeg)
+    expectClose(endDegOf(angles), vector.endDeg)
     expect(turnsOf(spin.durationMs)).toBe(vector.turns)
-    const delta = rotationAt(angles, 1) - rotationAt(angles, 0)
-    expect(Math.abs(delta - vector.deltaDeg)).toBeLessThanOrEqual(TOLERANCE_DEG)
+    expectClose(rotationAt(angles, 1) - rotationAt(angles, 0), vector.deltaDeg)
+    // The pointer (12 o'clock) sits on the stop position at rest.
+    const atPointer = Math.floor((mod360(360 - endDegOf(angles)) / 360) * spin.total)
+    expect(atPointer).toBe(vector.stopPos)
     expect(vector.samples.length).toBeGreaterThanOrEqual(8)
     for (const sample of vector.samples)
       expect(Math.abs(rotationAt(angles, sample.p) - sample.rotationDeg)).toBeLessThanOrEqual(
-        TOLERANCE_DEG,
+        SAMPLE_TOLERANCE_DEG,
       )
   })
 })
