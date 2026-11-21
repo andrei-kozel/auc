@@ -26,16 +26,18 @@ type Spin struct {
 	StartAtMs   int64          `json:"startAtMs"` // server clock, Unix ms
 	DurationMs  int64          `json:"durationMs"`
 	Dividing    int            `json:"dividing"`
-	// Current: auction wheel — the spin may be confirmed (no lot weight changed since);
-	// own list — the list has not changed since the spin.
+	// Current: auction wheel — the spin may be confirmed (no lot weight changed since; the
+	// `spin.current` op flips it); own list — the list has not changed since the spin.
 	Current bool `json:"current"`
 }
 
-// WheelSlot is one slot of a spin. Auction wheel: Key is the lot id and Name the lot's
-// current name ("" when the lot was deleted since; show "—"). Own list: Key is "".
+// WheelSlot is one slot of a spin. Auction wheel: Key is the lot id and there is no Name —
+// show the lot's current name from the auction state (a lot deleted since: "—"); spins of
+// up to 2,000 lots stay small and never change when a lot is renamed. Own list: Key is ""
+// and Name is the item's name.
 type WheelSlot struct {
 	Key    string `json:"key"`
-	Name   string `json:"name"`
+	Name   string `json:"name,omitempty"`
 	Weight int64  `json:"weight"`
 }
 

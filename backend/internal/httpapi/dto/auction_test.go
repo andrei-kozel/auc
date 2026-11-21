@@ -135,7 +135,7 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"Timer":        {Timer{}, "state endsAtMs remainingMs runMs runningSinceMs"},
 		"LiveEvent":    {LiveEvent{}, "seq type at actor causation ops"},
 		"EventActor":   {EventActor{}, "kind id"},
-		"Op":           {Op{}, "op auction timer lot header lotId lotIds where index bid bidId names state spin"},
+		"Op":           {Op{}, "op auction timer lot header lotId lotIds where index bid bidId names state spin current"},
 		// Spins carry lot names and weights (auction wheel) or the streamer's own list
 		// (own wheel); never bids, participants or messages.
 		"Spin":           {Spin{}, "id seq slots segments total stopPos winnerIndex atOrBelow prevStopPos prevTotal startAtMs durationMs dividing current"},
@@ -210,20 +210,23 @@ func TestBuildersDoNotAliasDomainState(t *testing.T) {
 	}
 }
 
-func TestNewSpinResolvesSlotNames(t *testing.T) {
+func TestNewSpinKeepsTheDomainSlots(t *testing.T) {
 	at := time.Date(2026, 11, 21, 12, 0, 0, 500_000_000, time.UTC)
 	auc := auction.Spin{ID: "s1", Seq: 9, Total: 30, Ticket: 25, WinnerIndex: 1, AtOrBelow: 30, Dividing: 1, StartAt: at, DurationMs: 5000,
-		Slots: []auction.WheelSlot{{Key: "lot-a", Weight: 10}, {Key: "lot-gone", Weight: 20}}}
-	got := NewSpin(auc, map[string]string{"lot-a": "Silksong"}, true)
-	if got.Slots[0].Name != "Silksong" || got.Slots[1].Name != "" || got.Seq != 9 || !got.Current || got.StartAtMs != at.UnixMilli() {
+		Slots: []auction.WheelSlot{{Key: "lot-a", Weight: 10}, {Key: "lot-b", Weight: 20}}}
+	got := NewSpin(auc, true)
+	if got.Slots[0].Key != "lot-a" || got.Slots[0].Name != "" || got.Seq != 9 || !got.Current || got.StartAtMs != at.UnixMilli() {
 		t.Fatalf("auction spin = %+v", got)
+	}
+	if js := marshal(t, got.Slots[0]); js != `{"key":"lot-a","weight":10}` {
+		t.Fatalf("auction slot JSON = %s (no names on the auction wheel)", js)
 	}
 	if got.Segments == nil || len(got.Segments) != len(auc.Segments()) || got.StopPos != auc.StopPos() {
 		t.Fatalf("layout = %+v stop %d, want %+v stop %d", got.Segments, got.StopPos, auc.Segments(), auc.StopPos())
 	}
 	own := auction.Spin{ID: "s2", Total: 3, Ticket: 0, Dividing: 1, StartAt: at, DurationMs: 5000,
 		Slots: []auction.WheelSlot{{Name: "Alice", Weight: 3}}}
-	if o := NewSpin(own, nil, false); o.Slots[0].Name != "Alice" || o.Slots[0].Key != "" || o.Current {
+	if o := NewSpin(own, false); o.Slots[0].Name != "Alice" || o.Slots[0].Key != "" || o.Current {
 		t.Fatalf("own spin = %+v", o)
 	}
 }

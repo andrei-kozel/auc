@@ -91,17 +91,14 @@
       "slots": [
         {
           "key": "id-0001",
-          "name": "Silksong",
           "weight": 100
         },
         {
           "key": "id-0003",
-          "name": "Hades II",
           "weight": 200
         },
         {
           "key": "id-0005",
-          "name": "Celeste",
           "weight": 700
         }
       ],
@@ -170,58 +167,8 @@
           }
         },
         {
-          "op": "spin",
-          "spin": {
-            "id": "id-0007",
-            "seq": 8,
-            "slots": [
-              {
-                "key": "id-0001",
-                "name": "Silksong",
-                "weight": 100
-              },
-              {
-                "key": "id-0003",
-                "name": "Hades II",
-                "weight": 200
-              },
-              {
-                "key": "id-0005",
-                "name": "Celeste",
-                "weight": 700
-              }
-            ],
-            "segments": [
-              {
-                "slot": 0,
-                "piece": 0,
-                "from": 0,
-                "len": 100
-              },
-              {
-                "slot": 1,
-                "piece": 0,
-                "from": 100,
-                "len": 200
-              },
-              {
-                "slot": 2,
-                "piece": 0,
-                "from": 300,
-                "len": 700
-              }
-            ],
-            "total": 1000,
-            "stopPos": 761,
-            "winnerIndex": 2,
-            "atOrBelow": 1000,
-            "prevStopPos": 0,
-            "prevTotal": 0,
-            "startAtMs": 1795262400500,
-            "durationMs": 12000,
-            "dividing": 1,
-            "current": false
-          }
+          "op": "spin.current",
+          "current": false
         }
       ]
     }
@@ -328,17 +275,14 @@
       "slots": [
         {
           "key": "id-0001",
-          "name": "Silksong",
           "weight": 100
         },
         {
           "key": "id-0003",
-          "name": "Hades II",
           "weight": 200
         },
         {
           "key": "id-0005",
-          "name": "Celeste",
           "weight": 700
         }
       ],

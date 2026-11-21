@@ -227,12 +227,15 @@ The commit transaction writes the new columns from `SummaryOf` (B extends the `U
 - Rate limit per auction (as the M1 heavy/undo buckets): `SpinCommands = [wheel.spin]`, burst 3,
   then one per 2 s → 429 `rate_limited`. With `spin_in_progress` this bounds spins to about one per
   spin duration. `wheel.confirm` is not limited.
-- **Diff:** the differ caches the spin DTO like `meta`/`timer` and compares after every event
-  (generic, no event-type switch): `spin` op when it differs. The DTO includes `current`
-  (`auction.SpinCurrent`), so a lot change that makes a spin stale emits a `spin` op in the same
-  event. Cost: one `Effective` per event, already computed.
-- View: `dto.Spin` built from `auction.Spin` (+ `Segments()`, `StopPos()`), auction slot names from
-  the current lots (a deleted lot → `""`, the client shows "—").
+- **Diff (revised in review):** the differ caches which spin the client holds (id, seq) and its
+  `current` flag, and compares after every event (generic, no event-type switch): a full `spin`
+  op only when a new spin was drawn; otherwise a `spin.current` op when `current` flips (a lot
+  change that makes a spin stale, an undo that restores its weights). `current` is computed
+  from the Effective amounts the differ already has; nothing spin-related is built or
+  allocated per event when nothing changed.
+- View: `dto.Spin` built from `auction.Spin` (+ `Segments()`, `StopPos()`). Auction-wheel slots
+  carry no names (key = lot id + weight); clients show the lots' current names (a deleted lot
+  → "—"), so a 2,000-lot spin stays small and never changes on a rename.
 - Codes (§2.1) in `codes.go`; metrics `auc_wheel_spins_total{wheel="auction"|"own"}`.
 - **Rollout (ADR-0010 revised):** config `WHEEL_ENABLED` (default `true`). The first production
   deploy of M2 runs with `false`: `wheel.spin`/`wheel.confirm` and `POST /wheel/spin` answer 503
@@ -282,7 +285,8 @@ Auction wheel: no new endpoints — `wheel.spin` and `wheel.confirm` go through 
 | Change | Detail |
 | --- | --- |
 | `AuctionState.spin` | `Spin \| null` (`tstype:"Spin | null,required"`), in every snapshot and `reset` |
-| op `spin` | `{op:"spin", spin: Spin}` — replace `spin` (emitted on a new spin and when `current` flips) |
+| op `spin` | `{op:"spin", spin: Spin}` — replace `spin` (emitted only for a new spin; `spin` absent = null) |
+| op `spin.current` | `{op:"spin.current", current: bool}` — set `spin.current` (lot weights changed or were restored) |
 | user message `wheel` | `{type:"wheel", version, spin?}`: own list changed (`version` > local → refetch) and/or a new own spin (`spin.id` ≠ local → play it). `ServerMessage` gains `Spin *dto.Spin` |
 | fixtures | `engine/testdata/ops`: spin; spin then a lot change (current → false); undo restoring weights (current → true); confirm |
 
@@ -305,7 +309,7 @@ type Spin struct {                                  // dto/wheel.go
     Dividing    int            `json:"dividing"`
     Current     bool           `json:"current"`             // confirmable (auction) / list unchanged (own)
 }
-type WheelSlot struct { Key string `json:"key"`; Name string `json:"name"`; Weight int64 `json:"weight"` }
+type WheelSlot struct { Key string `json:"key"`; Name string `json:"name,omitempty"`; Weight int64 `json:"weight"` } // auction wheel: no name
 type WheelSegment struct { Slot int `json:"slot"`; Piece int `json:"piece"`; From int64 `json:"from"`; Len int64 `json:"len"` }
 type OwnWheel struct { Version int `json:"version"`; Items []auction.WheelItem `json:"items"`; Spin *Spin `json:"spin" tstype:"Spin | null,required"`; ExpiresAt *time.Time `json:"expiresAt,omitempty"` }
 type OwnWheelWrite struct { Version int `json:"version"`; Items []auction.WheelItem `json:"items"` }

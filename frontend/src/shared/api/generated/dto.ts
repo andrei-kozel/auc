@@ -344,7 +344,8 @@ export interface AuctionState {
   limits: Limits;
   /**
    * Spin is the latest spin of the auction wheel (kept after the end), or null. A tab that
-   * subscribes mid-spin plays it from the current progress.
+   * subscribes mid-spin plays it from the current progress. The `spin` op replaces it only
+   * when a new spin is drawn; `spin.current` flips its current flag.
    */
   spin: Spin | null;
 }
@@ -503,7 +504,11 @@ export const OpNames = "names"; // names: set nickname of every bid whose partic
 /**
  * Op kinds (the exact vocabulary of §6.4).
  */
-export const OpSpin = "spin"; // spin: replace spin (a new spin, or current/slot names changed)
+export const OpSpin = "spin"; // spin: replace spin (a new spin; spin absent = null)
+/**
+ * Op kinds (the exact vocabulary of §6.4).
+ */
+export const OpSpinCurrent = "spin.current"; // current: set spin.current (lot weights changed or were restored)
 /**
  * Op kinds (the exact vocabulary of §6.4).
  */
@@ -530,6 +535,7 @@ export interface Op {
   names?: { [key: string]: string}; // names
   state?: AuctionState; // reset
   spin?: Spin; // spin
+  current?: boolean; // spin.current
 }
 
 //////////
@@ -734,18 +740,20 @@ export interface Spin {
   durationMs: number /* int64 */;
   dividing: number /* int */;
   /**
-   * Current: auction wheel — the spin may be confirmed (no lot weight changed since);
-   * own list — the list has not changed since the spin.
+   * Current: auction wheel — the spin may be confirmed (no lot weight changed since; the
+   * `spin.current` op flips it); own list — the list has not changed since the spin.
    */
   current: boolean;
 }
 /**
- * WheelSlot is one slot of a spin. Auction wheel: Key is the lot id and Name the lot's
- * current name ("" when the lot was deleted since; show "—"). Own list: Key is "".
+ * WheelSlot is one slot of a spin. Auction wheel: Key is the lot id and there is no Name —
+ * show the lot's current name from the auction state (a lot deleted since: "—"); spins of
+ * up to 2,000 lots stay small and never change when a lot is renamed. Own list: Key is ""
+ * and Name is the item's name.
  */
 export interface WheelSlot {
   key: string;
-  name: string;
+  name?: string;
   weight: number /* int64 */;
 }
 /**

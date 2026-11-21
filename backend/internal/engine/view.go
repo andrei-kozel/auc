@@ -34,7 +34,7 @@ func (v *view) state(s *auction.Auction) dto.AuctionState {
 		Lots:    make([]dto.Lot, len(s.Lots)),
 		Pending: make([]dto.Bid, len(s.Pending)),
 		Limits:  v.limits,
-		Spin:    spinDTO(s, nil),
+		Spin:    spinDTO(s, eff),
 	}
 	for i, l := range s.Lots {
 		out.Lots[i] = dto.NewLot(l, eff[i], pv)
@@ -47,50 +47,34 @@ func (v *view) state(s *auction.Auction) dto.AuctionState {
 
 func (v *view) bid(b auction.Bid) dto.Bid { return dto.NewBid(b, v.privileged()) }
 
-// spinDTO is the auction wheel's latest spin as clients see it, or nil. Slot names are the
-// current lot names (a deleted lot has ""), and current says whether it may be confirmed
-// (auction.SpinCurrent). prev, the DTO last built (may be nil), is reused when it is of the
-// same spin, so the layout is computed once per spin and not once per event.
-func spinDTO(s *auction.Auction, prev *dto.Spin) *dto.Spin {
+// spinDTO is the auction wheel's latest spin as clients see it, or nil. eff is
+// auction.Effective(s.Lots).
+func spinDTO(s *auction.Auction, eff []int64) *dto.Spin {
 	if s.Spin == nil {
 		return nil
 	}
-	names := make(map[string]string, len(s.Lots))
-	for _, l := range s.Lots {
-		names[l.ID] = l.Name
-	}
-	current := auction.SpinCurrent(*s)
-	if prev == nil || prev.ID != s.Spin.ID || prev.Seq != s.Spin.Seq {
-		out := dto.NewSpin(*s.Spin, names, current)
-		return &out
-	}
-	out := *prev
-	out.Current = current
-	out.Slots = make([]dto.WheelSlot, len(prev.Slots))
-	for i, sl := range prev.Slots {
-		if sl.Key != "" {
-			sl.Name = names[sl.Key]
-		}
-		out.Slots[i] = sl
-	}
+	out := dto.NewSpin(*s.Spin, spinCurrent(s, eff))
 	return &out
 }
 
-// spinChanged reports whether a client holding a must be sent b. Spins are immutable apart
-// from current and the slot names, so the same id and seq compare only those.
-func spinChanged(a, b *dto.Spin) bool {
-	if a == nil || b == nil {
-		return a != b
+// spinCurrent is auction.SpinCurrent computed from eff = auction.Effective(s.Lots), which the
+// differ has already: one pass over the lots, no allocation (it runs after every event).
+func spinCurrent(s *auction.Auction, eff []int64) bool {
+	sp := s.Spin
+	if sp == nil || s.Status != auction.StatusLive {
+		return false
 	}
-	if a.ID != b.ID || a.Seq != b.Seq || a.Current != b.Current || len(a.Slots) != len(b.Slots) {
-		return true
-	}
-	for i := range a.Slots {
-		if a.Slots[i].Name != b.Slots[i].Name {
-			return true
+	j := 0
+	for i, l := range s.Lots {
+		if eff[i] <= 0 {
+			continue
 		}
+		if j >= len(sp.Slots) || sp.Slots[j].Key != l.ID || sp.Slots[j].Weight != eff[i] {
+			return false
+		}
+		j++
 	}
-	return false
+	return j == len(sp.Slots)
 }
 
 func meta(s *auction.Auction) dto.AuctionMeta {
