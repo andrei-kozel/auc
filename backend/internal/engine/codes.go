@@ -32,6 +32,8 @@ func ErrorCode(err error) string {
 		return dto.CodeHandleRequired
 	case errors.Is(err, ErrBusy):
 		return dto.CodeBusy
+	case errors.Is(err, ErrRateLimited):
+		return dto.CodeRateLimited
 	case errors.Is(err, ErrUnavailable), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return dto.CodeUnavailable
 	}
@@ -95,6 +97,8 @@ func ErrorResponse(err error) (int, dto.ErrorBody) {
 		if errors.As(err, &dep) {
 			body.Seqs = dep.Seqs
 		}
+	case dto.CodeRateLimited:
+		status = http.StatusTooManyRequests
 	case dto.CodeBusy, dto.CodeUnavailable:
 		status = http.StatusServiceUnavailable
 		body.Message = "try again"

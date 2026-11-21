@@ -30,6 +30,8 @@ type auctionRow struct {
 type storedEvent struct {
 	Event       auction.Event
 	ClientCmdID string
+	Data        []byte // the event as JSON when already encoded (the actor encodes once)
+	size        int    // bytes of the stored JSON, for the tail's memory budget
 }
 
 func (s *store) auction(ctx context.Context, id string) (auctionRow, error) {
@@ -72,13 +74,16 @@ func (s *store) acquireLease(ctx context.Context, id, instance, addr string, ttl
 	return epoch, nil
 }
 
-// renewLeases extends every lease of this instance among ids and returns the epochs it
-// still holds.
-func (s *store) renewLeases(ctx context.Context, instance string, ids []string, ttl time.Duration) (map[string]int64, error) {
+// renewLeases extends the leases this instance holds at exactly the given epochs and
+// returns the ones it still holds. A released or expired lease is never revived: once
+// expires_at has passed, another owner may already be acquiring it (review finding 11).
+func (s *store) renewLeases(ctx context.Context, instance string, ids []string, epochs []int64, ttl time.Duration) (map[string]int64, error) {
 	rows, err := s.pool.Query(ctx, `
-		UPDATE auction_leases SET expires_at = now() + $3::interval
-		 WHERE owner_instance = $1 AND auction_id = ANY($2::uuid[])
-		RETURNING auction_id::text, epoch`, instance, ids, ttl)
+		UPDATE auction_leases l SET expires_at = now() + $4::interval
+		  FROM unnest($2::uuid[], $3::bigint[]) AS held (auction_id, epoch)
+		 WHERE l.auction_id = held.auction_id AND l.epoch = held.epoch
+		   AND l.owner_instance = $1 AND l.expires_at > now()
+		RETURNING l.auction_id::text, l.epoch`, instance, ids, epochs, ttl)
 	if err != nil {
 		return nil, fmt.Errorf("engine: renew leases: %w", err)
 	}
@@ -124,6 +129,17 @@ func (s *store) latestSnapshot(ctx context.Context, id string) (auction.Auction,
 
 // events returns the events with afterSeq < seq ≤ upTo (upTo 0 = no upper bound), in order.
 func (s *store) events(ctx context.Context, id string, afterSeq, upTo int64) ([]storedEvent, error) {
+	var out []storedEvent
+	err := s.eachEvent(ctx, id, afterSeq, upTo, func(se storedEvent) error {
+		out = append(out, se)
+		return nil
+	})
+	return out, err
+}
+
+// eachEvent streams the events with afterSeq < seq ≤ upTo (upTo 0 = no upper bound) in
+// order, without holding them all in memory (Verify replays whole logs this way).
+func (s *store) eachEvent(ctx context.Context, id string, afterSeq, upTo int64, fn func(storedEvent) error) error {
 	if upTo <= 0 {
 		upTo = 1<<63 - 1
 	}
@@ -131,10 +147,9 @@ func (s *store) events(ctx context.Context, id string, afterSeq, upTo int64) ([]
 		SELECT data, COALESCE(client_cmd_id, '') FROM auction_events
 		 WHERE auction_id = $1 AND seq > $2 AND seq <= $3 ORDER BY seq`, id, afterSeq, upTo)
 	if err != nil {
-		return nil, fmt.Errorf("engine: load events: %w", err)
+		return fmt.Errorf("engine: load events: %w", err)
 	}
 	var (
-		out   []storedEvent
 		raw   []byte
 		cmdID string
 	)
@@ -143,13 +158,12 @@ func (s *store) events(ctx context.Context, id string, afterSeq, upTo int64) ([]
 		if err := json.Unmarshal(raw, &e); err != nil {
 			return fmt.Errorf("decode event: %w", err)
 		}
-		out = append(out, storedEvent{Event: e, ClientCmdID: cmdID})
-		return nil
+		return fn(storedEvent{Event: e, ClientCmdID: cmdID, size: len(raw)})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("engine: load events: %w", err)
+		return fmt.Errorf("engine: load events: %w", err)
 	}
-	return out, nil
+	return nil
 }
 
 // writeSnapshot stores a snapshot only while this instance holds the lease at epoch, then
@@ -220,14 +234,15 @@ func (s *store) texts(ctx context.Context, keys []string) (map[string]string, er
 	return out, nil
 }
 
-// upsertParticipant resolves a participant (m1-design §4.3). An erased participant keeps
-// its "Anonymous" nickname.
+// upsertParticipant resolves a participant (m1-design §4.3). An existing participant keeps
+// its nickname: a later spelling ("Viewer_One" for "viewer_one") does not overwrite it, and
+// an erased participant stays "Anonymous" (review finding 9).
 func (s *store) upsertParticipant(ctx context.Context, newID, streamerID string, ref auction.ParticipantRef) (id, nickname string, err error) {
 	err = s.pool.QueryRow(ctx, `
 		INSERT INTO participants (id, streamer_id, source, source_user_key, nickname)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (streamer_id, source, source_user_key) DO UPDATE
-		   SET nickname = CASE WHEN participants.erased_at IS NULL THEN EXCLUDED.nickname ELSE participants.nickname END
+		   SET nickname = participants.nickname -- no change; DO UPDATE only so RETURNING sees the row
 		RETURNING id::text, nickname`, newID, streamerID, string(ref.Source), ref.Key, ref.Nickname).Scan(&id, &nickname)
 	if err != nil {
 		return "", "", fmt.Errorf("engine: upsert participant: %w", err)
@@ -300,9 +315,12 @@ func insertEvents(ctx context.Context, tx pgx.Tx, auctionID string, events []sto
 	rows := make([][]any, len(events))
 	for i, se := range events {
 		e := se.Event
-		data, err := json.Marshal(e)
-		if err != nil {
-			return fmt.Errorf("encode event %d: %w", e.Seq, err)
+		data := se.Data
+		if data == nil {
+			var err error
+			if data, err = json.Marshal(e); err != nil {
+				return fmt.Errorf("encode event %d: %w", e.Seq, err)
+			}
 		}
 		touches := e.Touches()
 		refs := make([]string, len(touches))
