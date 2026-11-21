@@ -56,7 +56,7 @@ func (h *auctionHandlers) writeEngineError(w http.ResponseWriter, r *http.Reques
 func (h *auctionHandlers) create(w http.ResponseWriter, r *http.Request) {
 	var req dto.CreateAuctionRequest
 	if err := httpx.DecodeJSON(r, &req); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, dto.CodeBadRequest, "invalid JSON body")
+		httpx.WriteDecodeError(w, err) // 413 for an over-limit body, else 400
 		return
 	}
 	sum, err := h.engine.Create(r.Context(), userID(r), req)
@@ -111,7 +111,7 @@ func (h *auctionHandlers) get(w http.ResponseWriter, r *http.Request) {
 func (h *auctionHandlers) command(w http.ResponseWriter, r *http.Request) {
 	var req dto.CommandRequest
 	if err := httpx.DecodeJSON(r, &req); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, dto.CodeBadRequest, "invalid JSON body")
+		httpx.WriteDecodeError(w, err) // 413 for an over-limit body, else 400
 		return
 	}
 	res, err := h.engine.Submit(r.Context(), userID(r), r.PathValue("id"), req)
@@ -193,7 +193,7 @@ func (h *auctionHandlers) getSave(w http.ResponseWriter, r *http.Request) {
 func (h *auctionHandlers) saveContent(w http.ResponseWriter, r *http.Request) (string, saves.Content, bool) {
 	var req dto.SaveWriteRequest
 	if err := httpx.DecodeJSON(r, &req); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, dto.CodeBadRequest, "invalid JSON body")
+		httpx.WriteDecodeError(w, err) // 413 for an over-limit body, else 400
 		return "", saves.Content{}, false
 	}
 	name, err := saves.CleanName(req.Name)

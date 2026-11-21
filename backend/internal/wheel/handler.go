@@ -63,7 +63,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 	var in dto.OwnWheelWrite
 	if err := httpx.DecodeJSON(r, &in); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, dto.CodeBadRequest, "invalid JSON body")
+		httpx.WriteDecodeError(w, err) // 413 for an over-limit body, else 400
 		return
 	}
 	uid := userID(r)
@@ -82,7 +82,7 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Spin(w http.ResponseWriter, r *http.Request) {
 	var req dto.OwnSpinRequest
 	if err := httpx.DecodeJSON(r, &req); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, dto.CodeBadRequest, "invalid JSON body")
+		httpx.WriteDecodeError(w, err) // 413 for an over-limit body, else 400
 		return
 	}
 	uid := userID(r)

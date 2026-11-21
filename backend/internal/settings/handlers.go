@@ -42,7 +42,7 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 		Wheel *dto.WheelSettings `json:"wheel"`
 	}
 	if err := httpx.DecodeJSON(r, &body); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, dto.CodeBadRequest, "invalid JSON body")
+		httpx.WriteDecodeError(w, err) // 413 for an over-limit body, else 400
 		return
 	}
 	in := body.Settings
