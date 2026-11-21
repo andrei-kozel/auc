@@ -105,4 +105,16 @@ describe('history', () => {
     await flushPromises()
     expect(wrapper.get('[data-test="result-error"]').text()).toBe('This auction doesn’t exist.')
   })
+
+  it('explains a forbidden auction', async () => {
+    mockApi({ 'GET /api/v1/auctions/zz': () => json(403, { code: 'forbidden', message: 'x' }) })
+    const { wrapper } = await mountView(AuctionResultView, '/history/zz', {
+      me,
+      props: { id: 'zz' },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-test="result-error"]').text()).toBe(
+      'You don’t have access to this auction.',
+    )
+  })
 })

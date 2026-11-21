@@ -18,6 +18,14 @@ export interface SendOptions {
   /** Refuse with `conflict` unless the auction is still at this seq. */
   expectSeq?: number
   signal?: AbortSignal
+  /** Called before each retry (the server could not be reached or was busy). */
+  onRetry?: (error: unknown, attempt: number) => void
+}
+
+/** The server or the network in front of it could not answer (worth retrying the same id). */
+export function isUnreachable(error: unknown): boolean {
+  if (!isApiError(error)) return false
+  return error.code === CodeNetwork || error.status === 502 || error.status === 504
 }
 
 /** Waits between retries (ms); replaced in tests. */
@@ -42,7 +50,7 @@ export function newClientCmdId(): string {
 
 function retriable(error: unknown): boolean {
   if (!isApiError(error)) return false
-  if (error.code === CodeNetwork) return true
+  if (isUnreachable(error)) return true
   return error.status === 503 && (error.code === CodeBusy || error.code === CodeUnavailable)
 }
 
@@ -70,6 +78,7 @@ export async function sendCommand<T extends CommandType>(
     } catch (error) {
       const delay = retry.delaysMs[attempt]
       if (delay === undefined || !retriable(error)) throw error
+      options.onRetry?.(error, attempt + 1)
       const hinted =
         isApiError(error) && error.retryAfter !== undefined ? error.retryAfter * 1000 : 0
       await retry.sleep(Math.max(delay, hinted), options.signal)

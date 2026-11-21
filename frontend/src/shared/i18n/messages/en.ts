@@ -132,6 +132,9 @@ const en = {
     failed: 'Couldn’t create the auction.',
   },
   commandErrors: {
+    retrying: 'The server can’t be reached. Retrying…',
+    unreachable: 'The server can’t be reached. Check your connection and try again.',
+    sessionEnded: 'Your session ended. Log in again to keep going.',
     invalid: 'The server refused this change: a value is out of range.',
     notFound: 'That lot or bid is gone: someone changed it a moment ago.',
     conflict: 'That doesn’t fit the auction any more. Look at the board and try again.',
@@ -165,6 +168,8 @@ const en = {
     connectionLabel: 'Live updates: {status}',
   },
   lots: {
+    setAmountNegative:
+      'The total can’t go below what viewers paid into this lot. Remove their bids instead.',
     adding: 'Sending…',
     dropHereHidden: 'Drop to add here',
     title: 'Lots',
@@ -214,6 +219,7 @@ const en = {
     nameRequired: 'Give the lot a name.',
   },
   lotBids: {
+    removeNegative: 'Removing this bid would make the lot’s total negative.',
     title: 'Bids in {name}',
     description: '{records}; the total is their sum.',
     close: 'Close',
@@ -506,6 +512,8 @@ const en = {
     max: 'At most {max} custom types.',
   },
   tableTools: {
+    undoReady: 'You can undo the clear now.',
+    undoWait: 'Too many changes at once. Undo in {seconds} s.',
     label: 'Lot table tools',
     saves: 'Saves',
     import: 'Import',

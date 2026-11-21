@@ -1,4 +1,5 @@
 import { isApiError } from '@/shared/api/http'
+import { isUnreachable } from './commands'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { CodeForbidden, CodeNotFound, CodeConflict } from '@/shared/api/generated/dto'
 import {
@@ -23,6 +24,8 @@ export function commandErrorMessage(
   num: (value: number) => string = String,
 ): string {
   if (!isApiError(error)) return t('errors.unknown')
+  if (error.status === 401) return t('commandErrors.sessionEnded')
+  if (isUnreachable(error)) return t('commandErrors.unreachable')
   switch (error.code) {
     case CodeInvalid:
     case 'unknown_command':

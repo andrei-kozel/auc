@@ -78,4 +78,18 @@ describe('sendCommand', () => {
     expect(requests).toHaveLength(1)
     expect(sleeps).toEqual([])
   })
+
+  it('retries 502/504 (proxy could not reach the server) with the same id and reports retries', async () => {
+    let calls = 0
+    const { requests } = mockFetch(() => {
+      calls += 1
+      return calls < 3
+        ? new Response('bad gateway', { status: calls === 1 ? 502 : 504 })
+        : json(200, { seq: 1, firstSeq: 1 })
+    })
+    const retries: number[] = []
+    await sendCommand('a', 'timer.start', {}, { onRetry: (_e, attempt) => retries.push(attempt) })
+    expect(requests).toHaveLength(3)
+    expect(retries).toEqual([1, 2])
+  })
 })

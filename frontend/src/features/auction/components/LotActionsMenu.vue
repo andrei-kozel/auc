@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { AButton, AIconButton, AInput, APopover } from '@/shared/ui'
 import type { Lot } from '@/shared/api/contract'
 import { useCommand } from '../useCommand'
+import { CodeConflict } from '@/shared/api/generated/dto'
 import { checkAmount } from '../amountInput'
 
 /** Per-lot menu: add cost, set total, bids, merge, delete (M1-02, M1-06). */
@@ -45,7 +46,12 @@ async function submitTotal(close: () => void) {
   totalTried.value = true
   const amount = totalCheck.value.value
   if (amount === undefined) return
-  if (await setAmount.run('lot.setAmount', { lotId: props.lot.id, amount })) close()
+  const result = await setAmount.run(
+    'lot.setAmount',
+    { lotId: props.lot.id, amount },
+    { errors: { [CodeConflict]: t('lots.setAmountNegative') } },
+  )
+  if (result) close()
 }
 
 async function deleteLot(close: () => void) {

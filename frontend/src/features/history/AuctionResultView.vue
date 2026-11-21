@@ -46,7 +46,9 @@ async function load(id: string) {
     failure.value =
       isApiError(error, CodeAuctionNotFound) || isApiError(error, CodeNotFound)
         ? t('history.notFound')
-        : `${t('history.resultLoadFailed')} ${apiErrorMessage(error, t)}`
+        : isApiError(error) && error.status === 403
+          ? t('board.forbidden')
+          : `${t('history.resultLoadFailed')} ${apiErrorMessage(error, t)}`
     status.value = 'error'
   }
 }

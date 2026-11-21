@@ -70,6 +70,44 @@ describe('clear all', () => {
   })
 })
 
+describe('undo after clear all is kept through a 429 (BUG-02)', () => {
+  it('counts down Retry-After, then offers Undo again and undoes', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+    let calls = 0
+    const { wrapper, api } = await mountBoard({
+      routes: {
+        'POST /api/v1/auctions/auc-1/commands': () => {
+          calls += 1
+          if (calls === 2)
+            return json(429, { code: 'rate_limited', message: 'x' }, { 'Retry-After': '2' })
+          return json(200, { seq: 20 + calls, firstSeq: 20 + calls })
+        },
+      },
+    })
+    await wrapper.get('[data-test="tools-clear"]').trigger('click')
+    await flushPromises()
+    one('[data-test="clear-confirm"]')?.click()
+    await flushPromises()
+    lastOf(useToast().toasts)?.onAction?.() // Undo → 429
+    await flushPromises()
+    const waiting = lastOf(useToast().toasts)
+    expect(waiting).toMatchObject({
+      message: 'Too many changes at once. Undo in 2 s.',
+      actionLabel: 'Undo',
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(lastOf(useToast().toasts)?.message).toBe('Too many changes at once. Undo in 1 s.')
+    await vi.advanceTimersByTimeAsync(1000)
+    const ready = lastOf(useToast().toasts)
+    expect(ready).toMatchObject({ message: 'You can undo the clear now.', actionLabel: 'Undo' })
+    ready?.onAction?.()
+    await flushPromises()
+    expect(commands(api.requests).map((c) => c.type)).toEqual(['lots.clear', 'undo', 'undo'])
+    expect(lastOf(useToast().toasts)?.message).toBe('The lots are back.')
+    vi.useRealTimers()
+  })
+})
+
 describe('rate limits', () => {
   it('shows the wait from a 429 on clear all, without retrying', async () => {
     const { wrapper, api } = await mountBoard({

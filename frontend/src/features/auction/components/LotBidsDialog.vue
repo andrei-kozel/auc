@@ -5,6 +5,7 @@ import { AIconButton, AModal, ASourceBadge } from '@/shared/ui'
 import type { Bid, Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { useCommand } from '../useCommand'
+import { CodeConflict } from '@/shared/api/generated/dto'
 import { sourceLabel } from '../sources'
 
 /**
@@ -23,7 +24,11 @@ const sum = computed(() => bids.value.reduce((s, b) => s + (b.amount ?? 0), 0))
 
 async function removeBid(bid: Bid) {
   if (!props.lot) return
-  await run('bid.remove', { lotId: props.lot.id, bidId: bid.id })
+  await run(
+    'bid.remove',
+    { lotId: props.lot.id, bidId: bid.id },
+    { errors: { [CodeConflict]: t('lotBids.removeNegative') } },
+  )
 }
 </script>
 

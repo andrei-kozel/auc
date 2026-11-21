@@ -193,4 +193,19 @@ describe('bid queue', () => {
     expect(next.attributes('aria-label')).toContain('pixel_pete')
     expect(next.element.contains(document.activeElement)).toBe(true)
   })
+
+  it('a 401 on a command says the session ended and offers to log in', async () => {
+    const { wrapper } = await mountBoard({
+      routes: {
+        'POST /api/v1/auctions/auc-1/commands': () =>
+          new Response(JSON.stringify({ code: 'unauthorized', message: 'x' }), { status: 401 }),
+      },
+    })
+    await cards(wrapper)[0]!.get('[data-test="bid-delete"]').trigger('click')
+    await flushPromises()
+    expect(lastOf(useToast().toasts)).toMatchObject({
+      message: 'Your session ended. Log in again to keep going.',
+      actionLabel: 'Log in',
+    })
+  })
 })

@@ -62,6 +62,21 @@ function show(options: ToastOptions): number {
   return toast.id
 }
 
+/**
+ * Changes a visible toast in place (e.g. a countdown). A new `duration` restarts its timer.
+ * Returns false when the toast is gone.
+ */
+function update(
+  id: number,
+  patch: Partial<Pick<Toast, 'message' | 'tone' | 'duration' | 'actionLabel' | 'onAction'>>,
+): boolean {
+  const toast = state.toasts.find((t) => t.id === id)
+  if (!toast) return false
+  Object.assign(toast, patch)
+  if (patch.duration !== undefined) schedule(toast)
+  return true
+}
+
 /** Pause auto-dismiss while the pointer or focus is on a toast. */
 function pause(id: number) {
   clearTimer(id)
@@ -79,5 +94,5 @@ function clearAll() {
 
 /** App-wide toast queue. Render <AToastRegion /> once (App.vue). */
 export function useToast() {
-  return { toasts: readonly(state).toasts, show, dismiss, pause, resume, clearAll }
+  return { toasts: readonly(state).toasts, show, update, dismiss, pause, resume, clearAll }
 }
