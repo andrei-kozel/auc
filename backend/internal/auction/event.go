@@ -1,6 +1,7 @@
 package auction
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -87,7 +88,12 @@ type Event struct {
 }
 
 // Touches is a shortcut for e.Payload.Touches().
-func (e Event) Touches() []EntityRef { return e.Payload.Touches() }
+func (e Event) Touches() []EntityRef {
+	if e.Payload == nil {
+		return nil // an event without payload (M0 review L18)
+	}
+	return e.Payload.Touches()
+}
 
 // --- payloads -------------------------------------------------------------------------
 
@@ -457,8 +463,14 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 	if !ok {
 		return fmt.Errorf("auction: unknown event type %q", raw.Type)
 	}
+	if raw.V < 1 {
+		return fmt.Errorf("auction: %s has invalid payload version %d", raw.Type, raw.V)
+	}
 	if raw.V > c.version {
 		return fmt.Errorf("auction: %s v%d is newer than this binary understands (v%d)", raw.Type, raw.V, c.version)
+	}
+	if p := bytes.TrimSpace(raw.Payload); len(p) == 0 || bytes.Equal(p, []byte("null")) {
+		return fmt.Errorf("auction: %s has no payload", raw.Type)
 	}
 	p, err := c.decode(raw.Payload)
 	if err != nil {

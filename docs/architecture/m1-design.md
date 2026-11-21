@@ -1101,6 +1101,11 @@ Use `GET /api/v1/auctions/{id}/verify` (open it in a tab) wherever "verify" appe
 
 ## 11. Open points
 
+> **Decided by the product owner (2026-11-21):** OP-1 negative manual adjustment bids, as
+> proposed · OP-4 ending without a winner is allowed and stays private · OP-5 saves keep lot
+> names and totals only · OP-12 one live auction for every plan. The other points stand as
+> proposed (OP-2, OP-6, OP-13, OP-17 accepted by the team lead as defaults).
+
 Decisions I made that go beyond or against the brief, for the team lead / product owner:
 
 | # | Point | Proposal in this doc | Who |

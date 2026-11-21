@@ -25,6 +25,12 @@ func Invert(e Event) ([]Command, error) {
 	case LotLockChanged:
 		return []Command{restoreLock{LotID: p.LotID, LockedBP: cloneBP(p.FromBP)}}, nil
 	case BidPlaced:
+		// Only manual bids are placed by a command (lot.add, lot.addCost, lot.setAmount);
+		// paid bids reach a lot through the queue (BidMoved) or, from M3, from outside.
+		// Removing a paid bid as an "undo" would destroy it, so it is refused (M0 review H9).
+		if p.Bid.Source != SourceManual {
+			return nil, errorf(CodeNotInvertible, "%s of a %s bid cannot be undone", e.Type, p.Bid.Source)
+		}
 		return []Command{RemoveBid{LotID: p.LotID, BidID: p.Bid.ID}}, nil
 	case BidRemoved:
 		if p.LotID == "" {
@@ -53,8 +59,17 @@ func Invert(e Event) ([]Command, error) {
 
 // Dependents returns the events in log that must be undone together with targets: later
 // events, not yet undone, whose touched entities overlap the targets' (transitively).
-// log must be in seq order and contain every target and everything after the first one.
-func Dependents(log []Event, targets []int64) []int64 {
+// log must be gap-free in seq order and contain every target and everything after the
+// first one; a log with a gap, a seq out of order or an event without payload is an error
+// (M0 review L18).
+func Dependents(log []Event, targets []int64) ([]int64, error) {
+	if err := checkLog(log); err != nil {
+		return nil, err
+	}
+	return dependents(log, targets), nil
+}
+
+func dependents(log []Event, targets []int64) []int64 {
 	if len(targets) == 0 {
 		return nil
 	}
@@ -85,13 +100,19 @@ func Dependents(log []Event, targets []int64) []int64 {
 // client confirms and sends the union. The inverses are decided in reverse seq order
 // against the current state, so an undo that no longer fits fails with an explanation.
 func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]Event, error) {
-	if len(targets) == 0 {
-		return nil, errorf(CodeInvalid, "nothing to undo")
-	}
-	ctx = ctx.normalized()
 	if s.Status != StatusLive {
 		return nil, errorf(CodeEnded, "auction %s is %s", s.ID, s.Status)
 	}
+	if len(targets) == 0 {
+		return nil, errorf(CodeInvalid, "nothing to undo")
+	}
+	if err := checkLog(log); err != nil {
+		return nil, err
+	}
+	if len(log) > 0 && log[len(log)-1].Seq != s.Seq {
+		return nil, errorf(CodeInvalid, "log ends at seq %d, state is at %d", log[len(log)-1].Seq, s.Seq)
+	}
+	ctx = ctx.normalized()
 	targets = slices.Clone(targets)
 	slices.Sort(targets)
 	targets = slices.Compact(targets)
@@ -117,7 +138,7 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	}
 
 	var missing []int64
-	for _, d := range Dependents(log, targets) {
+	for _, d := range dependents(log, targets) {
 		if !slices.Contains(targets, d) {
 			missing = append(missing, d)
 		}
@@ -152,6 +173,15 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 			}
 		}
 	}
+	// Caps are checked once on the result (M0 review L15): an undo may pass through a state
+	// above a cap (restore a lot, then delete another), and one that adds no bids or lots is
+	// never refused, even when a plan change left the auction above its cap.
+	if limit := ctx.Entitlements.maxBids(); scratch.BidCount > limit && scratch.BidCount > s.BidCount {
+		return nil, limitError(LimitBids, "undo would take the auction above its limit of %d bids", limit)
+	}
+	if limit := ctx.Entitlements.maxLots(); len(scratch.Lots) > limit && len(scratch.Lots) > len(s.Lots) {
+		return nil, limitError(LimitLots, "undo would take the auction above its limit of %d lots", limit)
+	}
 	out = append(out, newEvent(scratch.Seq+1, UndoApplied{Targets: targets}, ctx))
 	return out, nil
 }
@@ -176,6 +206,19 @@ func canUndo(e Event, actor Actor) error {
 // either (ADR-0004, revised 2026-11-21): they are never dependents.
 func isFact(t EventType) bool {
 	return t == EventAuctionCreated || t == EventTimerEnded
+}
+
+// checkLog verifies that log is gap-free, in seq order and that every event has a payload.
+func checkLog(log []Event) error {
+	for i, e := range log {
+		if e.Payload == nil {
+			return errorf(CodeInvalid, "log event %d has no payload", e.Seq)
+		}
+		if i > 0 && e.Seq != log[i-1].Seq+1 {
+			return errorf(CodeInvalid, "log seq %d follows %d", e.Seq, log[i-1].Seq)
+		}
+	}
+	return nil
 }
 
 func undoneSeqs(log []Event) map[int64]bool {

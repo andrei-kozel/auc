@@ -68,13 +68,13 @@ const en = {
   },
   home: {
     greeting: 'Hi, {name}',
-    handleLabel: 'Your handle',
     publicPageLabel: 'Public page',
     boardTitle: 'The auction board is on its way',
     boardSoon: 'It arrives with milestone M1. There’s nothing else to do here yet.',
     sessionsTitle: 'Sessions',
     logoutAllHint: 'Ends your sessions on every device, including this one.',
-    logoutFailed: 'Couldn’t log out. Try again.',
+    // Followed by apiErrorMessage, which already says what to do next.
+    logoutFailed: 'Couldn’t log out.',
   },
 }
 

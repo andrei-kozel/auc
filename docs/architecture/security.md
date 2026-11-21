@@ -90,8 +90,10 @@ GDPR (ADR-0013), managed-database backups.
   (`DisallowUnknownFields` on commands), `statement_timeout` 2 s for public queries, keyset
   pagination only (no `OFFSET`), page size ≤ 50, search needs ≥ 3 characters and uses `pg_trgm`
   indexes, date ranges capped (≤ 1 year per query).
-- **WebSocket limits:** authenticated session required *before* upgrade (anonymous viewers get no
-  sockets); `Origin` check; max 10 sockets per user and 20 per IP; `WS_MAX_CONNS` per instance;
+- **WebSocket limits:** `Origin` must exactly match an `ALLOWED_ORIGINS` entry (scheme
+  included; empty or `null` refused), checked first, then an authenticated session is required
+  *before* upgrade (anonymous viewers get no sockets); max 10 sockets per user and 20 per IP
+  (IPv6 grouped by /64); `WS_MAX_CONNS` per instance;
   accept rate limit 200/s per instance; read limit 16 KB per message; per-socket outbound queue 64
   (overflow ⇒ close 4008); ping 25 s, read deadline 60 s; subscribe only to auctions the user has a
   grant for.
@@ -165,10 +167,14 @@ rather than *try to hide data*:
   `script-src`/`frame-src` additionally for Paddle.js **only on the plan page**), HSTS,
   `X-Content-Type-Options`, `Referrer-Policy: strict-origin-when-cross-origin`,
   `frame-ancestors 'none'`.
-- **Dependencies & CI:** private GitHub repo, GitHub Actions with `govulncheck`, `npm audit`,
-  Dependabot; actions pinned by commit SHA; images pinned by digest; distroless non-root runtime
-  (already in the scaffold); production deploy job behind a GitHub environment with required
-  reviewers; repository secrets scoped to that environment; branch protection on `main`.
+- **Dependencies & CI:** private GitHub repo; GitHub Actions runs `govulncheck` (backend job)
+  and `npm audit --audit-level=high` (frontend job; high and critical fail the build, moderate
+  ones are reported), both also in `make ci`; Dependabot weekly for Go modules, npm, the
+  Dockerfile and GitHub Actions; actions pinned by full commit SHA with the version in a comment;
+  images pinned by digest (Dockerfile bases and the CI Postgres service, the latter bumped by
+  hand); distroless non-root runtime (already in the scaffold); production deploy job behind a
+  GitHub environment with required reviewers; repository secrets scoped to that environment;
+  branch protection on `main`.
 - **Internal endpoints:** `/internal/*` and `/metrics` bound to the private interface only;
   shared-secret header for owner forwarding; never routed by the edge.
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ABanner, AButton, ALogo } from '@/shared/ui'
@@ -47,6 +47,14 @@ function logIn() {
   redirecting.value = true
   auth.login(returnTo.value)
 }
+
+// Back from Twitch restores this page from the back/forward cache with the button still
+// spinning; pageshow fires then, so the user can log in again.
+function onPageShow() {
+  redirecting.value = false
+}
+onMounted(() => window.addEventListener('pageshow', onPageShow))
+onBeforeUnmount(() => window.removeEventListener('pageshow', onPageShow))
 
 const retrying = ref(false)
 async function retry() {

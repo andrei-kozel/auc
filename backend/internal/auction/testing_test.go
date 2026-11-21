@@ -2,6 +2,7 @@ package auction
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"reflect"
 	"slices"
 	"strings"
@@ -131,6 +132,29 @@ func (h *harness) applyAll(events []Event) {
 
 // inject applies a hand-built event (e.g. a paid bid as an integration would place it in
 // M3) with the next seq.
+// placePaid places a paid (Twitch) bid on a lot the way an integration may from M3: as a
+// BidPlaced event that no command produced. It returns the event. (From main, M0 review H9.)
+func (h *harness) placePaid(rng *rand.Rand, lotID string) Event {
+	h.t.Helper()
+	h.ids++
+	bid := Bid{
+		ID: fmt.Sprintf("paid-%03d", h.ids), ParticipantID: fmt.Sprint("viewer-", rng.IntN(5)),
+		Amount: int64(rng.IntN(900) + 1), Source: SourceTwitch, ExternalID: fmt.Sprint("redemption-", h.ids),
+		CreatedAt: h.now, PlacedBy: "auto",
+	}
+	e := Event{
+		Seq: h.state.Seq + 1, Type: EventBidPlaced, V: 1, At: h.now,
+		Actor: Actor{Kind: ActorIntegration}, Payload: BidPlaced{LotID: lotID, Bid: bid},
+	}
+	h.applyAll([]Event{e})
+	return e
+}
+
+func isPaidPlacement(e Event) bool {
+	p, ok := e.Payload.(BidPlaced)
+	return ok && e.Causation == 0 && p.Bid.Source != SourceManual
+}
+
 func (h *harness) inject(p Payload) {
 	h.t.Helper()
 	h.applyAll([]Event{{Seq: h.state.Seq + 1, Type: p.EventType(), V: 1, At: h.now, Actor: Actor{Kind: ActorIntegration}, Payload: p}})

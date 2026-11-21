@@ -5,8 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/netip"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -19,13 +20,13 @@ type conn struct {
 	hub       *Hub
 	ws        *websocket.Conn
 	principal Principal
-	ip        netip.Addr
+	ip        netip.Prefix // ipKey of the client address
 	send      chan []byte
 	subs      map[string]func() // auction id → cancel; used only by the reader goroutine
 	ctx       context.Context
 	cancel    context.CancelFunc
 	limiter   *rate.Limiter
-	closeOnce sync.Once
+	closing   atomic.Bool // set by the first close; later ones are no-ops
 }
 
 // Enqueue implements Subscriber.
@@ -40,7 +41,7 @@ func (c *conn) enqueue(msg []byte) {
 	select {
 	case c.send <- msg:
 	default:
-		go c.close(CloseResync, "slow consumer")
+		c.closeAsync(CloseResync, "slow consumer")
 	}
 }
 
@@ -93,6 +94,10 @@ func (c *conn) readLoop() {
 			c.close(ClosePolicy, "malformed message")
 			return
 		}
+		if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) { // one JSON value per frame
+			c.close(ClosePolicy, "malformed message")
+			return
+		}
 		c.handle(msg)
 	}
 }
@@ -100,8 +105,8 @@ func (c *conn) readLoop() {
 func (c *conn) handle(msg ClientMessage) {
 	switch msg.Type {
 	case MsgSubscribe:
-		if msg.AuctionID == "" || len(msg.AuctionID) > 64 || msg.AfterSeq < 0 {
-			c.sendError(msg.AuctionID, ErrCodeBadRequest, "auctionId is required")
+		if msg.AuctionID == "" || len(msg.AuctionID) > maxAuctionID || msg.AfterSeq < 0 {
+			c.sendError("", ErrCodeBadRequest, "auctionId is required") // never echo an oversized id
 			return
 		}
 		// A repeated subscribe replaces the old subscription (that is how a client resyncs).
@@ -141,15 +146,33 @@ func (c *conn) handle(msg ClientMessage) {
 	}
 }
 
+// maxAuctionID bounds the auction ids a client may send (and get echoed back).
+const maxAuctionID = 64
+
 func (c *conn) sendError(auctionID, code, message string) {
+	if len(auctionID) > maxAuctionID {
+		auctionID = ""
+	}
 	c.enqueue(mustJSON(ServerMessage{Type: MsgError, AuctionID: auctionID, Code: code, Message: message}))
 }
 
-// close performs the close handshake once. It may block for the handshake, so callers that
-// must not block run it in a goroutine.
+// close performs the close handshake, once per socket. It may block for the handshake;
+// callers that must not block use closeAsync.
 func (c *conn) close(code websocket.StatusCode, reason string) {
-	c.closeOnce.Do(func() {
-		_ = c.ws.Close(code, reason)
-		c.cancel()
-	})
+	if c.closing.CompareAndSwap(false, true) {
+		c.doClose(code, reason)
+	}
+}
+
+// closeAsync starts the close handshake in a goroutine. Only the first close of a socket
+// spawns one, so a burst of events to a slow consumer cannot pile up goroutines.
+func (c *conn) closeAsync(code websocket.StatusCode, reason string) {
+	if c.closing.CompareAndSwap(false, true) {
+		go c.doClose(code, reason)
+	}
+}
+
+func (c *conn) doClose(code websocket.StatusCode, reason string) {
+	_ = c.ws.Close(code, reason)
+	c.cancel()
 }

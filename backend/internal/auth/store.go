@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,7 +60,6 @@ func (s *Store) UpsertLogin(ctx context.Context, id Identity) (userID string, cr
 		}
 
 		newID := uuid.Must(uuid.NewV7()).String()
-		inserted := false
 		err = db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, `INSERT INTO users (id) VALUES ($1)`, newID); err != nil {
 				return err
@@ -75,13 +75,15 @@ func (s *Store) UpsertLogin(ctx context.Context, id Identity) (userID string, cr
 			if tag.RowsAffected() == 0 {
 				return errRaceLost // another request created it; roll back our user row
 			}
-			inserted = true
 			return nil
 		})
-		if inserted {
+		// err includes the commit: the user exists only if the whole transaction committed.
+		switch {
+		case err == nil:
 			return newID, true, nil
-		}
-		if err != nil && !errors.Is(err, errRaceLost) {
+		case errors.Is(err, errRaceLost):
+			continue // the other login committed; the UPDATE above finds it
+		default:
 			return "", false, fmt.Errorf("auth: create user: %w", err)
 		}
 	}
@@ -182,9 +184,19 @@ func (s *Store) session(ctx context.Context, hash []byte) (session, error) {
 	return ss, nil
 }
 
+// touchSession extends a live session. It returns ErrNotFound when the session was deleted
+// or has expired, so a revoked session is never brought back to life.
 func (s *Store) touchSession(ctx context.Context, hash []byte, expires time.Time) error {
-	_, err := s.pool.Exec(ctx, `UPDATE sessions SET last_seen_at = now(), expires_at = $2 WHERE token_hash = $1`, hash, expires)
-	return err
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE sessions SET last_seen_at = now(), expires_at = $2
+		WHERE token_hash = $1 AND expires_at > now()`, hash, expires)
+	if err != nil {
+		return fmt.Errorf("auth: extend session: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) deleteSession(ctx context.Context, hash []byte) error {
@@ -209,9 +221,10 @@ func (s *Store) DeleteExpiredSessions(ctx context.Context) (int64, error) {
 // GrantAdmin makes a user an admin, found by user id or @handle. Only the server CLI calls
 // this; no API can (ADR-0011).
 func (s *Store) GrantAdmin(ctx context.Context, who string) (string, error) {
+	who = strings.TrimSpace(who)
 	var userID string
 	var err error
-	if h := NormalizeHandle(who); len(who) > 0 && who[0] == '@' {
+	if h := NormalizeHandle(who); strings.HasPrefix(who, "@") {
 		err = s.pool.QueryRow(ctx, `UPDATE users SET role = 'admin' WHERE id = (SELECT user_id FROM streamers WHERE handle = $1) RETURNING id::text`, h).Scan(&userID)
 	} else {
 		if _, perr := uuid.Parse(who); perr != nil {

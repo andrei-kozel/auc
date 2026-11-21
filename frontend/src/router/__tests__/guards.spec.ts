@@ -51,11 +51,12 @@ describe('auth guards', () => {
     expect(await land(router, '/onboarding/handle')).toBe('/login?returnTo=/onboarding/handle')
   })
 
-  it('lets anonymous users see public routes and the login page, without asking the API', async () => {
+  it('lets anonymous users see public routes without asking the API, and /login after one check', async () => {
     const { router, api } = setupRouter(anonymous)
     expect(await land(router, '/public')).toBe('/public')
     expect(api.fn).not.toHaveBeenCalled()
     expect(await land(router, '/login')).toBe('/login')
+    expect(api.fn).toHaveBeenCalledTimes(1)
   })
 
   it('sends signed-in users without a handle to onboarding from streamer routes only', async () => {
@@ -94,8 +95,22 @@ describe('auth guards', () => {
   })
 
   it('sends protected routes to /login when the API is unreachable; public ones still work', async () => {
-    const { router } = setupRouter(() => json(503, { code: 'unavailable', message: 'down' }))
+    const { router, api } = setupRouter(() => json(503, { code: 'unavailable', message: 'down' }))
     expect(await land(router, '/settings')).toBe('/login?returnTo=/settings')
+    // The redirect to /login does not ask a second time: the failure is already known.
+    expect(api.fn).toHaveBeenCalledTimes(1)
     expect(await land(router, '/public')).toBe('/public')
+    expect(api.fn).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again on the next protected navigation after the API was unreachable', async () => {
+    let up = false
+    const { router, api } = setupRouter(() =>
+      up ? json(200, withHandle) : json(503, { code: 'unavailable', message: 'down' }),
+    )
+    expect(await land(router, '/settings')).toBe('/login?returnTo=/settings')
+    up = true
+    expect(await land(router, '/settings')).toBe('/settings')
+    expect(api.fn).toHaveBeenCalledTimes(2)
   })
 })

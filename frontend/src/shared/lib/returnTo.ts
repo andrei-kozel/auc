@@ -1,5 +1,7 @@
 const BASE = 'http://return-to.invalid'
-const MAX_LENGTH = 2048
+/** Same limit as the backend's SafeReturnTo: 512 bytes of UTF-8. */
+const MAX_BYTES = 512
+const encoder = new TextEncoder()
 
 /**
  * Returns `value` when it is a safe in-app path to go back to after login or onboarding,
@@ -10,7 +12,8 @@ const MAX_LENGTH = 2048
  */
 export function sanitizeReturnTo(value: unknown, fallback = '/'): string {
   const raw = Array.isArray(value) ? value[0] : value
-  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_LENGTH) return fallback
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_BYTES) return fallback
+  if (encoder.encode(raw).length > MAX_BYTES) return fallback
   if (!raw.startsWith('/') || raw.startsWith('//')) return fallback
   if (/[\\\s\p{Cc}]/u.test(raw)) return fallback
   try {

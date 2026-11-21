@@ -124,9 +124,6 @@ func decideUnmerge(s *Auction, c unmerge, ctx DecideContext) ([]Payload, error) 
 	if target.Total-movedTotal < 0 {
 		return nil, errorf(CodeConflict, "unmerging would make lot %s negative", p.TargetLotID)
 	}
-	if err := checkLotCap(s, ctx, len(p.Sources)); err != nil {
-		return nil, err
-	}
 	if err := checkLockSum(CodeConflict, lockSum(s, nil, locks...)); err != nil {
 		return nil, err
 	}

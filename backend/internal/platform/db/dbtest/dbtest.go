@@ -46,6 +46,19 @@ func New(t testing.TB) *pgxpool.Pool {
 // (the whole app in end-to-end tests).
 func NewURL(t testing.TB) string {
 	t.Helper()
+	dbURL := NewEmptyURL(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := migrations.UpWithOwnPool(ctx, dbURL, "auc-test-migrate", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatalf("dbtest: migrate: %v", err)
+	}
+	return dbURL
+}
+
+// NewEmptyURL creates database auc_test_<random> without applying any migrations and drops
+// it when the test ends. For tests of the migrations themselves.
+func NewEmptyURL(t testing.TB) string {
+	t.Helper()
 	adminURL := os.Getenv(EnvVar)
 	if adminURL == "" {
 		t.Skipf("%s not set; skipping integration test", EnvVar)
@@ -85,13 +98,5 @@ func NewURL(t testing.TB) string {
 		t.Fatalf("dbtest: parse %s: %v", EnvVar, err)
 	}
 	u.Path = "/" + name
-	pool, err := db.Open(ctx, u.String(), db.Options{MaxConns: 2, ApplicationName: "auc-test-migrate"})
-	if err != nil {
-		t.Fatalf("dbtest: open: %v", err)
-	}
-	defer pool.Close()
-	if err := migrations.Up(ctx, pool, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
-		t.Fatalf("dbtest: migrate: %v", err)
-	}
 	return u.String()
 }

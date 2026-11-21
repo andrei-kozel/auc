@@ -30,13 +30,13 @@ import (
 var version = "dev"
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string, stdout io.Writer) error {
+func run(args []string, stdout, stderr io.Writer) error {
 	cmd := "serve"
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
@@ -56,6 +56,18 @@ func run(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintln(stdout, spec)
 		return nil
+	case "serve":
+	case "migrate":
+		if len(args) > 1 || (len(args) == 1 && args[0] != "up" && args[0] != "status") {
+			return errors.New("usage: api migrate [up|status]")
+		}
+	case "admin":
+		if len(args) != 2 || args[0] != "grant" {
+			return errors.New("usage: api admin grant <user-id|@handle>")
+		}
+	default:
+		// Checked before config.Load, so a typo does not print configuration errors.
+		return fmt.Errorf("unknown command %q (want serve, migrate, admin, keygen, version)", cmd)
 	}
 
 	cfg, err := config.Load()
@@ -63,60 +75,55 @@ func run(args []string, stdout io.Writer) error {
 		return fmt.Errorf("configuration:\n%w", err)
 	}
 	cfg.Version = version
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel})).
+	// The server logs to stdout for the log collector; CLI commands keep stdout for their
+	// output and log to stderr.
+	logOut := stdout
+	if cmd != "serve" {
+		logOut = stderr
+	}
+	logger := slog.New(slog.NewJSONHandler(logOut, &slog.HandlerOptions{Level: cfg.LogLevel})).
 		With("instance", cfg.InstanceID)
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	switch cmd {
-	case "serve":
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		return app.Run(ctx, cfg, logger)
 	case "migrate":
-		return migrate(cfg, logger, args, stdout)
+		return migrate(ctx, cfg, logger, args, stdout)
 	case "admin":
-		return admin(cfg, args, stdout)
+		return admin(ctx, cfg, logger, args, stdout)
+	default:
+		return app.Run(ctx, cfg, logger)
 	}
-	return fmt.Errorf("unknown command %q (want serve, migrate, admin, keygen, version)", cmd)
 }
 
-func migrate(cfg config.Config, logger *slog.Logger, args []string, stdout io.Writer) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+func migrate(ctx context.Context, cfg config.Config, logger *slog.Logger, args []string, stdout io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	pool, err := db.Open(ctx, cfg.DatabaseURL, db.Options{MaxConns: 2, ApplicationName: "auc/migrate", StatementTimeout: 5 * time.Minute})
+	pool, err := db.Open(ctx, cfg.DatabaseURL, migrations.PoolOptions("auc/migrate"))
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
 
-	sub := "up"
-	if len(args) > 0 {
-		sub = args[0]
-	}
-	switch sub {
-	case "up":
+	if len(args) == 0 || args[0] == "up" {
 		return migrations.Up(ctx, pool, logger)
-	case "status":
-		st, err := migrations.List(ctx, pool, logger)
-		if err != nil {
-			return err
-		}
-		for _, s := range st {
-			state := "pending"
-			if s.Applied {
-				state = "applied"
-			}
-			fmt.Fprintf(stdout, "%05d  %-8s %s\n", s.Version, state, s.Name)
-		}
-		return nil
 	}
-	return fmt.Errorf("unknown migrate command %q (want up or status)", sub)
+	st, err := migrations.List(ctx, pool, logger)
+	if err != nil {
+		return err
+	}
+	for _, s := range st {
+		state := "pending"
+		if s.Applied {
+			state = "applied"
+		}
+		fmt.Fprintf(stdout, "%05d  %-8s %s\n", s.Version, state, s.Name)
+	}
+	return nil
 }
 
-func admin(cfg config.Config, args []string, stdout io.Writer) error {
-	if len(args) != 2 || args[0] != "grant" {
-		return errors.New("usage: api admin grant <user-id|@handle>")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func admin(ctx context.Context, cfg config.Config, logger *slog.Logger, args []string, stdout io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	pool, err := db.Open(ctx, cfg.DatabaseURL, db.Options{MaxConns: 1, ApplicationName: "auc/admin"})
 	if err != nil {
@@ -127,6 +134,9 @@ func admin(cfg config.Config, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// Audit trail: granting admin is the most privileged change in the system.
+	logger.InfoContext(ctx, "audit: admin role granted",
+		"audit", true, "action", "admin.grant", "actor", "cli", "target", args[1], "user_id", id)
 	fmt.Fprintf(stdout, "user %s is now an admin\n", id)
 	return nil
 }

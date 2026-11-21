@@ -56,7 +56,9 @@ type OIDCProvider struct {
 	mu       sync.Mutex
 	provider *oidc.Provider
 	verifier *oidc.IDTokenVerifier
-	lastErr  time.Time
+	lastErr  error
+	lastErrT time.Time
+	running  chan struct{} // closed when the discovery in progress ends; nil when none runs
 }
 
 // NewOIDCProvider returns a provider; nothing is fetched until the first login.
@@ -67,25 +69,53 @@ func NewOIDCProvider(cfg OIDCConfig) *OIDCProvider {
 // Name implements IdentityProvider.
 func (p *OIDCProvider) Name() string { return p.cfg.Name }
 
+// discover returns the provider metadata, fetching it once. Concurrent callers share one
+// fetch, which runs without holding p.mu; each caller stops waiting when its own ctx ends.
 func (p *OIDCProvider) discover(ctx context.Context) (*oidc.Provider, *oidc.IDTokenVerifier, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.provider != nil {
-		return p.provider, p.verifier, nil
+	for {
+		p.mu.Lock()
+		if p.provider != nil {
+			prov, v := p.provider, p.verifier
+			p.mu.Unlock()
+			return prov, v, nil
+		}
+		if p.lastErr != nil && time.Since(p.lastErrT) < 5*time.Second {
+			err := p.lastErr
+			p.mu.Unlock()
+			return nil, nil, err
+		}
+		if p.running == nil {
+			p.running = make(chan struct{})
+			// Detached from the caller's cancellation so one impatient caller does not fail
+			// the fetch for everyone waiting on it; bounded by its own timeout.
+			go p.fetch(context.WithoutCancel(ctx), p.running)
+		}
+		done := p.running
+		p.mu.Unlock()
+
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
 	}
-	if time.Since(p.lastErr) < 5*time.Second {
-		return nil, nil, errors.New("auth: provider discovery failed recently")
-	}
+}
+
+func (p *OIDCProvider) fetch(ctx context.Context, done chan struct{}) {
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	prov, err := oidc.NewProvider(dctx, p.cfg.Issuer)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if err != nil {
-		p.lastErr = time.Now()
-		return nil, nil, fmt.Errorf("auth: discover %s: %w", p.cfg.Issuer, err)
+		p.lastErr, p.lastErrT = fmt.Errorf("auth: discover %s: %w", p.cfg.Issuer, err), time.Now()
+	} else {
+		p.provider = prov
+		p.verifier = prov.Verifier(&oidc.Config{ClientID: p.cfg.ClientID})
 	}
-	p.provider = prov
-	p.verifier = prov.Verifier(&oidc.Config{ClientID: p.cfg.ClientID})
-	return p.provider, p.verifier, nil
+	p.running = nil
+	close(done)
 }
 
 func (p *OIDCProvider) oauth2Config(prov *oidc.Provider) *oauth2.Config {
@@ -146,6 +176,10 @@ func (p *OIDCProvider) Exchange(ctx context.Context, code, nonce, verifier strin
 	if idt.Nonce != nonce {
 		return Identity{}, errors.New("auth: id_token nonce mismatch")
 	}
+	if idt.Subject == "" {
+		// An empty sub would merge every such login into one account.
+		return Identity{}, errors.New("auth: id_token has no subject")
+	}
 	var c idClaims
 	if err := idt.Claims(&c); err != nil {
 		return Identity{}, fmt.Errorf("auth: decode claims: %w", err)
@@ -154,6 +188,21 @@ func (p *OIDCProvider) Exchange(ctx context.Context, code, nonce, verifier strin
 	if name == "" {
 		name = idt.Subject
 	}
+	name = truncateRunes(name, maxDisplayNameRunes)
 	// The access token is not stored: login needs only the identity.
 	return Identity{Provider: p.cfg.Name, Subject: idt.Subject, DisplayName: name}, nil
+}
+
+// maxDisplayNameRunes caps the provider display name we store (Twitch's are at most 25).
+const maxDisplayNameRunes = 64
+
+func truncateRunes(s string, n int) string {
+	i := 0
+	for pos := range s {
+		if i == n {
+			return s[:pos]
+		}
+		i++
+	}
+	return s
 }

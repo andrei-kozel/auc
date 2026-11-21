@@ -53,6 +53,37 @@ describe('LoginView', () => {
     expect(assign).toHaveBeenLastCalledWith('/api/v1/auth/twitch/login?returnTo=%2F')
   })
 
+  it('makes the button usable again when the page comes back from the back/forward cache', async () => {
+    vi.spyOn(browser, 'assign').mockImplementation(() => {})
+    const remove = vi.spyOn(window, 'removeEventListener')
+    const { wrapper } = await mountView(LoginView, '/login')
+    const button = wrapper.get('[data-test="login-button"]')
+    await button.trigger('click')
+    expect(button.attributes('aria-busy')).toBe('true')
+
+    window.dispatchEvent(new Event('pageshow'))
+    await flushPromises()
+    expect(button.attributes('aria-busy')).toBeUndefined()
+
+    wrapper.unmount()
+    expect(remove).toHaveBeenCalledWith('pageshow', expect.any(Function))
+  })
+
+  it('does not show the unreachable banner after a logout', async () => {
+    const { wrapper, auth } = await mountView(LoginView, '/login')
+    mockApi({
+      'GET /api/v1/me': () => json(503, { code: 'unavailable', message: 'down' }),
+      'POST /api/v1/auth/logout': () => json(204),
+    })
+    auth.$patch({ status: 'authenticated' })
+    await auth.fetchMe().catch(() => undefined)
+    await flushPromises()
+    expect(wrapper.find('[data-test="login-unreachable"]').exists()).toBe(true)
+    await auth.logout()
+    await flushPromises()
+    expect(wrapper.find('[data-test="login-unreachable"]').exists()).toBe(false)
+  })
+
   it('explains when the API is unreachable and retries', async () => {
     let up = false
     mockApi({
