@@ -34,15 +34,22 @@ type conn struct {
 // Enqueue implements Subscriber.
 func (c *conn) Enqueue(msg []byte) { c.enqueue(msg) }
 
+// queueSlackBytes is what may already be queued when a message alone larger than the
+// byte budget (a big snapshot) is accepted: a few small frames such as hello or an error
+// must not turn a healthy socket into a "slow consumer" (M1 review L12).
+const queueSlackBytes = 64 << 10
+
 // enqueue queues a message without blocking. A queue that is full by count or by bytes
 // means the client is too slow: close it with 4008 so it resubscribes instead of growing
-// our memory. One message is always accepted into an empty queue.
+// our memory. One message of any size is accepted into a queue holding at most
+// queueSlackBytes, so memory stays within the budget plus slack plus one message.
 func (c *conn) enqueue(msg []byte) {
 	if c.ctx.Err() != nil || c.closing.Load() {
 		return // closed: the subscription is being cancelled
 	}
 	n := int64(len(msg))
-	if total := c.queued.Add(n); total > c.hub.opts.SendQueueBytes && total != n {
+	budget := c.hub.opts.SendQueueBytes
+	if total := c.queued.Add(n); total > budget && total-n > min(queueSlackBytes, budget/4) {
 		c.queued.Add(-n)
 		c.closeAsync(CloseResync, "slow consumer")
 		return
@@ -126,8 +133,12 @@ func (c *conn) handle(msg ClientMessage) {
 			c.sendError(msg.AuctionID, ErrCodeRateLimited, "too many subscribes")
 			return
 		}
-		if msg.AuctionID == "" || len(msg.AuctionID) > maxAuctionID || msg.AfterSeq < 0 {
+		if msg.AuctionID == "" || len(msg.AuctionID) > maxAuctionID {
 			c.sendError("", ErrCodeBadRequest, "auctionId is required") // never echo an oversized id
+			return
+		}
+		if msg.AfterSeq < 0 {
+			c.sendError(msg.AuctionID, ErrCodeBadRequest, "afterSeq must not be negative")
 			return
 		}
 		// A repeated subscribe replaces the old subscription (that is how a client resyncs).

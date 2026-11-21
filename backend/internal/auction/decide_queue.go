@@ -65,6 +65,9 @@ func decidePlacePendingBid(s *Auction, c PlacePendingBid, ctx DecideContext) ([]
 	if !ok {
 		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
 	}
+	if _, ok := addAmount(lot.Total, s.Pending[j].Amount); !ok {
+		return nil, errorf(CodeInvalid, "lot %s total would overflow", c.LotID)
+	}
 	return []Payload{placeFromPending(s, j, lot.ID, len(lot.Bids), ctx)}, nil
 }
 
@@ -81,7 +84,7 @@ func decideCreateLotFromBid(s *Auction, c CreateLotFromBid, ctx DecideContext) (
 	if j < 0 {
 		return nil, errorf(CodeNotFound, "pending bid %s", c.BidID)
 	}
-	name, err := cleanText("name", c.Name, MaxLotNameLength)
+	name, err := CleanText("name", c.Name, MaxLotNameLength)
 	if err != nil {
 		return nil, err
 	}
@@ -132,12 +135,18 @@ func decideMoveBid(s *Auction, c moveBid) ([]Payload, error) {
 		lot, _ := s.Lot(where)
 		from = BidLocation{LotID: where, Index: bidIndex(lot.Bids, b.ID)}
 	}
-	if c.To.LotID != "" && s.LotIndex(c.To.LotID) < 0 {
-		return nil, errorf(CodeConflict, "lot %s no longer exists", c.To.LotID)
+	if c.To.LotID != "" {
+		to, ok := s.Lot(c.To.LotID)
+		if !ok {
+			return nil, errorf(CodeConflict, "lot %s no longer exists", c.To.LotID)
+		}
+		if _, ok := addAmount(to.Total, b.Amount); !ok {
+			return nil, errorf(CodeConflict, "moving bid %s would overflow lot %s", b.ID, c.To.LotID)
+		}
 	}
 	if from.LotID != "" {
 		lot, _ := s.Lot(from.LotID)
-		if lot.Total-b.Amount < 0 {
+		if t, ok := subAmount(lot.Total, b.Amount); !ok || t < 0 {
 			return nil, errorf(CodeConflict, "moving bid %s would make lot %s negative", b.ID, from.LotID)
 		}
 	}

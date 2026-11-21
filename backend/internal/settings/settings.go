@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -129,18 +130,32 @@ func Validate(s *dto.Settings) error {
 			p = append(p, fmt.Sprintf("auctionTypes[%d].id %q is used twice", i, ct.ID))
 		}
 		seen[ct.ID] = true
+		// The auction's own rules for a type label (m1-design §12): an auction cannot be
+		// created with a name the domain refuses, and NUL would fail the jsonb insert.
 		if n := utf8.RuneCountInString(ct.Name); n == 0 || n > MaxTypeNameRunes || !utf8.ValidString(ct.Name) {
 			p = append(p, fmt.Sprintf("auctionTypes[%d].name must be 1 to %d characters", i, MaxTypeNameRunes))
+		} else if err := auction.ValidateType(auction.CustomTypePrefix+"x", ct.Name); err != nil {
+			p = append(p, fmt.Sprintf("auctionTypes[%d].name: %s", i, domainMessage(err)))
 		}
 	}
 	p = append(p, validateWheel(&s.Wheel)...)
-	if s.Version < 0 {
-		p = append(p, "version must not be negative")
+	// streamer_settings.version is a Postgres integer.
+	if s.Version < 0 || s.Version > math.MaxInt32 {
+		p = append(p, fmt.Sprintf("version must be between 0 and %d", math.MaxInt32))
 	}
 	if len(p) > 0 {
 		return &InvalidError{Problems: p}
 	}
 	return nil
+}
+
+// domainMessage is the message of an *auction.Error (safe to show), else the error text.
+func domainMessage(err error) string {
+	var de *auction.Error
+	if errors.As(err, &de) {
+		return de.Msg
+	}
+	return err.Error()
 }
 
 // validateWheel checks the wheel section (m2-design §7.2) and returns its problems.
@@ -316,8 +331,16 @@ func (s *Store) Put(ctx context.Context, streamerID string, in dto.Settings) (dt
 		if gerr != nil {
 			return dto.Settings{}, gerr
 		}
-		if in.Version == 0 && cur.Version == 0 {
-			return dto.Settings{}, ErrHandleRequired
+		if cur.Version == 0 {
+			// Nothing stored yet: either there is no handle (no streamers row to insert
+			// for), or the client sent a version that never existed.
+			var streamer bool
+			if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM streamers WHERE user_id = $1)`, streamerID).Scan(&streamer); err != nil {
+				return dto.Settings{}, fmt.Errorf("settings: check handle: %w", err)
+			}
+			if !streamer {
+				return dto.Settings{}, ErrHandleRequired
+			}
 		}
 		return dto.Settings{}, &ConflictError{Current: cur.Version}
 	}

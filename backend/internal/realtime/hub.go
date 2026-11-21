@@ -441,13 +441,15 @@ func (h *Hub) releaseLocked(ip netip.Prefix, userID string) {
 
 func (h *Hub) register(c *conn) bool {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.draining.Load() {
+		h.mu.Unlock()
 		return false // the caller releases the reservation
 	}
 	h.pending--
 	h.conns[c] = struct{}{}
 	h.wg.Add(1) // matched in unregister; Drain waits for the reader to exit
+	h.mu.Unlock()
+	// Outside h.mu, like the -1 in unregister: the callback never runs under the hub lock.
 	if h.opts.OnConnChange != nil {
 		h.opts.OnConnChange(1)
 	}

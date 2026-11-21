@@ -45,11 +45,13 @@ type App struct {
 	metrics  *obs.Metrics
 	draining atomic.Bool
 
-	hub      *realtime.Hub
-	engine   *engine.Engine
-	worker   *river.Client[pgx.Tx]
-	servers  []*namedServer
-	bgCancel context.CancelFunc
+	hub    *realtime.Hub
+	engine *engine.Engine
+	worker *river.Client[pgx.Tx]
+	// startWorker starts the worker (worker.Start); a seam for tests.
+	startWorker func(context.Context) error
+	servers     []*namedServer
+	bgCancel    context.CancelFunc
 }
 
 type namedServer struct {
@@ -120,6 +122,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			return nil, err
 		}
 		a.worker = w
+		a.startWorker = w.Start
 	}
 	if cfg.Has(config.RoleIngest) {
 		// Integration listeners (Twitch EventSub first) arrive with M3 (ADR-0007).
@@ -173,16 +176,18 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 			}
 			// Re-checked on every ping, so a socket does not outlive its session (expiry,
 			// cleanup, revocation on another instance). Lookup is cached (30 s) and does not
-			// extend the session; only the cookie header is kept.
-			cookies := r.Header.Values("Cookie")
+			// extend the session; only the session cookie is kept, not every cookie the
+			// browser sent.
+			session, err := r.Cookie(sessions.CookieName())
+			if err != nil {
+				return realtime.Principal{}, realtime.ErrUnauthenticated // Lookup found one above
+			}
 			valid := func(ctx context.Context) error {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/ws", nil)
 				if err != nil {
 					return err
 				}
-				for _, c := range cookies {
-					req.Header.Add("Cookie", c)
-				}
+				req.AddCookie(&http.Cookie{Name: session.Name, Value: session.Value})
 				switch v, err := sessions.Lookup(req); {
 				case errors.Is(err, auth.ErrNotFound):
 					return realtime.ErrUnauthenticated
@@ -291,19 +296,23 @@ func (a *App) Serve(ctx context.Context, ready ...func()) error {
 			return fmt.Errorf("listen %s on %s: %w", s.name, s.srv.Addr, err)
 		}
 		s.ln = ln
-		a.logger.Info("listening", "server", s.name, "addr", ln.Addr().String())
-		go func() {
-			if err := s.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errc <- fmt.Errorf("%s server: %w", s.name, err)
-			}
-		}()
 	}
-	if a.worker != nil {
-		if err := a.worker.Start(context.WithoutCancel(ctx)); err != nil {
+	// The worker starts before any request is served: if it fails, the pool closes under
+	// nothing that is already running (no actors, no sockets; M1 review L15).
+	if a.startWorker != nil {
+		if err := a.startWorker(context.WithoutCancel(ctx)); err != nil {
 			a.closeServers()
 			a.closeAll()
 			return fmt.Errorf("start worker: %w", err)
 		}
+	}
+	for _, s := range a.servers {
+		a.logger.Info("listening", "server", s.name, "addr", s.ln.Addr().String())
+		go func() {
+			if err := s.srv.Serve(s.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errc <- fmt.Errorf("%s server: %w", s.name, err)
+			}
+		}()
 	}
 	a.logger.Info("started", "roles", a.cfg.Roles, "instance", a.cfg.InstanceID, "version", a.cfg.Version, "env", a.cfg.Env)
 	for _, f := range ready {
@@ -362,7 +371,11 @@ func (a *App) Drain(ctx context.Context) error {
 			soft, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
 			if err := a.worker.Stop(soft); err != nil {
-				return a.worker.StopAndCancel(ctx)
+				// ctx may have expired in an earlier step: cancelling jobs still gets a short
+				// grace of its own, so they stop before the pool closes (M0 M13, M1 review M13).
+				grace, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+				defer cancel()
+				return errors.Join(err, a.worker.StopAndCancel(grace))
 			}
 			return nil
 		})

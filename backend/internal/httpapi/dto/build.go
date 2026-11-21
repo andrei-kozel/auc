@@ -57,12 +57,20 @@ func NewLot(l auction.Lot, effective int64, v PrivilegedView) Lot {
 	return out
 }
 
+// maxSafeInteger is the largest integer a JavaScript number holds exactly (2^53 − 1).
+const maxSafeInteger = 1<<53 - 1
+
+// JSSafe clamps a derived amount sent to browsers to maxSafeInteger: a lot locked near
+// 100 % can have an effective amount near 1e17, which JSON.parse would round, so two top
+// lots could look tied (M1 review L38). Stored and decided values stay exact.
+func JSSafe(v int64) int64 { return min(v, maxSafeInteger) }
+
 // NewLotHeader builds a lot DTO without bids.
 func NewLotHeader(l auction.Lot, effective int64) LotHeader {
 	return LotHeader{
 		ID: l.ID, Number: l.Number, Name: l.Name, Type: l.Type,
 		Links: links(l.Links), Pinned: l.Pinned, LockedBP: clone(l.LockedBP),
-		Total: l.Total, Effective: effective,
+		Total: JSSafe(l.Total), Effective: JSSafe(effective),
 	}
 }
 
@@ -105,7 +113,7 @@ type PublicView struct {
 func NewPublicLot(l auction.Lot, v PublicView) PublicLot {
 	out := PublicLot{Number: l.Number, Name: l.Name, Type: l.Type, Links: links(l.Links)}
 	if v.ShowTotals {
-		total := l.Total
+		total := JSSafe(l.Total)
 		out.Total = &total
 	}
 	if v.ShowNicknames {
@@ -132,20 +140,36 @@ func links(in []auction.Link) []Link {
 // NewSpin builds the spin DTO. Slots keep the names the domain gave them: none on the
 // auction wheel (clients show the lots' current names), the item names on the own list.
 // current is auction.SpinCurrent (auction wheel) or "the list is unchanged" (own list).
+//
+// Wheel positions above maxSafeInteger (a pool of near-1e17 effective amounts) are all
+// shifted right by the same number of bits, so every value a browser gets is exact and the
+// segments still tile [0, total): the drawing is the same to far below a pixel (L38).
 func NewSpin(s auction.Spin, current bool) Spin {
+	sc, prev := jsShift(s.Total), jsShift(s.PrevTotal)
 	out := Spin{
-		ID: s.ID, Seq: s.Seq, Slots: make([]WheelSlot, len(s.Slots)), Total: s.Total,
-		StopPos: s.StopPos(), WinnerIndex: s.WinnerIndex, AtOrBelow: s.AtOrBelow,
-		PrevStopPos: s.PrevStopPos, PrevTotal: s.PrevTotal, StartAtMs: s.StartAt.UnixMilli(),
+		ID: s.ID, Seq: s.Seq, Slots: make([]WheelSlot, len(s.Slots)), Total: sc(s.Total),
+		StopPos: sc(s.StopPos()), WinnerIndex: s.WinnerIndex, AtOrBelow: sc(s.AtOrBelow),
+		PrevStopPos: prev(s.PrevStopPos), PrevTotal: prev(s.PrevTotal), StartAtMs: s.StartAt.UnixMilli(),
 		DurationMs: s.DurationMs, Dividing: s.Dividing, Current: current,
 	}
 	for i, sl := range s.Slots {
-		out.Slots[i] = WheelSlot{Key: sl.Key, Name: sl.Name, Weight: sl.Weight}
+		out.Slots[i] = WheelSlot{Key: sl.Key, Name: sl.Name, Weight: sc(sl.Weight)}
 	}
 	segs := s.Segments()
 	out.Segments = make([]WheelSegment, len(segs))
 	for i, g := range segs {
-		out.Segments[i] = WheelSegment{Slot: g.Slot, Piece: g.Piece, From: g.From, Len: g.Len}
+		from := sc(g.From)
+		out.Segments[i] = WheelSegment{Slot: g.Slot, Piece: g.Piece, From: from, Len: sc(g.From+g.Len) - from}
 	}
 	return out
+}
+
+// jsShift returns the scaling of wheel positions out of total: identity when total is at
+// most maxSafeInteger, else a right shift by just enough bits.
+func jsShift(total int64) func(int64) int64 {
+	shift := uint(0)
+	for total>>shift > maxSafeInteger {
+		shift++
+	}
+	return func(v int64) int64 { return v >> shift }
 }

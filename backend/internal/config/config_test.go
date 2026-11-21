@@ -230,3 +230,28 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		}
 	}
 }
+
+// M1 review L7 (the confirmed parts) and the DB_MAX_CONNS nit.
+func TestLoadRefusesBadShutdownOriginsAndPoolSize(t *testing.T) {
+	for name, env := range map[string]map[string]string{
+		"SHUTDOWN_TIMEOUT": {"SHUTDOWN_TIMEOUT": "0s"},
+		"DRAIN_DELAY":      {"SHUTDOWN_TIMEOUT": "5s", "DRAIN_DELAY": "5s"},
+		"DB_MAX_CONNS":     {"DB_MAX_CONNS": "4294967297"}, // wrapped to 1 as int32
+	} {
+		if _, err := load(lookupFrom(env)); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if _, err := load(lookupFrom(map[string]string{"DRAIN_DELAY": "-1s"})); err == nil || !strings.Contains(err.Error(), "DRAIN_DELAY") {
+		t.Errorf("negative DRAIN_DELAY: %v", err)
+	}
+	for _, o := range []string{"https://user:pw@a.example", "https://a.example?x=1", "https://a.example#f", "https://a.example?", "https:a.example"} {
+		if _, err := load(lookupFrom(map[string]string{"ALLOWED_ORIGINS": o})); err == nil || !strings.Contains(err.Error(), "ALLOWED_ORIGINS") {
+			t.Errorf("origin %q accepted: %v", o, err)
+		}
+	}
+	cfg, err := load(lookupFrom(map[string]string{"SHUTDOWN_TIMEOUT": "10s", "DRAIN_DELAY": "3s", "DB_MAX_CONNS": "2"}))
+	if err != nil || cfg.DBMaxConns != 2 || cfg.DrainDelay != 3*time.Second {
+		t.Fatalf("valid values: %+v, %v", cfg, err)
+	}
+}

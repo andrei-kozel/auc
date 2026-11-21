@@ -325,7 +325,9 @@ func TestRestartAfterCrashReplaysTheLog(t *testing.T) {
 	assertSameState(t, h.state(e2, id), want)
 	h.verify(e2, id)
 	var snaps int
-	_ = h.pool.QueryRow(context.Background(), `SELECT count(*) FROM auction_snapshots WHERE auction_id = $1`, id).Scan(&snaps)
+	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM auction_snapshots WHERE auction_id = $1`, id).Scan(&snaps); err != nil {
+		t.Fatal(err)
+	}
 	if snaps == 0 || snaps > 3 {
 		t.Errorf("%d snapshots kept, want 1..3", snaps)
 	}
@@ -342,7 +344,9 @@ func TestFencingStaleEpochCannotCommit(t *testing.T) {
 	e2 := h.engine("inst-2")
 	before := h.state(e2, id) // e2 acquires the expired lease: epoch 2
 	var epoch int64
-	_ = h.pool.QueryRow(context.Background(), `SELECT epoch FROM auction_leases WHERE auction_id = $1`, id).Scan(&epoch)
+	if err := h.pool.QueryRow(context.Background(), `SELECT epoch FROM auction_leases WHERE auction_id = $1`, id).Scan(&epoch); err != nil {
+		t.Fatal(err)
+	}
 	if epoch != 2 {
 		t.Fatalf("epoch after takeover = %d, want 2", epoch)
 	}
@@ -505,7 +509,9 @@ func TestSubscribeResume(t *testing.T) {
 	// After a restart the tail holds only events past the snapshot: an older afterSeq gets a
 	// fresh snapshot, a current one an empty confirmation, and later events replay again.
 	dctx, dcancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = e1.Drain(dctx)
+	if err := e1.Drain(dctx); err != nil {
+		t.Fatal(err)
+	}
 	dcancel()
 	e2 := h.engine("inst-1")
 	if m := first(e2, seq-1); m.Type != realtime.MsgSnapshot || m.Seq != seq {

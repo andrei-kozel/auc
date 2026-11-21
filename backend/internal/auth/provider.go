@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"sync"
@@ -173,7 +174,8 @@ func (p *OIDCProvider) Exchange(ctx context.Context, code, nonce, verifier strin
 	if err != nil {
 		return Identity{}, fmt.Errorf("auth: verify id_token: %w", err)
 	}
-	if idt.Nonce != nonce {
+	// An empty expected nonce would accept a token without one (M0 M1, M1 review L1).
+	if nonce == "" || subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(nonce)) != 1 {
 		return Identity{}, errors.New("auth: id_token nonce mismatch")
 	}
 	if idt.Subject == "" {

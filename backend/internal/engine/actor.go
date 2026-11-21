@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,8 +30,9 @@ type envelope struct {
 	reply              chan reply        // nil for system commands
 	system             bool
 
-	res reply // filled while the batch runs
-	dup *envelope
+	res      reply // filled while the batch runs
+	dup      *envelope
+	fromIdem bool // res came from the idempotency map: not stored again (M1 review H4.2)
 }
 
 type reply struct {
@@ -164,8 +166,19 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		a.releaseLease()
 		return nil, err
 	}
+	// The load may have taken longer than the lease (it is not renewed before the actor
+	// registers): renew it now, and give up if it is gone (M1 review H5.2).
+	held, err := e.st.renewLeases(ctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL)
+	if err != nil {
+		a.releaseLease()
+		return nil, err
+	}
+	if held[id] != epoch {
+		e.logger.Warn("engine: lease expired while loading", "auction", id, "epoch", epoch)
+		return nil, errNotOwner
+	}
 	a.rules, a.wheel, a.rulesVersion = settings.TimerRules(sett), settings.WheelRules(sett), sett.Version
-	a.lastCommand = time.Now()
+	a.lastCommand = e.opts.Now()
 	e.logger.Info("auction actor started", "auction", id, "epoch", epoch, "seq", a.state.Seq)
 	return a, nil
 }
@@ -211,7 +224,14 @@ func (a *actor) load(ctx context.Context) error {
 	if err := auction.Check(probe); err != nil {
 		return a.loadFailed(err)
 	}
-	v, err := e.newView(ctx, &probe)
+	// Names and messages of the bids in the state and of every bid the loaded events carry:
+	// undo restores deleted and cleared bids from the tail, and they must keep their
+	// nickname and message after a restart (M1 review H3).
+	events := make([]auction.Event, len(stored))
+	for i, se := range stored {
+		events[i] = se.Event
+	}
+	v, err := e.newView(ctx, &probe, tailBids(events))
 	if err != nil {
 		return err
 	}
@@ -222,6 +242,9 @@ func (a *actor) load(ctx context.Context) error {
 	t := newTail(e.opts.TailSize, e.opts.TailBytes, e.opts.TailMinKeep)
 	m := newIdem(e.opts.IdemTTL, e.opts.IdemMax)
 	cutoff := e.opts.Now().Add(-e.opts.IdemTTL)
+	// A command's events are consecutive and share its client_cmd_id; all of them are seeded
+	// under the user who submitted it, including events attributed to the system (H4.3).
+	var groupCmd, groupUser string
 	for _, se := range stored {
 		var live json.RawMessage
 		if se.Event.Seq > base.Seq {
@@ -236,14 +259,22 @@ func (a *actor) load(ctx context.Context) error {
 			}
 		}
 		t.append(se.Event, live, se.size)
+		if se.ClientCmdID != groupCmd {
+			groupCmd, groupUser = se.ClientCmdID, ""
+		}
+		if groupUser == "" {
+			groupUser = se.Event.Actor.ID // for rows from before client_user_id
+		}
 		if se.ClientCmdID != "" && se.Event.At.After(cutoff) {
-			m.seed(se.Event.Actor.ID, se.ClientCmdID, se.Event.Seq, se.Event.At)
+			// client_user_id when stored; else the first actor of the command's events,
+			// else the streamer (the only submitter in M1).
+			m.seed(cmp.Or(se.UserID, groupUser, a.streamerID), se.ClientCmdID, se.Event.Seq, se.Event.At)
 		}
 	}
-	if state.Status != auction.StatusLive {
-		return errEnded
-	}
 	a.state, a.view, a.diff, a.tail, a.idem = state, v, d, t, m
+	if state.Status != auction.StatusLive {
+		return errEnded // the state is set: a reload publishes the final one
+	}
 	a.lastSnapshotSeq.Store(base.Seq)
 	a.dirty = false
 	return nil
@@ -264,6 +295,14 @@ func (a *actor) run() {
 	idle := time.NewTicker(a.e.opts.IdleCheck)
 	defer idle.Stop()
 	for a.stop == stopNone {
+		// A stop request wins over queued work: a fenced or draining actor serves no
+		// stale reads and starts no doomed batch (M1 review M7).
+		select {
+		case r := <-a.stopc:
+			a.stop = r
+			continue
+		default:
+		}
 		select {
 		case env := <-a.mailbox:
 			a.batch(env, false)
@@ -294,7 +333,7 @@ func (a *actor) checkRules() {
 func (a *actor) idle() bool {
 	a.pruneSubs()
 	return len(a.subs) == 0 && len(a.mailbox) == 0 && a.state.Timer.State != auction.TimerRunning &&
-		time.Since(a.lastCommand) >= a.e.opts.IdleAfter
+		a.e.opts.Now().Sub(a.lastCommand) >= a.e.opts.IdleAfter
 }
 
 // pruneSubs drops cancelled subscriptions (their cancel may not have reached ctl).
@@ -368,6 +407,7 @@ func (a *actor) answer(env *envelope, r reply) {
 // batch processes one envelope (or a timer fire) plus whatever else is already queued.
 func (a *actor) batch(first *envelope, timerFired bool) {
 	e := a.e
+	a.checkRules() // a settings change whose delivery timed out applies before deciding (M7)
 	envs := make([]*envelope, 0, e.opts.MaxBatch)
 	if first != nil {
 		envs = append(envs, first)
@@ -390,7 +430,12 @@ fill:
 	}
 	e.m.batchSize.Observe(float64(len(envs)))
 
+	// Undo credits spent by this batch are refunded if it fails; credits earned are granted
+	// only after its commit (M1 review H6.3).
+	var spentCredits, earnedCredits int
 	fail := func(err error) {
+		a.undoCredits += spentCredits
+		spentCredits, earnedCredits = 0, 0
 		for _, env := range envs {
 			a.answer(env, reply{err: err})
 			e.m.command(err)
@@ -409,7 +454,7 @@ fill:
 	}
 	for _, env := range envs {
 		if !env.system {
-			a.lastCommand = time.Now()
+			a.lastCommand = e.opts.Now()
 			break
 		}
 	}
@@ -431,6 +476,7 @@ fill:
 		if env.clientCmdID != "" {
 			if hit, ok := a.idem.get(env.userID, env.clientCmdID, now); ok {
 				env.res = reply{res: hit.result, err: hit.err}
+				env.fromIdem = true
 				continue
 			}
 			k := idemKey{env.userID, env.clientCmdID}
@@ -439,6 +485,11 @@ fill:
 				continue
 			}
 			inBatch[k] = env
+		}
+		if a.state.Status != auction.StatusLive {
+			// An earlier command of this batch ended the auction (M1 review L14).
+			env.res = reply{err: endedError()}
+			continue
 		}
 		for id, nick := range env.names {
 			if _, known := a.view.names[id]; !known {
@@ -449,7 +500,8 @@ fill:
 			env.res = reply{err: &ConflictError{Seq: a.state.Seq}}
 			continue
 		}
-		if wait, ok := a.allow(env.typ); !ok {
+		wait, ok, needCredit := a.allow(env.typ)
+		if !ok {
 			env.res = reply{err: &RateLimitedError{RetryAfter: wait}}
 			continue
 		}
@@ -465,10 +517,25 @@ fill:
 			env.res = reply{err: err}
 			continue
 		}
+		// Every event is encoded once: sized here for the large-event limit, then stored and
+		// sized for the tail.
+		datas := make([][]byte, len(d.Events))
+		size := 0
+		for i, ev := range d.Events {
+			if datas[i], err = json.Marshal(ev); err != nil {
+				panic(err) // domain events always marshal
+			}
+			size += len(datas[i])
+		}
+		wait, ok, tookHeavy := a.allowDecision(env.typ, size, needCredit, &spentCredits)
+		if !ok {
+			env.res = reply{err: &RateLimitedError{RetryAfter: wait}}
+			continue
+		}
 		for _, t := range d.Texts {
 			a.view.texts[t.BidID] = t.Message
 		}
-		for _, ev := range d.Events {
+		for i, ev := range d.Events {
 			ops, err := a.diff.apply(&a.state, ev)
 			if err == nil && e.opts.CheckInvariants {
 				if cerr := auction.Check(a.state); cerr != nil {
@@ -480,7 +547,7 @@ fill:
 				e.logger.Error("engine: apply failed; reloading", "auction", a.id, "seq", ev.Seq, "type", ev.Type, "err", err)
 				a.dirty = true
 				fail(ErrUnavailable)
-				if a.stop == stopNone && !a.reload() {
+				if a.stop == stopNone && !a.reload() && a.stop == stopNone {
 					a.stop = stopBroken
 				}
 				return
@@ -489,11 +556,8 @@ fill:
 			if err != nil {
 				panic(err) // our own DTOs always marshal
 			}
-			data, err := json.Marshal(ev) // encoded once: stored, and sized for the tail
-			if err != nil {
-				panic(err) // domain events always marshal
-			}
-			stored = append(stored, storedEvent{Event: ev, ClientCmdID: env.clientCmdID, Data: data, size: len(data)})
+			data := datas[i]
+			stored = append(stored, storedEvent{Event: ev, ClientCmdID: env.clientCmdID, UserID: env.userID, Data: data, size: len(data)})
 			lives = append(lives, live)
 			resets = append(resets, isReset(ops))
 			log = append(log, ev)
@@ -502,8 +566,10 @@ fill:
 		env.res = reply{res: dto.CommandResult{Seq: a.state.Seq}}
 		if len(d.Events) > 0 {
 			env.res.res.FirstSeq = d.Events[0].Seq
-			if e.isHeavy(env.typ) {
-				a.undoCredits = min(a.undoCredits+1, e.opts.HeavyBurst)
+			if e.isHeavy(env.typ) || tookHeavy {
+				// Only what took the heavy budget earns a credit (not an undo paid with
+				// one), granted once the batch is committed (H6.3).
+				earnedCredits++
 			}
 		}
 		texts = append(texts, d.Texts...)
@@ -543,7 +609,9 @@ fill:
 			a.dirty = true
 			fail(ErrUnavailable)
 			if !a.reload() {
-				a.stop = stopBroken
+				if a.stop == stopNone { // not ended after all (L14)
+					a.stop = stopBroken
+				}
 				return
 			}
 			if a.state.Seq != startSeq {
@@ -552,6 +620,7 @@ fill:
 			}
 			return
 		}
+		a.undoCredits = min(a.undoCredits+earnedCredits, e.opts.HeavyBurst)
 		for i, se := range stored {
 			if se.Event.Type == auction.EventWheelSpun {
 				e.m.spins.Inc()
@@ -573,7 +642,9 @@ fill:
 	for _, env := range envs {
 		if env.dup != nil {
 			env.res = env.dup.res
-		} else if env.clientCmdID != "" {
+		} else if env.clientCmdID != "" && !env.fromIdem {
+			// Errors are cached too, by design (m1-design §4.4): a retry with the same
+			// clientCmdId gets the same answer for IdemTTL; a new attempt needs a new id.
 			a.idem.put(env.userID, env.clientCmdID, idemEntry{result: env.res.res, err: env.res.err, at: now})
 		}
 		a.answer(env, env.res)
@@ -590,12 +661,22 @@ fill:
 	a.maybeSnapshot()
 }
 
-// reload rebuilds the state from the database after a failed commit.
+// reload rebuilds the state from the database after a failed commit. If the commit that
+// "failed" had in fact ended the auction (a lost acknowledgement), the end is announced and
+// subscribers get the final state; the actor then stops as after any end (M1 review L14).
 func (a *actor) reload() bool {
 	a.e.m.reloads.Inc()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := a.load(ctx); err != nil {
+	err := a.load(ctx)
+	if errors.Is(err, errEnded) {
+		a.e.logger.Warn("engine: the auction ended in a commit reported as failed", "auction", a.id)
+		a.resyncSubscribers()
+		a.e.auctionChanged(a.streamerID, a.id, auction.StatusEnded)
+		a.stop = stopEnded
+		return false
+	}
+	if err != nil {
 		a.e.logger.Error("engine: reload failed; stopping the actor", "auction", a.id, "err", err)
 		return false
 	}
@@ -641,6 +722,7 @@ func (a *actor) maybeSnapshot() {
 	if a.state.Seq-a.lastSnapshotSeq.Load() < int64(a.e.opts.SnapshotEvery) || !a.snapshotting.CompareAndSwap(false, true) {
 		return
 	}
+	a.pruneView()
 	st := a.state.Clone()
 	a.e.background.Go(func() {
 		defer a.snapshotting.Store(false)
@@ -655,34 +737,89 @@ func (a *actor) maybeSnapshot() {
 	})
 }
 
+// pruneView forgets the names and messages no bid of the state or of the tail refers to
+// any more, so churn below the limits cannot grow the actor's memory without end (M1
+// review M10). The tail's bids stay: undo may restore them (H3).
+func (a *actor) pruneView() {
+	ids, keys := viewKeys(&a.state, tailBids(a.tail.events()))
+	keepID := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		keepID[id] = true
+	}
+	keepKey := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		keepKey[k] = true
+	}
+	for id := range a.view.names {
+		if !keepID[id] {
+			delete(a.view.names, id)
+		}
+	}
+	for k := range a.view.texts {
+		if !keepKey[k] {
+			delete(a.view.texts, k)
+		}
+	}
+}
+
 func isReset(ops []dto.Op) bool { return len(ops) == 1 && ops[0].Op == dto.OpReset }
 
-// allow applies the per-auction limits of table-wide commands, undo (review finding 4,
-// QA BUG-02) and wheel spins (m2-design §4).
-// When refused it returns how long until the bucket has a token again.
-func (a *actor) allow(typ string) (time.Duration, bool) {
+// allow applies the per-auction limits that can be checked before deciding: table-wide
+// commands, undo (review finding 4, QA BUG-02) and wheel spins (m2-design §4). When refused
+// it returns how long until the bucket has a token again. An undo while its bucket is empty
+// is not refused here: needCredit says it may still go through on an undo credit, which
+// allowDecision spends only if the undo is accepted (M1 review H6.2).
+func (a *actor) allow(typ string) (wait time.Duration, ok, needCredit bool) {
 	switch {
 	case a.e.isHeavy(typ):
 		if a.heavy.Allow() {
-			return 0, true
+			return 0, true, false
 		}
-		return nextToken(a.heavy), false
+		return nextToken(a.heavy), false, false
 	case a.e.isUndo(typ):
 		if a.undo.Allow() {
-			return 0, true
+			return 0, true, false
 		}
-		if a.undoCredits > 0 {
-			a.undoCredits--
-			return 0, true
-		}
-		return nextToken(a.undo), false
+		return 0, true, true
 	case a.e.isSpin(typ):
 		if a.spin.Allow() {
-			return 0, true
+			return 0, true, false
 		}
-		return nextToken(a.spin), false
+		return nextToken(a.spin), false, false
 	}
-	return 0, true
+	return 0, true, false
+}
+
+// allowDecision applies the limits that need the decision: a command (other than the
+// table-wide ones, which took a heavy token already) whose events encode to more than
+// LargeEventBytes takes a heavy token too, so lot.delete and lot.merge of big lots, and
+// undoing them, cannot write megabytes per second (M1 review H6.1). An undo may use an undo
+// credit instead (earned by every heavy command, so whatever went through can be undone);
+// an undo whose own bucket was empty always needs one. *spent counts the credits used;
+// tookHeavy says a heavy token was taken here.
+func (a *actor) allowDecision(typ string, size int, needCredit bool, spent *int) (wait time.Duration, ok, tookHeavy bool) {
+	e := a.e
+	if size > e.opts.LargeEventBytes && !e.isHeavy(typ) && !needCredit {
+		if a.heavy.Allow() {
+			return 0, true, true
+		}
+		if !e.isUndo(typ) {
+			return nextToken(a.heavy), false, false
+		}
+		needCredit = true
+	}
+	if !needCredit {
+		return 0, true, false
+	}
+	if a.undoCredits > 0 {
+		a.undoCredits--
+		*spent++
+		return 0, true, false
+	}
+	if size <= e.opts.LargeEventBytes {
+		return nextToken(a.undo), false, false
+	}
+	return min(nextToken(a.undo), nextToken(a.heavy)), false, false
 }
 
 // nextToken is the wait until l allows one event, without taking it.

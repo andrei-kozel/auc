@@ -16,6 +16,7 @@ package auction
 
 import (
 	"math"
+	"math/bits"
 	"slices"
 	"time"
 )
@@ -170,17 +171,20 @@ func (l Lot) Sum() int64 {
 	return sum
 }
 
-// sumBids returns the sum of the bid amounts, or false if it overflows int64.
+// sumBids returns the sum of the bid amounts, or false if the sum does not fit int64. It adds
+// in 128 bits, so only the result must fit: a large bid followed by a negative manual
+// correction does not overflow on the way (M1 review M1).
 func sumBids(bids []Bid) (int64, bool) {
-	var sum int64
+	var hi, lo uint64 // two's complement 128-bit sum; 10,000 bids cannot overflow it
 	for _, b := range bids {
-		next, ok := addAmount(sum, b.Amount)
-		if !ok {
-			return 0, false
-		}
-		sum = next
+		var carry uint64
+		lo, carry = bits.Add64(lo, uint64(b.Amount), 0)
+		hi, _ = bits.Add64(hi, uint64(b.Amount>>63), carry) // sign extension
 	}
-	return sum, true
+	if hi != uint64(int64(lo)>>63) {
+		return 0, false
+	}
+	return int64(lo), true
 }
 
 // addAmount returns a+b, or false if it overflows int64.
@@ -189,6 +193,14 @@ func addAmount(a, b int64) (int64, bool) {
 		return 0, false
 	}
 	return a + b, true
+}
+
+// subAmount returns a-b, or false if it overflows int64.
+func subAmount(a, b int64) (int64, bool) {
+	if b == math.MinInt64 {
+		return 0, false
+	}
+	return addAmount(a, -b)
 }
 
 // Bid is one contribution by one viewer (SPEC "Bid data model").

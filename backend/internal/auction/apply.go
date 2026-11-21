@@ -21,6 +21,9 @@ func (a *Auction) ApplyInPlace(e Event) error {
 	if e.Seq != a.Seq+1 {
 		return errorf(CodeConflict, "event seq %d does not follow %d", e.Seq, a.Seq)
 	}
+	if a.Status == StatusEnded {
+		return errorf(CodeEnded, "auction %s is ended; %s (seq %d) cannot follow", a.ID, e.Type, e.Seq)
+	}
 	if err := a.apply(e); err != nil {
 		return err
 	}
@@ -83,6 +86,9 @@ func (a *Auction) apply(e Event) error {
 		}
 		if err := lot.insertBid(cloneBid(p.Bid), pos); err != nil {
 			return err
+		}
+		if lot.Total < 0 { // a negative manual correction never takes a lot below zero (OP-1)
+			return errorf(CodeConflict, "bid %s would make lot %s negative", p.Bid.ID, lot.ID)
 		}
 		a.BidCount++
 	case BidRemoved:
@@ -189,7 +195,7 @@ func (a *Auction) apply(e Event) error {
 		a.Spin = &sp
 
 	default:
-		return errorf(CodeInvalid, "cannot apply payload %T", e.Payload)
+		return errorf(CodeInvalid, "cannot apply a %s event", e.Type)
 	}
 	return nil
 }
@@ -353,11 +359,14 @@ func (a *Auction) merge(p LotsMerged) error {
 	if err != nil {
 		return err
 	}
-	for _, b := range moved {
-		if err := target.insertBid(b, len(target.Bids)); err != nil {
-			return err
-		}
+	// The total is recomputed from the bid records, not added bid by bid: a negative manual
+	// correction may follow a large bid, and only the result must fit int64 (M1 review M1).
+	bids := append(slices.Clip(target.Bids), moved...)
+	total, ok := sumBids(bids)
+	if !ok {
+		return errorf(CodeInvalid, "lot %s total overflows", target.ID)
 	}
+	target.Bids, target.Total = bids, total
 	return nil
 }
 
@@ -366,18 +375,36 @@ func (a *Auction) unmerge(p LotsMerged) error {
 	if err != nil {
 		return err
 	}
+	// The moved bids are exactly the sources' bids, and every one of them is in the target
+	// (M0 review M19 residual, M1 review M4): nothing is lost or duplicated.
 	moved := toSet(p.MovedBidIDs)
+	srcBids := 0
+	for _, src := range p.Sources {
+		for _, b := range src.Lot.Bids {
+			if !moved[b.ID] {
+				return errorf(CodeConflict, "bid %s of lot %s is not among the moved bids", b.ID, src.Lot.ID)
+			}
+			srcBids++
+		}
+	}
+	if srcBids != len(moved) || len(moved) != len(p.MovedBidIDs) {
+		return errorf(CodeConflict, "the moved bids do not match the source lots' bids")
+	}
 	kept := target.Bids[:0:0]
 	for _, b := range target.Bids {
-		if moved[b.ID] {
-			if err := target.subTotal(b.Amount); err != nil {
-				return err
-			}
-		} else {
+		if !moved[b.ID] {
 			kept = append(kept, b)
 		}
 	}
-	target.Bids = kept
+	if len(target.Bids)-len(kept) != len(moved) {
+		return errorf(CodeConflict, "not every moved bid is in lot %s", target.ID)
+	}
+	// Recomputed from the kept records, not subtracted bid by bid (M1 review M1).
+	total, ok := sumBids(kept)
+	if !ok {
+		return errorf(CodeInvalid, "lot %s total overflows", target.ID)
+	}
+	target.Bids, target.Total = kept, total
 	for _, src := range p.Sources {
 		if a.LotIndex(src.Lot.ID) >= 0 {
 			return errorf(CodeConflict, "lot %s already exists", src.Lot.ID)

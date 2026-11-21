@@ -203,7 +203,9 @@ func readWS(t *testing.T, c *websocket.Conn) realtime.ServerMessage {
 		t.Fatalf("ws read: %v", err)
 	}
 	var m realtime.ServerMessage
-	_ = json.Unmarshal(data, &m)
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatalf("ws frame %q: %v", data, err)
+	}
 	return m
 }
 

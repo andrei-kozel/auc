@@ -1,8 +1,9 @@
 package engine
 
 import (
+	"reflect"
 	"slices"
-	"time"
+	"sync"
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
@@ -94,8 +95,8 @@ func meta(s *auction.Auction) dto.AuctionMeta {
 
 func winnerDTO(w auction.Winner) *dto.Winner {
 	return &dto.Winner{
-		LotID: w.LotID, LotName: w.LotName, Total: w.Total, Effective: w.Effective, Method: string(w.Method),
-		PoolTotal: w.PoolTotal, AtOrBelow: w.AtOrBelow, SpinSeq: w.SpinSeq,
+		LotID: w.LotID, LotName: w.LotName, Total: dto.JSSafe(w.Total), Effective: dto.JSSafe(w.Effective),
+		Method: string(w.Method), PoolTotal: dto.JSSafe(w.PoolTotal), AtOrBelow: dto.JSSafe(w.AtOrBelow), SpinSeq: w.SpinSeq,
 	}
 }
 
@@ -117,11 +118,11 @@ func summaryDTO(r summaryRow) dto.AuctionSummary {
 	}
 	if r.EndMethod != nil {
 		w := &dto.Winner{
-			LotID: r.WinnerLotID, LotName: r.WinnerName, Method: *r.EndMethod, Effective: r.WinnerEffective,
-			PoolTotal: r.WinnerPool, AtOrBelow: r.WinnerAtOrBelow, SpinSeq: r.WinnerSpinSeq,
+			LotID: r.WinnerLotID, LotName: r.WinnerName, Method: *r.EndMethod, Effective: dto.JSSafe(r.WinnerEffective),
+			PoolTotal: dto.JSSafe(r.WinnerPool), AtOrBelow: dto.JSSafe(r.WinnerAtOrBelow), SpinSeq: r.WinnerSpinSeq,
 		}
 		if r.WinnerTotal != nil {
-			w.Total = *r.WinnerTotal
+			w.Total = dto.JSSafe(*r.WinnerTotal)
 		}
 		out.Winner = w
 	}
@@ -136,48 +137,113 @@ func summaryFromState(s auction.Summary) dto.AuctionSummary {
 	}
 }
 
-// participantIDs lists every participant referenced by bids in s.
-func participantIDs(s *auction.Auction) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(bids []auction.Bid) {
-		for _, b := range bids {
-			if b.ParticipantID != "" && !seen[b.ParticipantID] {
-				seen[b.ParticipantID] = true
-				out = append(out, b.ParticipantID)
-			}
+// viewKeys lists the participants and message keys of every bid in s and of the extra
+// bids (those carried by tail events, which undo can bring back).
+func viewKeys(s *auction.Auction, extra []auction.Bid) (ids, keys []string) {
+	seenID, seenKey := map[string]bool{}, map[string]bool{}
+	add := func(b auction.Bid) {
+		if b.ParticipantID != "" && !seenID[b.ParticipantID] {
+			seenID[b.ParticipantID] = true
+			ids = append(ids, b.ParticipantID)
+		}
+		if k := dto.MessageKey(b); !seenKey[k] {
+			seenKey[k] = true
+			keys = append(keys, k)
 		}
 	}
 	for _, l := range s.Lots {
-		add(l.Bids)
+		for _, b := range l.Bids {
+			add(b)
+		}
 	}
-	add(s.Pending)
+	for _, b := range s.Pending {
+		add(b)
+	}
+	for _, b := range extra {
+		add(b)
+	}
+	slices.Sort(keys)
+	return ids, keys
+}
+
+// tailBids returns every bid the events carry in their payloads: the bids of a deleted or
+// replaced lot, a removed or moved bid, the parts of a split. Undo restores them, so their
+// names and messages must stay known (M1 review H3).
+func tailBids(events []auction.Event) []auction.Bid {
+	var out []auction.Bid
+	for _, e := range events {
+		if e.Payload != nil {
+			walkBids(reflect.ValueOf(e.Payload), func(b auction.Bid) { out = append(out, b) })
+		}
+	}
 	return out
 }
 
-// textKeys lists the message keys of every bid in s.
-func textKeys(s *auction.Auction) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(bids []auction.Bid) {
-		for _, b := range bids {
-			if k := dto.MessageKey(b); !seen[k] {
-				seen[k] = true
-				out = append(out, k)
+var bidType = reflect.TypeFor[auction.Bid]()
+
+// walkBids calls fn for every auction.Bid reachable from v through exported fields, slices,
+// arrays, maps, pointers and interfaces. Types that cannot hold a bid are skipped.
+func walkBids(v reflect.Value, fn func(auction.Bid)) {
+	if !mayHoldBid(v.Type()) {
+		return
+	}
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer:
+		if !v.IsNil() {
+			walkBids(v.Elem(), fn)
+		}
+	case reflect.Struct:
+		if v.Type() == bidType {
+			fn(v.Interface().(auction.Bid))
+			return
+		}
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				walkBids(v.Field(i), fn)
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			walkBids(v.Index(i), fn)
+		}
+	case reflect.Map:
+		for it := v.MapRange(); it.Next(); {
+			walkBids(it.Value(), fn)
+		}
+	}
+}
+
+var holdsBid sync.Map // reflect.Type → bool
+
+// mayHoldBid reports whether a value of type t can contain an auction.Bid (interfaces may).
+func mayHoldBid(t reflect.Type) bool {
+	if v, ok := holdsBid.Load(t); ok {
+		return v.(bool)
+	}
+	r := holdsBidOf(t, map[reflect.Type]bool{})
+	holdsBid.Store(t, r)
+	return r
+}
+
+func holdsBidOf(t reflect.Type, visiting map[reflect.Type]bool) bool {
+	if t == bidType {
+		return true
+	}
+	if visiting[t] {
+		return false // a recursive type: the other branches decide
+	}
+	visiting[t] = true
+	switch t.Kind() {
+	case reflect.Interface:
+		return true
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+		return holdsBidOf(t.Elem(), visiting)
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if f := t.Field(i); f.IsExported() && holdsBidOf(f.Type, visiting) {
+				return true
 			}
 		}
 	}
-	for _, l := range s.Lots {
-		add(l.Bids)
-	}
-	add(s.Pending)
-	slices.Sort(out)
-	return out
-}
-
-func unixMs(t time.Time) int64 {
-	if t.IsZero() {
-		return 0
-	}
-	return t.UnixMilli()
+	return false
 }

@@ -10,8 +10,9 @@ import "fmt"
 //   - lot ids and numbers are unique, and numbers are below NextLotNumber
 //   - bid ids are unique across lots and the pending queue; BidCount counts them all
 //   - each lock is 1..9999 bp and all locks together stay below 10000 bp (100 %)
-//   - pending bids are positive, not placed by anyone, and are queue entries or paid bids
-//     (never plain manual bids); a negative bid is a manual correction in a lot
+//   - no bid is zero; pending bids are positive, not placed by anyone, and are queue entries
+//     or paid bids (never plain manual bids); a negative bid is a manual correction in a lot
+//   - the status is live or ended
 //   - the timer fields match its state; an ended auction has a winner, an end time and an
 //     empty pending queue
 //   - the latest spin, if any, is consistent (checkSpin) and was recorded by an earlier event
@@ -26,6 +27,9 @@ func Check(s Auction) error {
 		}
 		bidIDs[b.ID] = true
 		count++
+		if b.Amount == 0 {
+			return fmt.Errorf("bid %s has amount 0 (%s)", b.ID, where)
+		}
 		if b.Amount < 0 && (b.Source != SourceManual || b.FromQueue) {
 			return fmt.Errorf("bid %s has negative amount %d but is not a manual correction", b.ID, b.Amount)
 		}
@@ -78,6 +82,9 @@ func Check(s Auction) error {
 		if b.PlacedBy != "" {
 			return fmt.Errorf("pending bid %s has placedBy %q", b.ID, b.PlacedBy)
 		}
+	}
+	if s.Status != StatusLive && s.Status != StatusEnded {
+		return fmt.Errorf("status %q is unknown", s.Status)
 	}
 	if count != s.BidCount {
 		return fmt.Errorf("BidCount %d != %d bid records", s.BidCount, count)

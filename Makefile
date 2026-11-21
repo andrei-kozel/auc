@@ -1,7 +1,8 @@
 # Local development and CI entry points. `make help` lists targets.
 # Settings come from .env (copy .env.example); every variable is exported to the recipes.
 # make, not a shell, reads .env: in a value `$` starts a make variable reference (write `$$`
-# for a literal one) and `#` starts a comment (write `\#`). Quotes do not help; they become
+# for a literal one) and `#` starts a comment (write `\#`); the spaces before a trailing
+# comment stay in the value, so comments go on their own line. Quotes do not help; they become
 # part of the value. A secret containing either is silently changed, so generate keys with
 # `make keygen` (base64, safe) or export such values from the shell instead.
 -include .env

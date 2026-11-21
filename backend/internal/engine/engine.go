@@ -47,13 +47,18 @@ type Options struct {
 	HeavyEvery    time.Duration // 3 s
 	HeavyBurst    int           // 10
 	// UndoCommands have a bucket of their own (UndoBurst, then one per UndoEvery), so a
-	// spent heavy budget never blocks undoing a clear or a load. Every successful heavy
-	// command also grants one undo credit, used when the undo bucket is empty: a clear or
-	// load that went through can always be undone (QA BUG-02). An undo can only reverse a
-	// large event that a (limited) heavy command wrote, so undo cannot amplify storage.
+	// spent heavy budget never blocks undoing a clear or a load. Every committed heavy
+	// command (and every large event, below) grants one undo credit, used when the undo
+	// bucket is empty or the undo itself is large: whatever went through can be undone (QA
+	// BUG-02). Credits are spent only by accepted undos.
 	UndoCommands []string
 	UndoEvery    time.Duration // 1 s
 	UndoBurst    int           // 20
+	// LargeEventBytes: any other command whose events encode to more than this (lot.delete
+	// or lot.merge of lots with thousands of bids, an undo restoring them) takes a heavy token
+	// or, for undo, a credit. So large events are written at the heavy rate however they are
+	// made, and undo cannot amplify storage (M1 review H6.1).
+	LargeEventBytes int // 64 KiB
 	// SpinCommands (wheel.spin) have a bucket of their own per auction: SpinBurst at once,
 	// then one per SpinEvery (m2-design §4). With spin_in_progress this bounds spins to
 	// about one per spin duration. wheel.confirm is not limited.
@@ -109,6 +114,7 @@ func (o Options) withDefaults() Options {
 	defInt(&o.TailMinKeep, 100)
 	defInt(&o.IdemMax, 20_000)
 	defInt(&o.HeavyBurst, 10)
+	defInt(&o.LargeEventBytes, 64<<10)
 	if o.HeavyCommands == nil {
 		o.HeavyCommands = []string{auction.CmdLotsClear, auction.CmdLotsReplace}
 	}
@@ -152,6 +158,8 @@ type Engine struct {
 
 	drainFlag    atomic.Bool // lock-free copy of draining for hot paths
 	quit         chan struct{}
+	quitCtx      context.Context // cancelled with quit: in-flight activations stop on Drain
+	quitCancel   context.CancelFunc
 	quitOnce     sync.Once
 	leaseHealthy atomic.Bool
 	background   sync.WaitGroup // snapshot writers
@@ -171,6 +179,30 @@ type versionedRules struct {
 	version int
 	rules   auction.TimerRules
 	wheel   auction.WheelRules
+	at      time.Time // when it arrived, for sweepCaches
+}
+
+// cacheTTL bounds the engine's per-streamer caches (M1 review M10): a user's own participant
+// is looked up again after it (so a changed or erased nickname shows), and a settings
+// version is kept that long for actors that register after the change.
+const cacheTTL = 10 * time.Minute
+
+// sweepCaches drops cache entries older than cacheTTL, so the caches are bounded by the
+// streamers active in the last cacheTTL instead of growing with every streamer ever seen.
+func (e *Engine) sweepCaches(now time.Time) {
+	e.selfParticipants.Range(func(k, v any) bool {
+		if now.Sub(v.(selfParticipant).at) >= cacheTTL {
+			e.selfParticipants.CompareAndDelete(k, v)
+		}
+		return true
+	})
+	e.rulesMu.Lock()
+	for id, r := range e.rules {
+		if now.Sub(r.at) >= cacheTTL {
+			delete(e.rules, id)
+		}
+	}
+	e.rulesMu.Unlock()
 }
 
 // hooks let tests inject failures into the database paths.
@@ -195,6 +227,7 @@ func New(pool *pgxpool.Pool, logger *slog.Logger, metrics *obs.Metrics, opts Opt
 		actors: map[string]*actor{}, loading: map[string]*activation{}, quit: make(chan struct{}),
 		rules: map[string]versionedRules{},
 	}
+	e.quitCtx, e.quitCancel = context.WithCancel(context.Background())
 	e.leaseHealthy.Store(true)
 	return e
 }
@@ -233,6 +266,7 @@ func (e *Engine) renewLoop(ctx context.Context) {
 			return
 		case <-t.C:
 		}
+		e.sweepCaches(time.Now())
 		actors := e.liveActors()
 		if len(actors) == 0 {
 			lastOK = time.Now()
@@ -297,13 +331,16 @@ func (e *Engine) Drain(ctx context.Context) error {
 	e.draining = true
 	e.drainFlag.Store(true)
 	e.mu.Unlock()
-	e.quitOnce.Do(func() { close(e.quit) })
-	if err := waitGroup(ctx, &e.activations); err != nil {
-		return fmt.Errorf("engine: drain: activations: %w", err)
-	}
+	e.quitOnce.Do(func() { close(e.quit); e.quitCancel() })
+	// Live actors are told at once, before waiting for activations: a hung activation must
+	// not keep them from snapshotting and releasing their leases (M1 review M8). Activations
+	// still in flight are cancelled (quitCtx) and never register (draining).
 	actors := e.liveActors()
 	for _, a := range actors {
 		a.requestStop(stopDrain)
+	}
+	if err := waitGroup(ctx, &e.activations); err != nil {
+		return fmt.Errorf("engine: drain: activations: %w", err)
 	}
 	for _, a := range actors {
 		select {
@@ -335,7 +372,7 @@ func waitGroup(ctx context.Context, wg *sync.WaitGroup) error {
 // actor. Older versions than the actor already has are ignored; an actor that registers
 // later picks the newest version up when it starts (review finding 8).
 func (e *Engine) SettingsChanged(streamerID string, version int, timer auction.TimerRules, wheel auction.WheelRules) {
-	r := versionedRules{version: version, rules: timer, wheel: wheel}
+	r := versionedRules{version: version, rules: timer, wheel: wheel, at: time.Now()}
 	e.rulesMu.Lock()
 	if cur, ok := e.rules[streamerID]; !ok || version > cur.version {
 		e.rules[streamerID] = r
@@ -396,6 +433,11 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 			if !allowed(a.streamerID) {
 				return nil, row, ErrForbidden
 			}
+			if !e.leaseHealthy.Load() {
+				// The leases may have passed to another instance: no stale reads either
+				// (M1 review H5; commands are refused in the batch as before).
+				return nil, row, ErrUnavailable
+			}
 			return a, row, nil
 		}
 
@@ -421,6 +463,9 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 			}
 		}
 
+		if !e.leaseHealthy.Load() {
+			return nil, row, ErrUnavailable
+		}
 		e.mu.Lock()
 		if e.draining {
 			e.mu.Unlock()
@@ -435,13 +480,18 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 		e.activations.Add(1)
 		e.mu.Unlock()
 
-		// Loading is shared by every waiter, so it must not die with the first request.
-		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		// Loading is shared by every waiter, so it must not die with the first request; it
+		// does stop when the engine drains (M8). activate renews the lease last, so a slow
+		// load never registers an actor whose lease already expired (H5).
+		lctx, cancel := context.WithTimeout(e.quitCtx, activateTimeout)
 		l.a, l.err = e.activate(lctx, row)
 		cancel()
 
 		e.mu.Lock()
 		delete(e.loading, id)
+		if l.err != nil && e.draining {
+			l.err = ErrUnavailable // cancelled by the drain
+		}
 		if l.err == nil {
 			if e.draining {
 				l.err = ErrUnavailable
@@ -464,6 +514,9 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 		return l.a, row, nil
 	}
 }
+
+// activateTimeout bounds an activation (lease, load, settings, final renewal).
+const activateTimeout = 15 * time.Second
 
 // getRetry is get with the M1 blue/green rule: a lease held elsewhere is retried every
 // 250 ms for up to AcquireRetry, then ErrUnavailable (m1-design §4.3 step 3).

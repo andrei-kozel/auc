@@ -41,8 +41,14 @@ func TestEventJSONHasNoPersonalData(t *testing.T) {
 			_, cmd := g.command()
 			_, _ = g.h.try(streamer, cmd)
 		}
-		data, _ := json.Marshal(g.h.log)
-		snap, _ := json.Marshal(g.h.state)
+		data, err := json.Marshal(g.h.log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := json.Marshal(g.h.state)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, blob := range []string{string(data), string(snap)} {
 			// Typed nicknames ("Viewer 3") and messages ("msg 1") must not leak into events or
 			// snapshots; only participant ids ("p-name:viewer 3") may.

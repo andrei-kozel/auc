@@ -30,6 +30,7 @@ type auctionRow struct {
 type storedEvent struct {
 	Event       auction.Event
 	ClientCmdID string
+	UserID      string // who submitted the command (client_user_id); "" when unknown
 	Data        []byte // the event as JSON when already encoded (the actor encodes once)
 	size        int    // bytes of the stored JSON, for the tail's memory budget
 }
@@ -55,6 +56,10 @@ func (s *store) auction(ctx context.Context, id string) (auctionRow, error) {
 
 // --- leases (ADR-0003) ------------------------------------------------------------------
 
+// acquireLease takes the lease when it is free: expired (expires_at <= now(), which is what
+// a release sets, M1 review L13) or already this instance's. Two processes must never share
+// an INSTANCE_ID (the app defaults it to the hostname), or they take the lease from each
+// other.
 func (s *store) acquireLease(ctx context.Context, id, instance, addr string, ttl time.Duration) (int64, error) {
 	var epoch int64
 	err := s.pool.QueryRow(ctx, `
@@ -63,7 +68,7 @@ func (s *store) acquireLease(ctx context.Context, id, instance, addr string, ttl
 		ON CONFLICT (auction_id) DO UPDATE
 		   SET owner_instance = EXCLUDED.owner_instance, owner_addr = EXCLUDED.owner_addr,
 		       epoch = auction_leases.epoch + 1, acquired_at = now(), expires_at = EXCLUDED.expires_at
-		 WHERE auction_leases.expires_at < now() OR auction_leases.owner_instance = EXCLUDED.owner_instance
+		 WHERE auction_leases.expires_at <= now() OR auction_leases.owner_instance = EXCLUDED.owner_instance
 		RETURNING epoch`, id, instance, addr, ttl).Scan(&epoch)
 	if db.IsNoRows(err) {
 		return 0, errNotOwner
@@ -144,21 +149,21 @@ func (s *store) eachEvent(ctx context.Context, id string, afterSeq, upTo int64, 
 		upTo = 1<<63 - 1
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT data, COALESCE(client_cmd_id, '') FROM auction_events
+		SELECT data, COALESCE(client_cmd_id, ''), COALESCE(client_user_id::text, '') FROM auction_events
 		 WHERE auction_id = $1 AND seq > $2 AND seq <= $3 ORDER BY seq`, id, afterSeq, upTo)
 	if err != nil {
 		return fmt.Errorf("engine: load events: %w", err)
 	}
 	var (
-		raw   []byte
-		cmdID string
+		raw           []byte
+		cmdID, userID string
 	)
-	_, err = pgx.ForEachRow(rows, []any{&raw, &cmdID}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&raw, &cmdID, &userID}, func() error {
 		var e auction.Event
 		if err := json.Unmarshal(raw, &e); err != nil {
 			return fmt.Errorf("decode event: %w", err)
 		}
-		return fn(storedEvent{Event: e, ClientCmdID: cmdID, size: len(raw)})
+		return fn(storedEvent{Event: e, ClientCmdID: cmdID, UserID: userID, size: len(raw)})
 	})
 	if err != nil {
 		return fmt.Errorf("engine: load events: %w", err)
@@ -174,6 +179,21 @@ func (s *store) writeSnapshot(ctx context.Context, id, instance string, epoch in
 		return fmt.Errorf("engine: encode snapshot: %w", err)
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		// Only into a live auction (M1 review M9): a background snapshot racing the commit
+		// that ends the auction must not leave a stale snapshot behind the final one. FOR
+		// SHARE orders it with that commit's UPDATE of the row: either the snapshot commits
+		// first (and the end deletes it) or it sees the auction ended and writes nothing.
+		var live bool
+		err := tx.QueryRow(ctx, `SELECT status = 'live' FROM auctions WHERE id = $1 FOR SHARE`, id).Scan(&live)
+		if db.IsNoRows(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("engine: write snapshot: %w", err)
+		}
+		if !live {
+			return errEnded
+		}
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO auction_snapshots (auction_id, seq, v, state)
 			SELECT $1, $2, 1, $3 WHERE EXISTS (
@@ -327,11 +347,15 @@ func insertEvents(ctx context.Context, tx pgx.Tx, auctionID string, events []sto
 		for j, r := range touches {
 			refs[j] = r.String()
 		}
+		var user *string
+		if se.ClientCmdID != "" {
+			user = nullIfEmpty(se.UserID)
+		}
 		rows[i] = []any{auctionID, e.Seq, string(e.Type), e.At, string(e.Actor.Kind),
-			nullIfEmpty(e.Actor.ID), nullIfZero(e.Causation), nullIfEmpty(se.ClientCmdID), refs, data}
+			nullIfEmpty(e.Actor.ID), nullIfZero(e.Causation), nullIfEmpty(se.ClientCmdID), user, refs, data}
 	}
 	_, err := tx.CopyFrom(ctx, pgx.Identifier{"auction_events"},
-		[]string{"auction_id", "seq", "type", "at", "actor_kind", "actor_id", "causation", "client_cmd_id", "touches", "data"},
+		[]string{"auction_id", "seq", "type", "at", "actor_kind", "actor_id", "causation", "client_cmd_id", "client_user_id", "touches", "data"},
 		pgx.CopyFromRows(rows))
 	if err != nil {
 		return fmt.Errorf("insert events: %w", err)

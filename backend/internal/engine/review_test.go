@@ -114,7 +114,9 @@ func TestIdleUnload(t *testing.T) {
 		t.Fatal("unloaded actor is still registered or holds its lease")
 	}
 	var snap int64
-	_ = h.pool.QueryRow(context.Background(), `SELECT max(seq) FROM auction_snapshots WHERE auction_id = $1`, id).Scan(&snap)
+	if err := h.pool.QueryRow(context.Background(), `SELECT max(seq) FROM auction_snapshots WHERE auction_id = $1`, id).Scan(&snap); err != nil {
+		t.Fatal(err)
+	}
 	if snap != want.Seq {
 		t.Fatalf("snapshot at %d after unload, want %d", snap, want.Seq)
 	}
@@ -298,7 +300,9 @@ func TestStrangerDoesNotActivate(t *testing.T) {
 		t.Fatalf("verify: %v", err)
 	}
 	var leases int
-	_ = h.pool.QueryRow(context.Background(), `SELECT count(*) FROM auction_leases WHERE auction_id = $1`, id).Scan(&leases)
+	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM auction_leases WHERE auction_id = $1`, id).Scan(&leases); err != nil {
+		t.Fatal(err)
+	}
 	if leases != 0 || len(e.liveActors()) != 0 {
 		t.Fatalf("a stranger activated the auction (%d leases, %d actors)", leases, len(e.liveActors()))
 	}
@@ -358,7 +362,9 @@ func TestParticipantsOnlyForAcceptedCommands(t *testing.T) {
 	id := h.create(e, "Participants", "games")
 	count := func(key string) int {
 		var n int
-		_ = h.pool.QueryRow(context.Background(), `SELECT count(*) FROM participants WHERE source_user_key = $1`, key).Scan(&n)
+		if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM participants WHERE source_user_key = $1`, key).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
 		return n
 	}
 	_, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdQueueAdd, map[string]any{"nickname": "ghost", "message": "", "amount": 0}))
@@ -371,7 +377,9 @@ func TestParticipantsOnlyForAcceptedCommands(t *testing.T) {
 	h.submit(e, id, cmdReq(auction.CmdQueueAdd, map[string]any{"nickname": "Viewer_One", "message": "", "amount": 5}))
 	h.submit(e, id, cmdReq(auction.CmdQueueAdd, map[string]any{"nickname": "VIEWER_ONE", "message": "", "amount": 5}))
 	var nick string
-	_ = h.pool.QueryRow(context.Background(), `SELECT nickname FROM participants WHERE source_user_key = 'name:viewer_one'`).Scan(&nick)
+	if err := h.pool.QueryRow(context.Background(), `SELECT nickname FROM participants WHERE source_user_key = 'name:viewer_one'`).Scan(&nick); err != nil {
+		t.Fatal(err)
+	}
 	if nick != "Viewer_One" {
 		t.Fatalf("nickname = %q, want the first spelling", nick)
 	}
@@ -498,8 +506,8 @@ func TestIdemIsTimeBased(t *testing.T) {
 	if _, ok := m.get("u", "0", t0.Add(11*time.Minute)); ok {
 		t.Fatal("an expired entry is still served")
 	}
-	if len(m.entries) > 1+5000 {
-		t.Fatalf("%d entries kept", len(m.entries))
+	if len(m.entries) != 1 || len(m.order) != 1 {
+		t.Fatalf("%d entries (%d in order) kept, want only the late one", len(m.entries), len(m.order))
 	}
 }
 

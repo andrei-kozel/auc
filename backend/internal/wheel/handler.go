@@ -51,7 +51,11 @@ func (h *Handler) Run(ctx context.Context) { h.limit.Run(ctx) }
 
 // Get handles GET /api/v1/wheel.
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
-	out, err := h.store.Get(r.Context(), userID(r))
+	uid, ok := userID(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.store.Get(r.Context(), uid)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -61,12 +65,15 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 
 // Put handles PUT /api/v1/wheel.
 func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
-	var in dto.OwnWheelWrite
-	if err := httpx.DecodeJSON(r, &in); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, dto.CodeBadRequest, "invalid JSON body")
+	uid, ok := userID(w, r)
+	if !ok {
 		return
 	}
-	uid := userID(r)
+	var in dto.OwnWheelWrite
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		httpx.WriteDecodeError(w, err) // 413 for an over-limit body, else 400
+		return
+	}
 	out, err := h.store.Put(r.Context(), uid, in)
 	if err != nil {
 		h.writeError(w, r, err)
@@ -80,12 +87,15 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 
 // Spin handles POST /api/v1/wheel/spin.
 func (h *Handler) Spin(w http.ResponseWriter, r *http.Request) {
-	var req dto.OwnSpinRequest
-	if err := httpx.DecodeJSON(r, &req); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, dto.CodeBadRequest, "invalid JSON body")
+	uid, ok := userID(w, r)
+	if !ok {
 		return
 	}
-	uid := userID(r)
+	var req dto.OwnSpinRequest
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteDecodeError(w, err) // 413 for an over-limit body, else 400
+		return
+	}
 	if ok, wait := h.limit.allow(uid, time.Now()); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
 		httpx.WriteError(w, http.StatusTooManyRequests, dto.CodeRateLimited, "too many spins; wait a moment")
@@ -110,9 +120,14 @@ func (h *Handler) Spin(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, res.Spin)
 }
 
-func userID(r *http.Request) string {
-	u, _ := auth.UserFrom(r.Context())
-	return u.ID
+// userID is the logged-in user's id; without one (a route mounted without
+// auth.RequireUser) it answers 401 and returns false.
+func userID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	u, ok := auth.UserFrom(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, dto.CodeUnauthorized, "log in first")
+	}
+	return u.ID, ok
 }
 
 // writeError maps the store's errors (m2-design §6); unexpected ones are logged.

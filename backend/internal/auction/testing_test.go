@@ -165,9 +165,20 @@ func (h *harness) placePaid(rng *rand.Rand, lotID string) Event {
 	return e
 }
 
-func isPaidPlacement(e Event) bool {
-	p, ok := e.Payload.(BidPlaced)
-	return ok && e.Causation == 0 && p.Bid.Source != SourceManual
+// isPaidArrival reports an event that brought a paid bid in from outside: a paid BidPlaced
+// (straight onto a lot) or a paid BidQueued (into the queue, as the M3 inbox will). Neither
+// is invertible (M0 review H9, M1 review H1).
+func isPaidArrival(e Event) bool {
+	if e.Causation != 0 {
+		return false
+	}
+	switch p := e.Payload.(type) {
+	case BidPlaced:
+		return p.Bid.Source != SourceManual
+	case BidQueued:
+		return p.Bid.Source != SourceManual
+	}
+	return false
 }
 
 func (h *harness) inject(p Payload) {

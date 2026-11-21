@@ -18,8 +18,6 @@ func Invert(e Event) ([]Command, error) {
 		return []Command{RenameLot{LotID: p.LotID, Name: p.From}}, nil
 	case LotDeleted:
 		return []Command{restoreLot{Lot: p.Lot, Index: p.Index, Returned: p.ReturnedBidIDs}}, nil
-	case LotRestored:
-		return []Command{DeleteLot{LotID: p.Lot.ID}}, nil
 	case LotPinned:
 		return []Command{PinLot{LotID: p.LotID, Pinned: p.From}}, nil
 	case LotLockChanged:
@@ -38,6 +36,13 @@ func Invert(e Event) ([]Command, error) {
 		}
 		return []Command{placeBidAt{LotID: p.LotID, Bid: p.Bid, Index: p.Index}}, nil
 	case BidQueued:
+		// Only queue.add queues a bid by command; a paid bid enters the queue from outside
+		// (the M3 inbox). Undoing its arrival would delete it without the Delete permission
+		// and lose the payment (ADR-0004 "bids are never lost"; M1 review H1). It leaves the
+		// queue only by being placed, split or deleted (queue.delete).
+		if p.Bid.Source != SourceManual {
+			return nil, errorf(CodeNotInvertible, "%s of a %s bid cannot be undone", e.Type, p.Bid.Source)
+		}
 		return []Command{removeQueued{BidID: p.Bid.ID}}, nil
 	case BidMoved:
 		return []Command{moveBid{BidID: p.BidID, To: p.From, PlacedBy: p.PlacedByFrom}}, nil
@@ -121,6 +126,10 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	for _, e := range log {
 		bySeq[e.Seq] = e
 	}
+	// Order of refusals: what can never be undone (not_invertible) before what this actor may
+	// not undo (forbidden) before what must be undone together (dependents), so a client is
+	// never asked to confirm dependents of an undo that would fail anyway (M1 review L21) and
+	// a paid bid's arrival is not_invertible for everyone (M1 review H1).
 	undone := undoneSeqs(log)
 	for _, seq := range targets {
 		e, ok := bySeq[seq]
@@ -132,7 +141,24 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 		case e.Causation != 0:
 			return nil, errorf(CodeNotInvertible, "event %d is part of an undo", seq)
 		}
-		if err := canUndo(e, ctx.Actor); err != nil {
+		if _, err := Invert(e); err != nil {
+			return nil, err
+		}
+	}
+	for _, e := range log {
+		if e.Seq > targets[0] && IsFinal(e.Type) {
+			return nil, errorf(CodeNotInvertible, "event %d (%s) is final; nothing before it can be undone", e.Seq, e.Type)
+		}
+	}
+	canUndoSeq := func(seq int64) error {
+		var next *Event
+		if e, ok := bySeq[seq+1]; ok {
+			next = &e
+		}
+		return canUndo(bySeq[seq], next, ctx.Actor)
+	}
+	for _, seq := range targets {
+		if err := canUndoSeq(seq); err != nil {
 			return nil, err
 		}
 	}
@@ -143,13 +169,18 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 			missing = append(missing, d)
 		}
 	}
+	// The dependents are checked like targets before the client is asked to confirm them:
+	// confirming would only meet the same refusal.
+	for _, d := range missing {
+		if _, err := Invert(bySeq[d]); err != nil {
+			return nil, err
+		}
+		if err := canUndoSeq(d); err != nil {
+			return nil, err
+		}
+	}
 	if len(missing) > 0 {
 		return nil, &DependentsError{Seqs: missing}
-	}
-	for _, e := range log {
-		if e.Seq > targets[0] && IsFinal(e.Type) {
-			return nil, errorf(CodeNotInvertible, "event %d (%s) is final; nothing before it can be undone", e.Seq, e.Type)
-		}
 	}
 
 	scratch := s.Clone()
@@ -186,10 +217,11 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	return out, nil
 }
 
-// canUndo applies ADR-0004: undoing your own event needs the original permission; undoing
-// someone else's also needs Undo others.
-func canUndo(e Event, actor Actor) error {
-	need, ok := eventPermission[e.Type]
+// canUndo applies ADR-0004: undoing your own event needs the permission of the original
+// action (undoPermission); undoing someone else's also needs Undo others. DecideUndo has
+// checked that e is invertible. next is the event after e in the log, or nil.
+func canUndo(e Event, next *Event, actor Actor) error {
+	need, ok := undoPermission(e, next)
 	if !ok {
 		return errorf(CodeNotInvertible, "%s cannot be undone", e.Type)
 	}
@@ -197,7 +229,7 @@ func canUndo(e Event, actor Actor) error {
 		need |= PermUndoOthers
 	}
 	if !actor.Permissions.Has(need) {
-		return errorf(CodeForbidden, "undoing event %d needs permission %b", e.Seq, need)
+		return errorf(CodeForbidden, "undoing event %d needs the permissions %s", e.Seq, need&^actor.Permissions)
 	}
 	return nil
 }
@@ -213,6 +245,9 @@ func isFact(t EventType) bool {
 // checkLog verifies that log is gap-free, in seq order and that every event has a payload.
 func checkLog(log []Event) error {
 	for i, e := range log {
+		if e.Seq < 1 {
+			return errorf(CodeInvalid, "log event has seq %d", e.Seq)
+		}
 		if e.Payload == nil {
 			return errorf(CodeInvalid, "log event %d has no payload", e.Seq)
 		}
