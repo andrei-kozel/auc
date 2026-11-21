@@ -46,7 +46,7 @@ const atOrBelowChance = computed(() =>
       <AIcon name="trophy" :size="16" />
       {{ source === 'auction' ? t('winner.eyebrowAuction') : t('winner.eyebrowOwn') }}
     </p>
-    <h2 id="wheel-winner-name" class="reveal__name" data-test="wheel-winner-name">
+    <h2 id="wheel-winner-name" class="reveal__name" tabindex="-1" data-test="wheel-winner-name">
       {{ name || '—' }}
     </h2>
     <dl class="reveal__facts">

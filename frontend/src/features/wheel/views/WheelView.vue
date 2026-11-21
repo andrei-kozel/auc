@@ -20,7 +20,10 @@ import { useAuctionStore } from '@/features/auction/store'
 import { useCommand } from '@/features/auction/useCommand'
 import { commandErrorMessage } from '@/features/auction/commandErrors'
 import { useSettingsStore } from '@/features/settings/store'
-import { useOwnWheelStore } from '../store'
+import { OwnWheelSaveError, useOwnWheelStore } from '../store'
+import { isApiError } from '@/shared/api/http'
+import { CodeConflict } from '@/shared/api/generated/dto'
+import { CodeSpinStale } from '@/shared/api/contract'
 import { itemsModel, lotsModel, spinModel, type WheelModel } from '../model'
 import { useSpinPlayback, type PlaybackFrame } from '../useSpinPlayback'
 import WheelCanvas from '../components/WheelCanvas.vue'
@@ -51,7 +54,9 @@ const spinCommand = useCommand()
 const pauseCommand = useCommand()
 const reduced = useReducedMotion()
 
-const debug = computed(() => route.query.wheelDebug === '1')
+/** QA overlay (?wheelDebug=1): dev builds, or builds made with VITE_WHEEL_DEBUG=1. */
+const debugAllowed = import.meta.env.DEV || import.meta.env.VITE_WHEEL_DEBUG === '1'
+const debug = computed(() => debugAllowed && route.query.wheelDebug === '1')
 const hasAuction = computed(() => auction.phase === 'live' || auction.phase === 'ended')
 const source = computed<Source>(() => {
   const wanted = route.query.source
@@ -63,7 +68,12 @@ const source = computed<Source>(() => {
 })
 const sourceModel = computed<Source>({
   get: () => (source.value === 'auction' && !hasAuction.value ? 'own' : source.value),
-  set: (value) => void router.replace({ query: { ...route.query, source: value } }),
+  set: (value) => {
+    // The debug flag is not carried along: it is for the page it was typed on.
+    const { wheelDebug: _debug, ...query } = route.query
+    void _debug
+    void router.replace({ query: { ...query, source: value } })
+  },
 })
 const sourceOptions = computed(() => [
   { value: 'auction' as const, label: t('wheel.sourceAuction'), disabled: !hasAuction.value },
@@ -91,6 +101,9 @@ function onFrame(frame: PlaybackFrame) {
 }
 
 async function onReveal(spin: Spin) {
+  // Announce exactly what the result card shows: an own spin whose list changed meanwhile
+  // shows no card, so it is not announced either.
+  if (!isAuction.value && !own.spinCurrent) return
   const name = winnerNameOf(spin)
   announcement.value = ''
   await nextTick()
@@ -190,10 +203,18 @@ async function spin() {
       },
     })
   } catch (error) {
-    toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
+    // Pending edits that could not be saved were already explained by the store's notice.
+    if (error instanceof OwnWheelSaveError) return
+    toast.show({ message: ownSpinErrorMessage(error), tone: 'danger' })
   } finally {
     if (retrying !== undefined) toast.dismiss(retrying)
   }
+}
+
+function ownSpinErrorMessage(error: unknown): string {
+  if (isApiError(error, CodeConflict)) return t('ownList.conflict')
+  if (isApiError(error, CodeSpinStale)) return t('ownList.spinStale')
+  return commandErrorMessage(error, t, undefined, fmt.num)
 }
 
 function pauseTimer() {
@@ -228,6 +249,29 @@ const subtitle = computed(() =>
 
 // ── confirm ──
 const confirmOpen = ref(false)
+const stageCard = ref<HTMLElement>()
+
+// A newer spin replaces the one being confirmed: close the dialog for good (it must never
+// reopen for the next result) and put focus back on the Spin button.
+watch(
+  () => revealed.value?.spin.id,
+  async () => {
+    if (!confirmOpen.value) return
+    confirmOpen.value = false
+    await nextTick()
+    stageCard.value?.querySelector<HTMLElement>('[data-test="wheel-spin"]')?.focus()
+  },
+)
+
+// Confirmed: the Confirm button is gone, so focus moves to the result's heading (unless the
+// user is already elsewhere, e.g. another tab confirmed).
+watch(confirmedSpin, async (now, before) => {
+  if (!now || before) return
+  await nextTick()
+  const active = document.activeElement
+  if (active && active !== document.body && !stageCard.value?.contains(active)) return
+  document.getElementById('wheel-winner-name')?.focus()
+})
 
 // ── lifecycle ──
 watch(
@@ -236,6 +280,8 @@ watch(
     if (!notice) return
     if (notice.kind === 'conflict')
       toast.show({ message: t('ownList.conflict'), tone: 'danger', duration: 10000 })
+    else if (notice.kind === 'tooBig')
+      toast.show({ message: t('ownList.tooBig'), tone: 'danger', duration: 10000 })
     else
       toast.show({
         message: `${t('ownList.saveFailed')} ${commandErrorMessage(notice.error, t, undefined, fmt.num)}`,
@@ -330,7 +376,7 @@ onBeforeUnmount(() => {
       </ABanner>
 
       <div class="wheel__layout">
-        <section class="wheel__stage-card" :aria-label="t('wheel.title')">
+        <section ref="stageCard" class="wheel__stage-card" :aria-label="t('wheel.title')">
           <div class="wheel__stage">
             <WheelCanvas ref="canvas" :model="model" :label="wheelLabel" missing-name="—" />
             <span class="wheel__pointer" aria-hidden="true" />
@@ -413,7 +459,7 @@ onBeforeUnmount(() => {
           >
             <ASkeleton v-for="n in 4" :key="n" shape="block" height="34px" />
           </section>
-          <OwnListEditor v-if="!isAuction && own.phase === 'ready'" />
+          <OwnListEditor v-if="!isAuction && own.phase === 'ready'" :locked="spinning" />
           <WheelSlotList :model="model" :hidden="hideAmounts" :winner="winnerSlot" />
         </div>
       </div>

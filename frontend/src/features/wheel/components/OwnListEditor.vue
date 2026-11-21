@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AIconButton, AInput, AModal, ATextarea, useToast } from '@/shared/ui'
 import { MaxBidAmount, MaxWheelItems, type WheelItem } from '@/shared/api/contract'
@@ -10,6 +10,7 @@ import { useCommand } from '@/features/auction/useCommand'
 import { useOwnWheelStore } from '../store'
 import {
   cleanWheelName,
+  decodeImportFile,
   MaxWheelImportBytes,
   parseWheelFile,
   parseWheelText,
@@ -20,8 +21,11 @@ import {
 /**
  * The own wheel list (M2-04): edit names and amounts, paste `name,amount` lines, import a
  * `.txt`/`.csv` file, copy the auction's lots, clear, and add the list to the auction as lots.
- * Every change saves itself after a pause (the store).
+ * Every change saves itself after a pause (the store). Read-only while the list is spinning:
+ * the result belongs to the list as it was spun.
  */
+const props = defineProps<{ locked?: boolean }>()
+
 const { t } = useI18n()
 const fmt = useFormat()
 const toast = useToast()
@@ -32,20 +36,47 @@ const addCommand = useCommand()
 const items = computed(() => wheel.items)
 const room = computed(() => Math.max(0, MaxWheelItems - items.value.length))
 
+// ── stable row keys ──
+// Items are plain {name, amount} objects. Each gets a client-side id by identity; an edited
+// item takes over the id of the one it replaces, and the store keeps equal items' identity
+// across saves, so rows are never remounted while someone types in them.
+const ids = new WeakMap<WheelItem, string>()
+let nextId = 0
+function keyOf(item: WheelItem): string {
+  let id = ids.get(item)
+  if (!id) {
+    id = `r${(nextId += 1)}`
+    ids.set(item, id)
+  }
+  return id
+}
+
+/** Rows rendered at once (the list holds up to 2,000); "Show more" adds a page. */
+const pageSize = 200
+const shownCount = ref(pageSize)
+const shownItems = computed(() => items.value.slice(0, shownCount.value))
+const table = ref<HTMLElement>()
+
 // ── row edits ──
 function update(index: number, change: Partial<WheelItem>) {
   const next = [...items.value]
   const current = next[index]
   if (!current) return
-  next[index] = { ...current, ...change }
+  const replaced = { ...current, ...change }
+  ids.set(replaced, keyOf(current))
+  next[index] = replaced
   wheel.setItems(next)
 }
 
 function renameAt(index: number, event: Event) {
   const input = event.target as HTMLInputElement
-  const name = cleanWheelName(input.value)
   const current = items.value[index]
   if (!current) return
+  if (props.locked) {
+    input.value = current.name
+    return
+  }
+  const name = cleanWheelName(input.value)
   if (!name) {
     input.value = current.name
     toast.show({ message: t('ownList.addInvalid', { max: fmt.num(MaxBidAmount) }), tone: 'danger' })
@@ -57,20 +88,32 @@ function renameAt(index: number, event: Event) {
 
 function setAmountAt(index: number, event: Event) {
   const input = event.target as HTMLInputElement
-  const amount = parseAmount(input.value)
   const current = items.value[index]
   if (!current) return
-  if (!validWheelAmount(amount)) {
+  const amount = parseAmount(input.value)
+  if (props.locked || !validWheelAmount(amount)) {
     input.value = String(current.amount)
-    toast.show({ message: t('ownList.addInvalid', { max: fmt.num(MaxBidAmount) }), tone: 'danger' })
+    if (!props.locked)
+      toast.show({
+        message: t('ownList.addInvalid', { max: fmt.num(MaxBidAmount) }),
+        tone: 'danger',
+      })
     return
   }
   input.value = String(amount)
   if (amount !== current.amount) update(index, { amount })
 }
 
-function removeAt(index: number) {
+async function removeAt(index: number) {
+  if (props.locked) return
   wheel.setItems(items.value.filter((_, i) => i !== index))
+  // Focus stays in the table: the row that took this place (or the new last row), else the
+  // add form.
+  await nextTick()
+  const buttons = table.value?.querySelectorAll<HTMLElement>('[data-test="own-remove"]') ?? []
+  const target = buttons[Math.min(index, buttons.length - 1)]
+  if (target) target.focus()
+  else nameInput.value?.focus()
 }
 
 // ── add one ──
@@ -80,6 +123,7 @@ const addError = ref('')
 const nameInput = ref<InstanceType<typeof AInput>>()
 
 function addOne() {
+  if (props.locked) return
   const name = cleanWheelName(newName.value)
   const amount = newAmount.value.trim() === '' ? 1 : parseAmount(newAmount.value)
   if (!name || !validWheelAmount(amount) || room.value === 0) {
@@ -97,6 +141,8 @@ function addOne() {
 const pasted = ref('')
 const importResult = ref<WheelImportResult | null>(null)
 const fileError = ref('')
+const fileNote = ref('')
+const pasteTooBig = computed(() => pasted.value.length > MaxWheelImportBytes)
 
 function append(result: WheelImportResult) {
   importResult.value = result
@@ -113,6 +159,7 @@ function append(result: WheelImportResult) {
 }
 
 function addPasted() {
+  if (props.locked || pasteTooBig.value || !pasted.value.trim()) return
   append(parseWheelText(pasted.value, room.value))
   if (importResult.value && importResult.value.issues.length === 0) pasted.value = ''
 }
@@ -121,13 +168,19 @@ async function readFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   fileError.value = ''
-  if (!file) return
+  fileNote.value = ''
+  if (!file || props.locked) {
+    input.value = ''
+    return
+  }
   try {
     if (file.size > MaxWheelImportBytes) {
       fileError.value = t('ownList.fileTooBig', { size: fmt.num(MaxWheelImportBytes / 1024) })
       return
     }
-    append(parseWheelFile(file.name, await file.text(), room.value))
+    const decoded = decodeImportFile(await file.arrayBuffer())
+    if (decoded.encoding !== 'utf-8') fileNote.value = t('ownList.fileEncoding')
+    append(parseWheelFile(file.name, decoded.text, room.value))
   } catch {
     fileError.value = t('ownList.readFailed')
   } finally {
@@ -148,20 +201,28 @@ const askOpen = computed({
   },
 })
 
+const lotsWithPoints = computed(() => auction.orderedLots.filter((lot) => lot.effective > 0))
 const auctionItems = computed<WheelItem[]>(() =>
-  auction.orderedLots
-    .filter((lot) => lot.effective > 0)
+  lotsWithPoints.value
     .slice(0, MaxWheelItems)
     .map((lot) => ({ name: lot.name, amount: Math.min(lot.effective, MaxBidAmount) })),
+)
+/** Lots that do not fit the list (beyond 2,000) and amounts cut to 10⁹ by the copy. */
+const copyTruncated = computed(() => Math.max(0, lotsWithPoints.value.length - MaxWheelItems))
+const copyClamped = computed(
+  () =>
+    lotsWithPoints.value.slice(0, MaxWheelItems).filter((l) => l.effective > MaxBidAmount).length,
 )
 const canUseAuction = computed(() => auction.isLive)
 
 function copyFromAuction() {
+  if (props.locked) return
   if (auctionItems.value.length === 0) {
     toast.show({ message: t('ownList.nothingToCopy') })
     return
   }
-  if (items.value.length > 0) asking.value = 'copy'
+  if (items.value.length > 0 || copyTruncated.value > 0 || copyClamped.value > 0)
+    asking.value = 'copy'
   else doCopy()
 }
 
@@ -224,6 +285,9 @@ const status = computed(() => {
         </span>
       </p>
     </header>
+    <p v-if="locked" class="own__locked" role="status" data-test="own-locked">
+      {{ t('ownList.lockedSpinning') }}
+    </p>
 
     <form class="own__add" data-test="own-add" @submit.prevent="addOne">
       <AInput
@@ -242,14 +306,14 @@ const status = computed(() => {
         inputmode="numeric"
         class="own__add-amount"
       />
-      <AButton type="submit" size="sm" icon-start="plus" :soft-disabled="room === 0">
+      <AButton type="submit" size="sm" icon-start="plus" :soft-disabled="room === 0 || locked">
         {{ t('ownList.add') }}
       </AButton>
       <p v-if="addError" class="own__error" role="alert">{{ addError }}</p>
     </form>
 
     <p v-if="items.length === 0" class="own__empty">{{ t('ownList.empty') }}</p>
-    <div v-else class="own__table-wrap">
+    <div v-else ref="table" class="own__table-wrap">
       <table class="own__table" data-test="own-table">
         <caption class="a-visually-hidden">
           {{
@@ -266,12 +330,13 @@ const status = computed(() => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(item, index) in items" :key="`${index}:${item.name}`" class="own__row">
+          <tr v-for="(item, index) in shownItems" :key="keyOf(item)" class="own__row">
             <td>
               <input
                 class="own__cell"
                 :value="item.name"
                 maxlength="200"
+                :readonly="locked"
                 :aria-label="t('ownList.nameLabel', { n: index + 1 })"
                 @change="renameAt(index, $event)"
               />
@@ -281,6 +346,7 @@ const status = computed(() => {
                 class="own__cell own__cell--num a-num"
                 :value="item.amount"
                 inputmode="numeric"
+                :readonly="locked"
                 :aria-label="t('ownList.amountLabel', { n: index + 1 })"
                 @change="setAmountAt(index, $event)"
               />
@@ -291,12 +357,29 @@ const status = computed(() => {
                 size="sm"
                 variant="ghost"
                 :label="t('ownList.remove', { name: item.name })"
+                :soft-disabled="locked"
+                data-test="own-remove"
                 @click="removeAt(index)"
               />
             </td>
           </tr>
         </tbody>
       </table>
+      <AButton
+        v-if="items.length > shownCount"
+        size="sm"
+        variant="ghost"
+        class="own__more"
+        data-test="own-more"
+        @click="shownCount += pageSize"
+      >
+        {{
+          t('ownList.showMore', {
+            shown: fmt.num(shownCount),
+            total: fmt.num(items.length),
+          })
+        }}
+      </AButton>
     </div>
     <p class="own__total a-num">
       {{
@@ -320,9 +403,9 @@ const status = computed(() => {
         <AButton
           size="sm"
           variant="secondary"
-          :soft-disabled="!pasted.trim()"
+          :soft-disabled="!pasted.trim() || pasteTooBig || locked"
           data-test="own-paste-add"
-          @click="pasted.trim() && addPasted()"
+          @click="addPasted"
         >
           {{ t('ownList.pasteAdd') }}
         </AButton>
@@ -331,11 +414,18 @@ const status = computed(() => {
           <input
             type="file"
             accept=".txt,.csv,text/plain,text/csv"
+            :disabled="locked"
             data-test="own-file"
             @change="readFile"
           />
         </label>
+        <p v-if="pasteTooBig" class="own__error" role="alert" data-test="own-paste-too-big">
+          {{ t('ownList.pasteTooBig', { size: fmt.num(MaxWheelImportBytes / 1024) }) }}
+        </p>
         <p v-if="fileError" class="own__error" role="alert">{{ fileError }}</p>
+        <p v-if="fileNote" class="own__hint" role="status" data-test="own-file-note">
+          {{ fileNote }}
+        </p>
         <ul
           v-if="shownIssues.length || importResult?.overflow"
           class="own__issues"
@@ -365,7 +455,7 @@ const status = computed(() => {
         size="sm"
         variant="secondary"
         icon-start="split"
-        :soft-disabled="!canUseAuction"
+        :soft-disabled="!canUseAuction || locked"
         data-test="own-copy"
         @click="canUseAuction && copyFromAuction()"
       >
@@ -375,7 +465,7 @@ const status = computed(() => {
         size="sm"
         variant="secondary"
         icon-start="gavel"
-        :soft-disabled="!canUseAuction || items.length === 0"
+        :soft-disabled="!canUseAuction || items.length === 0 || locked"
         data-test="own-add-to-auction"
         @click="canUseAuction && items.length > 0 && (asking = 'add')"
       >
@@ -385,9 +475,9 @@ const status = computed(() => {
         size="sm"
         variant="ghost"
         icon-start="trash"
-        :soft-disabled="items.length === 0"
+        :soft-disabled="items.length === 0 || locked"
         data-test="own-clear"
-        @click="items.length > 0 && (asking = 'clear')"
+        @click="items.length > 0 && !locked && (asking = 'clear')"
       >
         {{ t('ownList.clear') }}
       </AButton>
@@ -415,6 +505,24 @@ const status = computed(() => {
                 items: fmt.count('items', items.length),
                 lots: fmt.count('lots', auctionItems.length),
               })
+            }}
+          </p>
+          <p v-if="copyTruncated" class="own__warning" data-test="own-copy-truncated">
+            {{
+              t(
+                'ownList.copyTruncated',
+                { n: fmt.num(copyTruncated), max: fmt.num(MaxWheelItems) },
+                copyTruncated,
+              )
+            }}
+          </p>
+          <p v-if="copyClamped" class="own__warning" data-test="own-copy-clamped">
+            {{
+              t(
+                'ownList.copyClamped',
+                { n: fmt.num(copyClamped), max: fmt.num(MaxBidAmount) },
+                copyClamped,
+              )
             }}
           </p>
         </template>
@@ -532,6 +640,18 @@ const status = computed(() => {
 
 .own__add-amount {
   flex: 0 1 96px;
+}
+
+.own__locked,
+.own__warning {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-warning-soft);
+  font-size: var(--font-size-md);
+}
+
+.own__more {
+  width: 100%;
 }
 
 .own__error {

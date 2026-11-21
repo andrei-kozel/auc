@@ -17,6 +17,8 @@ import {
 } from '@/features/auction/__fixtures__/builders'
 import { commands, me, summaryOf } from '@/features/auction/__tests__/boardHarness'
 import WheelView from '../views/WheelView.vue'
+import { useOwnWheelStore } from '../store'
+import { useToast } from '@/shared/ui'
 
 const lots = [
   lot('l1', 1, 'Elden Ring', [bid('b1', 100)]),
@@ -44,6 +46,7 @@ async function mountWheel(
     path?: string
     routes?: Record<string, Handler>
     noAuction?: boolean
+    attach?: boolean
   } = {},
 ) {
   const state = options.state ?? buildState({ seq: 10, lots })
@@ -61,7 +64,10 @@ async function mountWheel(
     },
     ...options.routes,
   })
-  const view = await mountView(WheelView, options.path ?? '/wheel', { me })
+  const view = await mountView(WheelView, options.path ?? '/wheel', {
+    me,
+    attach: options.attach ?? true,
+  })
   mounted.push(view.wrapper)
   await flushPromises()
   if (!options.noAuction) fake.snapshot(state.auction.id, state)
@@ -78,6 +84,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
+  useToast().clearAll()
   setRealtimeClient(undefined)
   document.body.innerHTML = ''
   vi.useRealTimers()
@@ -265,5 +272,236 @@ describe('WheelView — own list', () => {
     await flushPromises()
     // The list is empty (version 0) while the spin was drawn on it: still shown as the result.
     expect(wrapper.find('[data-test="wheel-winner-name"]').text()).toBe('Zed')
+  })
+})
+
+describe('WheelView — review regressions', () => {
+  it('never reopens the confirm dialog for a newer spin; focus returns to Spin (M2)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    const { wrapper, fake, state } = await mountWheel()
+    const a = buildSpin(lots, 500, { seq: 11, startAtMs: clock, durationMs: 4000 })
+    fake.events(state.auction.id, [spinEvent(11, a)])
+    clock += 4500
+    vi.advanceTimersByTime(4500)
+    await flushPromises()
+    await wrapper.find('[data-test="wheel-confirm"]').trigger('click')
+    await flushPromises()
+    expect(page().find('[data-test="wheel-confirm-form"]').exists()).toBe(true)
+
+    const b = { ...buildSpin(lots, 50, { seq: 12, startAtMs: clock, durationMs: 4000 }), id: 'b' }
+    fake.events(state.auction.id, [spinEvent(12, b)])
+    await flushPromises()
+    expect(page().find('[data-test="wheel-confirm-form"]').exists()).toBe(false)
+    expect(document.activeElement?.getAttribute('data-test')).toBe('wheel-spin')
+    clock += 4500
+    vi.advanceTimersByTime(4500)
+    await flushPromises()
+    expect(page().find('[data-test="wheel-confirm-form"]').exists()).toBe(false)
+  })
+
+  it('moves focus to the result heading once the confirmed auction ends', async () => {
+    const spun = buildSpin(lots, 0, { seq: 9, startAtMs: T0_MS - 60_000 })
+    const { wrapper, fake, state } = await mountWheel({
+      state: buildState({ seq: 10, lots, spin: spun }),
+    })
+    ;(wrapper.find('[data-test="wheel-confirm"]').element as HTMLElement).focus()
+    const ended = {
+      ...state.auction,
+      status: 'ended',
+      winner: {
+        lotId: 'l1',
+        lotName: 'Elden Ring',
+        total: 100,
+        effective: 100,
+        method: 'wheel',
+        poolTotal: 1000,
+        atOrBelow: 100,
+        spinSeq: 9,
+      },
+    }
+    fake.events(state.auction.id, [
+      {
+        seq: 11,
+        type: 'AuctionEnded',
+        at: T0,
+        actor: { kind: 'streamer' },
+        ops: [
+          { op: 'auction', auction: ended },
+          { op: 'spin.current', current: false },
+        ],
+      },
+    ])
+    await flushPromises()
+    expect(wrapper.find('[data-test="wheel-confirm"]').exists()).toBe(false)
+    expect(document.activeElement?.id).toBe('wheel-winner-name')
+  })
+
+  it('does not announce an own result after the list changed mid-spin; the editor is read-only while spinning (M3)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    const items = [
+      { name: 'Alice', amount: 1 },
+      { name: 'Bob', amount: 3 },
+    ]
+    const { wrapper } = await mountWheel({
+      noAuction: true,
+      routes: {
+        'GET /api/v1/wheel': () => json(200, { version: 1, items, spin: null }),
+        'PUT /api/v1/wheel': () =>
+          json(200, { version: 2, items: [{ name: 'Alice', amount: 2 }, items[1]], spin: null }),
+      },
+    })
+    const s = buildSpin(
+      [
+        { id: '', name: 'Alice', effective: 1 },
+        { id: '', name: 'Bob', effective: 3 },
+      ],
+      2,
+      { startAtMs: clock, durationMs: 4000, current: true },
+    )
+    emitWheelMessage({ version: 1, spin: s })
+    await flushPromises()
+    expect(wrapper.find('[data-test="own-locked"]').exists()).toBe(true)
+    const name = wrapper.find('[data-test="own-table"] input')
+    expect(name.attributes('readonly')).toBeDefined()
+    // A change that still gets through (another tab, the store) hides the result: no card, no announcement.
+    useOwnWheelStore().setItems([{ name: 'Alice', amount: 2 }, items[1]!])
+    clock += 4500
+    vi.advanceTimersByTime(4500)
+    await flushPromises()
+    expect(wrapper.find('[data-test="wheel-winner"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="wheel-announcer"]').text()).toBe('')
+    expect(wrapper.find('[data-test="own-locked"]').exists()).toBe(false)
+  })
+
+  it('keeps focus when a name is renamed and Tab moves to the amount (M4)', async () => {
+    const { wrapper } = await mountWheel({
+      noAuction: true,
+      routes: {
+        'GET /api/v1/wheel': () =>
+          json(200, {
+            version: 1,
+            items: [
+              { name: 'Alice', amount: 1 },
+              { name: 'Bob', amount: 2 },
+            ],
+            spin: null,
+          }),
+        'PUT /api/v1/wheel': () =>
+          json(200, {
+            version: 2,
+            items: [
+              { name: 'Alicia', amount: 1 },
+              { name: 'Bob', amount: 2 },
+            ],
+            spin: null,
+          }),
+      },
+    })
+    const inputs = wrapper.findAll('[data-test="own-table"] input')
+    expect(inputs).toHaveLength(4)
+    const name = inputs[0]!.element as HTMLInputElement
+    const amount = inputs[1]!.element as HTMLInputElement
+    name.value = 'Alicia'
+    amount.focus()
+    name.dispatchEvent(new Event('change'))
+    await flushPromises()
+    expect(document.activeElement).toBe(amount)
+    await useOwnWheelStore().flush()
+    await flushPromises()
+    expect(document.activeElement).toBe(amount)
+    expect(wrapper.findAll('[data-test="own-table"] input')[0]!.element).toBe(name)
+  })
+
+  it('after removing a row, focus goes to the row that took its place (M4)', async () => {
+    const { wrapper } = await mountWheel({
+      noAuction: true,
+      routes: {
+        'GET /api/v1/wheel': () =>
+          json(200, {
+            version: 1,
+            items: [
+              { name: 'A', amount: 1 },
+              { name: 'B', amount: 1 },
+              { name: 'C', amount: 1 },
+            ],
+            spin: null,
+          }),
+      },
+    })
+    const rowsBefore = wrapper.findAll('[data-test="own-table"] tbody tr')
+    const bRow = rowsBefore[1]!.element
+    const remove = () => wrapper.findAll('[data-test="own-remove"]')
+    await remove()[0]!.trigger('click')
+    await flushPromises()
+    // Row B kept its element (stable keys) and its remove button has focus.
+    expect(wrapper.findAll('[data-test="own-table"] tbody tr')[0]!.element).toBe(bRow)
+    expect(document.activeElement).toBe(remove()[0]!.element)
+    await remove()[1]!.trigger('click') // the last row: focus moves to the new last row
+    await flushPromises()
+    expect(document.activeElement).toBe(remove()[0]!.element)
+  })
+
+  it('shows the debug overlay only in dev builds and drops the flag when switching source', async () => {
+    const dev = await mountWheel({ path: '/wheel?wheelDebug=1' })
+    expect(dev.wrapper.find('[data-test="wheel-debug"]').exists()).toBe(true)
+    const own = dev.wrapper.findAll('[data-test="wheel-source"] [role="radio"]')[1]
+    await own?.trigger('click')
+    await flushPromises()
+    expect(dev.router.currentRoute.value.query).toEqual({ source: 'own' })
+    for (const wrapper of mounted.splice(0)) wrapper.unmount()
+    setRealtimeClient(undefined)
+
+    vi.stubEnv('DEV', false)
+    const prod = await mountWheel({ path: '/wheel?wheelDebug=1' })
+    expect(prod.wrapper.find('[data-test="wheel-debug"]').exists()).toBe(false)
+    vi.unstubAllEnvs()
+  })
+
+  it('own list: a conflict says so in own-list words; a failed save before a spin toasts once', async () => {
+    let putCalls = 0
+    const { wrapper } = await mountWheel({
+      noAuction: true,
+      routes: {
+        'GET /api/v1/wheel': () =>
+          json(200, { version: 1, items: [{ name: 'A', amount: 1 }], spin: null }),
+        'PUT /api/v1/wheel': () => {
+          putCalls += 1
+          return json(400, { code: 'invalid', message: '' })
+        },
+        'POST /api/v1/wheel/spin': () => json(409, { code: 'conflict', message: '', seq: 2 }),
+      },
+    })
+    const toasts = useToast()
+    useOwnWheelStore().setItems([{ name: 'B', amount: 1 }])
+    await wrapper.find('[data-test="wheel-spin"]').trigger('click')
+    await flushPromises()
+    expect(putCalls).toBe(1)
+    expect(toasts.toasts.filter((x) => x.tone === 'danger')).toHaveLength(1)
+    expect(toasts.toasts[0]?.message).toContain('Couldn’t save your list.')
+    toasts.clearAll()
+
+    // Now the list is clean (reloaded) and the spin itself conflicts.
+    await useOwnWheelStore().load()
+    useOwnWheelStore().$patch({ dirty: false })
+    await wrapper.find('[data-test="wheel-spin"]').trigger('click')
+    await flushPromises()
+    expect(toasts.toasts.map((x) => x.message)).toContain(
+      'Your list was changed in another tab. Showing the latest version.',
+    )
+  })
+
+  it('warns before copying when lot amounts are cut to 10⁹ (minor 4)', async () => {
+    const big = lot('l9', 9, 'Huge', [bid('b9', 1_000_000_000), bid('b10', 500_000_000)])
+    const { wrapper } = await mountWheel({
+      path: '/wheel?source=own',
+      state: buildState({ seq: 10, lots: [...lots, big] }),
+    })
+    await wrapper.find('[data-test="own-copy"]').trigger('click')
+    await flushPromises()
+    expect(page().find('[data-test="own-copy-clamped"]').text()).toContain(
+      '1 lot has more than 1,000,000,000 points',
+    )
+    await page().find('[data-test="own-ask-confirm"]').trigger('click')
+    expect(useOwnWheelStore().items).toContainEqual({ name: 'Huge', amount: 1_000_000_000 })
   })
 })
