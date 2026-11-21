@@ -2,6 +2,7 @@ package auction
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"reflect"
@@ -316,7 +317,14 @@ func TestPropertyRandomCommands(t *testing.T) {
 				g.maybeInject()
 				actor, cmd := g.command()
 				before := g.h.state.Clone()
-				if _, err := g.h.try(actor, cmd); err != nil {
+				_, err := g.h.try(actor, cmd)
+				if _, ending := cmd.(EndAuction); ending && before.Status == StatusLive && len(before.Pending) > 0 {
+					var de *Error
+					if !errors.As(err, &de) || de.Code != CodeQueueNotEmpty || de.Count != len(before.Pending) {
+						t.Fatalf("end with %d pending bids: err = %#v, want queue_not_empty", len(before.Pending), err)
+					}
+				}
+				if err != nil {
 					if CodeOf(err) == "" {
 						t.Fatalf("%T: error without a domain code: %v", cmd, err)
 					}
@@ -324,6 +332,17 @@ func TestPropertyRandomCommands(t *testing.T) {
 						t.Fatalf("%T: rejected command changed the state", cmd)
 					}
 				}
+			}
+			// Ending needs an empty queue: drain it, then end (refused ends are above).
+			if g.h.state.Status == StatusLive {
+				for len(g.h.state.Pending) > 0 {
+					g.h.do(streamer, DeletePendingBid{BidID: g.h.state.Pending[0].ID})
+				}
+				end := EndAuction{}
+				if lead := Leader(g.h.state); lead != "" {
+					end.WinnerLotID = &lead
+				}
+				g.h.do(streamer, end)
 			}
 			replayEquals(t, g.h)
 		})
