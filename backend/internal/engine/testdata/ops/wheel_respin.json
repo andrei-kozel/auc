@@ -91,17 +91,14 @@
       "slots": [
         {
           "key": "id-0001",
-          "name": "Silksong",
           "weight": 100
         },
         {
           "key": "id-0003",
-          "name": "Hades II",
           "weight": 200
         },
         {
           "key": "id-0005",
-          "name": "Celeste",
           "weight": 700
         }
       ],
@@ -155,17 +152,14 @@
             "slots": [
               {
                 "key": "id-0001",
-                "name": "Silksong",
                 "weight": 100
               },
               {
                 "key": "id-0003",
-                "name": "Hades II",
                 "weight": 200
               },
               {
                 "key": "id-0005",
-                "name": "Celeste",
                 "weight": 700
               }
             ],
@@ -295,17 +289,14 @@
       "slots": [
         {
           "key": "id-0001",
-          "name": "Silksong",
           "weight": 100
         },
         {
           "key": "id-0003",
-          "name": "Hades II",
           "weight": 200
         },
         {
           "key": "id-0005",
-          "name": "Celeste",
           "weight": 700
         }
       ],

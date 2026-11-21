@@ -50,7 +50,7 @@ func TestOpsFixturesApply(t *testing.T) {
 }
 
 // applyOps is the reference client: it applies ops in order, then sets seq per event.
-func applyOps(t *testing.T, s dto.AuctionState, events []dto.LiveEvent) dto.AuctionState {
+func applyOps(t testing.TB, s dto.AuctionState, events []dto.LiveEvent) dto.AuctionState {
 	t.Helper()
 	s = cloneState(s)
 	for _, e := range events {
@@ -126,6 +126,13 @@ func applyOps(t *testing.T, s dto.AuctionState, events []dto.LiveEvent) dto.Auct
 				}
 			case dto.OpSpin:
 				s.Spin = op.Spin
+			case dto.OpSpinCurrent:
+				if s.Spin == nil || op.Current == nil {
+					t.Fatalf("seq %d: spin.current without a spin or a value", e.Seq)
+				}
+				sp := *s.Spin
+				sp.Current = *op.Current
+				s.Spin = &sp
 			case dto.OpReset:
 				s = cloneState(*op.State)
 			default:

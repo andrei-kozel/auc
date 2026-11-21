@@ -15,7 +15,7 @@ import (
 // mem runs commands through the same Decide → differ path as the actor, without a
 // database, and keeps a client copy folded from the ops (the reference applyOps).
 type mem struct {
-	t      *testing.T
+	t      testing.TB
 	state  auction.Auction
 	v      *view
 	d      *differ
@@ -30,7 +30,7 @@ type mem struct {
 	self   string // the user's manual participant
 }
 
-func newMem(t *testing.T, ents auction.Entitlements) *mem {
+func newMem(t testing.TB, ents auction.Entitlements) *mem {
 	t.Helper()
 	m := &mem{
 		t: t, now: time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC),

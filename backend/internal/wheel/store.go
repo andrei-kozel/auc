@@ -90,7 +90,7 @@ func (r row) dto() dto.OwnWheel {
 		out.Items = []auction.WheelItem{}
 	}
 	if r.last != nil {
-		sp := dto.NewSpin(r.last.Spin, nil, r.last.ListVersion == r.version)
+		sp := dto.NewSpin(r.last.Spin, r.last.ListVersion == r.version)
 		out.Spin = &sp
 	}
 	if !r.expiresAt.IsZero() {
@@ -227,7 +227,7 @@ func (s *Store) Spin(ctx context.Context, streamerID string, req dto.OwnSpinRequ
 			r = row{} // expired: as if absent (Get or the daily job deletes it)
 		}
 		if r.last != nil && r.last.ClientSpinID == req.ClientSpinID {
-			out = SpinResult{Spin: dto.NewSpin(r.last.Spin, nil, r.last.ListVersion == r.version), Version: r.version}
+			out = SpinResult{Spin: dto.NewSpin(r.last.Spin, r.last.ListVersion == r.version), Version: r.version}
 			return nil
 		}
 		if req.Version != r.version {
@@ -255,7 +255,7 @@ func (s *Store) Spin(ctx context.Context, streamerID string, req dto.OwnSpinRequ
 			streamerID, raw, now, now.Add(TTL)); err != nil {
 			return fmt.Errorf("wheel: store spin: %w", err)
 		}
-		out = SpinResult{Spin: dto.NewSpin(sp, nil, true), Version: r.version, Fresh: true}
+		out = SpinResult{Spin: dto.NewSpin(sp, true), Version: r.version, Fresh: true}
 		return nil
 	})
 	if err != nil {

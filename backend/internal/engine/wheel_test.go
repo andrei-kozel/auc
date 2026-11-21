@@ -47,6 +47,21 @@ func (h *harness) wheelAuction(e *Engine) string {
 	return id
 }
 
+// currentOps lists the values of the spin.current ops in frames.
+func currentOps(frames []realtime.ServerMessage) []bool {
+	var out []bool
+	for _, f := range frames {
+		for _, ev := range f.Events {
+			for _, op := range ev.Ops {
+				if op.Op == dto.OpSpinCurrent {
+					out = append(out, *op.Current)
+				}
+			}
+		}
+	}
+	return out
+}
+
 func spinOps(frames []realtime.ServerMessage) []*dto.Spin {
 	var out []*dto.Spin
 	for _, f := range frames {
@@ -95,7 +110,7 @@ func TestWheelSpinReachesEverySubscriber(t *testing.T) {
 	if after.Spin == nil || after.Spin.Seq != res.Seq || !after.Spin.Current || after.Spin.Total != 1000 || len(after.Spin.Slots) != 3 {
 		t.Fatalf("spin in state = %+v", after.Spin)
 	}
-	if after.Spin.Slots[1].Name != "Hades II" || after.Spin.Slots[1].Weight != 200 || len(after.Spin.Segments) == 0 {
+	if after.Spin.Slots[1].Key != after.Lots[1].ID || after.Spin.Slots[1].Name != "" || after.Spin.Slots[1].Weight != 200 || len(after.Spin.Segments) == 0 {
 		t.Fatalf("spin slots/segments = %+v / %+v", after.Spin.Slots, after.Spin.Segments)
 	}
 	for i := range before.Lots {
@@ -307,9 +322,12 @@ func TestWheelConfirm(t *testing.T) {
 	if sp := h.state(e, id).Spin; !sp.Current {
 		t.Fatal("spin not current after the undo restored the weights")
 	}
-	frames := sub.waitFor(t, "current flips", func(f []realtime.ServerMessage) bool { return len(spinOps(f)) >= 2 })
-	if ops := spinOps(frames); ops[0].Current || !ops[len(ops)-1].Current {
-		t.Fatalf("spin ops current = %v … %v, want false … true", ops[0].Current, ops[len(ops)-1].Current)
+	frames := sub.waitFor(t, "current flips", func(f []realtime.ServerMessage) bool { return len(currentOps(f)) >= 2 })
+	if ops := currentOps(frames); len(ops) != 2 || ops[0] || !ops[1] {
+		t.Fatalf("spin.current ops = %v, want [false true]", ops)
+	}
+	if n := len(spinOps(frames)); n != 0 {
+		t.Fatalf("%d full spin ops for a current flip", n)
 	}
 
 	// Queued bids block confirming.
@@ -328,7 +346,13 @@ func TestWheelConfirm(t *testing.T) {
 	end := h.state(e, id)
 	w := end.Auction.Winner
 	slot := sp.Slots[sp.WinnerIndex]
-	if end.Auction.Status != "ended" || w == nil || w.Method != "wheel" || w.LotID != slot.Key || w.LotName != slot.Name ||
+	var winnerName string
+	for _, l := range end.Lots {
+		if l.ID == slot.Key {
+			winnerName = l.Name
+		}
+	}
+	if end.Auction.Status != "ended" || w == nil || w.Method != "wheel" || w.LotID != slot.Key || w.LotName != winnerName || winnerName == "" ||
 		w.Effective != slot.Weight || w.PoolTotal != sp.Total || w.AtOrBelow != sp.AtOrBelow || w.SpinSeq != second {
 		t.Fatalf("winner = %+v, spin %+v", w, sp)
 	}

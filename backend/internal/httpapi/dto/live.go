@@ -16,7 +16,8 @@ type AuctionState struct {
 	Pending []Bid       `json:"pending"` // queue order (arrival); the display sort is client-side
 	Limits  Limits      `json:"limits"`
 	// Spin is the latest spin of the auction wheel (kept after the end), or null. A tab that
-	// subscribes mid-spin plays it from the current progress.
+	// subscribes mid-spin plays it from the current progress. The `spin` op replaces it only
+	// when a new spin is drawn; `spin.current` flips its current flag.
 	Spin *Spin `json:"spin" tstype:"Spin | null,required"`
 }
 
@@ -127,17 +128,18 @@ type EventActor struct {
 
 // Op kinds (the exact vocabulary of §6.4).
 const (
-	OpAuction   = "auction"    // auction: replace meta
-	OpTimer     = "timer"      // timer: replace timer
-	OpLotAdd    = "lot.add"    // lot, index: insert the lot (with its bids) at index (clamped)
-	OpLotUpdate = "lot.update" // header: replace the header of an existing lot, keep its bids
-	OpLotRemove = "lot.remove" // lotId: delete the lot and its bids
-	OpLotOrder  = "lot.order"  // lotIds: replace the lot order (a permutation of existing ids)
-	OpBidAdd    = "bid.add"    // where, index, bid: insert into a lot's bids or the pending list
-	OpBidRemove = "bid.remove" // bidId: remove the bid wherever it is; unknown id → ignore
-	OpNames     = "names"      // names: set nickname of every bid whose participantId is a key
-	OpSpin      = "spin"       // spin: replace spin (a new spin, or current/slot names changed)
-	OpReset     = "reset"      // state: replace the whole state
+	OpAuction     = "auction"      // auction: replace meta
+	OpTimer       = "timer"        // timer: replace timer
+	OpLotAdd      = "lot.add"      // lot, index: insert the lot (with its bids) at index (clamped)
+	OpLotUpdate   = "lot.update"   // header: replace the header of an existing lot, keep its bids
+	OpLotRemove   = "lot.remove"   // lotId: delete the lot and its bids
+	OpLotOrder    = "lot.order"    // lotIds: replace the lot order (a permutation of existing ids)
+	OpBidAdd      = "bid.add"      // where, index, bid: insert into a lot's bids or the pending list
+	OpBidRemove   = "bid.remove"   // bidId: remove the bid wherever it is; unknown id → ignore
+	OpNames       = "names"        // names: set nickname of every bid whose participantId is a key
+	OpSpin        = "spin"         // spin: replace spin (a new spin; spin absent = null)
+	OpSpinCurrent = "spin.current" // current: set spin.current (lot weights changed or were restored)
+	OpReset       = "reset"        // state: replace the whole state
 )
 
 // WherePending is the `where` of a bid.add op that targets the pending queue.
@@ -159,4 +161,5 @@ type Op struct {
 	Names   map[string]string `json:"names,omitempty"`   // names
 	State   *AuctionState     `json:"state,omitempty"`   // reset
 	Spin    *Spin             `json:"spin,omitempty"`    // spin
+	Current *bool             `json:"current,omitempty"` // spin.current
 }

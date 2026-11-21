@@ -129,11 +129,10 @@ func links(in []auction.Link) []Link {
 	return out
 }
 
-// NewSpin builds the spin DTO. lotNames resolves the slots of the auction wheel (Key = lot
-// id) to the lots' current names; a slot without a key (own list) keeps its own name, and a
-// lot that is gone resolves to "". current is auction.SpinCurrent (auction wheel) or "the
-// list is unchanged" (own list).
-func NewSpin(s auction.Spin, lotNames map[string]string, current bool) Spin {
+// NewSpin builds the spin DTO. Slots keep the names the domain gave them: none on the
+// auction wheel (clients show the lots' current names), the item names on the own list.
+// current is auction.SpinCurrent (auction wheel) or "the list is unchanged" (own list).
+func NewSpin(s auction.Spin, current bool) Spin {
 	out := Spin{
 		ID: s.ID, Seq: s.Seq, Slots: make([]WheelSlot, len(s.Slots)), Total: s.Total,
 		StopPos: s.StopPos(), WinnerIndex: s.WinnerIndex, AtOrBelow: s.AtOrBelow,
@@ -141,11 +140,7 @@ func NewSpin(s auction.Spin, lotNames map[string]string, current bool) Spin {
 		DurationMs: s.DurationMs, Dividing: s.Dividing, Current: current,
 	}
 	for i, sl := range s.Slots {
-		name := sl.Name
-		if sl.Key != "" {
-			name = lotNames[sl.Key]
-		}
-		out.Slots[i] = WheelSlot{Key: sl.Key, Name: name, Weight: sl.Weight}
+		out.Slots[i] = WheelSlot{Key: sl.Key, Name: sl.Name, Weight: sl.Weight}
 	}
 	segs := s.Segments()
 	out.Segments = make([]WheelSegment, len(segs))
