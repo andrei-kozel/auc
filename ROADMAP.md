@@ -1,0 +1,223 @@
+# Roadmap
+
+This is the delivery plan for **auc** (working name). Each milestone is something that can be shipped and demoed on its own.
+- [`SPEC.md`](SPEC.md) says *what* the product does; its *Product decisions* section is binding.
+- [`docs/architecture/`](docs/architecture/) says *how* it is built.
+- [`docs/architecture/roadmap.md`](docs/architecture/roadmap.md) says when the infrastructure scales out.
+
+**Status legend:** ⬜ not started · 🟨 in progress · ✅ done · ⏸ parked
+
+**IDs:** every story has a stable ID (`M1-03`). Use it in branch names (`m1-03-timer`), commit messages and PR titles. IDs are never reused or renumbered; a milestone added later gets the next free number, even if it runs earlier.
+
+## Milestones at a glance
+
+| # | Milestone | Outcome | Depends on | Status |
+| --- | --- | --- | --- | --- |
+| M0 | Foundations | Repo, CI, local dev, architecture, design system, Twitch login | — | 🟨 |
+| M1 | Live auction core | One streamer runs an auction with manual bids, timer and top-bid winner | M0 | ⬜ |
+| M2 | Wheel | Weighted wheel picks a winner, random drawn on the server | M1 | ⬜ |
+| M3 | First integration | Twitch channel-point bids arrive in the queue with no browser open | M1 | ⬜ |
+| M4 | Moderators | Invite links, permissions, event log, undo and rollback | M1 | ⬜ |
+| M5 | Public pages and admin | Public history and live board, streamer dashboard, admin area | M1, M3 | ⬜ |
+| M9 | Billing | Free and Pro plans through Paddle, enforced on the server | M5 | ⬜ |
+| M6 | AI enrichment | Links and 1–10 rule scores on incoming bids (Pro) | M3, M9 | ⬜ |
+| M7 | Breadth | Dropout and battle wheels, tip services, Kick, verifiable random | M2, M3 | ⬜ |
+| M8 | Launch hardening | Load-tested, DDoS protection, GDPR review, monitoring | All | ⬜ |
+
+```mermaid
+graph LR
+  M0 --> M1
+  M1 --> M2
+  M1 --> M3
+  M1 --> M4
+  M1 --> M5
+  M3 --> M5
+  M5 --> M9
+  M3 --> M6
+  M9 --> M6
+  M2 --> M7
+  M3 --> M7
+  M4 --> M8
+  M6 --> M8
+  M7 --> M8
+  M9 --> M8
+```
+
+M2, M3 and M4 can run in parallel once M1 is done. The first target is **M0–M3**.
+
+---
+
+## M0 — Foundations
+
+**Goal:** anyone can clone the repo, run it locally, log in with Twitch, and find every decision written down.
+
+- [x] M0-01 Monorepo scaffold: `backend/` (Go), `frontend/` (Vue 3 + TS + Pinia), `docker-compose.yml`, `Makefile`
+- [x] M0-02 Functional spec in `SPEC.md`, including *Product decisions*
+- [x] M0-03 Architecture docs and ADRs in `docs/architecture/`
+- [ ] M0-04 Apply the scaffold changes recommended in [`docs/architecture/README.md`](docs/architecture/README.md):
+    - [ ] `ROLES`-based startup, ordered drain on shutdown, clear server timeouts on WebSocket upgrade
+    - [ ] Config: `ENV`, `ROLES`, `INSTANCE_ID`, trusted proxies (Cloudflare), allowed origins, secrets, limits
+    - [ ] Pure `internal/auction` domain (commands, events, apply, undo, wheel); public vs privileged response types
+    - [ ] Events reference a participant id; nicknames and bid messages live in separate `participants` and `bid_texts` tables, so GDPR erasure never edits the event log (ADR-0004, ADR-0013)
+    - [ ] Replace `internal/ws` with `internal/realtime` on `coder/websocket`
+    - [ ] Router groups `/api/public`, `/api/v1`, `/ws`, `/webhooks`, `/internal` + middleware
+    - [ ] Dependencies: pgx v5, River, goose, x/oauth2, x/time/rate, Prometheus
+    - [ ] Docker/compose/Makefile changes; frontend WebSocket client and generated API types
+- [ ] M0-05 Private GitHub repository; GitHub Actions CI: `go vet`, `go test`, `npm run lint`, `npm run type-check`, `npm run test:unit`, build both apps
+- [ ] M0-06 Database migrations tool and first migration
+- [ ] M0-07 Twitch OAuth login; streamer picks a unique handle at signup; no email stored
+- [ ] M0-08 `.env.example` and secrets handling; integration tokens encrypted at rest
+- [ ] M0-09 Design system in `frontend/src/shared/ui/` (tokens, base components, `/design-system` preview) from `docs/ui/`; documented in `docs/design-system.md`
+
+**Done when:** `make dev-deps backend frontend` gives a running app with Twitch login, and CI is green on every PR.
+
+## M1 — Live auction core
+
+**Goal:** a streamer runs a full auction by hand. The state lives on the server and appears live in every open tab.
+
+- [ ] M1-01 Auction aggregate on the server: lots, bid records, pending queue (see *Bid data model*)
+- [ ] M1-02 Commands: add/rename/delete lot, add manual bid, place pending bid into lot, create lot from bid
+- [ ] M1-03 Server-side timer stored as an end time: start, pause, reset, ±step, ×2, set exact time; auto-extend rules
+- [ ] M1-04 WebSocket: snapshot on connect, then ordered deltas; reconnect with resume
+- [ ] M1-05 Auction board UI (desktop): lot table, totals, winning chance, search, pin, bid queue with drag-to-lot
+- [ ] M1-06 Split bid (amounts, %, even, `#lot`) and merge lots, with bid records preserved
+- [ ] M1-07 Locked-percentage lots
+- [ ] M1-08 End auction by top bid; auction moves to history
+- [ ] M1-09 Auction types (Games, Movies, Series, Anime, Videos, Other, custom)
+- [ ] M1-10 Save/load/import/export auctions
+- [ ] M1-11 Hotkeys and basic appearance settings (theme, accent colour)
+- [ ] M1-12 Limits: one live auction per streamer, 10,000 bids per auction
+- [ ] M1-13 English and Russian translations; no hard-coded UI text
+
+**Done when:** two browser tabs show the same auction live, a server restart loses nothing, and every lot total equals the sum of its bids.
+
+## M2 — Wheel
+
+- [ ] M2-01 Normal wheel weighted by lot totals
+- [ ] M2-02 Random drawn on the server and the result broadcast, so every client shows the same spin
+- [ ] M2-03 Spin settings: duration (fixed/random), dividing, centre image
+- [ ] M2-04 Import participants from text/file
+- [ ] M2-05 Winner facts (chance, price-category chance); confirm winner into history
+
+**Done when:** the winner frequency over 10,000 simulated spins matches each lot's share of the total (statistical test in CI).
+
+## M3 — First integration (Twitch channel points)
+
+- [ ] M3-01 Twitch EventSub subscription for channel-point redemptions; tokens stored encrypted
+- [ ] M3-02 Reward management: create/update rewards ("prefix + cost"), bind rewards to the timer
+- [ ] M3-03 Idempotent ingestion by redemption id into the inbox; survives restarts
+- [ ] M3-04 Auto-add strategy (Always / When matches / Never); bid name from message or username
+- [ ] M3-05 Accept or refund redemptions (single and bulk: all, all except winner, all except first)
+- [ ] M3-06 Hold payments that arrive with no open auction for the next one (setting, default on)
+- [ ] M3-07 Integration status in the UI (active / paused / reconnecting / error)
+
+**Done when:** a test redemption shows up within 2 s, and duplicate deliveries never double-count.
+
+## M4 — Moderators
+
+- [ ] M4-01 Invite links (single use, 24 h); import Twitch channel moderators
+- [ ] M4-02 Permission model with presets (Helper, Moderator, Co-host) and per-permission toggles
+- [ ] M4-03 Enforce permissions on every server command, not only in the UI
+- [ ] M4-04 Event log with actor, before/after, filter by person and type
+- [ ] M4-05 Undo one action, with detection of dependent events
+- [ ] M4-06 Roll back to a point; the rollback itself can be undone
+- [ ] M4-07 Live "who did what" badges for the streamer
+- [ ] M4-08 Moderator view works on a phone (360 px)
+
+**Done when:** a moderator without *Delete* gets a server-side rejection, and rollback to any event reproduces that exact state.
+
+## M5 — Public pages, dashboard and admin
+
+- [ ] M5-01 Public history `/@handle`: auction list, detail, winners, links
+- [ ] M5-02 Public live board `/@handle/live`: polled snapshot cached at Cloudflare; totals can be hidden; no per-person amounts
+- [ ] M5-03 Most active participants and most popular lots (matched by link)
+- [ ] M5-04 Visibility rules: amounts never public; nickname list off by default; private page; hidden auctions
+- [ ] M5-05 Streamer dashboard (Pro): auction count, totals, active viewers, popular lots per type, winners, activity heatmap
+- [ ] M5-06 Viewer profile (streamer-only): one viewer's bids across auctions
+- [ ] M5-07 Report link on public pages; profanity filter on lot names and nicknames (streamer can switch off)
+- [ ] M5-08 Admin area: user lookup, plan and trial changes, blocking, reports, erasure requests, audit log
+- [ ] M5-09 GDPR erasure: nickname → "Anonymous" everywhere, messages deleted, amounts kept, logged
+- [ ] M5-10 Retention job: bid messages deleted after 12 months
+- [ ] M5-11 Test public page load from Russia through Cloudflare; decide on mitigation if throttled
+- [ ] M5-12 Public pages, dashboard and moderator view checked at 360 px
+
+**Done when:** repeat visits to public pages are served from Cloudflare with no backend hit, and dashboard figures reconcile with the raw bid records.
+
+## M9 — Billing
+
+- [ ] M9-01 Register the enskild firma; Paddle seller account approved
+- [ ] M9-02 Plans: Free and Pro (€4/month, €40/year), 14-day trial for new streamers
+- [ ] M9-03 Paddle checkout and customer portal; webhooks (signed, idempotent) update subscription state
+- [ ] M9-04 Plan limits enforced on the server: integrations, moderators, AI-checked bids, dashboard, verifiable random
+- [ ] M9-05 Upgrade prompts and plan page in the UI
+- [ ] M9-06 Terms of service and privacy policy published
+
+**Done when:** a test subscription unlocks Pro within seconds of payment, and a cancelled one falls back to Free at the end of the period.
+
+## M6 — AI enrichment (Pro)
+
+- [ ] M6-01 Check the terms and APIs of catalogue sources (Steam, Epic, Shikimori, MyAnimeList, Kinopoisk, IMDb, TMDB, HowLongToBeat) and choose the allowed list
+- [ ] M6-02 Eval on real bid messages to choose the Claude model (Haiku first); set the monthly AI-checked-bid count for Pro
+- [ ] M6-03 Identify title and type from the message text only (no nickname sent), with confidence
+- [ ] M6-04 Look up links from the allowed sources
+- [ ] M6-05 Rule editor: hard rules and weighted soft rules per auction type
+- [ ] M6-06 Score 1–10 with per-rule reasons; thresholds for auto-add, review and reject
+- [ ] M6-07 Review queue UI; override with an audit entry
+- [ ] M6-08 Cache per title; fall back to the manual queue on failure, timeout or used-up allowance
+
+**Done when:** a bid is never lost or blocked by an AI failure, and on a labelled test set of bid messages the scores agree with the streamer's rules.
+
+## M7 — Breadth
+
+- [ ] M7-01 Dropout wheel (simulated and classic)
+- [ ] M7-02 Battle Royale wheel with grouping
+- [ ] M7-03 Verifiable random (random.org signed tickets, Pro)
+- [ ] M7-04 StreamElements tips
+- [ ] M7-05 Streamlabs tips
+- [ ] M7-06 Donation Alerts
+- [ ] M7-07 Kick channel points and Kick login
+- [ ] M7-08 Ko-fi
+- [ ] M7-09 DonatePay
+- [ ] M7-10 VK Video Live and VK ID login
+- [ ] M7-11 The rest (Donli, Donate Helper, DonateX, IHAQ, MemeAlerts, Tourniquet) as demand shows
+
+## M8 — Launch hardening
+
+- [ ] M8-01 Load tests at the capacity targets in `docs/architecture/capacity.md`
+- [ ] M8-02 Cloudflare WAF and rate rules in front of all public traffic; origin accepts Cloudflare only
+- [ ] M8-03 Rate limits per IP, user and streamer; WebSocket connection caps
+- [ ] M8-04 Monitoring: Grafana Cloud (EU) metrics and alerts; GlitchTip errors with personal data scrubbed
+- [ ] M8-05 Zero-downtime deploys that keep live auctions and timers running
+- [ ] M8-06 Backups and a tested restore (Managed PostgreSQL)
+- [ ] M8-07 Security review (auth, token storage, permissions)
+- [ ] M8-09 Choose the product name and domain (candidates in `docs/naming.md`), trademark search, rename module paths and UI
+- [ ] M8-08 GDPR review by a lawyer: privacy policy, records of processing, DPAs with UpCloud, Cloudflare, Anthropic, Paddle, Grafana Labs
+
+---
+
+## Parked (not in v1)
+
+| Feature | Why parked |
+| --- | --- |
+| OBS overlays | Replaced by the public live board |
+| Video requests | Separate product area; low priority |
+| Marble auction | Niche |
+| Lucky-bid wheel | Niche |
+| Desktop app | Web app is enough |
+| Crypto payments | VAT and sanctions complexity |
+
+## Open questions
+
+| Question | Blocks | Owner |
+| --- | --- | --- |
+| Product name and domain | M8-09 (before launch) | you |
+| Can viewers log in to see their own amounts across streamers? | after M5 | — |
+| Public API with personal tokens, like the original? | after M8 | — |
+| Does Cloudflare honour a 1-second edge cache on Free/Pro, and how fast is it from Russia? | M5 | test in M5-11 |
+| Which catalogue sources are allowed by their terms? | M6 | M6-01 |
+
+## How to use this file
+
+- Tick a story when its PR is merged, and update the milestone status in the table.
+- New work goes in as a story under the right milestone with the next free ID. Never reuse an ID.
+- A decision that changes the plan updates `SPEC.md` *Product decisions* and, if architectural, gets an ADR in `docs/architecture/adr/`.

@@ -1,0 +1,22 @@
+# Local development dependencies. The architecture docs decide what runs in production.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: auc
+      POSTGRES_PASSWORD: auc
+      POSTGRES_DB: auc
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+  redis:
+    image: redis:7
+    ports: ["6379:6379"]
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgres://auc:auc@postgres:5432/auc?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+    ports: ["8080:8080"]
+    depends_on: [postgres, redis]
+volumes:
+  pgdata:

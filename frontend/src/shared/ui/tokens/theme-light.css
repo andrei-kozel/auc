@@ -1,0 +1,70 @@
+/*
+ * Light theme. Applies to any element with data-theme="light" (normally <html>, set by
+ * useTheme(); "system" preference is resolved from prefers-color-scheme in JS).
+ * Values from the design file; deviations are marked "AA:" and listed in docs/design-system.md.
+ */
+[data-theme='light'] {
+  color-scheme: light;
+
+  --color-bg: #e9e7e2;
+  --color-surface: #ffffff;
+  --color-surface-2: #f4f3ef;
+  --color-surface-3: #eae8e2;
+  --color-border: #e0ded8;
+  --color-border-strong: #858a86; /* AA: added, 3.5:1 on surface — form control edges */
+  --color-text: #191b1a;
+  --color-text-2: #565c58;
+  --color-text-3: #646a66; /* AA: design #6B716D is 4.07:1 on surface-3 */
+
+  --color-accent: #4e6b57;
+  --color-accent-2: #6e8c77;
+  --color-on-accent: #ffffff;
+  --color-accent-fg: #3d5a46;
+  --color-accent-soft: #e2eae3;
+
+  --color-success: #2a7346; /* AA: design #2E7A4C is 4.45:1 on success-soft */
+  --color-success-soft: #e1f0e6;
+  --color-warning: #94570a;
+  --color-warning-soft: #f9ead2;
+  --color-danger: #b83228;
+  --color-danger-soft: #fae2df;
+  --color-on-danger: #ffffff;
+  --color-info: #2560b3;
+  --color-info-soft: #e0eaf8;
+
+  --color-scrim: rgb(20 22 21 / 0.42);
+  --shadow-1: 0 1px 2px rgb(20 20 20 / 0.04), 0 10px 30px rgb(20 20 20 / 0.06);
+  --shadow-2: 0 2px 6px rgb(20 20 20 / 0.06), 0 24px 60px rgb(20 20 20 / 0.16);
+}
+
+[data-palette='caesar'][data-theme='light'] {
+  --color-bg: #edeae9;
+  --color-surface: #ffffff;
+  --color-surface-2: #f6f3f3;
+  --color-surface-3: #eee9e9;
+  --color-border: #e3dddd;
+  --color-text: #160f11;
+  --color-text-2: #5e5457;
+  --color-text-3: #73686b;
+  --color-accent: #6d001a;
+  --color-accent-2: #8f1f38;
+  --color-on-accent: #ffffff;
+  --color-accent-fg: #6d001a;
+  --color-accent-soft: #f5e3e7;
+}
+
+[data-palette='stratos'][data-theme='light'] {
+  --color-bg: #eceaf1;
+  --color-surface: #ffffff;
+  --color-surface-2: #f5f3f9;
+  --color-surface-3: #ece8f3;
+  --color-border: #e2deea;
+  --color-text: #130f18;
+  --color-text-2: #5b5566;
+  --color-text-3: #706a7b;
+  --color-accent: #8a3dd0;
+  --color-accent-2: #ac58e9;
+  --color-on-accent: #ffffff;
+  --color-accent-fg: #7a2fc0;
+  --color-accent-soft: #f0e5fb;
+}
