@@ -21,6 +21,21 @@ describe('settings store', () => {
     expect(merged.auctionTypes).toEqual([])
   })
 
+  it('keeps server fields the defaults lack (QA BUG-01: the centre image URL)', () => {
+    const url = 'https://cdn.example.com/hub.png'
+    const merged = withDefaults({
+      ...defaultSettings(),
+      wheel: { ...defaultSettings().wheel, centerImage: { kind: 'url', url } },
+      future: { flag: true },
+    })
+    expect(merged.wheel.centerImage).toMatchObject({ kind: 'url', url })
+    expect((merged as unknown as { future: unknown }).future).toEqual({ flag: true })
+    // Nested defaults still fill what is missing.
+    expect(withDefaults({ wheel: { dividing: 3 } }).wheel.duration).toEqual(
+      defaultSettings().wheel.duration,
+    )
+  })
+
   it('loads, then PUTs the changed copy with its version', async () => {
     const saved = { ...defaultSettings(), version: 2 }
     const { requests } = mockApi({

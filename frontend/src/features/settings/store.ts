@@ -42,15 +42,19 @@ type Plain = Record<string, unknown>
 const isPlain = (value: unknown): value is Plain =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** Fills missing fields from the defaults (the server does the same; this guards old clients). */
+/**
+ * Fills missing fields from the defaults (the server does the same; this guards old clients).
+ * Every field the server sent is kept, including optional ones the defaults do not have (e.g.
+ * `wheel.centerImage.url`); only absent or null fields take the default.
+ */
 export function withDefaults(value: unknown): Settings {
   const merge = (base: Plain, over: unknown): Plain => {
     if (!isPlain(over)) return base
     const out: Plain = { ...base }
-    for (const [key, baseValue] of Object.entries(base)) {
-      const next = over[key]
+    for (const [key, next] of Object.entries(over)) {
       if (next === undefined || next === null) continue
-      out[key] = isPlain(baseValue) ? merge(baseValue, next) : next
+      const baseValue = base[key]
+      out[key] = isPlain(baseValue) && isPlain(next) ? merge(baseValue, next) : next
     }
     return out
   }

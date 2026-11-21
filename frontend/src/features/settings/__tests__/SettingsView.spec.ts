@@ -69,6 +69,32 @@ describe('SettingsView', () => {
     })
   })
 
+  it('keeps a saved centre image URL and lets another setting be saved (QA BUG-01)', async () => {
+    const url = 'https://cdn.example.com/hub.png'
+    const stored = {
+      ...defaultSettings(),
+      version: 3,
+      wheel: { ...defaultSettings().wheel, centerImage: { kind: 'url', url } },
+    }
+    const { requests } = mockApi({
+      'GET /api/v1/settings': () => json(200, stored),
+      'PUT /api/v1/settings': (r) => json(200, { ...(r.body as object), version: 4 }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    const input = wrapper.get('[data-test="wheel-centre-url"]').element as HTMLInputElement
+    expect(input.value).toBe(url)
+    await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="settings-save"]').trigger('click')
+    await flushPromises()
+    const put = requests.find((r) => r.method === 'PUT')?.body as ReturnType<typeof defaultSettings>
+    expect(put.wheel.centerImage).toMatchObject({ kind: 'url', url })
+    expect(lastOf(useToast().toasts)?.message).toBe('Settings saved.')
+    // …and it survives the save round trip.
+    expect(useSettingsStore().settings.wheel.centerImage.url).toBe(url)
+  })
+
   it('blocks saving while a duration is invalid', async () => {
     const { requests } = mockApi({
       'GET /api/v1/settings': () => json(200, defaultSettings()),
