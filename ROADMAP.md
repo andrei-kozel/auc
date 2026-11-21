@@ -15,7 +15,7 @@ This is the delivery plan for **auc** (working name). Each milestone is somethin
 | --- | --- | --- | --- | --- |
 | M0 | Foundations | Repo, CI, local dev, architecture, design system, Twitch login | — | ✅ |
 | M1 | Live auction core | One streamer runs an auction with manual bids, timer and top-bid winner | M0 | ✅ |
-| M2 | Wheel | Weighted wheel picks a winner, random drawn on the server | M1 | ⬜ |
+| M2 | Wheel | Weighted wheel picks a winner, random drawn on the server | M1 | ✅ |
 | M3 | First integration | Twitch channel-point bids arrive in the queue with no browser open | M1 | ⬜ |
 | M4 | Moderators | Invite links, permissions, event log, undo and rollback | M1 | ⬜ |
 | M5 | Public pages and admin | Public history and live board, streamer dashboard, admin area | M1, M3 | ⬜ |
@@ -101,13 +101,17 @@ M2, M3 and M4 can run in parallel once M1 is done. The first target is **M0–M3
 
 ## M2 — Wheel
 
-- [ ] M2-01 Normal wheel weighted by lot totals
-- [ ] M2-02 Random drawn on the server and the result broadcast, so every client shows the same spin
-- [ ] M2-03 Spin settings: duration (fixed/random), dividing, centre image
-- [ ] M2-04 Import participants from text/file
-- [ ] M2-05 Winner facts (chance, price-category chance); confirm winner into history
+- [x] M2-01 Normal wheel weighted by lot totals
+- [x] M2-02 Random drawn on the server and the result broadcast, so every client shows the same spin
+- [x] M2-03 Spin settings: duration (fixed/random), dividing, centre image
+- [x] M2-04 Import participants from text/file
+- [x] M2-05 Winner facts (chance, price-category chance); confirm winner into history
 
 **Done when:** the winner frequency over 10,000 simulated spins matches each lot's share of the total (statistical test in CI).
+
+**Status (2026-11-21): done.** Built to [`docs/architecture/m2-design.md`](docs/architecture/m2-design.md) (§11 decisions, §12 changes after review and QA). The *Done when* check is stronger than asked: besides seeded χ² tests over 10,000 spins, a CI test walks every ticket through the production spin path and each lot wins exactly its share. Domain, platform and frontend were reviewed independently; two real-browser QA rounds passed every story (every tab reveals the same winner within ~30 ms, also mid-spin joiners, reduced motion and a 7 s clock skew; SIGKILL/SIGTERM mid-spin keep the result; the production build's CSP holds).
+- Product decisions: confirm a spin to end the auction (re-spin allowed); spinning is blocked while the timer runs or bids wait; the own wheel list is separate from the auction and wiped 30 days after its last change; centre image is built-in or an https URL (no uploads); removing a lot from the wheel is in M7.
+- Follow-ups: Firefox and Safari not tested (Safari: CSP `connect-src 'self'` for `wss:`); light theme on `/wheel` not checked; a divided lot's pieces may differ in colour.
 
 ## M3 — First integration (Twitch channel points)
 

@@ -500,3 +500,20 @@ through the production `RandomFrom`, so the production sampler is what is tested
    moderators') browsers contacting that host. Alternative: an image proxy on our side (hides IPs,
    allows a strict CSP, but adds a fetcher we must harden). `security.md` (which says `img-src` for
    catalogue CDNs only) needs the lead to update it either way.
+
+## 12. Changes after code review and QA (2026-11-21)
+
+These amend the sections above; where they conflict, this section wins (§4–§7 were already
+updated in place for the spin-op change).
+
+| Area | Change |
+| --- | --- |
+| Spin ops (§7) | Auction-wheel spin slots carry only lot key and weight — clients resolve names from the lots ("—" for a deleted lot); own-list slots keep names. A full `spin` op is sent only when the spin id/seq changes; `{op:"spin.current", current}` flips staleness. `current` is computed from the effective amounts the differ already has, so a spin costs nothing per later event. |
+| Staleness (§2.2) | Any change that restores the exact weights makes a spin current again, not only undo — fair, because the spin was drawn on exactly those weights. |
+| Own list (§5, §6) | Versions never go backwards: expiry wipes items and spin but keeps the row and version; an expired list reads empty with its real version; creating with version 0 over it is a 409 with the current version. The last 32 `clientSpinId`s are remembered; a late retry of an older one is 409 `spin_stale`, never a re-draw. Versions above 2^31−1 are 400. The editor is read-only while a spin plays. |
+| Settings (§6) | A `PUT /settings` without `wheel` keeps the stored wheel section. The centre-image URL scheme is stored lowercase. |
+| Reduced motion (§8.2) | The wheel stays at its start angle and jumps to the result at the end time (drawing it at the end angle during the countdown would reveal the winner early). |
+| Colours (§8) | Colours are assigned per segment so neighbouring slices never match (also last vs first, at any dividing); a divided lot's pieces may differ in colour. |
+| Clock (§8) | A `hello` that changes the clock offset replays playback; the reveal timer re-checks server time before revealing. A spin is revealed at most once per tab. |
+| Fairness (§10) | Exactness comes from enumeration: every ticket goes through `DecideCommand(wheel.spin)` and each lot must win exactly its effective amount; plus `slotOf` vs `PickWinner` for every ticket and a biased source through the production path as a negative control. The χ² tests stay as a smoke check; their power is stated honestly in the test comments. |
+| Debug overlay | Only in dev builds or with `VITE_WHEEL_DEBUG=1`. |
