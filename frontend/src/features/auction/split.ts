@@ -28,21 +28,27 @@ export interface SplitRow {
   amount: number
   /** The percentage written, for percent rows. */
   percent?: number
+  /** The row names its points ("30 Game A"); percent and "rest"/even rows do not. */
+  pointsWritten?: true
 }
 
 const amountPattern = String.raw`\d{1,3}(?:[  ,.']\d{3})+|\d+`
 const percentPattern = String.raw`\d{1,3}(?:[.,]\d{1,2})?`
+const unitPattern = String.raw`(?:points?|pts?|баллов|балла|балл|б\.)(?=\s|$)`
 const rowPattern = new RegExp(
-  // The unit must end at a space or the end, so "100 Бэтмен" keeps its "Б".
-  String.raw`^(?:(${percentPattern})\s*%|(${amountPattern}))(?:\s*(?:points?|pts?|баллов|балла|балл|б\.)(?=\s|$))?\s*(.*)$`,
+  // The unit must end at a space or the end, so "100 Бэтмен" keeps its "Б"; an amount must be
+  // followed by a space, a unit or the end, so "3D Pinball" is a name, not 3 points for "D Pinball".
+  String.raw`^(?:(${percentPattern})\s*%|(${amountPattern})(?=\s|$|${unitPattern}))(?:\s*${unitPattern})?\s*(.*)$`,
   'iu',
 )
 // \b is ASCII-only in JS, so Cyrillic words end at a space or the end instead.
 const fillerPattern = /^(?:(?:the\s+)?(?:rest|remainder)|остальное|остаток)(?=\s|$)\s*/iu
 const prepositionPattern = /^(?:on|to|for|in|into|в|во|на|за)\s+/iu
 
-function digits(text: string): number {
-  return Number(text.replace(/[^\d]/g, ''))
+/** The digits of a written amount; undefined when too long to be exact. */
+function digits(text: string): number | undefined {
+  const value = Number(text.replace(/[^\d]/g, ''))
+  return Number.isSafeInteger(value) ? value : undefined
 }
 
 function cleanTarget(text: string): string {
@@ -103,6 +109,41 @@ export function largestRemainder(weights: readonly number[], total: number): num
   return floors
 }
 
+/**
+ * Parses a percentage typed by the streamer ("25", "25.5", "25,5", "25 %"); undefined when it is
+ * not a non-negative number.
+ */
+export function parsePercent(text: string): number | undefined {
+  const trimmed = text.trim().replace(/\s*%$/u, '').replace(',', '.')
+  if (!trimmed) return undefined
+  const value = Number(trimmed)
+  return Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+/**
+ * Points as percentages with two decimals. A complete split (every row known, Σ = total) is
+ * distributed with largest remainder so the percentages add up to exactly 100 and convert back
+ * to the same points.
+ */
+export function toPercents(
+  points: readonly (number | undefined)[],
+  total: number,
+): (number | undefined)[] {
+  const known = points.every((p) => p !== undefined)
+  const sum = points.reduce<number>((s, p) => s + (p ?? 0), 0)
+  if (known && total > 0 && sum === total) {
+    return largestRemainder(points as number[], 10_000).map((h) => h / 100)
+  }
+  return points.map((p) =>
+    p === undefined ? undefined : Math.round((p / Math.max(1, total)) * 10_000) / 100,
+  )
+}
+
+/** `count` equal percentages with two decimals adding up to exactly `of` (default 100). */
+export function evenPercents(count: number, of = 100): number[] {
+  return evenSplit(Math.round(of * 100), count).map((h) => h / 100)
+}
+
 /** Splits `total` evenly over `count` rows; the remainder goes to the first rows. */
 export function evenSplit(total: number, count: number): number[] {
   if (count <= 0) return []
@@ -120,9 +161,11 @@ export function parseSplit(
   const parsed = segments(message ?? '', lots)
     .slice(0, MaxSplitParts)
     .map((text) => {
-      const match = rowPattern.exec(text)
-      const percent = match?.[1] !== undefined ? Number(match[1].replace(',', '.')) : undefined
-      const amount = match?.[2] !== undefined ? digits(match[2]) : undefined
+      // A row that is exactly a lot's name ("1917", "2077") is that lot, not an amount.
+      const exact = findLot(cleanTarget(text), lots) ? undefined : rowPattern.exec(text)
+      const percent = exact?.[1] !== undefined ? Number(exact[1].replace(',', '.')) : undefined
+      const amount = exact?.[2] !== undefined ? digits(exact[2]) : undefined
+      const match = percent !== undefined || amount !== undefined ? exact : null
       const target = cleanTarget(match ? (match[3] ?? '') : text)
       return { text, target, percent, amount }
     })
@@ -155,6 +198,7 @@ export function parseSplit(
     const result: SplitRow = { text: row.text, target: row.target, amount: value }
     if (lot) result.lotId = lot.id
     if (row.percent !== undefined) result.percent = row.percent
+    if (row.amount !== undefined) result.pointsWritten = true
     return result
   })
 }

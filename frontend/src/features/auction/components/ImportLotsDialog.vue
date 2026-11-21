@@ -14,6 +14,7 @@ import {
 } from '@/shared/ui'
 import { MaxSaveNameLength } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
+import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { commandErrorMessage } from '../commandErrors'
@@ -40,6 +41,7 @@ const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
 const command = useCommand()
+const hideAmounts = computed(() => useSettingsStore().settings.display.hideAmounts)
 
 type Source = 'file' | 'list' | 'csv'
 type Destination = 'append' | 'replace' | 'save'
@@ -325,14 +327,16 @@ async function runImport() {
           {{
             t('importLots.previewSummary', {
               lots: fmt.count('lots', lots.length),
-              total: fmt.num(total),
+              total: fmt.amount(total, hideAmounts),
             })
           }}
         </p>
         <ol v-if="lots.length" class="import__lots">
           <li v-for="(lot, i) in lots.slice(0, 8)" :key="i" class="import__lot">
             <span>{{ lot.name }}</span>
-            <span class="a-num">{{ fmt.num(lot.amount) }}</span>
+            <span class="a-num" :class="{ 'a-hidden-amount': hideAmounts }">{{
+              fmt.amount(lot.amount, hideAmounts)
+            }}</span>
           </li>
         </ol>
         <p v-if="lots.length > 8" class="import__muted">

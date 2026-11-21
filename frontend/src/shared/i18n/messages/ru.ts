@@ -251,6 +251,7 @@ const ru: MessageSchema = {
     emptyDescription:
       'Сюда попадают ставки, добавленные вручную. Баллы канала и донаты появятся с интеграциями.',
     cardLabel: 'Ставка {amount} б. от {nickname}',
+    cardLabelHidden: 'Ставка от {nickname}',
     pts: 'б.',
     noMessage: 'Без сообщения',
     dragHandle: 'Перетащите на лот',
@@ -260,6 +261,7 @@ const ru: MessageSchema = {
     create: 'Создать',
     placeIn: 'В лот…',
     placeLabel: 'Положить {amount} б. от {nickname} в лот',
+    placeLabelHidden: 'Положить ставку от {nickname} в лот',
     placeSearch: 'Найти лот',
     noLots: 'Нет лотов.',
     randomLot: 'Случайный лот',
@@ -307,6 +309,7 @@ const ru: MessageSchema = {
   lock: {
     open: 'Зафиксировать шанс лота «{name}»',
     openLocked: 'Шанс лота «{name}» зафиксирован на {percent}%. Изменить или снять',
+    openLockedHidden: 'Шанс лота «{name}» зафиксирован. Изменить или снять',
     title: 'Зафиксировать шанс на победу',
     description:
       'Зафиксированный лот получает эту долю всех шансов; остальные лоты делят остаток. Сумма зафиксированных долей должна быть меньше 100%.',
@@ -455,6 +458,7 @@ const ru: MessageSchema = {
       duplicate: 'Каждый лот можно выбрать только один раз.',
       amount: 'В каждой строке нужен хотя бы 1 балл.',
       sum: 'Сумма строк должна быть {total} б.',
+      sumPercent: 'Сумма строк должна быть 100%.',
     },
     ready: 'Готово: {total} б. на {lots}.',
     cancel: 'Отмена',

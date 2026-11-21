@@ -253,6 +253,7 @@ const en = {
     emptyDescription:
       'Bids you add by hand land here. Channel points and donations come with integrations.',
     cardLabel: 'Bid of {amount} pts from {nickname}',
+    cardLabelHidden: 'Bid from {nickname}',
     pts: 'pts',
     noMessage: 'No message',
     dragHandle: 'Drag onto a lot',
@@ -262,6 +263,7 @@ const en = {
     create: 'Create',
     placeIn: 'Place in lot…',
     placeLabel: 'Place {amount} pts from {nickname} in a lot',
+    placeLabelHidden: 'Place the bid from {nickname} in a lot',
     placeSearch: 'Find a lot',
     noLots: 'No lots to place in.',
     randomLot: 'Random lot',
@@ -308,6 +310,7 @@ const en = {
   lock: {
     open: 'Lock the winning chance of {name}',
     openLocked: '{name} is locked at {percent}%. Change or unlock',
+    openLockedHidden: '{name} has a locked chance. Change or unlock',
     title: 'Lock winning chance',
     description:
       'A locked lot keeps this share of all chances; the other lots share the rest. Locked shares must add up to less than 100%.',
@@ -456,6 +459,7 @@ const en = {
       duplicate: 'Each lot can appear only once.',
       amount: 'Every row needs at least 1 pt.',
       sum: 'Rows must add up to {total} pts.',
+      sumPercent: 'Rows must add up to 100%.',
     },
     ready: 'Ready to split {total} pts into {lots}.',
     cancel: 'Cancel',

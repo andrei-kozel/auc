@@ -90,11 +90,8 @@ async function apply() {
           </span>
         </ACheckbox>
       </fieldset>
-      <p
-        class="merge__summary a-num"
-        :class="{ 'a-hidden-amount': hideAmounts }"
-        aria-live="polite"
-      >
+      <!-- Amounts in here are already masked; blurring would hide the count and lot name too. -->
+      <p class="merge__summary a-num" aria-live="polite">
         {{ t('merge.selected', { count: chosen.length, amount: fmt.amount(moved, hideAmounts) }) }}
         <template v-if="target && chosen.length">
           ·

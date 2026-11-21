@@ -355,3 +355,101 @@ describe('QA round 2', () => {
     expect(scroller.find('select[data-test="queue-sort"]').exists()).toBe(false)
   })
 })
+
+describe('hide amounts covers every dialog and label (M1 review H9)', () => {
+  const save = (id: string, name: string, kind: string) => ({
+    id,
+    kind,
+    name,
+    auctionType: 'games',
+    typeLabel: '',
+    lotCount: 2,
+    total: 18_600,
+    createdAt: '2026-11-21T18:00:00Z',
+    updatedAt: '2026-11-21T18:00:00Z',
+  })
+
+  it('the lock popover starts empty and its label names no percentage', async () => {
+    const s = sampleState()
+    s.lots[1] = { ...s.lots[1]!, lockedBp: 2500 }
+    const { wrapper } = await mountBoard({ state: s, settings: hidden })
+    const triggers = wrapper.findAll('[data-test="lot-lock"]')
+    for (const trigger of triggers) expect(trigger.attributes('aria-label')).not.toMatch(/\d/)
+    for (const trigger of triggers) {
+      await trigger.trigger('click')
+      await flushPromises()
+      const input = page().get('input[data-test="lock-percent"]').element as HTMLInputElement
+      expect(input.value).toBe('')
+      await trigger.trigger('click')
+      await flushPromises()
+    }
+  })
+
+  it('without hiding, the lock popover still offers the current chance', async () => {
+    const { wrapper } = await mountBoard()
+    await wrapper.findAll('[data-test="lot-lock"]')[0]!.trigger('click')
+    await flushPromises()
+    const input = page().get('input[data-test="lock-percent"]').element as HTMLInputElement
+    expect(input.value).toMatch(/^\d+(\.\d+)?$/)
+  })
+
+  it('save totals are masked, the autosave of the blind table too', async () => {
+    const { wrapper } = await mountBoard({
+      settings: hidden,
+      routes: {
+        'GET /api/v1/saves': () =>
+          json(200, {
+            items: [save('s1', 'Friday', 'named'), save('auto', 'Autosave', 'autosave')],
+          }),
+      },
+    })
+    await wrapper.get('[data-test="tools-saves"]').trigger('click')
+    await flushPromises()
+    const items = [...document.querySelectorAll('[data-test="save-item"]')]
+    expect(items).toHaveLength(2)
+    for (const item of items) {
+      expect(item.textContent).toContain('•••••')
+      expect(item.textContent).not.toContain('18,600')
+    }
+  })
+
+  it('the import preview masks amounts', async () => {
+    const { wrapper } = await mountBoard({ settings: hidden })
+    await wrapper.get('[data-test="tools-import"]').trigger('click')
+    await flushPromises()
+    ;[...document.querySelectorAll<HTMLElement>('[role="tab"]')]
+      .find((t) => t.textContent?.trim() === 'Pasted list')
+      ?.click()
+    await flushPromises()
+    const list = document.querySelector<HTMLTextAreaElement>('textarea[data-test="import-list"]')!
+    list.value = 'Elden Ring, 1 500\nHades II, 700'
+    list.dispatchEvent(new Event('input'))
+    await flushPromises()
+    const preview = document.querySelector('[data-test="import-preview"]')?.textContent ?? ''
+    expect(preview).toContain('2 lots')
+    expect(preview).not.toMatch(/1,500|2,200|700/)
+  })
+
+  it('queued bids keep the amount out of their label, the place menu and drag data', async () => {
+    const { wrapper } = await mountBoard({ settings: hidden })
+    const card = wrapper.findAll('[data-test="bid-card"]')[0]!
+    expect(card.attributes('aria-label')).toBe('Bid from night_owl_ru')
+    expect(card.get('[data-test="bid-place"]').attributes('aria-label') ?? '').not.toMatch(/\d/)
+    await card.get('[data-test="bid-place"]').trigger('click')
+    await flushPromises()
+    const dialog = document.querySelector('[role="dialog"]')
+    expect(dialog?.getAttribute('aria-label') ?? '').toBe(
+      'Place the bid from night_owl_ru in a lot',
+    )
+    const data = new Map<string, string>()
+    const event = new Event('dragstart', { bubbles: true }) as DragEvent
+    Object.defineProperty(event, 'dataTransfer', {
+      value: {
+        setData: (type: string, value: string) => data.set(type, value),
+        effectAllowed: 'none',
+      },
+    })
+    card.element.dispatchEvent(event)
+    expect(data.get('text/plain')).toBe('night_owl_ru')
+  })
+})

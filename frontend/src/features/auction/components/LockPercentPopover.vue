@@ -9,8 +9,12 @@ import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { bpToPercent, lockSumOk, percentToBp } from '../lock'
 
-/** Locks a lot's winning chance to a share (M1-07). Sends basis points; the server validates. */
-const props = defineProps<{ lot: Lot }>()
+/**
+ * Locks a lot's winning chance to a share (M1-07). Sends basis points; the server validates.
+ * With amounts hidden the field starts empty: the current or locked share is a chance, and
+ * chances are hidden too (QA BUG-12).
+ */
+const props = defineProps<{ lot: Lot; hideAmounts?: boolean }>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -36,18 +40,21 @@ const error = computed(() => {
   return undefined
 })
 const label = computed(() =>
-  locked.value
-    ? t('lock.openLocked', {
-        name: props.lot.name,
-        percent: fmt.pct((props.lot.lockedBp ?? 0) / 100),
-      })
-    : t('lock.open', { name: props.lot.name }),
+  locked.value && props.hideAmounts
+    ? t('lock.openLockedHidden', { name: props.lot.name })
+    : locked.value
+      ? t('lock.openLocked', {
+          name: props.lot.name,
+          percent: fmt.pct((props.lot.lockedBp ?? 0) / 100),
+        })
+      : t('lock.open', { name: props.lot.name }),
 )
 
 watch(open, (isOpen) => {
   if (!isOpen) return
   tried.value = false
-  if (props.lot.lockedBp !== undefined) text.value = bpToPercent(props.lot.lockedBp)
+  if (props.hideAmounts) text.value = ''
+  else if (props.lot.lockedBp !== undefined) text.value = bpToPercent(props.lot.lockedBp)
   else {
     const chance = store.chance(props.lot.id)
     text.value = chance === null ? '' : String(Math.round(chance * 100) / 100)

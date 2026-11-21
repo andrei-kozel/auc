@@ -223,7 +223,7 @@ function onDrop(event: DragEvent) {
           data-test="lot-pin"
           @click="togglePin"
         />
-        <LockPercentPopover :lot="lot" />
+        <LockPercentPopover :lot="lot" :hide-amounts="hideAmounts" />
         <LotActionsMenu :lot="lot" @bids="emit('bids')" @merge="emit('merge')" />
       </template>
       <AIconButton

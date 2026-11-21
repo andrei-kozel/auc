@@ -12,6 +12,7 @@ import {
   type SaveSummary,
 } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
+import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { commandErrorMessage } from '../commandErrors'
@@ -30,6 +31,8 @@ const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
 const load = useCommand()
+/** Blind auction: totals of saves (the autosave holds the live table) are masked too. */
+const hideAmounts = computed(() => useSettingsStore().settings.display.hideAmounts)
 
 const saves = shallowRef<SaveSummary[]>([])
 const status = ref<'loading' | 'ready' | 'error'>('loading')
@@ -257,7 +260,7 @@ async function exportSave(save: SaveSummary) {
               {{
                 t('saves.summary', {
                   lots: fmt.count('lots', save.lotCount),
-                  total: fmt.num(save.total),
+                  total: fmt.amount(save.total, hideAmounts),
                   date: fmt.dateTime(save.updatedAt),
                 })
               }}
