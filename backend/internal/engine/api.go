@@ -95,6 +95,9 @@ type cursor struct {
 
 // List returns the user's ended auctions, newest first.
 func (e *Engine) List(ctx context.Context, userID, rawCursor string, limit int) (dto.AuctionList, error) {
+	if limit <= 0 {
+		return dto.AuctionList{}, badRequest("limit must be positive") // M1 review L14
+	}
 	var after *cursor
 	if rawCursor != "" {
 		c, err := decodeCursor(rawCursor)
@@ -123,7 +126,13 @@ func encodeCursor(c cursor) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(c.EndedAt.UTC().Format(time.RFC3339Nano) + "|" + c.ID))
 }
 
+// maxCursor bounds a cursor: an RFC 3339 time, "|" and a UUID, base64url (review nit).
+const maxCursor = 128
+
 func decodeCursor(s string) (cursor, error) {
+	if len(s) > maxCursor {
+		return cursor{}, errors.New("cursor too long")
+	}
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
 		return cursor{}, err

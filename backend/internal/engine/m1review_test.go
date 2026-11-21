@@ -3,8 +3,13 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
@@ -215,5 +220,216 @@ func TestQueueAddRetryAtMaxBids(t *testing.T) {
 	}
 	if _, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdQueueAdd, map[string]any{"nickname": "c", "message": "", "amount": 1})); auction.CodeOf(err) != auction.CodeLimit {
 		t.Fatalf("a new queue.add past MaxBids: %v", err)
+	}
+}
+
+// H5.1: while lease renewal is failing, reads and subscribes are refused too, not served
+// from a state another instance may have moved past.
+func TestNoStaleReadsWhileLeasesAreUnhealthy(t *testing.T) {
+	h := newHarness(t)
+	var failing atomic.Bool
+	e := h.engineHooks("inst-1", hooks{renew: func() error {
+		if failing.Load() {
+			return errors.New("injected: database unreachable")
+		}
+		return nil
+	}}, func(o *Options) { o.LeaseTTL = 1500 * time.Millisecond; o.RenewEvery = 100 * time.Millisecond })
+	id := h.create(e, "Stale", "games")
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "x"}))
+	failing.Store(true)
+	waitUntil(t, func() bool { return !e.leaseHealthy.Load() })
+	if _, err := e.State(context.Background(), h.user, id); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("State while unhealthy: %v", err)
+	}
+	if _, _, err := e.Table(context.Background(), h.user, id); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("Table while unhealthy: %v", err)
+	}
+	if _, err := e.Subscribe(context.Background(), realtime.Principal{UserID: h.user}, id, 0, newSink()); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("Subscribe while unhealthy: %v", err)
+	}
+	failing.Store(false)
+	waitUntil(t, func() bool { return e.leaseHealthy.Load() })
+	h.state(e, id)
+}
+
+// H5.2: an activation whose load outlasted the lease does not register an actor.
+func TestSlowActivationDoesNotRegisterAnExpiredLease(t *testing.T) {
+	h := newHarness(t)
+	var slow atomic.Bool
+	e := h.engineHooks("inst-1", hooks{load: func() error {
+		if slow.Swap(false) {
+			time.Sleep(700 * time.Millisecond)
+		}
+		return nil
+	}}, func(o *Options) { o.LeaseTTL = 500 * time.Millisecond; o.AcquireRetry = time.Millisecond })
+	id := h.create(e, "Slow", "games")
+	slow.Store(true)
+	if _, err := e.State(context.Background(), h.user, id); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("State after a load longer than the lease: %v", err)
+	}
+	if n := len(e.liveActors()); n != 0 {
+		t.Fatalf("%d actors registered on an expired lease", n)
+	}
+	h.state(e, id) // the next activation is quick and works
+}
+
+// M7: a stop request wins over work queued on the control channel.
+func TestStopWinsOverQueuedQueries(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("inst-1")
+	id := h.create(e, "Stop first", "games")
+	a, release := hold(t, e, id)
+	ran := make(chan struct{}, 1)
+	go func() { _ = a.query(context.Background(), func(*actor) { ran <- struct{}{} }) }()
+	waitUntil(t, func() bool { return len(a.ctl) == 1 })
+	a.requestStop(stopDrain)
+	release()
+	<-a.done
+	select {
+	case <-ran:
+		t.Fatal("a query queued before the stop ran after it")
+	default:
+	}
+}
+
+// M8: Drain signals live actors before it waits for activations, so a hung activation does
+// not keep them from snapshotting and releasing their leases.
+func TestDrainStopsActorsDespiteAHungActivation(t *testing.T) {
+	h := newHarness(t)
+	other := h.newStreamer("other_" + uuid.NewString()[:8])
+	var hang atomic.Bool
+	unblock := make(chan struct{})
+	t.Cleanup(func() { close(unblock) })
+	e := New(h.pool, testLogger(), nil, Options{InstanceID: "inst-1", CheckInvariants: true})
+	e.hooks = hooks{load: func() error {
+		if hang.Load() {
+			<-unblock
+		}
+		return nil
+	}}
+	live := h.create(e, "Live", "games")
+	h.submit(e, live, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "x"}))
+	sum, err := e.Create(context.Background(), other, dto.CreateAuctionRequest{Name: "Hung", Type: "games"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hang.Store(true)
+	go func() { _, _ = e.State(context.Background(), other, sum.ID) }()
+	waitUntil(t, func() bool { e.mu.Lock(); defer e.mu.Unlock(); return len(e.loading) == 1 })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if err := e.Drain(ctx); err == nil {
+		t.Fatal("Drain did not report the hung activation")
+	}
+	if !leaseReleased(t, h, live) {
+		t.Fatal("the live actor kept its lease while Drain waited for the activation")
+	}
+}
+
+// M9: a snapshot is never written into an ended auction.
+func TestNoSnapshotAfterTheEnd(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("inst-1")
+	id := h.create(e, "Ended", "games")
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "x"}))
+	stale, _, err := e.st.latestSnapshot(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.Seq = 2
+	h.submit(e, id, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{}))
+	var epoch int64
+	if err := h.pool.QueryRow(context.Background(), `SELECT epoch FROM auction_leases WHERE auction_id = $1`, id).Scan(&epoch); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.writeSnapshot(context.Background(), id, "inst-1", epoch, stale); !errors.Is(err, errEnded) {
+		t.Fatalf("snapshot into an ended auction: %v", err)
+	}
+	var n int
+	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM auction_snapshots WHERE auction_id = $1`, id).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%d snapshots after the end (err %v), want only the final one", n, err)
+	}
+}
+
+// L14: List refuses a non-positive limit instead of panicking.
+func TestListLimit(t *testing.T) {
+	e := New(nil, testLogger(), nil, Options{})
+	for _, limit := range []int{0, -1} {
+		if _, err := e.List(context.Background(), "u", "", limit); !errors.Is(err, ErrBadRequest) {
+			t.Errorf("List(limit %d): %v", limit, err)
+		}
+	}
+	if _, err := e.List(context.Background(), "u", strings.Repeat("A", 4096), 10); !errors.Is(err, ErrBadRequest) {
+		t.Errorf("an oversized cursor: %v", err)
+	}
+}
+
+// L14: a command batched after the one that ends the auction gets ended, not conflict.
+func TestCommandAfterTheEndInOneBatch(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("inst-1")
+	id := h.create(e, "Batch end", "games")
+	seq := h.state(e, id).Seq
+	a, release := hold(t, e, id)
+	endDone := make(chan error, 1)
+	go func() {
+		_, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{}))
+		endDone <- err
+	}()
+	waitUntil(t, func() bool { return len(a.mailbox) == 1 })
+	late := cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "late"})
+	late.ExpectSeq = seq
+	lateDone := make(chan error, 1)
+	go func() {
+		_, err := e.Submit(context.Background(), h.user, id, late)
+		lateDone <- err
+	}()
+	waitUntil(t, func() bool { return len(a.mailbox) == 2 })
+	release()
+	if err := <-endDone; err != nil {
+		t.Fatalf("end: %v", err)
+	}
+	if err := <-lateDone; auction.CodeOf(err) != auction.CodeEnded {
+		t.Fatalf("command after the end in the same batch: %v, want ended", err)
+	}
+}
+
+// L14: when the commit that ended the auction is reported as failed but landed (a lost
+// acknowledgement), the end is announced and subscribers get the final state.
+func TestLostAckOfTheEnd(t *testing.T) {
+	h := newHarness(t)
+	var mu sync.Mutex
+	var announced []string
+	e := h.engineHooks("inst-1", hooks{commit: func(ctx context.Context, b commitBatch, real func(context.Context, commitBatch) error) error {
+		if err := real(ctx, b); err != nil || b.Final == nil {
+			return err
+		}
+		return errors.New("injected: the acknowledgement was lost")
+	}}, func(o *Options) {
+		o.OnAuctionChange = func(_, _, status string) { mu.Lock(); announced = append(announced, status); mu.Unlock() }
+	})
+	id := h.create(e, "Lost ack", "games")
+	sub := newSink()
+	stop, err := e.Subscribe(context.Background(), realtime.Principal{UserID: h.user}, id, 0, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if _, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{})); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("end with a lost ack: %v", err)
+	}
+	sub.waitFor(t, "the final state", func(f []realtime.ServerMessage) bool {
+		last := f[len(f)-1]
+		return last.Type == realtime.MsgSnapshot && last.State.Auction.Status == string(auction.StatusEnded)
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(announced) != 2 || announced[1] != "ended" {
+		t.Fatalf("announcements = %v", announced)
+	}
+	// A retry finds the auction ended.
+	if _, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "x"})); auction.CodeOf(err) != auction.CodeEnded {
+		t.Fatalf("command after the end: %v", err)
 	}
 }

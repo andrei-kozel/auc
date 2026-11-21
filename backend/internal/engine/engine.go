@@ -152,6 +152,8 @@ type Engine struct {
 
 	drainFlag    atomic.Bool // lock-free copy of draining for hot paths
 	quit         chan struct{}
+	quitCtx      context.Context // cancelled with quit: in-flight activations stop on Drain
+	quitCancel   context.CancelFunc
 	quitOnce     sync.Once
 	leaseHealthy atomic.Bool
 	background   sync.WaitGroup // snapshot writers
@@ -219,6 +221,7 @@ func New(pool *pgxpool.Pool, logger *slog.Logger, metrics *obs.Metrics, opts Opt
 		actors: map[string]*actor{}, loading: map[string]*activation{}, quit: make(chan struct{}),
 		rules: map[string]versionedRules{},
 	}
+	e.quitCtx, e.quitCancel = context.WithCancel(context.Background())
 	e.leaseHealthy.Store(true)
 	return e
 }
@@ -322,13 +325,16 @@ func (e *Engine) Drain(ctx context.Context) error {
 	e.draining = true
 	e.drainFlag.Store(true)
 	e.mu.Unlock()
-	e.quitOnce.Do(func() { close(e.quit) })
-	if err := waitGroup(ctx, &e.activations); err != nil {
-		return fmt.Errorf("engine: drain: activations: %w", err)
-	}
+	e.quitOnce.Do(func() { close(e.quit); e.quitCancel() })
+	// Live actors are told at once, before waiting for activations: a hung activation must
+	// not keep them from snapshotting and releasing their leases (M1 review M8). Activations
+	// still in flight are cancelled (quitCtx) and never register (draining).
 	actors := e.liveActors()
 	for _, a := range actors {
 		a.requestStop(stopDrain)
+	}
+	if err := waitGroup(ctx, &e.activations); err != nil {
+		return fmt.Errorf("engine: drain: activations: %w", err)
 	}
 	for _, a := range actors {
 		select {
@@ -421,6 +427,11 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 			if !allowed(a.streamerID) {
 				return nil, row, ErrForbidden
 			}
+			if !e.leaseHealthy.Load() {
+				// The leases may have passed to another instance: no stale reads either
+				// (M1 review H5; commands are refused in the batch as before).
+				return nil, row, ErrUnavailable
+			}
 			return a, row, nil
 		}
 
@@ -446,6 +457,9 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 			}
 		}
 
+		if !e.leaseHealthy.Load() {
+			return nil, row, ErrUnavailable
+		}
 		e.mu.Lock()
 		if e.draining {
 			e.mu.Unlock()
@@ -460,13 +474,18 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 		e.activations.Add(1)
 		e.mu.Unlock()
 
-		// Loading is shared by every waiter, so it must not die with the first request.
-		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		// Loading is shared by every waiter, so it must not die with the first request; it
+		// does stop when the engine drains (M8). activate renews the lease last, so a slow
+		// load never registers an actor whose lease already expired (H5).
+		lctx, cancel := context.WithTimeout(e.quitCtx, activateTimeout)
 		l.a, l.err = e.activate(lctx, row)
 		cancel()
 
 		e.mu.Lock()
 		delete(e.loading, id)
+		if l.err != nil && e.draining {
+			l.err = ErrUnavailable // cancelled by the drain
+		}
 		if l.err == nil {
 			if e.draining {
 				l.err = ErrUnavailable
@@ -489,6 +508,9 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 		return l.a, row, nil
 	}
 }
+
+// activateTimeout bounds an activation (lease, load, settings, final renewal).
+const activateTimeout = 15 * time.Second
 
 // getRetry is get with the M1 blue/green rule: a lease held elsewhere is retried every
 // 250 ms for up to AcquireRetry, then ErrUnavailable (m1-design §4.3 step 3).

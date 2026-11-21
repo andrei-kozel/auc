@@ -166,6 +166,17 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		a.releaseLease()
 		return nil, err
 	}
+	// The load may have taken longer than the lease (it is not renewed before the actor
+	// registers): renew it now, and give up if it is gone (M1 review H5.2).
+	held, err := e.st.renewLeases(ctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL)
+	if err != nil {
+		a.releaseLease()
+		return nil, err
+	}
+	if held[id] != epoch {
+		e.logger.Warn("engine: lease expired while loading", "auction", id, "epoch", epoch)
+		return nil, errNotOwner
+	}
 	a.rules, a.wheel, a.rulesVersion = settings.TimerRules(sett), settings.WheelRules(sett), sett.Version
 	a.lastCommand = time.Now()
 	e.logger.Info("auction actor started", "auction", id, "epoch", epoch, "seq", a.state.Seq)
@@ -260,10 +271,10 @@ func (a *actor) load(ctx context.Context) error {
 			m.seed(cmp.Or(se.UserID, groupUser, a.streamerID), se.ClientCmdID, se.Event.Seq, se.Event.At)
 		}
 	}
-	if state.Status != auction.StatusLive {
-		return errEnded
-	}
 	a.state, a.view, a.diff, a.tail, a.idem = state, v, d, t, m
+	if state.Status != auction.StatusLive {
+		return errEnded // the state is set: a reload publishes the final one
+	}
 	a.lastSnapshotSeq.Store(base.Seq)
 	a.dirty = false
 	return nil
@@ -284,6 +295,14 @@ func (a *actor) run() {
 	idle := time.NewTicker(a.e.opts.IdleCheck)
 	defer idle.Stop()
 	for a.stop == stopNone {
+		// A stop request wins over queued work: a fenced or draining actor serves no
+		// stale reads and starts no doomed batch (M1 review M7).
+		select {
+		case r := <-a.stopc:
+			a.stop = r
+			continue
+		default:
+		}
 		select {
 		case env := <-a.mailbox:
 			a.batch(env, false)
@@ -388,6 +407,7 @@ func (a *actor) answer(env *envelope, r reply) {
 // batch processes one envelope (or a timer fire) plus whatever else is already queued.
 func (a *actor) batch(first *envelope, timerFired bool) {
 	e := a.e
+	a.checkRules() // a settings change whose delivery timed out applies before deciding (M7)
 	envs := make([]*envelope, 0, e.opts.MaxBatch)
 	if first != nil {
 		envs = append(envs, first)
@@ -461,6 +481,11 @@ fill:
 			}
 			inBatch[k] = env
 		}
+		if a.state.Status != auction.StatusLive {
+			// An earlier command of this batch ended the auction (M1 review L14).
+			env.res = reply{err: endedError()}
+			continue
+		}
 		for id, nick := range env.names {
 			if _, known := a.view.names[id]; !known {
 				a.view.names[id] = nick
@@ -501,7 +526,7 @@ fill:
 				e.logger.Error("engine: apply failed; reloading", "auction", a.id, "seq", ev.Seq, "type", ev.Type, "err", err)
 				a.dirty = true
 				fail(ErrUnavailable)
-				if a.stop == stopNone && !a.reload() {
+				if a.stop == stopNone && !a.reload() && a.stop == stopNone {
 					a.stop = stopBroken
 				}
 				return
@@ -564,7 +589,9 @@ fill:
 			a.dirty = true
 			fail(ErrUnavailable)
 			if !a.reload() {
-				a.stop = stopBroken
+				if a.stop == stopNone { // not ended after all (L14)
+					a.stop = stopBroken
+				}
 				return
 			}
 			if a.state.Seq != startSeq {
@@ -613,12 +640,22 @@ fill:
 	a.maybeSnapshot()
 }
 
-// reload rebuilds the state from the database after a failed commit.
+// reload rebuilds the state from the database after a failed commit. If the commit that
+// "failed" had in fact ended the auction (a lost acknowledgement), the end is announced and
+// subscribers get the final state; the actor then stops as after any end (M1 review L14).
 func (a *actor) reload() bool {
 	a.e.m.reloads.Inc()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := a.load(ctx); err != nil {
+	err := a.load(ctx)
+	if errors.Is(err, errEnded) {
+		a.e.logger.Warn("engine: the auction ended in a commit reported as failed", "auction", a.id)
+		a.resyncSubscribers()
+		a.e.auctionChanged(a.streamerID, a.id, auction.StatusEnded)
+		a.stop = stopEnded
+		return false
+	}
+	if err != nil {
 		a.e.logger.Error("engine: reload failed; stopping the actor", "auction", a.id, "err", err)
 		return false
 	}
