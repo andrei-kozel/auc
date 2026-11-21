@@ -32,6 +32,9 @@ describe('parseAmount', () => {
     '99999999999999999999',
     '1,000.000', // mixed separators (L31)
     '1.000,000',
+    '7, 100', // a list, not 7100 (review)
+    '1 ,000',
+    '1, 000, 000',
   ])('rejects %s', (text) => {
     expect(parseAmount(text)).toBeUndefined()
   })

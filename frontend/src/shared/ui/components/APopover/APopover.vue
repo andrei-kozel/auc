@@ -22,6 +22,11 @@ const props = withDefaults(
 const open = defineModel<boolean>('open', { default: false })
 const uid = useId()
 const panelId = `a-popover-${uid}`
+/**
+ * The panel is teleported out of the trigger's subtree; `data-owner` names the root that owns
+ * it, so focus inside the panel can still count as focus "in" the owner (useFocusRecovery).
+ */
+const ownerId = `a-popover-owner-${uid}`
 const root = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
 
@@ -179,7 +184,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <span ref="root" class="a-popover" @keydown="onKeydown">
+  <span :id="ownerId" ref="root" class="a-popover" @keydown="onKeydown">
     <slot name="trigger" :toggle="toggle" :open="open" :trigger-props="triggerProps" />
     <Teleport :to="to" defer>
       <Transition name="a-popover">
@@ -192,6 +197,7 @@ onBeforeUnmount(() => {
           :style="panelStyle"
           role="dialog"
           :aria-label="label"
+          :data-owner="ownerId"
           tabindex="-1"
           @keydown="onPanelKeydown"
         >

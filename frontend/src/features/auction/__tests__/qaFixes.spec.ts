@@ -606,3 +606,41 @@ describe('board state across auctions and endings (M1 review M28, L36)', () => {
     expect(document.activeElement).toBe(wrapper.get('[data-test="timer-digits"]').element)
   })
 })
+
+describe('focus after deleting a lot from its own menu (review follow-up to M27)', () => {
+  it('moves focus to the row now in its place, not to the page', async () => {
+    const { wrapper, fake } = await mountBoard({
+      settings: {
+        display: {
+          showChances: true,
+          hideAmounts: false,
+          pinning: false,
+          queueSort: 'oldest',
+          lotSort: 'number',
+        },
+      },
+    })
+    document.body.append(wrapper.element)
+    const rows = () => wrapper.findAll('[data-test="lot-row"]')
+    const trigger = rows()[1]!.get('[data-test="lot-actions"]').element as HTMLButtonElement
+    trigger.focus()
+    trigger.click()
+    await flushPromises()
+    const panel = document.querySelector<HTMLElement>('[role="dialog"][data-owner]')!
+    expect(panel.contains(document.activeElement)).toBe(true)
+    // The delete's WebSocket event arrives before the HTTP reply closes the menu.
+    fake.events('auc-1', [
+      {
+        seq: 13,
+        type: 'LotDeleted',
+        at: '',
+        actor: { kind: 'streamer' },
+        ops: [{ op: 'lot.remove', lotId: 'lot-2' }],
+      },
+    ])
+    await flushPromises()
+    expect(document.activeElement).not.toBe(document.body)
+    expect(rows()[1]!.element.contains(document.activeElement)).toBe(true)
+    expect(rows()[1]!.attributes('data-lot-id')).toBe('lot-3')
+  })
+})

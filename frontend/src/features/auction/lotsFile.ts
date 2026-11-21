@@ -215,16 +215,21 @@ export function parseLotsFile(text: string): ImportResult {
 const numberLike = /^[\s\d.,'’+\-−]*\d[\s\d.,'’+\-−]*$/u
 
 /**
- * Splits `name<sep>amount` at the first separator followed by nothing but a number, so the
+ * Splits `name<sep>amount` at the first separator followed by nothing but one number, so the
  * amount may use "," as a thousands separator ("Hades, 1,000" → Hades, 1000) and the name may
- * contain separators ("Hades, Part II, 500"). `amount` is null when the line has no amount, and
- * undefined when it ends in a number that is not a valid amount (too large, malformed).
+ * contain separators and numbers ("Warhammer 40,000, 500", "Final Fantasy VII, 7, 100").
+ * A comma between two digits belongs to a number, never splits; a tail that still holds a
+ * separator followed by a space is more list, not one amount. `amount` is null when the line has
+ * no amount, and undefined when it ends in a number that is not a valid amount.
  */
 function splitListLine(line: string): { name: string; amount: number | null | undefined } {
+  const digit = (ch: string | undefined) => ch !== undefined && ch >= '0' && ch <= '9'
   for (let i = 0; i < line.length; i++) {
     const ch = line[i]
     if (ch !== ',' && ch !== ';' && ch !== '\t') continue
+    if (ch === ',' && digit(line[i - 1]) && digit(line[i + 1])) continue
     const tail = line.slice(i + 1).trim()
+    if (/[,;\t]\s|\t/u.test(tail)) continue
     if (numberLike.test(tail)) return { name: line.slice(0, i), amount: parseAmount(tail) }
   }
   return { name: line, amount: null }

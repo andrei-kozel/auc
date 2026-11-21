@@ -17,7 +17,7 @@ import { useFormat } from '@/shared/i18n/format'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
-import { commandErrorMessage } from '../commandErrors'
+import { saveErrorMessage } from '../commandErrors'
 import { savesApi } from '../saves'
 import {
   csvToLots,
@@ -209,7 +209,10 @@ async function runImport() {
       })
       open.value = false
     } catch (error) {
-      toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
+      toast.show({
+        message: saveErrorMessage(error, t, store.live?.limits, fmt.num),
+        tone: 'danger',
+      })
     } finally {
       saving.value = false
     }

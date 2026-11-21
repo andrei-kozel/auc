@@ -5,6 +5,8 @@
  * when the text is not a whole number.
  */
 export function parseAmount(text: string): number | undefined {
+  // A grouping "," or "." next to a space is a list, not a number ("7, 100", "1 ,000").
+  if (/[.,]\s|\s[.,]/u.test(text.trim())) return undefined
   let value = text
     .trim()
     .replace(/[\s  _']/g, '')

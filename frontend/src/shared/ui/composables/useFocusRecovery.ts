@@ -28,12 +28,29 @@ export function useFocusRecovery(
     lastItem = null
   }
 
+  /**
+   * Focus went into a floating layer (a popover menu) that belongs to the remembered item: it is
+   * still "in" the item, e.g. a row's menu whose Delete removes the row.
+   */
+  function inOwnLayer(target: Element): boolean {
+    let layer = target.closest('[data-owner]')
+    while (layer) {
+      const owner = document.getElementById(layer.getAttribute('data-owner') ?? '')
+      if (!owner) return false
+      if (lastItem?.contains(owner)) return true
+      layer = owner.closest('[data-owner]')
+    }
+    return false
+  }
+
   function onFocusIn(event: FocusEvent) {
     const root = container.value
     const target = event.target as Element | null
     const item = target?.closest(itemSelector)
     if (!root || !target || !item || !root.contains(item)) {
-      // Focus moved to something outside the list: that was on purpose.
+      // Focus moved to something outside the list: that was on purpose, unless it went into the
+      // item's own popover (its menu).
+      if (target && inOwnLayer(target)) return
       if (lastFocused?.isConnected) forget()
       return
     }

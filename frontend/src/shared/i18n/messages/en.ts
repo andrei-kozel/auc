@@ -23,6 +23,7 @@ const en = {
     network: 'Can’t reach the server. Check your connection and try again.',
     rateLimited: 'Too many requests. Try again in {seconds} s.',
     rateLimitedSoon: 'Too many requests. Wait a moment and try again.',
+    tooLarge: 'That is too large to send. Try fewer lots or a smaller file.',
     unavailable: 'The service is briefly unavailable. Try again in a moment.',
     unknown: 'Something went wrong. Try again.',
   },
@@ -545,6 +546,9 @@ const en = {
     exported: 'Exported {lots}.',
   },
   saves: {
+    overBids:
+      'This table needs more than {max} bids, more than an auction can hold. Save fewer or smaller lots.',
+    overLots: 'This table has more than {max} lots, more than an auction can hold.',
     title: 'Saves',
     description:
       'A save keeps lot names and totals only: no bid records and no nicknames. Loading one adds a single manual bid per lot.',

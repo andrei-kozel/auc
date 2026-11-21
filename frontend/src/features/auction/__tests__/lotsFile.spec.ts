@@ -100,6 +100,17 @@ describe('pasted list', () => {
     ])
   })
 
+  it('keeps numbers in names and never glues list items into one amount (review)', () => {
+    expect(
+      parseLotList('Warhammer 40,000, 500\nFinal Fantasy VII, 7, 100\nBlade Runner 2049; 1 000')
+        .lots,
+    ).toEqual([
+      { name: 'Warhammer 40,000', amount: 500 },
+      { name: 'Final Fantasy VII, 7', amount: 100 },
+      { name: 'Blade Runner 2049', amount: 1000 },
+    ])
+  })
+
   it('refuses a line whose amount is not valid instead of folding it into the name (M26)', () => {
     expect(parseLotList('Game, 99999999999999999999\nGame, 1,5000')).toEqual({
       lots: [],

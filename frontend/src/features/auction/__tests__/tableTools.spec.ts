@@ -295,6 +295,25 @@ describe('saves', () => {
     expect(one('[data-test="save-item"]')).toBeNull() // closed after the load
   })
 
+  it('explains a save over the bid or lot limit and a body that is too large (backend change)', async () => {
+    let answer = json(409, { code: 'limit', message: 'x', limit: 'bids' })
+    await openSaves({ 'POST /api/v1/saves': () => answer })
+    const submitSave = async () => {
+      type(one<HTMLInputElement>('[data-test="save-create"] input'), 'Big')
+      one('[data-test="save-create"]')?.dispatchEvent(new Event('submit', { cancelable: true }))
+      await flushPromises()
+    }
+    await submitSave()
+    expect(lastOf(useToast().toasts)?.message).toBe(
+      'This table needs more than 10,000 bids, more than an auction can hold. Save fewer or smaller lots.',
+    )
+    answer = json(413, { code: 'bad_request', message: 'request body too large' })
+    await submitSave()
+    expect(lastOf(useToast().toasts)?.message).toBe(
+      'That is too large to send. Try fewer lots or a smaller file.',
+    )
+  })
+
   it('deletes after a confirmation', async () => {
     const { api } = await openSaves({
       'DELETE /api/v1/saves/s1': () => new Response(null, { status: 204 }),
