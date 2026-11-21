@@ -1,0 +1,14 @@
+# Generates TypeScript types for the frontend from the Go DTOs, so the two cannot drift.
+# Run `make gen` (or `go tool tygo generate` in backend/); CI fails if the output is stale.
+packages:
+  - path: "auc/backend/internal/httpapi/dto"
+    output_path: "../frontend/src/shared/api/generated/dto.ts"
+    exclude_files: ["build.go"]
+    type_mappings:
+      time.Time: "string /* RFC 3339 */"
+  - path: "auc/backend/internal/realtime"
+    output_path: "../frontend/src/shared/api/generated/realtime.ts"
+    include_files: ["protocol.go"]
+    type_mappings:
+      encoding/json.RawMessage: "unknown"
+      json.RawMessage: "unknown"

@@ -290,6 +290,24 @@ Numbers and sizing are in [`capacity.md`](capacity.md).
 
 ## Review of the existing scaffold
 
+> **Status (2026-11-21, M0-04):** applied. Items 1–9 and 11 are in the code; what is
+> deliberately left for later and where it lands:
+>
+> | Left out | Lands in |
+> | --- | --- |
+> | Auction engine: actor, registry, leases, snapshots, owner forwarding, WS snapshot/resume by `seq` (the pure domain package exists) | M1-01…M1-04 |
+> | `/admin/api` on its own hostname, separate admin Vite entry | M5-08 |
+> | Public routes `/@handle`, `/@handle/live` in the SPA (the `/api/public/s/{handle}` endpoint exists) | M5-01, M5-02 |
+> | GlitchTip (compose profile, Go/Vue SDKs with scrubbing) | M8-04 |
+> | `deploy/compose.prod.yml`, image push to GHCR, deploy job | Stage 1 deploy (`roadmap.md`) |
+> | `make loadtest`, `make dev-scale` (Redis + two `api` instances) | M8-01, Stage 2 |
+> | Paddle, Anthropic, Cloudflare and tip-service settings | their milestones (listed in `.env.example`) |
+>
+> Differences from the text below: TypeScript types are generated with **tygo** from
+> `internal/httpapi/dto` and `internal/realtime/protocol.go` (CI fails if stale); `ENCRYPTION_KEY`
+> holds a key ring (`kid:base64[,kid:base64…]`); PKCE is switchable (`TWITCH_PKCE`) because
+> Twitch does not document PKCE support.
+
 What is good and stays: Go stdlib `net/http` with method patterns, `slog` JSON, graceful shutdown
 skeleton, `ReadHeaderTimeout`/`MaxHeaderBytes`, distroless non-root image, feature-folder layout in
 the frontend, `int64` points, bids as records.
