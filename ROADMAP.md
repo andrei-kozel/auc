@@ -13,7 +13,7 @@ This is the delivery plan for **auc** (working name). Each milestone is somethin
 
 | # | Milestone | Outcome | Depends on | Status |
 | --- | --- | --- | --- | --- |
-| M0 | Foundations | Repo, CI, local dev, architecture, design system, Twitch login | — | 🟨 |
+| M0 | Foundations | Repo, CI, local dev, architecture, design system, Twitch login | — | ✅ |
 | M1 | Live auction core | One streamer runs an auction with manual bids, timer and top-bid winner | M0 | ⬜ |
 | M2 | Wheel | Weighted wheel picks a winner, random drawn on the server | M1 | ⬜ |
 | M3 | First integration | Twitch channel-point bids arrive in the queue with no browser open | M1 | ⬜ |
@@ -65,11 +65,11 @@ M2, M3 and M4 can run in parallel once M1 is done. The first target is **M0–M3
     - [x] Docker/compose/Makefile changes; frontend WebSocket client and generated API types
 - [x] M0-05 Private GitHub repository; GitHub Actions CI: `go vet`, `go test`, `npm run lint`, `npm run type-check`, `npm run test:unit`, build both apps
     - [x] Private repository `andrei-kozel/auc`; workflow `.github/workflows/ci.yml` (jobs `backend`, `frontend`, `image`) and Dependabot; the same checks run locally with `make ci`
-    - [ ] Require the three checks on `main`: branch protection and rulesets on private repositories need GitHub Pro (or Team), so CI runs on every push and PR but cannot block a merge yet
+    - Not done: requiring the three checks on `main`. Branch protection and rulesets on private repositories need GitHub Pro (or Team), so CI runs on every push and PR but cannot block a merge. Set it up after upgrading, or if the repository becomes public.
 - [x] M0-06 Database migrations tool and first migration
 - [x] M0-07 Twitch OAuth login; streamer picks a unique handle at signup; no email stored
     - [x] Login, handle picker and logout checked in a real browser against the real server, through the Vite proxy, with the fake Twitch login (`make dev-login`)
-    - [ ] Try the login once against real Twitch (needs a Twitch app; whether Twitch accepts PKCE is unverified, `TWITCH_PKCE=false` switches it off)
+    - [x] Real Twitch login works, with PKCE on (2026-11-21)
 - [x] M0-08 `.env.example` and secrets handling; integration tokens encrypted at rest
 - [x] M0-09 Design system in `frontend/src/shared/ui/` (tokens, base components, `/design-system` preview) from `docs/ui/`; documented in `docs/design-system.md`
 

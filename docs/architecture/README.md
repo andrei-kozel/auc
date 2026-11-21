@@ -306,7 +306,8 @@ Numbers and sizing are in [`capacity.md`](capacity.md).
 > Differences from the text below: TypeScript types are generated with **tygo** from
 > `internal/httpapi/dto` and `internal/realtime/protocol.go` (CI fails if stale); `ENCRYPTION_KEY`
 > holds a key ring (`kid:base64[,kid:base64…]`); PKCE is switchable (`TWITCH_PKCE`) because
-> Twitch does not document PKCE support.
+> Twitch does not document PKCE support. A real Twitch login with PKCE on succeeded on
+> 2026-11-21 (Twitch may also just ignore the parameters; it does not say).
 
 What is good and stays: Go stdlib `net/http` with method patterns, `slog` JSON, graceful shutdown
 skeleton, `ReadHeaderTimeout`/`MaxHeaderBytes`, distroless non-root image, feature-folder layout in

@@ -80,8 +80,8 @@ type Config struct {
 	TwitchClientID     string
 	TwitchClientSecret string
 	TwitchIssuer       string
-	// TwitchPKCE adds PKCE to the code flow (ADR-0011). Twitch does not document PKCE
-	// support; switch it off if Twitch's token endpoint rejects code_verifier.
+	// TwitchPKCE adds PKCE to the code flow (ADR-0011). Twitch does not document PKCE, but
+	// a real login with it on succeeded on 2026-11-21; the switch stays in case that changes.
 	TwitchPKCE bool
 }
 
