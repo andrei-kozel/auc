@@ -314,7 +314,7 @@ func decideRestoreLot(s *Auction, c restoreLot, ctx DecideContext) ([]Payload, e
 	if err := checkBidCap(s, ctx, len(c.Lot.Bids)-len(c.Returned)); err != nil {
 		return nil, err
 	}
-	if err := checkLockSum(s, nil, c.Lot.LockedBP); err != nil {
+	if err := checkLockSum(CodeConflict, lockSum(s, nil, c.Lot.LockedBP)); err != nil {
 		return nil, err
 	}
 	return []Payload{LotRestored{Lot: c.Lot.clone(), Index: c.Index}}, nil
@@ -373,9 +373,9 @@ func checkLotCap(s *Auction, ctx DecideContext, added int) error {
 	return nil
 }
 
-// checkLockSum checks the lock rule (m1-design §2.2) for the lots of s, with the locks in
-// override replacing theirs (nil value = unlocked), plus extra additional locks.
-func checkLockSum(s *Auction, override map[string]*int, extra ...*int) error {
+// lockSum is the sum of all locks of s, with the locks in override replacing theirs (nil
+// value = unlocked), plus extra locks (lots about to be added).
+func lockSum(s *Auction, override map[string]*int, extra ...*int) int {
 	var sum int
 	for _, l := range s.Lots {
 		bp := l.LockedBP
@@ -391,8 +391,14 @@ func checkLockSum(s *Auction, override map[string]*int, extra ...*int) error {
 			sum += *bp
 		}
 	}
+	return sum
+}
+
+// checkLockSum enforces the lock rule (m1-design §2.2): all locks together stay below 100 %.
+// code is CodeInvalid for a command and CodeConflict for an inverse that no longer fits.
+func checkLockSum(code Code, sum int) error {
 	if sum >= MaxBP {
-		return errorf(CodeInvalid, "locked lots would hold %d.%02d%% (must stay below 100%%)", sum/100, sum%100)
+		return errorf(code, "locked lots would hold %d.%02d%% (must stay below 100%%)", sum/100, sum%100)
 	}
 	return nil
 }

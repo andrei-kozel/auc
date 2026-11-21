@@ -7,12 +7,6 @@ func notImplemented(what string) ([]Payload, error) {
 	return nil, errorf(CodeInvalid, "%s: not implemented", what)
 }
 
-func decideSplitBid(*Auction, SplitBid, DecideContext) ([]Payload, error) {
-	return notImplemented(CmdQueueSplit)
-}
-func decideMergeLots(*Auction, MergeLots, DecideContext) ([]Payload, error) {
-	return notImplemented(CmdLotMerge)
-}
 func decideLockLot(*Auction, LockLot) ([]Payload, error) { return notImplemented(CmdLotLock) }
 func decideEndAuction(*Auction, EndAuction, DecideContext) ([]Payload, error) {
 	return notImplemented(CmdAuctionEnd)
@@ -26,10 +20,6 @@ func decideSetAuctionType(*Auction, SetAuctionType) ([]Payload, error) {
 func decideClearLots(*Auction) ([]Payload, error) { return notImplemented(CmdLotsClear) }
 func decideReplaceLots(*Auction, ReplaceLots, DecideContext) ([]Payload, error) {
 	return notImplemented(CmdLotsReplace)
-}
-func decideUnsplit(*Auction, unsplit) ([]Payload, error) { return notImplemented("unsplit") }
-func decideUnmerge(*Auction, unmerge, DecideContext) ([]Payload, error) {
-	return notImplemented("unmerge")
 }
 func decideReplaceLotsInverse(*Auction, replaceLots, DecideContext) ([]Payload, error) {
 	return notImplemented("replaceLots")

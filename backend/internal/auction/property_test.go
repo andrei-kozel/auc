@@ -108,14 +108,6 @@ func bidMap(s Auction) map[string]bidPlace {
 	return out
 }
 
-func bidIDs(bids []Bid) []string {
-	out := make([]string, len(bids))
-	for i, b := range bids {
-		out[i] = b.ID
-	}
-	return out
-}
-
 func union[V any](a, b map[string]V) map[string]bool {
 	out := map[string]bool{}
 	for k := range a {
@@ -404,7 +396,7 @@ func undoNewestSeeds(t *testing.T, mu *sync.Mutex, undone map[EventType]int) {
 
 // notYetUndoable lists event types whose commands land in later stories.
 var notYetUndoable = map[EventType]bool{
-	EventBidSplit: true, EventLotsMerged: true, EventLotLockChanged: true,
+	EventLotLockChanged: true,
 	EventAuctionRenamed: true, EventAuctionTypeChanged: true, EventLotsReplaced: true,
 }
 
