@@ -365,7 +365,31 @@ function confirmSpin(): OpsFixture {
   }
 }
 
+function spinCurrentFlips(): OpsFixture {
+  const a = lot('l1', 1, 'A', [bid('b1', 100)])
+  const spun = spin([a], 10, { seq: 60 })
+  const a2 = lot('l1', 1, 'A', [bid('b1', 100), bid('b2', 1)])
+  return {
+    name: 'spin.current flips staleness without resending the spin',
+    before: state({ seq: 60, lots: [a], spin: spun }),
+    events: [
+      ev(61, 'BidPlaced', [
+        { op: 'bid.add', where: 'l1', index: 1, bid: bid('b2', 1) },
+        { op: 'lot.update', header: header(a2) },
+        { op: 'spin.current', current: false } as Op,
+      ]),
+      ev(62, 'BidRemoved', [
+        { op: 'bid.remove', bidId: 'b2' },
+        { op: 'lot.update', header: header(a) },
+        { op: 'spin.current', current: true } as Op,
+      ]),
+    ],
+    after: state({ seq: 62, lots: [a], spin: spun }),
+  }
+}
+
 export const opsScenarios: OpsFixture[] = [
+  spinCurrentFlips(),
   spinThenStale(),
   confirmSpin(),
   addLotWithAmount(),

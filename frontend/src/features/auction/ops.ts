@@ -289,6 +289,13 @@ class Draft {
       case 'spin':
         if (op.spin) this.spin = op.spin
         return
+      case 'spin.current': {
+        // Staleness flips without resending the spin (the generated Op may not list `current`).
+        const current = (op as Op & { current?: unknown }).current
+        if (this.spin && typeof current === 'boolean' && this.spin.current !== current)
+          this.spin = { ...this.spin, current }
+        return
+      }
       default:
         // An op from a newer server: ignore (the next snapshot corrects anything missed).
         return
