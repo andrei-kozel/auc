@@ -207,7 +207,7 @@ Internal tool with its own role, never linked from the product or public pages.
 
 | Secret | Storage | Rotation |
 | --- | --- | --- |
-| `ENCRYPTION_KEY` (data key for integration tokens) | root-only env file on the app server (MVP), outside the database and outside backups; a KMS/Vault later | key id in each ciphertext; rotate yearly, re-encrypt in background |
+| `ENCRYPTION_KEY` (data key for integration tokens and sealed cookies; format `kid:base64(32 bytes)[,kid:…]`, first = active, generated with `api keygen`) | root-only env file on the app server (MVP), outside the database and outside backups; a KMS/Vault later | key id in each ciphertext; rotate yearly by prepending a new key, re-encrypt in background (`Keyring.NeedsRotation`), then drop the old key |
 | Integration OAuth refresh tokens, API keys | Postgres, AES-256-GCM encrypted with `ENCRYPTION_KEY`, AAD = connection id | provider refresh; revoke on disconnect |
 | Twitch client secret, EventSub secret | env/secret file | on compromise; EventSub secret per subscription can be rotated by resubscribing |
 | `PADDLE_API_KEY`, `PADDLE_WEBHOOK_SECRET` | env/secret file; separate sandbox/live | yearly or on compromise (Paddle supports multiple `h1` during rotation) |
