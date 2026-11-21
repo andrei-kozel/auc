@@ -19,6 +19,7 @@ import (
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/platform/obs"
+	"auc/backend/internal/saves"
 )
 
 type logBuffer struct {
@@ -250,5 +251,67 @@ func TestAccessLogNamesTheInnerRoute(t *testing.T) {
 	}
 	if !slices.Contains(routes, "GET /api/v1/me") {
 		t.Fatalf("routes logged = %v, want GET /api/v1/me", routes)
+	}
+}
+
+// M1 review M14: /webhooks/* shares the public per-IP limit, so it cannot flood the logs.
+func TestWebhooksAreRateLimited(t *testing.T) {
+	f := newRouterFixture(t, func(d *Deps) { d.PublicLimiter = httpx.NewIPLimiter(1, 2) })
+	for i, want := range []int{404, 404, 429} {
+		if rec := f.do("POST", "/webhooks/twitch"); rec.Code != want {
+			t.Fatalf("request %d: status %d, want %d", i, rec.Code, want)
+		}
+	}
+}
+
+// M1 review M15: login start and callback run without session middleware, so a session
+// cookie is never looked up or touched there, and a database outage still ends in the
+// /login error redirect instead of a JSON 503 on a top-level navigation.
+func TestLoginRoutesDoNotTouchTheSession(t *testing.T) {
+	// A pool that cannot connect: any session lookup fails.
+	pool, err := pgxpool.New(context.Background(), "postgres://u:p@127.0.0.1:1/none?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	f := newRouterFixture(t, func(d *Deps) {
+		d.Sessions = auth.NewSessions(auth.NewStore(pool), auth.SessionOptions{Logger: d.Logger})
+	})
+	for _, target := range []string{"/api/v1/auth/twitch/login?returnTo=/x", "/api/v1/auth/twitch/callback?code=c&state=s"} {
+		r := httptest.NewRequest("GET", target, nil)
+		r.RemoteAddr = "203.0.113.9:4444"
+		r.AddCookie(&http.Cookie{Name: "auc_session", Value: "some-session-token"})
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, r)
+		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/login?error=") {
+			t.Errorf("%s: %d %q, want the /login error redirect", target, rec.Code, rec.Header().Get("Location"))
+		}
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == "auc_session" {
+				t.Errorf("%s set the session cookie: %v", target, c)
+			}
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: Cache-Control %q", target, rec.Header().Get("Cache-Control"))
+		}
+	}
+	// The other /api/v1 routes still refuse with 503 when the session store is down.
+	r := httptest.NewRequest("GET", "/api/v1/me", nil)
+	r.AddCookie(&http.Cookie{Name: "auc_session", Value: "some-session-token"})
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, r)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("/api/v1/me with the store down: %d, want 503", rec.Code)
+	}
+}
+
+// Router nit: the saves routes are mounted by Saves alone; the auction routes need Engine.
+func TestSavesRoutesDoNotNeedTheEngine(t *testing.T) {
+	f := newRouterFixture(t, func(d *Deps) { d.Saves = saves.NewStore(nil, nil) })
+	if rec := f.do("GET", "/api/v1/saves"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("GET /api/v1/saves without the engine: %d, want 401 (mounted, needs a user)", rec.Code)
+	}
+	if rec := f.do("GET", "/api/v1/auctions/current"); rec.Code != http.StatusNotFound {
+		t.Errorf("auction route without the engine: %d, want 404", rec.Code)
 	}
 }
