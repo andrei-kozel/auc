@@ -150,12 +150,15 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 			return nil, errorf(CodeNotInvertible, "event %d (%s) is final; nothing before it can be undone", e.Seq, e.Type)
 		}
 	}
-	for _, seq := range targets {
+	canUndoSeq := func(seq int64) error {
 		var next *Event
 		if e, ok := bySeq[seq+1]; ok {
 			next = &e
 		}
-		if err := canUndo(bySeq[seq], next, ctx.Actor); err != nil {
+		return canUndo(bySeq[seq], next, ctx.Actor)
+	}
+	for _, seq := range targets {
+		if err := canUndoSeq(seq); err != nil {
 			return nil, err
 		}
 	}
@@ -164,6 +167,16 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	for _, d := range dependents(log, targets) {
 		if !slices.Contains(targets, d) {
 			missing = append(missing, d)
+		}
+	}
+	// The dependents are checked like targets before the client is asked to confirm them:
+	// confirming would only meet the same refusal.
+	for _, d := range missing {
+		if _, err := Invert(bySeq[d]); err != nil {
+			return nil, err
+		}
+		if err := canUndoSeq(d); err != nil {
+			return nil, err
 		}
 	}
 	if len(missing) > 0 {

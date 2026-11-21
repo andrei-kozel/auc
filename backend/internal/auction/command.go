@@ -294,8 +294,12 @@ type requiredKeys interface{ requiredKeys() []string }
 func (EndAuction) requiredKeys() []string { return []string{"winnerLotId"} }
 
 // lot.lock must say {"lockedBp": null} to unlock; a payload without it is a mistake, not an
-// unlock (M1 review M3).
-func (LockLot) requiredKeys() []string { return []string{"lockedBp"} }
+// unlock (M1 review M3). Likewise a missing value must not mean zero or false: lot.setAmount
+// would zero the lot, timer.set would set 0, lot.pin would unpin.
+func (LockLot) requiredKeys() []string      { return []string{"lockedBp"} }
+func (SetLotAmount) requiredKeys() []string { return []string{"amount"} }
+func (SetTime) requiredKeys() []string      { return []string{"remainingMs"} }
+func (PinLot) requiredKeys() []string       { return []string{"pinned"} }
 
 func decodeAs[T Command](payload json.RawMessage) (Command, error) {
 	var v T

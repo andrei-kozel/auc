@@ -1,6 +1,8 @@
 package auction
 
 import (
+	"errors"
+	"math/rand/v2"
 	"reflect"
 	"testing"
 )
@@ -162,4 +164,25 @@ func bitsOf(p Permission) int {
 		n++
 	}
 	return n
+}
+
+// TestDependentsAreCheckedBeforeAsking: a client is not asked to confirm dependents that the
+// same undo would then refuse (fix review of L21).
+func TestDependentsAreCheckedBeforeAsking(t *testing.T) {
+	h := newHarness(t)
+	added := h.do(modA, AddLot{Name: "L"})
+	lot := added[0].Payload.(LotAdded).Lot
+	h.do(streamer, RenameLot{LotID: lot.ID, Name: "M"}) // someone else's dependent
+	if _, err := h.undo(modA, added[0].Seq); CodeOf(err) != CodeForbidden {
+		t.Fatalf("undo with a dependent modA may not undo: err = %v, want forbidden", err)
+	}
+	var dep *DependentsError
+	if _, err := h.undo(streamer, added[0].Seq); !errors.As(err, &dep) {
+		t.Fatalf("undo with an allowed dependent: err = %v, want dependents", err)
+	}
+
+	h.placePaid(rand.New(rand.NewPCG(2, 2)), lot.ID) // a dependent nobody may undo
+	if _, err := h.undo(streamer, added[0].Seq); CodeOf(err) != CodeNotInvertible {
+		t.Fatalf("undo with a paid arrival as dependent: err = %v, want not_invertible", err)
+	}
 }

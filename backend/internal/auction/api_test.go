@@ -23,8 +23,11 @@ func TestDecodeCommandKnowsEveryWireType(t *testing.T) {
 		t.Fatalf("ClientCommandTypes = %v\nwant %v", ClientCommandTypes, want)
 	}
 	for _, typ := range ClientCommandTypes {
-		if typ == CmdAuctionEnd || typ == CmdLotLock {
-			continue // winnerLotId and lockedBp are required keys
+		if _, required := reflect.Zero(decoders[typ].goType).Interface().(requiredKeys); required {
+			if _, err := DecodeCommand(typ, json.RawMessage(`{}`)); CodeOf(err) != CodeInvalid {
+				t.Errorf("%s: decode {} without its required keys: err = %v, want invalid", typ, err)
+			}
+			continue
 		}
 		if _, err := DecodeCommand(typ, json.RawMessage(`{}`)); err != nil {
 			t.Errorf("%s: decode {}: %v", typ, err)
@@ -75,6 +78,14 @@ func TestDecodeCommand(t *testing.T) {
 		{CmdLotLock, `{"lotId":"l","lockedBP":2550}`, nil, CodeInvalid},
 		{CmdLotLock, `{"lotId":"l","lockedBp":null,"LockedBp":2550}`, nil, CodeInvalid},
 		{CmdLotAdd, `{"Name":"x"}`, nil, CodeInvalid},
+		// Fix review: a missing value must not mean zero or false.
+		{CmdLotSetAmount, `{"lotId":"l"}`, nil, CodeInvalid},
+		{CmdLotSetAmount, `{"lotId":"l","amount":0}`, SetLotAmount{LotID: "l"}, ""},
+		{CmdTimerSet, `{}`, nil, CodeInvalid},
+		{CmdTimerSet, `null`, nil, CodeInvalid},
+		{CmdTimerSet, `{"remainingMs":0}`, SetTime{}, ""},
+		{CmdLotPin, `{"lotId":"l"}`, nil, CodeInvalid},
+		{CmdLotPin, `{"lotId":"l","pinned":false}`, PinLot{LotID: "l"}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.typ+" "+c.payload, func(t *testing.T) {

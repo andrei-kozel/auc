@@ -2,6 +2,7 @@ package auction
 
 import (
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -101,5 +102,35 @@ func TestSummaryTotalSaturates(t *testing.T) {
 	s.Lots = []Lot{{ID: "x", Total: math.MaxInt64 - 1}, {ID: "y", Total: 5}}
 	if got := SummaryOf(s).Stats.Total; got != math.MaxInt64 {
 		t.Fatalf("Stats.Total = %d, want MaxInt64 (saturated)", got)
+	}
+}
+
+// TestInverseOverflowChecks covers the two checks the fix review's mutation run found
+// untested: moveBid into a lot whose total would overflow, and unmerge whose moved bids sum
+// past MaxInt64 (both conflicts that say so, not a wrapped "negative" message).
+func TestInverseOverflowChecks(t *testing.T) {
+	h := nearMax(t)
+	a, big := h.lotByName("A"), h.lotByName("Big")
+	_, err := decide(h.state, moveBid{BidID: a.Bids[0].ID, To: BidLocation{LotID: big.ID}}, h.ctx(streamer), false)
+	if de, ok := err.(*Error); !ok || de.Code != CodeConflict || !strings.Contains(de.Msg, "overflow") {
+		t.Errorf("moveBid into a full lot: err = %v, want a conflict about overflow", err)
+	}
+
+	s := New("a", "s", "games")
+	p1 := Bid{ID: "p1", Amount: math.MaxInt64, Source: SourceTwitch, PlacedBy: "auto"}
+	p2 := Bid{ID: "p2", Amount: 1, Source: SourceTwitch, PlacedBy: "auto"}
+	s.Lots = []Lot{{ID: "t", Number: 1, Name: "T", Total: math.MaxInt64 - 1,
+		Bids: []Bid{p1, p2, {ID: "m", Amount: -2, Source: SourceManual}}}}
+	s.NextLotNumber, s.BidCount = 4, 3
+	if err := Check(s); err != nil {
+		t.Fatal(err)
+	}
+	merge := LotsMerged{TargetLotID: "t", MovedBidIDs: []string{"p1", "p2"}, Sources: []MergeSource{
+		{Lot: Lot{ID: "s1", Number: 2, Name: "S1", Bids: []Bid{p1}}, Index: 1},
+		{Lot: Lot{ID: "s2", Number: 3, Name: "S2", Bids: []Bid{p2}}, Index: 2},
+	}}
+	_, err = decideUnmerge(&s, unmerge{Merge: merge}, DecideContext{Now: t0})
+	if de, ok := err.(*Error); !ok || de.Code != CodeConflict || !strings.Contains(de.Msg, "overflow") {
+		t.Errorf("unmerge of bids summing past MaxInt64: err = %v, want a conflict about overflow", err)
 	}
 }
