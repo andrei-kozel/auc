@@ -8,7 +8,7 @@ AUC_TEST_DATABASE_URL ?= postgres://auc:auc@localhost:$(AUC_PG_PORT)/auc?sslmode
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GO_LDFLAGS := -X main.version=$(VERSION)
 
-.PHONY: help dev-deps backend frontend migrate migrate-status gen test test-integration \
+.PHONY: help dev-deps dev-login backend frontend migrate migrate-status gen test test-integration \
         lint vuln build docker keygen ci ci-backend ci-frontend
 
 help: ## list targets
@@ -19,6 +19,9 @@ dev-deps: ## start Postgres (add `--profile scale` in docker compose for Redis)
 
 backend: ## run the Go server (all roles) with .env
 	cd backend && go run -ldflags "$(GO_LDFLAGS)" ./cmd/api
+
+dev-login: ## fake Twitch login on :5556 for local use without a Twitch app (see README)
+	cd backend && go run ./cmd/devoidc -addr 127.0.0.1:5556
 
 frontend: ## run the Vite dev server (proxies /api and /ws to AUC_API_URL)
 	cd frontend && npm run dev
