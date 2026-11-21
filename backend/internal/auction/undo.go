@@ -2,23 +2,51 @@ package auction
 
 import "slices"
 
-// Invert returns the commands that reverse e. Events that cannot be reversed (a confirmed
-// winner, refunds sent to Twitch, an undo itself) return CodeNotInvertible and block undo
-// across them (ADR-0004).
+// Invert returns the commands that reverse e. Events that cannot be reversed return
+// CodeNotInvertible: final events (AuctionEnded) block undo across them, system facts
+// (AuctionCreated, TimerEnded) do not; undo-only events are never targets (ADR-0004,
+// revised 2026-11-21).
 func Invert(e Event) ([]Command, error) {
 	switch p := e.Payload.(type) {
+	case AuctionRenamed:
+		return []Command{RenameAuction{Name: p.From}}, nil
+	case AuctionTypeChanged:
+		return []Command{SetAuctionType{Type: p.From.Type, TypeLabel: p.From.TypeLabel}}, nil
 	case LotAdded:
 		return []Command{DeleteLot{LotID: p.Lot.ID}}, nil
 	case LotRenamed:
 		return []Command{RenameLot{LotID: p.LotID, Name: p.From}}, nil
 	case LotDeleted:
-		return []Command{restoreLot{Lot: p.Lot, Index: p.Index}}, nil
+		return []Command{restoreLot{Lot: p.Lot, Index: p.Index, Returned: p.ReturnedBidIDs}}, nil
 	case LotRestored:
 		return []Command{DeleteLot{LotID: p.Lot.ID}}, nil
+	case LotPinned:
+		return []Command{PinLot{LotID: p.LotID, Pinned: p.From}}, nil
+	case LotLockChanged:
+		return []Command{LockLot{LotID: p.LotID, LockedBP: cloneBP(p.FromBP)}}, nil
 	case BidPlaced:
 		return []Command{RemoveBid{LotID: p.LotID, BidID: p.Bid.ID}}, nil
 	case BidRemoved:
+		if p.LotID == "" {
+			return []Command{requeueBid{Bid: p.Bid, Index: p.Index}}, nil
+		}
 		return []Command{placeBidAt{LotID: p.LotID, Bid: p.Bid, Index: p.Index}}, nil
+	case BidQueued:
+		return []Command{removeQueued{BidID: p.Bid.ID}}, nil
+	case BidMoved:
+		return []Command{moveBid{BidID: p.BidID, To: p.From, PlacedBy: p.PlacedByFrom}}, nil
+	case BidSplit:
+		return []Command{unsplit{Split: p}}, nil
+	case LotsMerged:
+		return []Command{unmerge{Merge: p}}, nil
+	case LotsReplaced:
+		ids := make([]string, len(p.Added))
+		for i, l := range p.Added {
+			ids[i] = l.ID
+		}
+		return []Command{replaceLots{RemoveIDs: ids, Add: p.Removed}}, nil
+	case TimerChanged:
+		return []Command{restoreTimer{To: p.From}}, nil
 	}
 	return nil, errorf(CodeNotInvertible, "%s cannot be undone", e.Type)
 }
@@ -60,6 +88,10 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	if len(targets) == 0 {
 		return nil, errorf(CodeInvalid, "nothing to undo")
 	}
+	ctx = ctx.normalized()
+	if s.Status != StatusLive {
+		return nil, errorf(CodeEnded, "auction %s is %s", s.ID, s.Status)
+	}
 	targets = slices.Clone(targets)
 	slices.Sort(targets)
 	targets = slices.Compact(targets)
@@ -93,6 +125,11 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	if len(missing) > 0 {
 		return nil, &DependentsError{Seqs: missing}
 	}
+	for _, e := range log {
+		if e.Seq > targets[0] && IsFinal(e.Type) {
+			return nil, errorf(CodeNotInvertible, "event %d (%s) is final; nothing before it can be undone", e.Seq, e.Type)
+		}
+	}
 
 	scratch := s.Clone()
 	var out []Event
@@ -115,11 +152,7 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 			}
 		}
 	}
-	marker := UndoApplied{Targets: targets}
-	out = append(out, Event{
-		Seq: scratch.Seq + 1, Type: EventUndoApplied, V: payloadVersion[EventUndoApplied],
-		At: ctx.Now, Actor: ctx.Actor.recorded(), Payload: marker,
-	})
+	out = append(out, newEvent(scratch.Seq+1, UndoApplied{Targets: targets}, ctx))
 	return out, nil
 }
 

@@ -122,3 +122,21 @@ func TestInternalListenerNeedsSecret(t *testing.T) {
 		t.Fatalf("err = %v, want INTERNAL_SECRET error", err)
 	}
 }
+
+func TestAuctionLimits(t *testing.T) {
+	cfg, err := load(lookupFrom(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxBidsPerAuction != 10_000 || cfg.MaxLotsPerAuction != 2_000 {
+		t.Errorf("defaults = %d bids, %d lots", cfg.MaxBidsPerAuction, cfg.MaxLotsPerAuction)
+	}
+	cfg, err = load(lookupFrom(map[string]string{"MAX_BIDS_PER_AUCTION": "20", "MAX_LOTS_PER_AUCTION": "10"}))
+	if err != nil || cfg.MaxBidsPerAuction != 20 || cfg.MaxLotsPerAuction != 10 {
+		t.Fatalf("lowered limits: %+v, %v", cfg, err)
+	}
+	_, err = load(lookupFrom(map[string]string{"MAX_BIDS_PER_AUCTION": "0", "MAX_LOTS_PER_AUCTION": "2001"}))
+	if err == nil || !strings.Contains(err.Error(), "MAX_BIDS_PER_AUCTION") || !strings.Contains(err.Error(), "MAX_LOTS_PER_AUCTION") {
+		t.Fatalf("out-of-range limits: err = %v", err)
+	}
+}

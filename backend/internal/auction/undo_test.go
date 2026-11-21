@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -36,10 +37,10 @@ func TestUndoRename(t *testing.T) {
 
 func TestUndoDeleteRestoresLotAndPendingBids(t *testing.T) {
 	h := newHarness(t)
-	h.do(streamer, AddLot{Name: "A", Amount: 100, ParticipantID: "p1"})
+	h.do(streamer, AddLot{Name: "A", Amount: 100})
 	h.do(streamer, AddLot{Name: "B"})
 	lotID := h.state.Lots[0].ID
-	paid := Bid{ID: "bid-paid", ParticipantID: "p-viewer", Amount: 700, Source: SourceTwitch, CreatedAt: t0, PlacedBy: "auto"}
+	paid := Bid{ID: "bid-paid", Amount: 700, Source: SourceTwitch, CreatedAt: t0, PlacedBy: "auto"}
 	h.applyAll([]Event{{Seq: h.state.Seq + 1, Type: EventBidPlaced, V: 1, At: t0, Actor: Actor{Kind: ActorIntegration}, Payload: BidPlaced{LotID: lotID, Bid: paid}}})
 	before := h.state.Clone()
 
@@ -59,7 +60,7 @@ func TestUndoReportsDependents(t *testing.T) {
 	lot := added[0].Payload.(LotAdded).Lot.ID
 	renamed := h.do(modA, RenameLot{LotID: lot, Name: "A2"})
 	h.do(modA, AddLot{Name: "Unrelated"})
-	cost := h.do(modA, AddCost{LotID: lot, Amount: 50, ParticipantID: "p"})
+	cost := h.do(modA, AddCost{LotID: lot, Amount: 50})
 
 	_, err := h.undo(modB, added[0].Seq)
 	var dep *DependentsError
@@ -114,6 +115,7 @@ func TestUndoMarkerAndUndoEventsAreFinal(t *testing.T) {
 func TestPropertyUndoRestoresState(t *testing.T) {
 	for seed := range uint64(200) {
 		t.Run(fmt.Sprint("seed-", seed), func(t *testing.T) {
+			t.Parallel()
 			rng := rand.New(rand.NewPCG(seed, 0xa11ce))
 			h := newHarness(t)
 			for step := range 40 {
@@ -151,20 +153,32 @@ func TestPropertyUndoRestoresState(t *testing.T) {
 func TestPropertyUndoOldEventMatchesReplayWithout(t *testing.T) {
 	for seed := range uint64(100) {
 		t.Run(fmt.Sprint("seed-", seed), func(t *testing.T) {
+			t.Parallel()
 			rng := rand.New(rand.NewPCG(seed, 0xb0b))
 			h := newHarness(t)
 			for range 30 {
 				_, _ = h.try(streamer, randomCommand(rng, h))
 			}
-			if len(h.log) == 0 {
+			var candidates []Event
+			for _, e := range h.log {
+				if _, ok := eventPermission[e.Type]; ok && e.Causation == 0 {
+					candidates = append(candidates, e)
+				}
+			}
+			if len(candidates) == 0 {
 				return
 			}
-			target := h.log[rng.IntN(len(h.log))]
+			target := candidates[rng.IntN(len(candidates))]
 			group := append([]int64{target.Seq}, Dependents(h.log, []int64{target.Seq})...)
 			// Commands that produced several events are undone whole.
 			group = expandToCommands(h.log, group)
+			for _, seq := range group {
+				if _, err := Invert(h.log[seq-1]); err != nil {
+					return // the group holds a fact that cannot be undone (e.g. TimerEnded)
+				}
+			}
 
-			replay := New("auc-1", "streamer-1", "games")
+			var replay Auction
 			for _, e := range h.log {
 				if slices.Contains(group, e.Seq) {
 					continue
@@ -172,19 +186,31 @@ func TestPropertyUndoOldEventMatchesReplayWithout(t *testing.T) {
 				e.Seq = replay.Seq + 1
 				next, err := Apply(replay, e)
 				if err != nil {
-					t.Fatalf("replay without %v failed at %s: %v", group, e.Type, err)
+					// Events address queue positions, so the log without the group may not
+					// replay at all; undo exists precisely for that case.
+					return
 				}
 				replay = next
 			}
 			if _, err := h.undo(streamer, group...); err != nil {
 				t.Fatalf("undo %v: %v", group, err)
 			}
-			if !reflect.DeepEqual(sortedByNumber(replay), sortedByNumber(h.state)) {
-				t.Fatalf("undo of %v differs from replay without it\n undo   %s\n replay %s",
-					group, lotNames(sortedByNumber(h.state)), lotNames(sortedByNumber(replay)))
+			if got, want := canonical(h.state), canonical(replay); !reflect.DeepEqual(got, want) {
+				t.Fatalf("undo of %v differs from replay without it\n undo   %+v\n replay %+v", group, got, want)
 			}
 		})
 	}
+}
+
+// canonical is the state up to positions: lots by number, bids and pending by id.
+func canonical(s Auction) Auction {
+	s = sortedByNumber(s)
+	byID := func(a, b Bid) int { return strings.Compare(a.ID, b.ID) }
+	for i := range s.Lots {
+		slices.SortFunc(s.Lots[i].Bids, byID)
+	}
+	slices.SortFunc(s.Pending, byID)
+	return s
 }
 
 // expandToCommands adds events that came from the same command (same timestamp in the
@@ -216,36 +242,6 @@ func expandToCommands(log []Event, group []int64) []int64 {
 }
 
 func randomCommand(rng *rand.Rand, h *harness) Command {
-	lots := h.state.Lots
-	pickLot := func() (Lot, bool) {
-		if len(lots) == 0 {
-			return Lot{}, false
-		}
-		return lots[rng.IntN(len(lots))], true
-	}
-	switch rng.IntN(6) {
-	case 0, 1:
-		amount := int64(0)
-		if rng.IntN(2) == 0 {
-			amount = int64(rng.IntN(1000) + 1)
-		}
-		return AddLot{Name: fmt.Sprint("lot ", rng.IntN(1000)), Amount: amount, ParticipantID: "p-streamer"}
-	case 2:
-		if l, ok := pickLot(); ok {
-			return RenameLot{LotID: l.ID, Name: fmt.Sprint("renamed ", rng.IntN(1000))}
-		}
-	case 3:
-		if l, ok := pickLot(); ok {
-			return AddCost{LotID: l.ID, Amount: int64(rng.IntN(500) + 1), ParticipantID: fmt.Sprint("p-", rng.IntN(5))}
-		}
-	case 4:
-		if l, ok := pickLot(); ok {
-			return DeleteLot{LotID: l.ID}
-		}
-	case 5:
-		if l, ok := pickLot(); ok && len(l.Bids) > 0 {
-			return RemoveBid{LotID: l.ID, BidID: l.Bids[rng.IntN(len(l.Bids))].ID}
-		}
-	}
-	return AddLot{Name: "fallback"}
+	_, cmd := (&generator{rng: rng, h: h}).command()
+	return cmd
 }

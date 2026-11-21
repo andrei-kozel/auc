@@ -3,28 +3,34 @@ package auction
 import "fmt"
 
 // Check verifies the invariants every state must satisfy. Tests run it after every event;
-// the actor may run it after loading a snapshot.
+// the actor runs it after loading and, in dev builds, after every event.
 //
-//   - every lot total equals the sum of its bid records (SPEC "Bid data model")
+//   - every lot total equals the sum of its bid records, and is never negative (R1)
 //   - lot ids and numbers are unique, and numbers are below NextLotNumber
-//   - bid ids are unique across lots and the pending queue
-//   - BidCount equals the number of bid records
+//   - bid ids are unique across lots and the pending queue; BidCount counts them all
+//   - each lock is 1..9999 bp and all locks together stay below 10000 bp (100 %)
+//   - pending bids are positive and are queue entries or paid bids (never plain manual
+//     bids); a negative bid is a manual correction in a lot
+//   - the timer fields match its state; an ended auction has a winner and an end time
 func Check(s Auction) error {
 	lotIDs := map[string]bool{}
 	numbers := map[int]bool{}
 	bidIDs := map[string]bool{}
-	count := 0
+	count, sumBP := 0, 0
 	seeBid := func(b Bid, where string) error {
-		if bidIDs[b.ID] {
-			return fmt.Errorf("bid %s appears twice (%s)", b.ID, where)
+		if b.ID == "" || bidIDs[b.ID] {
+			return fmt.Errorf("bid %q appears twice or has no id (%s)", b.ID, where)
 		}
 		bidIDs[b.ID] = true
 		count++
+		if b.Amount < 0 && (b.Source != SourceManual || b.FromQueue) {
+			return fmt.Errorf("bid %s has negative amount %d but is not a manual correction", b.ID, b.Amount)
+		}
 		return nil
 	}
 	for _, l := range s.Lots {
-		if lotIDs[l.ID] {
-			return fmt.Errorf("lot id %s appears twice", l.ID)
+		if l.ID == "" || lotIDs[l.ID] {
+			return fmt.Errorf("lot id %q appears twice or is empty", l.ID)
 		}
 		lotIDs[l.ID] = true
 		if numbers[l.Number] || l.Number <= 0 || l.Number >= s.NextLotNumber {
@@ -34,19 +40,65 @@ func Check(s Auction) error {
 		if l.Total != l.Sum() {
 			return fmt.Errorf("lot %s total %d != sum of bids %d", l.ID, l.Total, l.Sum())
 		}
+		if l.Total < 0 {
+			return fmt.Errorf("lot %s total %d is negative", l.ID, l.Total)
+		}
+		if l.LockedBP != nil {
+			if !validBP(l.LockedBP) {
+				return fmt.Errorf("lot %s lock %d bp is out of range", l.ID, *l.LockedBP)
+			}
+			sumBP += *l.LockedBP
+		}
 		for _, b := range l.Bids {
 			if err := seeBid(b, "lot "+l.ID); err != nil {
 				return err
 			}
 		}
 	}
+	if sumBP >= MaxBP {
+		return fmt.Errorf("locked lots hold %d bp, must stay below %d", sumBP, MaxBP)
+	}
 	for _, b := range s.Pending {
-		if err := seeBid(b, "pending"); err != nil {
+		if err := seeBid(b, pendingWhere); err != nil {
 			return err
+		}
+		if b.Amount <= 0 {
+			return fmt.Errorf("pending bid %s has amount %d", b.ID, b.Amount)
+		}
+		if !b.returnsToQueue() {
+			return fmt.Errorf("pending bid %s is a plain manual bid (not from the queue)", b.ID)
 		}
 	}
 	if count != s.BidCount {
 		return fmt.Errorf("BidCount %d != %d bid records", s.BidCount, count)
+	}
+	if err := checkTimer(s.Timer); err != nil {
+		return err
+	}
+	if s.Status == StatusEnded && (s.Winner == nil || s.EndedAt.IsZero()) {
+		return fmt.Errorf("ended auction has no winner or end time")
+	}
+	if s.Status == StatusLive && (s.Winner != nil || !s.EndedAt.IsZero()) {
+		return fmt.Errorf("live auction has a winner or end time")
+	}
+	return nil
+}
+
+func checkTimer(t Timer) error {
+	if t.RemainingMs < 0 || t.RunMs < 0 || t.RemainingMs > MaxTimerMs {
+		return fmt.Errorf("timer has invalid durations: remaining %d, run %d", t.RemainingMs, t.RunMs)
+	}
+	switch t.State {
+	case TimerRunning:
+		if t.EndsAt.IsZero() || t.RunningSince.IsZero() || t.RemainingMs != 0 {
+			return fmt.Errorf("running timer needs EndsAt and RunningSince and no RemainingMs: %+v", t)
+		}
+	case TimerStopped, TimerPaused:
+		if !t.EndsAt.IsZero() || !t.RunningSince.IsZero() {
+			return fmt.Errorf("%s timer has EndsAt or RunningSince: %+v", t.State, t)
+		}
+	default:
+		return fmt.Errorf("timer state %q is unknown", t.State)
 	}
 	return nil
 }

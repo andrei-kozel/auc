@@ -1,9 +1,9 @@
 // Package auction is the pure auction domain: state, commands, events and the rules that
 // connect them (ADR-0003, ADR-0004).
 //
-//	Decide(state, command, context) -> events   validate a command, produce facts
-//	Apply(state, event)            -> state     the only way state changes
-//	Invert(event)                  -> commands  how undo reverses a fact
+//	DecideCommand(state, command, context) -> Decision{events, texts, autosave}
+//	Apply(state, event)                    -> state     the only way state changes
+//	Invert(event)                          -> commands  how undo reverses a fact
 //
 // The package does no I/O and reads no clock or random source: time, ids and permissions
 // arrive in DecideContext, and anything random (a wheel spin) is decided by the caller and
@@ -37,29 +37,80 @@ const (
 	StatusEnded Status = "ended"
 )
 
-// Default limits; plan entitlements may lower or raise them (ADR-0012).
+// Limits. Plan entitlements may lower or raise the bid and lot caps (ADR-0012).
 const (
-	DefaultMaxBids   = 10_000
-	MaxLotNameLength = 200
+	DefaultMaxBids = 10_000 // bid records per auction, pending included (M1-12)
+	DefaultMaxLots = 2_000  // lots per auction (abuse bound, m1-design OP-2)
+
+	MaxBidAmount = 1_000_000_000 // per bid; keeps total × 9999 inside int64
+
+	MaxLotNameLength     = 200
+	MaxNicknameLength    = 64
+	MaxMessageLength     = 500
+	MaxAuctionNameLength = 100
+	MaxTypeLabelLength   = 40
+	MaxCustomTypeIDLen   = 40
+
+	MaxTimerMs = 24 * 60 * 60 * 1000 // timer value and |deltaMs|
+
+	MaxSplitParts   = 20
+	MaxMergeSources = 50
+	MaxUndoTargets  = 50
+
+	MaxLinksPerLot = 10
+	MaxLinkURLLen  = 2048
+
+	// DefaultInitialTimerMs is used when DecideContext.Rules.InitialMs is not set
+	// (matches the settings default, m1-design §8.1).
+	DefaultInitialTimerMs = 600_000
+
+	// MaxBP is the exclusive upper bound of a lock and of the sum of all locks (100 %).
+	MaxBP = 10_000
 )
 
 // Auction is the in-memory state of one auction, owned by exactly one actor.
 type Auction struct {
-	ID            string `json:"id"`
-	StreamerID    string `json:"streamerId"`
-	Type          string `json:"type"`
-	Status        Status `json:"status"`
-	Seq           int64  `json:"seq"` // seq of the last applied event
-	Timer         Timer  `json:"timer"`
-	NextLotNumber int    `json:"nextLotNumber"` // lot numbers are never reused
-	Lots          []Lot  `json:"lots"`
-	Pending       []Bid  `json:"pending"` // bids not placed in any lot yet
-	BidCount      int    `json:"bidCount"`
+	ID            string    `json:"id"`
+	StreamerID    string    `json:"streamerId"`
+	Name          string    `json:"name"`
+	Type          string    `json:"type"`      // games|movies|series|anime|videos|other|custom:<id>
+	TypeLabel     string    `json:"typeLabel"` // display name of a custom type, "" for built-ins
+	Status        Status    `json:"status"`
+	Seq           int64     `json:"seq"` // seq of the last applied event
+	CreatedAt     time.Time `json:"createdAt"`
+	EndedAt       time.Time `json:"endedAt,omitzero"`
+	Winner        *Winner   `json:"winner,omitempty"`
+	Timer         Timer     `json:"timer"`
+	NextLotNumber int       `json:"nextLotNumber"` // lot numbers are never reused
+	Lots          []Lot     `json:"lots"`
+	Pending       []Bid     `json:"pending"` // bids not placed in any lot yet, in arrival order
+	BidCount      int       `json:"bidCount"`
 }
 
-// New returns an empty live auction.
+// New returns an empty live auction. Production state always starts from AuctionCreated
+// (see Create); New is kept for tests.
 func New(id, streamerID, auctionType string) Auction {
-	return Auction{ID: id, StreamerID: streamerID, Type: auctionType, Status: StatusLive, NextLotNumber: 1}
+	return Auction{
+		ID: id, StreamerID: streamerID, Type: auctionType, Status: StatusLive, NextLotNumber: 1,
+		Timer: Timer{State: TimerStopped},
+	}
+}
+
+// EndMethod says how an auction's winner was chosen.
+type EndMethod string
+
+const (
+	EndTopBid EndMethod = "topBid"
+	EndNone   EndMethod = "none" // ended without a winner
+)
+
+// Winner is the result recorded when an auction ends.
+type Winner struct {
+	LotID     string    `json:"lotId,omitempty"` // empty when Method = none
+	LotName   string    `json:"lotName,omitempty"`
+	Total     int64     `json:"total"`
+	Effective int64     `json:"effective"`
+	Method    EndMethod `json:"method"`
 }
 
 // TimerState says whether the timer runs.
@@ -72,33 +123,36 @@ const (
 )
 
 // Timer is stored as a deadline, never as a ticking counter, so a restart or deploy cannot
-// add or lose time (ADR-0010). Commands arrive with M1-03.
+// add or lose time (ADR-0010).
 type Timer struct {
-	State       TimerState `json:"state"`
-	EndsAt      time.Time  `json:"endsAt,omitzero"`      // when running
-	RemainingMs int64      `json:"remainingMs,omitzero"` // when paused or stopped
+	State        TimerState `json:"state"`
+	EndsAt       time.Time  `json:"endsAt,omitzero"`       // running only
+	RemainingMs  int64      `json:"remainingMs,omitzero"`  // stopped/paused: the value shown
+	RunMs        int64      `json:"runMs,omitzero"`        // time run before the current run
+	RunningSince time.Time  `json:"runningSince,omitzero"` // running only
 }
 
-// LinkKind names an external catalogue a lot can link to.
-type LinkKind string
-
-// Link points a lot at a store or database page (Steam, TMDB, MyAnimeList, ...).
-type Link struct {
-	Kind LinkKind `json:"kind"`
-	URL  string   `json:"url"`
+// Equal reports whether two timers hold the same values (times compared with time.Equal).
+func (t Timer) Equal(o Timer) bool {
+	return t.State == o.State && t.EndsAt.Equal(o.EndsAt) && t.RemainingMs == o.RemainingMs &&
+		t.RunMs == o.RunMs && t.RunningSince.Equal(o.RunningSince)
 }
 
 // Lot is one option in an auction. Its total is always the sum of its bids.
 type Lot struct {
-	ID            string   `json:"id"`
-	Number        int      `json:"number"`
-	Name          string   `json:"name"`
-	Type          string   `json:"type,omitempty"`
-	Links         []Link   `json:"links,omitempty"`
-	Pinned        bool     `json:"pinned,omitempty"`
-	LockedPercent *float64 `json:"lockedPercent,omitempty"`
-	Bids          []Bid    `json:"bids"`
-	Total         int64    `json:"total"` // cached sum of Bids, maintained by Apply
+	ID       string `json:"id"`
+	Number   int    `json:"number"`
+	Name     string `json:"name"`
+	Type     string `json:"type,omitempty"`
+	Links    []Link `json:"links,omitempty"`
+	Pinned   bool   `json:"pinned,omitempty"`
+	LockedBP *int   `json:"lockedBp,omitempty"` // basis points 1..9999 (25.5 % = 2550); nil = unlocked
+	Bids     []Bid  `json:"bids"`
+	Total    int64  `json:"total"` // cached sum of Bids, maintained by Apply
+
+	// Deprecated: always nil. Kept only so httpapi/dto compiles while it moves to LockedBP;
+	// removed once nothing reads it.
+	LockedPercent *float64 `json:"-"`
 }
 
 // Sum recomputes the total from the bid records. Apply keeps Total equal to it; tests and
@@ -116,15 +170,31 @@ type Bid struct {
 	ID             string      `json:"id"`
 	ParticipantID  string      `json:"participantId"`
 	InboxID        string      `json:"inboxId,omitempty"` // integration inbox row, empty for manual bids
-	Amount         int64       `json:"amount"`            // points after conversion
+	Amount         int64       `json:"amount"`            // points; negative only for a manual set-amount correction
 	OriginalAmount *int64      `json:"originalAmount,omitempty"`
 	Currency       string      `json:"currency,omitempty"`
 	Source         Source      `json:"source"`
 	ExternalID     string      `json:"externalId,omitempty"` // needed for Twitch refunds
 	CreatedAt      time.Time   `json:"createdAt"`
-	PlacedBy       string      `json:"placedBy"`               // "auto" or a user id
+	PlacedBy       string      `json:"placedBy"`               // "auto" or a user id; "" while pending
 	SplitGroupID   string      `json:"splitGroupId,omitempty"` // shared by the parts of a split bid
+	FromQueue      bool        `json:"fromQueue,omitempty"`    // entered through the pending queue
 	Enrichment     *Enrichment `json:"enrichment,omitempty"`
+}
+
+// TextKey is the bid_texts key of the bid's message: parts of a split bid share the
+// original's text (m1-design §2.3).
+func (b Bid) TextKey() string {
+	if b.SplitGroupID != "" {
+		return b.SplitGroupID
+	}
+	return b.ID
+}
+
+// returnsToQueue reports whether the bid goes back to the pending queue when its lot is
+// deleted, cleared or replaced: paid bids and queue entries do, other manual bids do not.
+func (b Bid) returnsToQueue() bool {
+	return b.FromQueue || b.Source != SourceManual
 }
 
 // Enrichment is the AI result attached to an incoming bid (ADR-0008, M6).
@@ -150,14 +220,29 @@ func (a *Auction) Lot(id string) (Lot, bool) {
 	return Lot{}, false
 }
 
+// PendingIndex returns the position of the pending bid with the given id, or -1.
+func (a *Auction) PendingIndex(id string) int {
+	return bidIndex(a.Pending, id)
+}
+
+func bidIndex(bids []Bid, id string) int {
+	return slices.IndexFunc(bids, func(b Bid) bool { return b.ID == id })
+}
+
 // Clone returns a deep copy, so a scratch state can be changed without touching the original.
 func (a Auction) Clone() Auction {
 	out := a
-	out.Lots = make([]Lot, len(a.Lots))
-	for i, l := range a.Lots {
-		out.Lots[i] = l.clone()
+	if a.Lots != nil {
+		out.Lots = make([]Lot, len(a.Lots))
+		for i, l := range a.Lots {
+			out.Lots[i] = l.clone()
+		}
 	}
 	out.Pending = cloneBids(a.Pending)
+	if a.Winner != nil {
+		w := *a.Winner
+		out.Winner = &w
+	}
 	return out
 }
 
@@ -165,9 +250,39 @@ func (l Lot) clone() Lot {
 	out := l
 	out.Links = slices.Clone(l.Links)
 	out.Bids = cloneBids(l.Bids)
-	if l.LockedPercent != nil {
-		p := *l.LockedPercent
-		out.LockedPercent = &p
+	out.LockedBP = cloneBP(l.LockedBP)
+	return out
+}
+
+func cloneLots(lots []Lot) []Lot {
+	if lots == nil {
+		return nil
+	}
+	out := make([]Lot, len(lots))
+	for i, l := range lots {
+		out[i] = l.clone()
+	}
+	return out
+}
+
+func cloneBP(bp *int) *int {
+	if bp == nil {
+		return nil
+	}
+	v := *bp
+	return &v
+}
+
+func cloneBid(b Bid) Bid {
+	out := b
+	if b.OriginalAmount != nil {
+		v := *b.OriginalAmount
+		out.OriginalAmount = &v
+	}
+	if b.Enrichment != nil {
+		e := *b.Enrichment
+		e.Links = slices.Clone(b.Enrichment.Links)
+		out.Enrichment = &e
 	}
 	return out
 }
@@ -178,16 +293,7 @@ func cloneBids(bids []Bid) []Bid {
 	}
 	out := make([]Bid, len(bids))
 	for i, b := range bids {
-		out[i] = b
-		if b.OriginalAmount != nil {
-			v := *b.OriginalAmount
-			out[i].OriginalAmount = &v
-		}
-		if b.Enrichment != nil {
-			e := *b.Enrichment
-			e.Links = slices.Clone(b.Enrichment.Links)
-			out[i].Enrichment = &e
-		}
+		out[i] = cloneBid(b)
 	}
 	return out
 }

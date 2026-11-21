@@ -1,9 +1,10 @@
 package realtime
 
-import "encoding/json"
+import "auc/backend/internal/httpapi/dto"
 
-// Message types and close codes of the privileged WebSocket protocol (ADR-0005).
-// TypeScript copies are generated into the frontend by tygo.
+// Message types and close codes of the privileged WebSocket protocol (ADR-0005, revised;
+// docs/architecture/m1-design.md §6). Commands go over REST; the socket is server → client
+// plus subscribe/unsubscribe. TypeScript copies are generated into the frontend by tygo.
 
 // Client → server message types.
 const (
@@ -13,16 +14,27 @@ const (
 
 // Server → client message types.
 const (
-	MsgHello      = "hello"
-	MsgSubscribed = "subscribed"
-	MsgEvent      = "event"
-	MsgError      = "error"
+	MsgHello    = "hello"
+	MsgSnapshot = "snapshot" // the full state at seq; follows a subscribe without a usable afterSeq
+	MsgEvents   = "events"   // the events of one commit batch, consecutive seqs
+	MsgError    = "error"
+	MsgSettings = "settings" // the user's settings changed: refetch them
+)
+
+// Error codes in `error` messages.
+const (
+	ErrCodeBadRequest      = "bad_request"
+	ErrCodeAuctionNotFound = "auction_not_found"
+	ErrCodeForbidden       = "forbidden"
+	ErrCodeUnavailable     = "unavailable"
+	ErrCodeBusy            = "busy"
+	ErrCodeRateLimited     = "rate_limited"
 )
 
 // Close codes. 1012 is the standard "Service Restart"; 4xxx are application codes.
 const (
 	CloseServiceRestart = 1012 // deploy or shutdown: reconnect after ReconnectInMs, resume by seq
-	CloseResync         = 4008 // client too slow or lost events: reload the snapshot, then resume
+	CloseResync         = 4008 // client too slow: reconnect and resubscribe with afterSeq
 	CloseUnauthorized   = 4401 // session ended: log in again
 	CloseForbidden      = 4403 // permission revoked: leave the auction
 	ClosePolicy         = 1008 // protocol abuse (rate, size, malformed messages)
@@ -32,8 +44,8 @@ const (
 type ClientMessage struct {
 	Type      string `json:"type"`
 	AuctionID string `json:"auctionId,omitempty"`
-	// AfterSeq resumes a subscription: the server sends events with seq > AfterSeq, or
-	// closes with 4008 if they are no longer available (resume arrives with M1-04).
+	// AfterSeq resumes a subscription: the server replays the events after it when it still
+	// holds them, otherwise it sends a snapshot. 0 = no baseline (always a snapshot).
 	AfterSeq int64 `json:"afterSeq,omitempty"`
 }
 
@@ -43,11 +55,15 @@ type ServerMessage struct {
 	// hello
 	ServerTime  int64 `json:"serverTime,omitempty"`  // Unix ms; the client derives its clock offset
 	HeartbeatMs int64 `json:"heartbeatMs,omitempty"` // server ping interval
-	// subscribed, event, error
+	// snapshot, events, error
 	AuctionID string `json:"auctionId,omitempty"`
-	Seq       int64  `json:"seq,omitempty"`
-	// event: a privileged event DTO (defined with M1-04)
-	Event json.RawMessage `json:"event,omitempty"`
+	// snapshot
+	Seq   int64             `json:"seq,omitempty"`
+	State *dto.AuctionState `json:"state,omitempty"`
+	// events: apply each in order; seq ≤ last seen → skip, a gap → resubscribe without afterSeq
+	Events []dto.LiveEvent `json:"events,omitempty"`
+	// settings
+	Version int `json:"version,omitempty"`
 	// error
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`

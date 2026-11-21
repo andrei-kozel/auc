@@ -89,3 +89,68 @@ func TestSchemaConstraints(t *testing.T) {
 		t.Errorf("schema has %d email-like columns; no emails may be stored (ADR-0011)", emailColumns)
 	}
 }
+
+func TestAuctionSchemaConstraints(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	user := uuid.Must(uuid.NewV7())
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id) VALUES ($1)`, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO streamers (user_id, handle) VALUES ($1, 'streamer_one')`, user); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(name, typ string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO auctions (id, streamer_id, name, type, created_at) VALUES ($1, $2, $3, $4, now())`,
+			uuid.Must(uuid.NewV7()), user, name, typ)
+		return err
+	}
+	for _, bad := range [][2]string{{"", "games"}, {"x", "boardgames"}, {"x", "custom:Upper"}, {"x", "custom:"}} {
+		if err := insert(bad[0], bad[1]); err == nil {
+			t.Errorf("auction name=%q type=%q accepted", bad[0], bad[1])
+		}
+	}
+	if err := insert("Friday", "custom:board-games"); err != nil {
+		t.Fatalf("valid auction rejected: %v", err)
+	}
+	// One live auction per streamer (M1-12).
+	if err := insert("Second", "games"); !db.IsUniqueViolation(err, "auctions_one_live_per_streamer") {
+		t.Fatalf("second live auction: err = %v, want unique violation", err)
+	}
+	// Ending needs ended_at, end_method and final_seq together.
+	if _, err := pool.Exec(ctx, `UPDATE auctions SET status = 'ended' WHERE streamer_id = $1`, user); err == nil {
+		t.Error("ended auction without ended_at accepted")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE auctions SET status = 'ended', ended_at = now(), end_method = 'none', final_seq = 1 WHERE streamer_id = $1`, user); err != nil {
+		t.Fatalf("end auction: %v", err)
+	}
+	if err := insert("Next", "games"); err != nil {
+		t.Fatalf("live auction after the first ended: %v", err)
+	}
+
+	// Saves: named names unique per streamer, case-insensitive; one autosave slot.
+	save := func(kind, name string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO saves (id, streamer_id, kind, name, lots, lot_count, total) VALUES ($1, $2, $3, $4, '[]', 0, 0)`,
+			uuid.Must(uuid.NewV7()), user, kind, name)
+		return err
+	}
+	if err := save("named", "Friday"); err != nil {
+		t.Fatal(err)
+	}
+	if err := save("named", "FRIDAY"); !db.IsUniqueViolation(err, "saves_named_name_key") {
+		t.Errorf("duplicate save name: err = %v", err)
+	}
+	if err := save("autosave", "Autosave"); err != nil {
+		t.Fatal(err)
+	}
+	if err := save("autosave", "Autosave 2"); !db.IsUniqueViolation(err, "saves_slot_key") {
+		t.Errorf("second autosave slot: err = %v", err)
+	}
+	if err := save("other", "x"); err == nil {
+		t.Error("unknown save kind accepted")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO auction_leases (auction_id, owner_instance, epoch, acquired_at, expires_at)
+		SELECT id, 'i', 0, now(), now() FROM auctions LIMIT 1`); err == nil {
+		t.Error("lease epoch 0 accepted")
+	}
+}

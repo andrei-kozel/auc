@@ -16,6 +16,8 @@ const (
 	PermRefunds
 	PermViewAmounts
 	PermUndoOthers
+	PermGroupLots    // merge lots (M1)
+	PermEditSettings // rename the auction, change its type (M1)
 
 	permEnd
 )
@@ -50,7 +52,8 @@ func (a Actor) recorded() Actor { return Actor{Kind: a.Kind, ID: a.ID} }
 // Entitlements are the plan limits that apply to one auction (ADR-0012). The actor loads
 // them from the streamer's subscription and refreshes them on PlanChanged.
 type Entitlements struct {
-	MaxBids int // bid records per auction; DefaultMaxBids when zero
+	MaxBids int // bid records per auction, pending included; DefaultMaxBids when zero
+	MaxLots int // lots per auction; DefaultMaxLots when zero
 }
 
 func (e Entitlements) maxBids() int {
@@ -58,4 +61,11 @@ func (e Entitlements) maxBids() int {
 		return DefaultMaxBids
 	}
 	return e.MaxBids
+}
+
+func (e Entitlements) maxLots() int {
+	if e.MaxLots <= 0 {
+		return DefaultMaxLots
+	}
+	return e.MaxLots
 }

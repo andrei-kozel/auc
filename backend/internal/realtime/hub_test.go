@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/httpx"
 )
 
@@ -27,25 +29,73 @@ func testAuth(r *http.Request) (Principal, error) {
 	return Principal{}, errors.New("no session")
 }
 
-func testAuthz(_ context.Context, p Principal, auctionID string) error {
+// testFeed authorises like an engine would and sends a snapshot on subscribe.
+type testFeed struct {
+	mu   sync.Mutex
+	subs map[string]map[*testSub]struct{}
+}
+
+type testSub struct {
+	s       Subscriber
+	removed bool
+}
+
+func newTestFeed() *testFeed { return &testFeed{subs: map[string]map[*testSub]struct{}{}} }
+
+func (f *testFeed) Subscribe(_ context.Context, p Principal, auctionID string, afterSeq int64, s Subscriber) (func(), error) {
 	switch {
 	case auctionID == "secret" && p.UserID != "owner":
-		return ErrForbidden
-	case auctionID == "auction-1" || auctionID == "secret":
-		return nil
+		return nil, ErrForbidden
+	case auctionID == "busy":
+		return nil, ErrBusy
+	case auctionID != "auction-1" && auctionID != "secret":
+		return nil, ErrNotFound
 	}
-	return ErrNotFound
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sub := &testSub{s: s}
+	if f.subs[auctionID] == nil {
+		f.subs[auctionID] = map[*testSub]struct{}{}
+	}
+	f.subs[auctionID][sub] = struct{}{}
+	s.Enqueue(mustJSON(ServerMessage{Type: MsgSnapshot, AuctionID: auctionID, Seq: max(afterSeq, 1), State: &dto.AuctionState{Seq: 1}}))
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		sub.removed = true
+		delete(f.subs[auctionID], sub)
+	}, nil
+}
+
+func (f *testFeed) publish(auctionID string, msg []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for sub := range f.subs[auctionID] {
+		sub.s.Enqueue(msg)
+	}
+}
+
+func (f *testFeed) count(auctionID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.subs[auctionID])
+}
+
+func eventsFrame(seq int64) []byte {
+	return mustJSON(ServerMessage{Type: MsgEvents, AuctionID: "auction-1", Events: []dto.LiveEvent{{Seq: seq, Type: "LotAdded", Ops: []dto.Op{}}}})
 }
 
 type fixture struct {
-	hub *Hub
-	srv *httptest.Server
-	url string
+	feed *testFeed
+	hub  *Hub
+	srv  *httptest.Server
+	url  string
 }
 
 func newFixture(t *testing.T, opts Options, configure func(*http.Server)) *fixture {
 	t.Helper()
-	hub := NewHub(quiet, testAuth, testAuthz, opts)
+	feed := newTestFeed()
+	hub := NewHub(quiet, testAuth, feed, opts)
 	h := httpx.Chain(hub, httpx.RealIP(nil, ""))
 	srv := httptest.NewUnstartedServer(h)
 	if configure != nil {
@@ -58,7 +108,7 @@ func newFixture(t *testing.T, opts Options, configure func(*http.Server)) *fixtu
 		_ = hub.Drain(ctx)
 		srv.Close()
 	})
-	return &fixture{hub: hub, srv: srv, url: "ws" + strings.TrimPrefix(srv.URL, "http")}
+	return &fixture{feed: feed, hub: hub, srv: srv, url: "ws" + strings.TrimPrefix(srv.URL, "http")}
 }
 
 func (f *fixture) dial(t *testing.T, user string) (*websocket.Conn, *http.Response, error) {
@@ -148,37 +198,69 @@ func TestRejectsForeignOrigin(t *testing.T) {
 	}
 }
 
-func TestSubscribePublishAndAuthorization(t *testing.T) {
+func TestSubscribeDeliversAndAuthorizes(t *testing.T) {
 	f := newFixture(t, Options{}, nil)
 	c := f.mustDial(t, "u1")
 
 	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
-	if m := read(t, c); m.Type != MsgSubscribed || m.AuctionID != "auction-1" {
-		t.Fatalf("got %+v, want subscribed", m)
+	if m := read(t, c); m.Type != MsgSnapshot || m.AuctionID != "auction-1" || m.State == nil {
+		t.Fatalf("got %+v, want snapshot", m)
 	}
-	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "secret"})
-	if m := read(t, c); m.Type != MsgError || m.Code != "forbidden" {
-		t.Fatalf("got %+v, want forbidden", m)
-	}
-	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "missing"})
-	if m := read(t, c); m.Type != MsgError || m.Code != "not_found" {
-		t.Fatalf("got %+v, want not_found", m)
+	for id, code := range map[string]string{"secret": ErrCodeForbidden, "missing": ErrCodeAuctionNotFound, "busy": ErrCodeBusy, "": ErrCodeBadRequest} {
+		send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: id})
+		if m := read(t, c); m.Type != MsgError || m.Code != code {
+			t.Fatalf("subscribe %q: got %+v, want error %s", id, m, code)
+		}
 	}
 
-	f.hub.Publish("other", 1, json.RawMessage(`{"x":0}`)) // not subscribed: must not arrive
-	f.hub.Publish("auction-1", 7, json.RawMessage(`{"type":"LotAdded"}`))
+	f.feed.publish("other", eventsFrame(1)) // not subscribed: must not arrive
+	f.feed.publish("auction-1", eventsFrame(7))
 	m := read(t, c)
-	if m.Type != MsgEvent || m.Seq != 7 || string(m.Event) != `{"type":"LotAdded"}` {
-		t.Fatalf("got %+v, want event seq 7", m)
+	if m.Type != MsgEvents || len(m.Events) != 1 || m.Events[0].Seq != 7 {
+		t.Fatalf("got %+v, want events seq 7", m)
+	}
+
+	// A repeated subscribe replaces the subscription (resync), it does not add one.
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	if m := read(t, c); m.Type != MsgSnapshot {
+		t.Fatalf("resubscribe: got %+v", m)
+	}
+	if n := f.feed.count("auction-1"); n != 1 {
+		t.Fatalf("%d subscriptions after resubscribe, want 1", n)
 	}
 
 	send(t, c, ClientMessage{Type: MsgUnsubscribe, AuctionID: "auction-1"})
-	time.Sleep(50 * time.Millisecond)
-	f.hub.mu.RLock()
-	n := len(f.hub.byAuction["auction-1"])
-	f.hub.mu.RUnlock()
-	if n != 0 {
-		t.Fatalf("%d subscribers after unsubscribe", n)
+	waitFor(t, func() bool { return f.feed.count("auction-1") == 0 })
+
+	// Closing the socket cancels its subscriptions.
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	read(t, c)
+	_ = c.Close(websocket.StatusNormalClosure, "")
+	waitFor(t, func() bool { return f.feed.count("auction-1") == 0 })
+}
+
+func TestPublishUser(t *testing.T) {
+	f := newFixture(t, Options{}, nil)
+	a := f.mustDial(t, "u1")
+	b := f.mustDial(t, "u2")
+	f.hub.PublishUser("u1", ServerMessage{Type: MsgSettings, Version: 3})
+	if m := read(t, a); m.Type != MsgSettings || m.Version != 3 {
+		t.Fatalf("u1 got %+v", m)
+	}
+	f.hub.PublishUser("u2", ServerMessage{Type: MsgSettings, Version: 9})
+	if m := read(t, b); m.Version != 9 {
+		t.Fatalf("u2 got %+v (u1's message leaked?)", m)
+	}
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not met in 3 s")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -207,8 +289,8 @@ func TestSurvivesServerTimeouts(t *testing.T) {
 		close(got)
 	}()
 	time.Sleep(700 * time.Millisecond) // > 3 × the server timeouts
-	f.hub.Publish("auction-1", 1, json.RawMessage(`{}`))
-	if m, ok := <-got; !ok || m.Type != MsgEvent {
+	f.feed.publish("auction-1", eventsFrame(1))
+	if m, ok := <-got; !ok || m.Type != MsgEvents {
 		t.Fatalf("socket did not survive idle time past the server timeouts (got %+v, ok=%v)", m, ok)
 	}
 }
@@ -219,9 +301,9 @@ func TestSlowConsumerIsClosedWithResync(t *testing.T) {
 	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
 	read(t, c)
 
-	big := json.RawMessage(`"` + strings.Repeat("x", 256<<10) + `"`)
-	for i := range 200 { // ~50 MB: far more than the socket buffers hold
-		f.hub.Publish("auction-1", int64(i+1), big)
+	big := []byte(`{"type":"events","events":[],"pad":"` + strings.Repeat("x", 256<<10) + `"}`)
+	for range 200 { // ~50 MB: far more than the socket buffers hold
+		f.feed.publish("auction-1", big)
 	}
 	if code, _ := readUntilClosed(t, c); code != CloseResync {
 		t.Fatalf("close code = %d, want %d (resync)", code, CloseResync)
@@ -299,7 +381,7 @@ func TestCloseUser(t *testing.T) {
 		t.Fatalf("u1 close code = %d, want 4403", code)
 	}
 	send(t, b, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
-	if m := read(t, b); m.Type != MsgSubscribed {
+	if m := read(t, b); m.Type != MsgSnapshot {
 		t.Fatalf("u2 affected by CloseUser(u1): %+v", m)
 	}
 }

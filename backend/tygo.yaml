@@ -6,9 +6,15 @@ packages:
     exclude_files: ["build.go"]
     type_mappings:
       time.Time: "string /* RFC 3339 */"
+      encoding/json.RawMessage: "unknown"
+      json.RawMessage: "unknown"
   - path: "auc/backend/internal/realtime"
     output_path: "../frontend/src/shared/api/generated/realtime.ts"
     include_files: ["protocol.go"]
+    frontmatter: |
+      import type * as dto from "./dto"
     type_mappings:
       encoding/json.RawMessage: "unknown"
       json.RawMessage: "unknown"
+      dto.AuctionState: "dto.AuctionState"
+      dto.LiveEvent: "dto.LiveEvent"
