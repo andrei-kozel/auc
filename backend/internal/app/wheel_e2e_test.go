@@ -172,6 +172,10 @@ func TestEndToEndOwnWheel(t *testing.T) {
 		t.Fatalf("invalid put = %+v", body)
 	}
 	wantStatus(t, alice.do("PUT", "/api/v1/wheel", dto.OwnWheelWrite{Version: 1}, false), http.StatusForbidden) // no Origin: CSRF
+	resp = alice.do("PUT", "/api/v1/wheel", dto.OwnWheelWrite{Version: 1 << 31}, true)
+	if body := decode[dto.ErrorBody](t, resp); resp.StatusCode != http.StatusBadRequest || body.Code != dto.CodeBadRequest {
+		t.Fatalf("version 2^31 = %d %+v", resp.StatusCode, body)
+	}
 
 	resp = alice.do("POST", "/api/v1/wheel/spin", dto.OwnSpinRequest{Version: 1, ClientSpinID: "spin-1"}, true)
 	wantStatus(t, resp, http.StatusOK)

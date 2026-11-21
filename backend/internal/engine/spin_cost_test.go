@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -149,13 +150,15 @@ func TestSpinCurrentMatchesTheDomain(t *testing.T) {
 	}
 }
 
-// renameAllocs is the allocations of deciding and diffing one rename on m.
-func renameAllocs(m *mem) float64 {
+// renameBytes is the bytes allocated per rename (decide and diff) on m, averaged over runs.
+func renameBytes(m *mem) uint64 {
 	id := m.state.Lots[len(m.state.Lots)-1].ID
-	n := 0
-	return testing.AllocsPerRun(50, func() {
-		n++
-		raw, _ := json.Marshal(auction.RenameLot{LotID: id, Name: fmt.Sprintf("name %d", n)})
+	const runs = 50
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for n := range runs {
+		raw, _ := json.Marshal(auction.RenameLot{LotID: id, Name: fmt.Sprintf("name %03d", n)})
 		cmd, _ := auction.DecodeCommand(auction.CmdLotRename, raw)
 		d, err := auction.DecideCommand(m.state, cmd, m.ctx())
 		if err != nil {
@@ -166,15 +169,23 @@ func renameAllocs(m *mem) float64 {
 				panic(err)
 			}
 		}
-	})
+	}
+	runtime.ReadMemStats(&after)
+	return (after.TotalAlloc - before.TotalAlloc) / runs
 }
 
-// TestSpinAddsNoPerEventCost (review, major 1): an existing spin adds no allocation to an
-// event that does not change it, whatever the table size.
+// TestSpinAddsNoPerEventCost (review, major 1): an existing spin adds nothing to an event
+// that does not change it, whatever the table size. Building the spin DTO per event cost
+// ~500 KB on 2,000 lots; the check allows 16 KiB of noise.
 func TestSpinAddsNoPerEventCost(t *testing.T) {
-	without, with := renameAllocs(bigMem(t, false)), renameAllocs(bigMem(t, true))
-	if with > without+1 {
-		t.Fatalf("a rename allocates %.0f times with a spin, %.0f without", with, without)
+	plain, spun := bigMem(t, false), bigMem(t, true)
+	eff := auction.Effective(spun.state.Lots)
+	if a := testing.AllocsPerRun(20, func() { spinCurrent(&spun.state, eff) }); a != 0 {
+		t.Fatalf("spinCurrent allocates %.0f times", a)
+	}
+	without, with := renameBytes(plain), renameBytes(spun)
+	if with > without+16<<10 {
+		t.Fatalf("a rename allocates %d bytes with a spin, %d without", with, without)
 	}
 }
 

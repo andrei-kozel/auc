@@ -39,9 +39,10 @@ func (w *sessionCleanupWorker) Work(ctx context.Context, _ *river.Job[SessionCle
 	return nil
 }
 
-// WheelExpireArgs deletes own wheel lists 30 days after their last change or spin
-// (m2-design §5, §11 item 3; the names may be viewer nicknames). Reads already treat an
-// expired list as absent; this removes the rows nobody read again.
+// WheelExpireArgs wipes own wheel lists 30 days after their last change or spin
+// (m2-design §5, §11 item 3; the names may be viewer nicknames): items and spin are deleted,
+// the row keeps its version so versions never go backwards. Reads already treat an expired
+// list as empty.
 type WheelExpireArgs struct{}
 
 // Kind implements river.JobArgs.
@@ -54,11 +55,11 @@ type wheelExpireWorker struct {
 }
 
 func (w *wheelExpireWorker) Work(ctx context.Context, _ *river.Job[WheelExpireArgs]) error {
-	n, err := w.store.DeleteExpired(ctx)
+	n, err := w.store.WipeExpired(ctx)
 	if err != nil {
 		return err
 	}
-	w.logger.InfoContext(ctx, "expired wheel lists deleted", "count", n)
+	w.logger.InfoContext(ctx, "expired wheel lists wiped", "count", n)
 	return nil
 }
 
