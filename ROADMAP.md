@@ -125,6 +125,8 @@ M2, M3 and M4 can run in parallel once M1 is done. The first target is **M0–M3
 
 **Done when:** a test redemption shows up within 2 s, and duplicate deliveries never double-count.
 
+Notes from the M1 code review: paid bids must arrive with `source ≠ manual` and the integration actor (their arrival is never undoable — implemented); `/webhooks/` needs its own rate limiter after the EventSub signature check (m1-design §12.1).
+
 ## M4 — Moderators
 
 - [ ] M4-01 Invite links (single use, 24 h); import Twitch channel moderators

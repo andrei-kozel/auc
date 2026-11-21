@@ -257,12 +257,12 @@ not block undo of other events). All payloads are `v: 1`.
 | `LotAdded` | exists | `{lot, index}` | lot + its bids | exists | `DeleteLot` |
 | `LotRenamed` | exists | `{lotId, from, to}` | lot | exists | rename back |
 | `LotDeleted` | exists (rule §2.5) | `{lot, index, returnedBidIds, discardedBidIds}` | lot + bids | returned bids are appended to pending | `restoreLot` |
-| `LotRestored` | exists | `{lot, index}` | lot + bids | exists | `DeleteLot` |
+| `LotRestored` | exists | `{lot, index}` | lot + bids | exists | — (undo-only) |
 | `LotPinned` | NEW | `{lotId, from, to}` | lot | `Pinned=to` | `lot.pin{from}` |
 | `LotLockChanged` | NEW | `{lotId, fromBp, toBp}` (`null` = unlocked) | lot | `LockedBP=toBp` | `lot.lock{fromBp}` (re-validated) |
 | `BidPlaced` | exists | `{lotId, bid, position?}` | lot, bid | exists (amount may be negative for `lot.setAmount`) | `RemoveBid` |
 | `BidRemoved` | **extended**: `lotId:""` = pending | `{lotId, bid, index}` | lot (if any), bid | removes from lot or pending, `BidCount--` | lot: `placeBidAt`; pending: internal `requeueBid` → `BidQueued` |
-| `BidQueued` | NEW | `{bid, index}` | bid | insert into `Pending` at index, `BidCount++` | internal `removeQueued` → `BidRemoved{lotId:""}` |
+| `BidQueued` | NEW | `{bid, index}` | bid | insert into `Pending` at index, `BidCount++` | internal `removeQueued` → `BidRemoved{lotId:""}`; not invertible for paid bids |
 | `BidMoved` | NEW | `{bidId, from:{lotId,index}, to:{lotId,index}, placedByFrom, placedByTo}` (`lotId:""` = pending; `to.index` = position after removal) | bid, from-lot, to-lot | verify bid at `from`; remove; set `PlacedBy=placedByTo`; insert at `to` | internal `moveBid` back (restores `placedByFrom`) |
 | `BidSplit` | NEW | `{source, sourceIndex, parts:[{lotId, bid}]}` | source bid, part bids, part lots | remove source from pending; append each part bid to its lot; `BidCount += len(parts)−1` | internal `unsplit` → `SplitReverted` |
 | `SplitReverted` | NEW, undo-only | same as `BidSplit` | same | remove parts (by id); insert source into pending at `sourceIndex` | — |
@@ -277,9 +277,9 @@ not block undo of other events). All payloads are `v: 1`.
 `lots.replace` details: new lot ids/numbers come from `NewID`/`NextLotNumber`; a `SavedLot` with
 `amount > 0` becomes one manual bid by `ActorParticipantID`; `pinned` and `lockedBp` are copied.
 `lots.clear` and `lots.replace{mode:"replace"}` set `Decision.Autosave = TableOf(before)`;
-`auction.end` sets it to `TableOf(after)`. `eventPermission` (undo of own events) is extended:
-Pinned/Renamed/TypeChanged/Lot* → as their command; LotsReplaced → Delete; BidMoved → PlaceBids;
-BidSplit → Split; LotsMerged → GroupLots; BidQueued → ChangeAmounts; TimerChanged → Timer.
+`auction.end` sets it to `TableOf(after)`.
+
+**Undo permission (ADR-0004; revised after the M1 code review).** Undoing your own event needs the permission of the command that produced it; undoing someone else's also needs Undo others. Where one event type comes from several commands, the payload (or the next event) decides: `LotAdded` → EditLots (`lot.add`) or PlaceBids (`queue.createLot`, recognised by its `BidMoved` of a pending bid into the new lot as the next event, same actor and time); `LotsReplaced` → Delete (`reason:"clear"`), EditLots+ChangeAmounts+Delete (`load`/`import` that removed lots, i.e. mode replace), EditLots+ChangeAmounts (nothing removed: append, or a replace into an empty table). All others as their command: `LotRenamed`/`LotPinned` → EditLots; `LotDeleted`/`BidRemoved` → Delete; `LotLockChanged`/`BidPlaced`/`BidQueued` → ChangeAmounts; `BidMoved` → PlaceBids; `BidSplit` → Split; `LotsMerged` → GroupLots; `TimerChanged` → Timer; `AuctionRenamed`/`AuctionTypeChanged` → EditSettings. A paid bid's arrival (`BidPlaced` or `BidQueued` with `source ≠ manual`) is not invertible for anyone — bids are never lost; it leaves the queue only by being placed, split or deleted with `queue.delete`. Undo-only events (`LotRestored`, `SplitReverted`, `MergeReverted`) are never targets. Undo refuses in this order: not found / already undone / part of an undo; not invertible or across a final event (`not_invertible`); permission (`forbidden`); then dependents — and each dependent is checked the same way before the client is asked to confirm them.
 
 ### 2.7 Auto-extend (M1-03)
 
@@ -1144,3 +1144,20 @@ These amend the sections above; where they conflict, this section wins.
 | WebSocket (§6.1) | New user message `{"type":"auction","auctionId","status":"live"\|"ended"}` sent to all the streamer's sockets on create and end. Subscribes are limited per socket (1/s, burst 8 → `error{rate_limited}`); send queues are bounded by bytes (8 MiB → close 4008) as well as count; at most 10 sockets per account (upgrade 429); sessions are re-checked on every ping, an ended session closes with 4401 (≤ ~55 s). A non-drain actor failure sends `error{unavailable}`; clients resubscribe with backoff. |
 | Client liveness (§7.1) | The server's heartbeat is a protocol ping the page cannot see, so after `heartbeatMs` of silence the client re-subscribes one auction with `afterSeq` and reconnects if nothing arrives within 10 s. Follow-up: an app-level `ping`/`pong` message would make this cheaper. |
 | Migrations (§3) | `00004_integrity.sql` (M0 review) may be applied before `00003_auctions.sql` on databases migrated from main first; goose runs with out-of-order allowed. The two are independent. |
+
+### 12.1 Changes from the M1 code review (2026-11-21)
+
+Fixes for [`docs/reviews/m1-code-review.md`](../reviews/m1-code-review.md), verified against the code after M2.
+
+| Area | Change |
+| --- | --- |
+| Undo (§2.6) | Permission follows the originating command (see §2.6); paid bid arrivals are never invertible; dependents are checked before the client is asked to confirm them. |
+| Strict commands (§2.5) | Required keys: `lot.lock` `lockedBp` (`null` unlocks), `lot.setAmount` `amount`, `timer.set` `remainingMs`, `lot.pin` `pinned`, `auction.end` `winnerLotId`; top-level keys must match the wire names exactly (case-sensitive). |
+| Rate limits (§4.9) | Besides clear/replace and undo buckets: any event over 64 KiB (e.g. deleting or merging a lot with many bids) takes a heavy token; undo credits are earned only after a heavy command commits and refunded if a batch fails. Over the limit: 429 with `Retry-After`. |
+| Saves (§8.2) | Saves use the same validation as `lots.replace` (`auction.ValidateSavedLots`): names and links follow the domain text rules; per-lot amount up to MaxBids × MaxBidAmount; over the lot or bid limit → 409 `limit`. Oversized bodies → 413 everywhere. |
+| Engine | Load fetches names and messages for every bid in the tail; idempotency keys a whole command under its submitter (`auction_events.client_user_id`, migration 00007); no reads or activations while leases are unhealthy; a slow load keeps renewing its lease; transient DB errors → 503 + `Retry-After`. |
+| Migrations | 00006 adds integrity constraints `NOT VALID`, 00008 validates them without blocking writes (safe for a rolling deploy). |
+| Hide amounts (§8.1) | Masks amounts and chances everywhere in the streamer UI, incl. history and the own wheel list (with a local "Show amounts" switch for editing); stays masked until settings load; a notice with Retry explains it when settings fail. |
+| Settings (§8.1) | `/settings` listens for remote changes; "Keep my changes" is a three-way merge (only this tab's changed fields win); a 409 on Save keeps the user's edits. |
+| Accessibility | Focus moves into popovers when they open and back to the trigger on Escape; focus recovery follows deleted rows and the last queue card. |
+| M3 follow-up | `/webhooks/` currently shares the public per-IP limiter; Twitch EventSub sends from a few shared IPs, so M3 needs a dedicated limiter after the signature check. |
