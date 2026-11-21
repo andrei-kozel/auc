@@ -180,12 +180,26 @@ func (g *generator) maybePlacePaid() (Event, bool) {
 	return g.h.placePaid(g.rng, s.Lots[g.rng.IntN(len(s.Lots))].ID), true
 }
 
+// maybePrepareSpin sometimes pauses the timer and drains the queue, as a streamer does
+// before spinning, so random runs reach states where wheel.spin succeeds.
+func (g *generator) maybePrepareSpin() {
+	if g.rng.IntN(15) != 0 || g.h.state.Status != StatusLive {
+		return
+	}
+	if g.h.state.Timer.State == TimerRunning {
+		_, _ = g.h.try(streamer, PauseTimer{})
+	}
+	for len(g.h.state.Pending) > 0 {
+		g.h.do(streamer, DeletePendingBid{BidID: g.h.state.Pending[0].ID})
+	}
+}
+
 // command returns a random command; it is often invalid in the current state, which the
 // properties must survive as well.
 func (g *generator) command() (Actor, Command) {
 	r := g.rng
 	amount := func() int64 { return int64(r.IntN(1000) + 1) }
-	switch r.IntN(30) {
+	switch r.IntN(34) {
 	case 0, 1, 2:
 		a := int64(0)
 		if r.IntN(2) == 0 {
@@ -289,6 +303,30 @@ func (g *generator) command() (Actor, Command) {
 			return streamer, SetAuctionType{Type: "custom:board", TypeLabel: "Board games"}
 		}
 		return streamer, SetAuctionType{Type: BuiltinTypes[r.IntN(len(BuiltinTypes))]}
+	case 29, 30, 31:
+		// Steer towards a state where a spin is allowed (timer paused, queue drained), but
+		// also try it when it is not.
+		s := g.h.state
+		if s.Spin != nil && g.h.now.Before(s.Spin.EndsAt()) && r.IntN(2) == 0 {
+			return streamer, WheelSpin{}
+		}
+		if s.Timer.State == TimerRunning && r.IntN(4) > 0 {
+			return streamer, PauseTimer{}
+		}
+		if len(s.Pending) > 0 && r.IntN(5) > 0 {
+			return streamer, DeletePendingBid{BidID: s.Pending[0].ID}
+		}
+		return streamer, WheelSpin{}
+	case 32:
+		sp := g.h.state.Spin
+		switch {
+		case sp == nil:
+			return streamer, WheelConfirm{SpinSeq: 1 + r.Int64N(g.h.state.Seq)}
+		case g.withEnd && r.IntN(4) == 0:
+			return streamer, WheelConfirm{SpinSeq: sp.Seq}
+		default:
+			return streamer, WheelConfirm{SpinSeq: sp.Seq + 1 + r.Int64N(3)} // never the latest
+		}
 	case 28:
 		if g.withEnd && r.IntN(10) == 0 {
 			if lead := Leader(g.h.state); lead != "" {
@@ -304,6 +342,8 @@ func newGenerator(t testing.TB, seed uint64) *generator {
 	h := newHarness(t)
 	h.rules = TimerRules{InitialMs: 60_000, ExtendOnNewLotMs: 20_000, ExtendOnLeaderChangeMs: 30_000, ExtendOnBidMs: 10_000, SkipAboveMs: 90_000}
 	h.ent = Entitlements{MaxBids: 60, MaxLots: 12}
+	h.wheel = WheelRules{MinMs: 1_000, MaxMs: 1_000 + int64(seed%7)*1_000, Dividing: 1 + int(seed%MaxDividing)}
+	h.random = seededRandom(seed)
 	return &generator{rng: rand.New(rand.NewPCG(seed, 0x5eed)), h: h}
 }
 
@@ -311,6 +351,18 @@ func newGenerator(t testing.TB, seed uint64) *generator {
 // checks the invariants (Check), the caps and touches completeness; rejected commands must
 // carry a domain error code and leave the state alone.
 func TestPropertyRandomCommands(t *testing.T) {
+	var mu sync.Mutex
+	spins := map[Code]int{} // outcome of wheel.spin: "" = spun
+	t.Run("seeds", func(t *testing.T) { randomCommandSeeds(t, &mu, spins) })
+	for _, c := range []Code{"", CodeTimerRunning, CodeQueueNotEmpty, CodeSpinInProgress, CodeWheelEmpty} {
+		if spins[c] == 0 {
+			t.Errorf("wheel.spin never ended with %q in the random runs; widen the generator", c)
+		}
+	}
+	t.Logf("wheel.spin outcomes: %v", spins)
+}
+
+func randomCommandSeeds(t *testing.T, mu *sync.Mutex, spins map[Code]int) {
 	for seed := range uint64(150) {
 		t.Run(fmt.Sprint("seed-", seed), func(t *testing.T) {
 			t.Parallel()
@@ -318,9 +370,16 @@ func TestPropertyRandomCommands(t *testing.T) {
 			g.withEnd = true
 			for range 120 {
 				g.maybeInject()
+				g.maybePrepareSpin()
 				actor, cmd := g.command()
-				before := g.h.state.Clone()
-				_, err := g.h.try(actor, cmd)
+				before, now := g.h.state.Clone(), g.h.now
+				events, err := g.h.try(actor, cmd)
+				if _, spinning := cmd.(WheelSpin); spinning && before.Status == StatusLive {
+					checkSpinOutcome(t, before, g.h.state, now, events, err)
+					mu.Lock()
+					spins[CodeOf(err)]++
+					mu.Unlock()
+				}
 				if _, ending := cmd.(EndAuction); ending && before.Status == StatusLive && len(before.Pending) > 0 {
 					var de *Error
 					if !errors.As(err, &de) || de.Code != CodeQueueNotEmpty || de.Count != len(before.Pending) {
@@ -349,6 +408,44 @@ func TestPropertyRandomCommands(t *testing.T) {
 			}
 			replayEquals(t, g.h)
 		})
+	}
+}
+
+// checkSpinOutcome asserts what wheel.spin must do in state before at now: the refusal the
+// rules give, in their order, or exactly one WheelSpun that changes nothing but the spin (W2).
+func checkSpinOutcome(t *testing.T, before, after Auction, now time.Time, events []Event, err error) {
+	t.Helper()
+	var want Code
+	switch {
+	case before.Timer.State == TimerRunning && before.Timer.EndsAt.After(now):
+		want = CodeTimerRunning
+	case len(before.Pending) > 0:
+		want = CodeQueueNotEmpty
+		var de *Error
+		if !errors.As(err, &de) || de.Count != len(before.Pending) {
+			t.Fatalf("spin with %d pending bids: err = %#v, want queue_not_empty with the count", len(before.Pending), err)
+		}
+	case before.Spin != nil && now.Before(before.Spin.EndsAt()):
+		want = CodeSpinInProgress
+	case len(AuctionSlots(before)) == 0:
+		want = CodeWheelEmpty
+	}
+	if CodeOf(err) != want {
+		t.Fatalf("wheel.spin: err = %v, want %q", err, want)
+	}
+	if want != "" {
+		return
+	}
+	if len(events) != 1 || events[0].Type != EventWheelSpun {
+		t.Fatalf("wheel.spin produced %+v, want one WheelSpun", events)
+	}
+	sp := after.Spin
+	if sp == nil || sp.Seq != events[0].Seq || !slices.Equal(sp.Slots, AuctionSlots(before)) {
+		t.Fatalf("spin %+v does not match the slots %+v", sp, AuctionSlots(before))
+	}
+	w2 := func(s Auction) Auction { s = s.Clone(); s.Spin, s.Seq = nil, 0; return s }
+	if !reflect.DeepEqual(w2(before), w2(after)) {
+		t.Fatalf("wheel.spin changed more than the spin (W2)")
 	}
 }
 

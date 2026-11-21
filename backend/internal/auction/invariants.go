@@ -14,6 +14,7 @@ import "fmt"
 //     (never plain manual bids); a negative bid is a manual correction in a lot
 //   - the timer fields match its state; an ended auction has a winner, an end time and an
 //     empty pending queue
+//   - the latest spin, if any, is consistent (checkSpin) and was recorded by an earlier event
 func Check(s Auction) error {
 	lotIDs := map[string]bool{}
 	numbers := map[int]bool{}
@@ -92,6 +93,14 @@ func Check(s Auction) error {
 	}
 	if s.Status == StatusLive && (s.Winner != nil || !s.EndedAt.IsZero()) {
 		return fmt.Errorf("live auction has a winner or end time")
+	}
+	if s.Spin != nil {
+		if err := checkSpin(*s.Spin); err != nil {
+			return err
+		}
+		if s.Spin.Seq <= 0 || s.Spin.Seq > s.Seq {
+			return fmt.Errorf("spin seq %d is not an earlier event (state seq %d)", s.Spin.Seq, s.Seq)
+		}
 	}
 	return nil
 }

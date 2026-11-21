@@ -2,8 +2,11 @@ package auction
 
 import (
 	"crypto/rand"
+	"errors"
+	"fmt"
 	"io"
 	"math/big"
+	"slices"
 	"time"
 )
 
@@ -87,7 +90,107 @@ func (s Spin) StopPos() int64 {
 // random is returned as is (not a domain error).
 func DrawSpin(slots []WheelSlot, prev *Spin, rules WheelRules, now time.Time,
 	random func(n int64) (int64, error), newID func() string) (Spin, error) {
-	return Spin{}, errorf(CodeInvalid, "not implemented")
+	if len(slots) == 0 {
+		return Spin{}, errorf(CodeWheelEmpty, "the wheel has no slot with weight > 0")
+	}
+	total, err := slotsTotal(slots)
+	if err != nil {
+		return Spin{}, err
+	}
+	if random == nil || newID == nil {
+		return Spin{}, errors.New("auction: DrawSpin needs a random source and an id generator")
+	}
+	rules = rules.normalized()
+	ticket, err := drawBelow(random, total)
+	if err != nil {
+		return Spin{}, err
+	}
+	duration := rules.MinMs
+	if rules.MaxMs > rules.MinMs {
+		extra, err := drawBelow(random, rules.MaxMs-rules.MinMs+1)
+		if err != nil {
+			return Spin{}, err
+		}
+		duration += extra
+	}
+	winner := slotOf(slots, ticket)
+	sp := Spin{
+		ID:          newID(),
+		Slots:       slices.Clone(slots),
+		Total:       total,
+		Ticket:      ticket,
+		WinnerIndex: winner,
+		AtOrBelow:   atOrBelow(slots, slots[winner].Weight),
+		Dividing:    rules.Dividing,
+		StartAt:     now.UTC().Truncate(time.Millisecond).Add(SpinLeadMs * time.Millisecond),
+		DurationMs:  duration,
+	}
+	if prev != nil && prev.Total > 0 {
+		sp.PrevStopPos, sp.PrevTotal = prev.StopPos(), prev.Total
+	}
+	return sp, nil
+}
+
+// normalized fills unset rules with the defaults and clamps the rest into range, so a spin
+// always records a valid duration range and dividing (settings validate them already).
+func (r WheelRules) normalized() WheelRules {
+	if r.MinMs == 0 && r.MaxMs == 0 {
+		r.MinMs, r.MaxMs = DefaultSpinMs, DefaultSpinMs
+	}
+	r.MinMs = min(max(r.MinMs, MinSpinMs), MaxSpinMs)
+	r.MaxMs = min(max(r.MaxMs, r.MinMs), MaxSpinMs)
+	r.Dividing = min(max(r.Dividing, 1), MaxDividing)
+	return r
+}
+
+// slotsTotal is Σ weights; every weight must be > 0 and the total ≤ MaxWheelTotal.
+func slotsTotal(slots []WheelSlot) (int64, error) {
+	var total int64
+	for i, sl := range slots {
+		if sl.Weight <= 0 {
+			return 0, errorf(CodeInvalid, "wheel slot %d has weight %d (must be > 0)", i, sl.Weight)
+		}
+		if sl.Weight > MaxWheelTotal-total {
+			return 0, errorf(CodeInvalid, "the wheel total exceeds %d", int64(MaxWheelTotal))
+		}
+		total += sl.Weight
+	}
+	return total, nil
+}
+
+// drawBelow calls random(n) and refuses a value outside [0, n): a broken source must never
+// produce a spin that Check would reject.
+func drawBelow(random func(n int64) (int64, error), n int64) (int64, error) {
+	v, err := random(n)
+	if err != nil {
+		return 0, err
+	}
+	if v < 0 || v >= n {
+		return 0, fmt.Errorf("auction: random source returned %d outside [0, %d)", v, n)
+	}
+	return v, nil
+}
+
+// slotOf is PickWinner over slots whose weights are known to be > 0 with ticket < total.
+func slotOf(slots []WheelSlot, ticket int64) int {
+	for i, sl := range slots {
+		if ticket < sl.Weight {
+			return i
+		}
+		ticket -= sl.Weight
+	}
+	return len(slots) - 1 // unreachable for a valid ticket
+}
+
+// atOrBelow is Σ weights of the slots whose weight is ≤ w.
+func atOrBelow(slots []WheelSlot, w int64) int64 {
+	var sum int64
+	for _, sl := range slots {
+		if sl.Weight <= w {
+			sum += sl.Weight
+		}
+	}
+	return sum
 }
 
 // RandomFrom returns a uniform sampler over [0, n) that reads r, via crypto/rand.Int
@@ -110,7 +213,14 @@ func RandomFrom(r io.Reader) func(n int64) (int64, error) {
 // AuctionSlots returns the slots of the auction wheel: the lots with effective amount > 0,
 // in table order, keyed by lot id, weighted by their effective amounts.
 func AuctionSlots(s Auction) []WheelSlot {
-	return nil // M2-01
+	eff := Effective(s.Lots)
+	out := []WheelSlot{}
+	for i, l := range s.Lots {
+		if eff[i] > 0 {
+			out = append(out, WheelSlot{Key: l.ID, Weight: eff[i]})
+		}
+	}
+	return out
 }
 
 // SpinCurrent reports whether the auction's latest spin may still be confirmed: the auction
@@ -133,10 +243,50 @@ func ItemSlots(items []WheelItem) []WheelSlot {
 
 func (s Spin) clone() Spin {
 	out := s
-	if s.Slots != nil {
-		out.Slots = append([]WheelSlot(nil), s.Slots...)
-	}
+	out.Slots = slices.Clone(s.Slots)
 	return out
+}
+
+// checkSpin verifies a recorded spin (Check, m2-design §2.2): slots non-empty with weights
+// > 0 summing to Total ≤ MaxWheelTotal, the ticket in range and its winner and AtOrBelow
+// consistent, dividing and duration in range, a sane previous rest position.
+func checkSpin(sp Spin) error {
+	if sp.ID == "" {
+		return fmt.Errorf("spin has no id")
+	}
+	if len(sp.Slots) == 0 {
+		return fmt.Errorf("spin %s has no slots", sp.ID)
+	}
+	total, err := slotsTotal(sp.Slots)
+	if err != nil {
+		return fmt.Errorf("spin %s: %w", sp.ID, err)
+	}
+	if total != sp.Total {
+		return fmt.Errorf("spin %s total %d != Σ weights %d", sp.ID, sp.Total, total)
+	}
+	if sp.Ticket < 0 || sp.Ticket >= sp.Total {
+		return fmt.Errorf("spin %s ticket %d outside [0, %d)", sp.ID, sp.Ticket, sp.Total)
+	}
+	if w := slotOf(sp.Slots, sp.Ticket); w != sp.WinnerIndex {
+		return fmt.Errorf("spin %s winner index %d, ticket %d lands on %d", sp.ID, sp.WinnerIndex, sp.Ticket, w)
+	}
+	if want := atOrBelow(sp.Slots, sp.Slots[sp.WinnerIndex].Weight); sp.AtOrBelow != want {
+		return fmt.Errorf("spin %s atOrBelow %d, want %d", sp.ID, sp.AtOrBelow, want)
+	}
+	if sp.Dividing < 1 || sp.Dividing > MaxDividing {
+		return fmt.Errorf("spin %s dividing %d outside 1..%d", sp.ID, sp.Dividing, MaxDividing)
+	}
+	if sp.DurationMs < MinSpinMs || sp.DurationMs > MaxSpinMs {
+		return fmt.Errorf("spin %s duration %d ms outside %d..%d", sp.ID, sp.DurationMs, MinSpinMs, MaxSpinMs)
+	}
+	if sp.PrevTotal < 0 || sp.PrevTotal > MaxWheelTotal || sp.PrevStopPos < 0 ||
+		(sp.PrevTotal == 0 && sp.PrevStopPos != 0) || (sp.PrevTotal > 0 && sp.PrevStopPos >= sp.PrevTotal) {
+		return fmt.Errorf("spin %s previous rest %d of %d is invalid", sp.ID, sp.PrevStopPos, sp.PrevTotal)
+	}
+	if sp.StartAt.IsZero() {
+		return fmt.Errorf("spin %s has no start time", sp.ID)
+	}
+	return nil
 }
 
 // PickWinner returns the index of the slot that a ticket lands on. Weights are lot totals;

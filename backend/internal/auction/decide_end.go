@@ -1,9 +1,6 @@
 package auction
 
-import (
-	"fmt"
-	"slices"
-)
+import "slices"
 
 // Ending an auction (M1-08). AuctionEnded is final: nothing before it can be undone and the
 // auction accepts no further commands.
@@ -11,8 +8,8 @@ import (
 // decideEndAuction refuses to end while bids are pending (product rule 2026-11-21): nothing
 // carries over to the next auction, so the streamer places or deletes them first.
 func decideEndAuction(s *Auction, c EndAuction, ctx DecideContext) ([]Payload, error) {
-	if n := len(s.Pending); n > 0 {
-		return nil, &Error{Code: CodeQueueNotEmpty, Count: n, Msg: fmt.Sprintf("%d bids are still in the queue", n)}
+	if err := checkQueueEmpty(s); err != nil {
+		return nil, err
 	}
 	winner := Winner{Method: EndNone}
 	if c.WinnerLotID != nil {
