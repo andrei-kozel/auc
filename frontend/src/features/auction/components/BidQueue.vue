@@ -128,7 +128,8 @@ defineExpose({ focusAdd })
 }
 
 .queue__sort {
-  width: 150px;
+  width: 172px;
+  flex: 0 0 auto;
 }
 
 .queue__list {

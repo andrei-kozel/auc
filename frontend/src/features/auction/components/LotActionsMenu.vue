@@ -167,6 +167,9 @@ function pick(close: () => void, event: 'bids' | 'merge') {
 
 <style scoped>
 .lot-menu {
+  /* The popover sits in the end-aligned, nowrap actions cell. */
+  white-space: normal;
+  text-align: start;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);

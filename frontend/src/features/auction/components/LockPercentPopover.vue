@@ -134,6 +134,9 @@ async function unlock(close: () => void) {
 }
 
 .lock {
+  /* The popover sits in the end-aligned, nowrap actions cell. */
+  white-space: normal;
+  text-align: start;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);

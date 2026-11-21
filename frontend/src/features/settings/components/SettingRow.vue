@@ -41,7 +41,7 @@ defineProps<{ title?: string; description?: string }>()
   font-size: var(--font-size-md);
 }
 
-.setting-row__control--full {
+.setting-row__control.setting-row__control--full {
   flex: 1 1 100%;
 }
 
