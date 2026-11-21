@@ -23,7 +23,7 @@ func Invert(e Event) ([]Command, error) {
 	case LotPinned:
 		return []Command{PinLot{LotID: p.LotID, Pinned: p.From}}, nil
 	case LotLockChanged:
-		return []Command{LockLot{LotID: p.LotID, LockedBP: cloneBP(p.FromBP)}}, nil
+		return []Command{restoreLock{LotID: p.LotID, LockedBP: cloneBP(p.FromBP)}}, nil
 	case BidPlaced:
 		return []Command{RemoveBid{LotID: p.LotID, BidID: p.Bid.ID}}, nil
 	case BidRemoved:
@@ -63,7 +63,7 @@ func Dependents(log []Event, targets []int64) []int64 {
 	touched := map[EntityRef]bool{}
 	var deps []int64
 	for _, e := range log {
-		if e.Seq < first || undone[e.Seq] || e.Type == EventUndoApplied || e.Causation != 0 {
+		if e.Seq < first || undone[e.Seq] || e.Type == EventUndoApplied || e.Causation != 0 || isFact(e.Type) {
 			continue
 		}
 		isTarget := slices.Contains(targets, e.Seq)
@@ -170,6 +170,12 @@ func canUndo(e Event, actor Actor) error {
 		return errorf(CodeForbidden, "undoing event %d needs permission %b", e.Seq, need)
 	}
 	return nil
+}
+
+// isFact reports system facts that cannot be undone but do not block undo of other events
+// either (ADR-0004, revised 2026-11-21): they are never dependents.
+func isFact(t EventType) bool {
+	return t == EventAuctionCreated || t == EventTimerEnded
 }
 
 func undoneSeqs(log []Event) map[int64]bool {

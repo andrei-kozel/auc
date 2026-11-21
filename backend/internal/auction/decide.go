@@ -104,7 +104,11 @@ func decide(s Auction, cmd Command, ctx DecideContext, checkPermission bool) ([]
 	}
 	events := make([]Event, len(payloads))
 	for i, p := range payloads {
-		events[i] = newEvent(s.Seq+int64(i)+1, p, ctx)
+		ectx := ctx
+		if p.EventType() == EventTimerEnded {
+			ectx.Actor = Actor{Kind: ActorSystem} // the deadline ended it, whoever was acting
+		}
+		events[i] = newEvent(s.Seq+int64(i)+1, p, ectx)
 	}
 	return events, nil
 }
@@ -153,7 +157,7 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 		return decideMergeLots(s, c, ctx)
 	// lock (M1-07)
 	case LockLot:
-		return decideLockLot(s, c)
+		return decideLockLot(s, c, CodeInvalid)
 	// end (M1-08)
 	case EndAuction:
 		return decideEndAuction(s, c, ctx)
@@ -179,6 +183,11 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 		return decideRemoveQueued(s, c)
 	case moveBid:
 		return decideMoveBid(s, c)
+	case restoreLock:
+		if s.LotIndex(c.LotID) < 0 {
+			return nil, errorf(CodeConflict, "lot %s no longer exists", c.LotID)
+		}
+		return decideLockLot(s, LockLot{LotID: c.LotID, LockedBP: c.LockedBP}, CodeConflict)
 	case unsplit:
 		return decideUnsplit(s, c)
 	case unmerge:

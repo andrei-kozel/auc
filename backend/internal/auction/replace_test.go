@@ -132,7 +132,7 @@ func TestReplaceRejections(t *testing.T) {
 		{"no lots", ReplaceLots{Mode: ReplaceModeAppend, Reason: ReplaceReasonLoad}, CodeInvalid, ""},
 		{"long source name", ReplaceLots{Mode: ReplaceModeAppend, Reason: ReplaceReasonLoad, SourceName: strings.Repeat("s", 101), Lots: ok}, CodeInvalid, ""},
 		{"empty name", ReplaceLots{Mode: ReplaceModeAppend, Reason: ReplaceReasonLoad, Lots: []SavedLot{{Name: " "}}}, CodeInvalid, ""},
-		{"amount above max", ReplaceLots{Mode: ReplaceModeAppend, Reason: ReplaceReasonLoad, Lots: []SavedLot{{Name: "x", Amount: MaxBidAmount + 1}}}, CodeInvalid, ""},
+		{"amount above every bid at the cap", ReplaceLots{Mode: ReplaceModeAppend, Reason: ReplaceReasonLoad, Lots: []SavedLot{{Name: "x", Amount: 2*MaxBidAmount + 1}}}, CodeInvalid, ""},
 		{"negative amount", ReplaceLots{Mode: ReplaceModeAppend, Reason: ReplaceReasonLoad, Lots: []SavedLot{{Name: "x", Amount: -1}}}, CodeInvalid, ""},
 		{"bad lock", ReplaceLots{Mode: ReplaceModeAppend, Reason: ReplaceReasonLoad, Lots: []SavedLot{{Name: "x", LockedBP: ptr(0)}}}, CodeInvalid, ""},
 		{"lock sum with existing (append)", ReplaceLots{Mode: ReplaceModeAppend, Reason: ReplaceReasonLoad, Lots: []SavedLot{{Name: "x", LockedBP: ptr(4000)}}}, CodeInvalid, ""},
@@ -193,5 +193,61 @@ func TestUndoClearRefusedWhenQueueBidWasPlacedElsewhere(t *testing.T) {
 	_, err := h.undo(streamer, clear[0].Seq)
 	if dep, ok := err.(*DependentsError); !ok || len(dep.Seqs) != 1 {
 		t.Fatalf("err = %v, want the placement as a dependent", err)
+	}
+}
+
+// TestTableRoundTripsThroughLoad: a saved table loads back to the same table, also when a
+// lot total is above MaxBidAmount (it becomes several manual bids).
+func TestTableRoundTripsThroughLoad(t *testing.T) {
+	h := newHarness(t)
+	big := h.addLot("Big", MaxBidAmount)
+	h.do(streamer, AddCost{LotID: big.ID, Amount: MaxBidAmount})
+	h.do(streamer, AddCost{LotID: big.ID, Amount: 7})
+	small := h.addLot("Small", 3)
+	h.do(streamer, LockLot{LotID: small.ID, LockedBP: ptr(1234)})
+	h.do(streamer, PinLot{LotID: small.ID, Pinned: true})
+	h.addLot("Zero", 0)
+	table := TableOf(h.state)
+	if table[0].Amount != 2*MaxBidAmount+7 {
+		t.Fatalf("table = %+v", table)
+	}
+	ev := h.do(streamer, ReplaceLots{Mode: ReplaceModeReplace, Reason: ReplaceReasonLoad, Lots: table})
+	if got := TableOf(h.state); !reflect.DeepEqual(got, table) {
+		t.Fatalf("round trip:\n got %+v\nwant %+v", got, table)
+	}
+	loaded := ev[0].Payload.(LotsReplaced).Added[0]
+	if len(loaded.Bids) != 3 || loaded.Bids[2].Amount != 7 {
+		t.Fatalf("big lot bids = %+v", loaded.Bids)
+	}
+	// The chunks count against the bid cap.
+	h.ent = Entitlements{MaxBids: h.state.BidCount + 2}
+	wantLimit(t, h, ReplaceLots{Mode: ReplaceModeAppend, Reason: ReplaceReasonLoad, Lots: table[:1]}, LimitBids)
+}
+
+func TestReplaceOnEmptyBoardKeepsAutosave(t *testing.T) {
+	h := newHarness(t)
+	d, err := DecideCommand(h.state, ReplaceLots{Mode: ReplaceModeReplace, Reason: ReplaceReasonLoad, Lots: []SavedLot{{Name: "A"}}}, h.ctx(streamer))
+	if err != nil || len(d.Events) != 1 || d.Autosave != nil {
+		t.Fatalf("decision = %+v, %v; want no autosave from an empty board", d, err)
+	}
+	empty := newHarness(t)
+	d, err = DecideCommand(empty.state, EndAuction{}, empty.ctx(streamer))
+	if err != nil || d.Autosave != nil {
+		t.Fatalf("end with no lots: autosave = %+v, %v", d.Autosave, err)
+	}
+}
+
+func TestReturnedBidsAreNotPlacedByAnyone(t *testing.T) {
+	h := boardWithQueueBids(t)
+	h.do(streamer, ClearLots{})
+	for _, b := range h.state.Pending {
+		if b.PlacedBy != "" {
+			t.Fatalf("pending bid %s placedBy %q", b.ID, b.PlacedBy)
+		}
+	}
+	a := h.addLot("A", 0)
+	ev := h.do(streamer, PlacePendingBid{BidID: "paid-1", LotID: a.ID})
+	if m := ev[0].Payload.(BidMoved); m.PlacedByFrom != "" || m.PlacedByTo != streamer.ID {
+		t.Fatalf("moved = %+v", m)
 	}
 }

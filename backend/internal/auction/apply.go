@@ -227,6 +227,7 @@ func (a *Auction) removeLot(id string, returned map[string]bool) error {
 	}
 	for _, b := range a.Lots[i].Bids {
 		if returned[b.ID] {
+			b.PlacedBy = "" // pending bids are not placed by anyone
 			a.Pending = append(a.Pending, b)
 		} else {
 			a.BidCount--

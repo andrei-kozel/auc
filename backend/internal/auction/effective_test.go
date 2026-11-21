@@ -2,6 +2,7 @@ package auction
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -39,6 +40,8 @@ func TestEffective(t *testing.T) {
 		{"round down below .5", lots([2]int64{0, 1}, [2]int64{4999, 0}), []int64{0, 4999}},
 		{"round 33.33…", lots([2]int64{0, 2500}, [2]int64{100, 0}), []int64{33, 100}},
 		{"round 66.66…", lots([2]int64{0, 4000}, [2]int64{100, 0}), []int64{67, 100}},
+		{"beyond any plan: saturates, no overflow", lots([2]int64{0, 9999}, [2]int64{math.MaxInt64, 0}, [2]int64{math.MaxInt64, 0}), []int64{math.MaxInt64, math.MaxInt64, math.MaxInt64}},
+		{"128-bit product, exact quotient", lots([2]int64{0, 5000}, [2]int64{math.MaxInt64 / 2, 0}), []int64{math.MaxInt64 / 2, math.MaxInt64 / 2}},
 		{"max magnitude", lots([2]int64{0, 9999}, [2]int64{10_000 * MaxBidAmount, 0}), []int64{9999 * 10_000 * MaxBidAmount, 10_000 * MaxBidAmount}},
 	}
 	for _, c := range cases {

@@ -87,6 +87,13 @@ type moveBid struct {
 	PlacedBy string
 }
 
+// restoreLock is the inverse of LotLockChanged: lot.lock re-validated, but a lock that no
+// longer fits is a conflict (the state moved on), not an invalid request.
+type restoreLock struct {
+	LotID    string
+	LockedBP *int
+}
+
 // unsplit is the inverse of BidSplit.
 type unsplit struct{ Split BidSplit }
 
@@ -111,6 +118,7 @@ func (requeueBid) permission() Permission   { return PermDelete }
 func (removeQueued) permission() Permission { return PermChangeAmounts }
 func (moveBid) permission() Permission      { return PermPlaceBids }
 func (unsplit) permission() Permission      { return PermSplit }
+func (restoreLock) permission() Permission  { return PermChangeAmounts }
 func (unmerge) permission() Permission      { return PermGroupLots }
 func (replaceLots) permission() Permission  { return PermDelete }
 func (restoreTimer) permission() Permission { return PermTimer }
@@ -193,9 +201,25 @@ func DecodeCommand(typ string, payload json.RawMessage) (Command, error) {
 	return dec(payload)
 }
 
+// requiredKeys is implemented by wire commands whose payload must name some keys
+// explicitly, even when their value may be null.
+type requiredKeys interface{ requiredKeys() []string }
+
+// auction.end must say {"winnerLotId": null} to end without a winner; {} is a mistake.
+func (EndAuction) requiredKeys() []string { return []string{"winnerLotId"} }
+
 func decodeAs[T Command](payload json.RawMessage) (Command, error) {
 	var v T
 	trimmed := bytes.TrimSpace(payload)
+	if rk, ok := any(v).(requiredKeys); ok {
+		var keys map[string]json.RawMessage
+		_ = json.Unmarshal(trimmed, &keys) // a malformed payload fails below
+		for _, k := range rk.requiredKeys() {
+			if _, present := keys[k]; !present {
+				return nil, errorf(CodeInvalid, "payload: %q is required", k)
+			}
+		}
+	}
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return v, nil
 	}

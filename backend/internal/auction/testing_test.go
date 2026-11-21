@@ -2,6 +2,7 @@ package auction
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -80,7 +81,11 @@ func (h *harness) try(actor Actor, cmd Command) ([]Event, error) {
 		}
 		cmd = BindParticipants(cmd, ids)
 	}
+	given := h.state.Clone()
 	d, err := DecideCommand(h.state, cmd, h.ctx(actor))
+	if !reflect.DeepEqual(given, h.state) {
+		h.t.Fatalf("%T: DecideCommand changed the state it was given", cmd)
+	}
 	if err != nil {
 		return nil, err
 	}
