@@ -1,37 +1,339 @@
 // Package config loads runtime configuration from environment variables.
+//
+// Every variable is documented in /.env.example. In ENV=prod, Load refuses to
+// start with development defaults or missing secrets (see Config.validateProd).
 package config
 
 import (
+	"errors"
 	"fmt"
+	"log/slog"
+	"net/netip"
+	"net/url"
 	"os"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
-// Config holds runtime settings for the API server.
+// Env is the deployment environment.
+type Env string
+
+const (
+	EnvDev  Env = "dev"
+	EnvProd Env = "prod"
+)
+
+// Role is a subsystem group that one process runs (ADR-0001).
+type Role string
+
+const (
+	RoleAPI    Role = "api"
+	RoleWorker Role = "worker"
+	RoleIngest Role = "ingest"
+)
+
+// DefaultDatabaseURL is the local docker-compose database. Refused in prod.
+const DefaultDatabaseURL = "postgres://auc:auc@localhost:5432/auc?sslmode=disable"
+
+// DefaultTwitchIssuer is Twitch's OpenID Connect issuer.
+const DefaultTwitchIssuer = "https://id.twitch.tv/oauth2"
+
+// Config holds runtime settings. Zero values are never used directly; Load fills defaults.
 type Config struct {
+	Env        Env
+	Roles      []Role
+	InstanceID string
+	Version    string // set by main from the build, not from the environment
+	LogLevel   slog.Level
+
+	// HTTP
 	HTTPAddr        string
-	DatabaseURL     string
-	RedisURL        string
+	MetricsAddr     string // internal only; empty disables the metrics listener
+	InternalAddr    string // private-network listener for /internal (owner forwarding); empty disables
+	InternalSecret  string
+	PublicBaseURL   *url.URL // where the SPA and API are reachable, e.g. https://auc.example
+	AllowedOrigins  []string // exact origins allowed for state-changing requests and WebSockets
+	TrustedProxies  []netip.Prefix
+	ClientIPHeader  string // read only when the peer is a trusted proxy
 	ShutdownTimeout time.Duration
+	DrainDelay      time.Duration // time /readyz reports 503 before connections are closed
+
+	// Limits
+	WSMaxConns      int
+	WSMaxPerIP      int
+	RatePublicPerIP float64 // requests per second per client IP on /api/public
+	RateAPIPerIP    float64 // requests per second per client IP on /api/v1 and /ws upgrades
+	MaxBodyBytes    int64
+
+	// Storage
+	DatabaseURL    string
+	DBMaxConns     int32
+	MigrateOnStart bool
+	RedisURL       string // optional (Stage 2+); empty = in-process hub and limiter
+
+	// Secrets
+	EncryptionKey string // "kid:base64key[,kid:base64key...]"; first is active (security.md)
+
+	// Twitch login (ADR-0011)
+	TwitchClientID     string
+	TwitchClientSecret string
+	TwitchIssuer       string
+	// TwitchPKCE adds PKCE to the code flow (ADR-0011). Twitch does not document PKCE
+	// support; switch it off if Twitch's token endpoint rejects code_verifier.
+	TwitchPKCE bool
 }
 
-// Load reads configuration from the environment, applying defaults for local development.
+// Has reports whether the process runs the given role.
+func (c Config) Has(r Role) bool { return slices.Contains(c.Roles, r) }
+
+// IsProd reports whether the process runs in production.
+func (c Config) IsProd() bool { return c.Env == EnvProd }
+
+// SecureCookies reports whether cookies must carry the Secure attribute (and may use the
+// __Host- prefix). True whenever the public URL is https, which is always the case in prod.
+func (c Config) SecureCookies() bool { return c.PublicBaseURL.Scheme == "https" }
+
+// Load reads configuration from the environment.
 func Load() (Config, error) {
-	shutdown, err := time.ParseDuration(getenv("SHUTDOWN_TIMEOUT", "20s"))
-	if err != nil {
-		return Config{}, fmt.Errorf("SHUTDOWN_TIMEOUT: %w", err)
-	}
-	return Config{
-		HTTPAddr:        getenv("HTTP_ADDR", ":8080"),
-		DatabaseURL:     getenv("DATABASE_URL", "postgres://auc:auc@localhost:5432/auc?sslmode=disable"),
-		RedisURL:        getenv("REDIS_URL", "redis://localhost:6379/0"),
-		ShutdownTimeout: shutdown,
-	}, nil
+	return load(os.LookupEnv)
 }
 
-func getenv(key, fallback string) string {
-	if v, ok := os.LookupEnv(key); ok && v != "" {
-		return v
+type lookupFunc func(string) (string, bool)
+
+func load(lookup lookupFunc) (Config, error) {
+	e := envReader{lookup: lookup, errs: new([]error)}
+	cfg := Config{
+		Env:                Env(e.str("ENV", string(EnvDev))),
+		InstanceID:         e.str("INSTANCE_ID", hostname()),
+		HTTPAddr:           e.str("HTTP_ADDR", ":8080"),
+		MetricsAddr:        e.str("METRICS_ADDR", "127.0.0.1:9091"),
+		InternalAddr:       e.str("INTERNAL_ADDR", ""),
+		InternalSecret:     e.str("INTERNAL_SECRET", ""),
+		ClientIPHeader:     e.str("CLIENT_IP_HEADER", "CF-Connecting-IP"),
+		ShutdownTimeout:    e.duration("SHUTDOWN_TIMEOUT", 30*time.Second),
+		WSMaxConns:         e.int("WS_MAX_CONNS", 10_000),
+		WSMaxPerIP:         e.int("WS_MAX_PER_IP", 20),
+		RatePublicPerIP:    e.float("RATE_PUBLIC_PER_IP", 10),
+		RateAPIPerIP:       e.float("RATE_API_PER_IP", 30),
+		MaxBodyBytes:       int64(e.int("MAX_BODY_BYTES", 64<<10)),
+		DatabaseURL:        e.str("DATABASE_URL", DefaultDatabaseURL),
+		DBMaxConns:         int32(e.int("DB_MAX_CONNS", 10)),
+		MigrateOnStart:     e.bool("MIGRATE_ON_START", true),
+		RedisURL:           e.str("REDIS_URL", ""),
+		EncryptionKey:      e.str("ENCRYPTION_KEY", ""),
+		TwitchClientID:     e.str("TWITCH_CLIENT_ID", ""),
+		TwitchClientSecret: e.str("TWITCH_CLIENT_SECRET", ""),
+		TwitchIssuer:       e.str("TWITCH_ISSUER", DefaultTwitchIssuer),
+		TwitchPKCE:         e.bool("TWITCH_PKCE", true),
+	}
+
+	switch cfg.Env {
+	case EnvDev, EnvProd:
+	default:
+		e.fail("ENV", fmt.Errorf("must be dev or prod, got %q", cfg.Env))
+	}
+
+	defaultDrain := time.Duration(0)
+	if cfg.Env == EnvProd {
+		defaultDrain = 3 * time.Second // the proxy health-checks every 2 s (ADR-0010)
+	}
+	cfg.DrainDelay = e.duration("DRAIN_DELAY", defaultDrain)
+
+	if err := cfg.LogLevel.UnmarshalText([]byte(e.str("LOG_LEVEL", "info"))); err != nil {
+		e.fail("LOG_LEVEL", err)
+	}
+
+	cfg.Roles = parseRoles(e, e.str("ROLES", "api,worker,ingest"))
+
+	base, err := url.Parse(e.str("PUBLIC_BASE_URL", "http://localhost:5173"))
+	if err != nil || base.Scheme == "" || base.Host == "" {
+		e.fail("PUBLIC_BASE_URL", fmt.Errorf("must be an absolute URL such as https://example.com"))
+		base = &url.URL{Scheme: "http", Host: "localhost:5173"}
+	}
+	base.Path = strings.TrimSuffix(base.Path, "/")
+	cfg.PublicBaseURL = base
+
+	cfg.AllowedOrigins = parseOrigins(e, e.str("ALLOWED_ORIGINS", base.Scheme+"://"+base.Host))
+	cfg.TrustedProxies = parsePrefixes(e, e.str("TRUSTED_PROXY_CIDRS", ""))
+
+	if cfg.MaxBodyBytes <= 0 {
+		e.fail("MAX_BODY_BYTES", errors.New("must be positive"))
+	}
+	if cfg.DBMaxConns <= 0 {
+		e.fail("DB_MAX_CONNS", errors.New("must be positive"))
+	}
+	if cfg.InternalAddr != "" && len(cfg.InternalSecret) < 32 {
+		e.fail("INTERNAL_SECRET", errors.New("must be at least 32 characters when INTERNAL_ADDR is set"))
+	}
+
+	if cfg.Env == EnvProd {
+		cfg.validateProd(&e)
+	}
+	return cfg, e.err()
+}
+
+// validateProd refuses development defaults and missing secrets in production.
+func (c Config) validateProd(e *envReader) {
+	if c.DatabaseURL == DefaultDatabaseURL {
+		e.fail("DATABASE_URL", errors.New("the development default is not allowed in prod"))
+	}
+	if u, err := url.Parse(c.DatabaseURL); err == nil && u.Query().Get("sslmode") != "verify-full" {
+		e.fail("DATABASE_URL", errors.New("must use sslmode=verify-full in prod"))
+	}
+	if c.EncryptionKey == "" {
+		e.fail("ENCRYPTION_KEY", errors.New("required in prod"))
+	}
+	if c.PublicBaseURL.Scheme != "https" {
+		e.fail("PUBLIC_BASE_URL", errors.New("must be https in prod"))
+	}
+	for _, o := range c.AllowedOrigins {
+		if !strings.HasPrefix(o, "https://") {
+			e.fail("ALLOWED_ORIGINS", fmt.Errorf("%q must be https in prod", o))
+		}
+	}
+	if c.Has(RoleAPI) && (c.TwitchClientID == "" || c.TwitchClientSecret == "") {
+		e.fail("TWITCH_CLIENT_ID", errors.New("TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET are required for the api role in prod"))
+	}
+	if c.TwitchIssuer != DefaultTwitchIssuer {
+		e.fail("TWITCH_ISSUER", errors.New("may only be overridden in dev"))
+	}
+}
+
+func parseRoles(e envReader, raw string) []Role {
+	var roles []Role
+	for part := range strings.SplitSeq(raw, ",") {
+		r := Role(strings.TrimSpace(part))
+		switch r {
+		case "":
+			continue
+		case RoleAPI, RoleWorker, RoleIngest:
+			if !slices.Contains(roles, r) {
+				roles = append(roles, r)
+			}
+		default:
+			e.fail("ROLES", fmt.Errorf("unknown role %q (want api, worker, ingest)", r))
+		}
+	}
+	if len(roles) == 0 {
+		e.fail("ROLES", errors.New("at least one role is required"))
+	}
+	return roles
+}
+
+func parseOrigins(e envReader, raw string) []string {
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		o := strings.TrimSuffix(strings.TrimSpace(part), "/")
+		if o == "" {
+			continue
+		}
+		u, err := url.Parse(o)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" {
+			e.fail("ALLOWED_ORIGINS", fmt.Errorf("%q is not an origin like https://example.com", o))
+			continue
+		}
+		out = append(out, u.Scheme+"://"+u.Host)
+	}
+	return out
+}
+
+func parsePrefixes(e envReader, raw string) []netip.Prefix {
+	var out []netip.Prefix
+	for part := range strings.SplitSeq(raw, ",") {
+		s := strings.TrimSpace(part)
+		if s == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			e.fail("TRUSTED_PROXY_CIDRS", err)
+			continue
+		}
+		out = append(out, p.Masked())
+	}
+	return out
+}
+
+func hostname() string {
+	h, err := os.Hostname()
+	if err != nil || h == "" {
+		return "unknown"
+	}
+	return h
+}
+
+// envReader collects every invalid variable so one start-up attempt reports all problems.
+// errs is a pointer so copies of the reader share one error list.
+type envReader struct {
+	lookup lookupFunc
+	errs   *[]error
+}
+
+func (e *envReader) fail(key string, err error) {
+	*e.errs = append(*e.errs, fmt.Errorf("%s: %w", key, err))
+}
+
+func (e envReader) err() error {
+	return errors.Join(*e.errs...)
+}
+
+func (e *envReader) str(key, fallback string) string {
+	if v, ok := e.lookup(key); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
 	}
 	return fallback
+}
+
+func (e *envReader) int(key string, fallback int) int {
+	raw := e.str(key, "")
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		e.fail(key, err)
+		return fallback
+	}
+	return v
+}
+
+func (e *envReader) float(key string, fallback float64) float64 {
+	raw := e.str(key, "")
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v <= 0 {
+		e.fail(key, fmt.Errorf("must be a positive number, got %q", raw))
+		return fallback
+	}
+	return v
+}
+
+func (e *envReader) bool(key string, fallback bool) bool {
+	raw := e.str(key, "")
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		e.fail(key, err)
+		return fallback
+	}
+	return v
+}
+
+func (e *envReader) duration(key string, fallback time.Duration) time.Duration {
+	raw := e.str(key, "")
+	if raw == "" {
+		return fallback
+	}
+	v, err := time.ParseDuration(raw)
+	if err != nil || v < 0 {
+		e.fail(key, fmt.Errorf("must be a non-negative duration such as 30s, got %q", raw))
+		return fallback
+	}
+	return v
 }
