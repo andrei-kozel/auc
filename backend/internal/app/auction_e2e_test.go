@@ -165,7 +165,11 @@ func TestEndToEndAuctionCommandsReachTheSocket(t *testing.T) {
 	if !v.OK || v.Seq != 3 {
 		t.Fatalf("verify = %+v", v)
 	}
-	wantStatus(t, e.do("GET", "/api/v1/auctions/"+sum.ID+"/verify", nil, false), http.StatusTooManyRequests)
+	resp = e.do("GET", "/api/v1/auctions/"+sum.ID+"/verify", nil, false)
+	wantStatus(t, resp, http.StatusTooManyRequests)
+	if ra := resp.Header.Get("Retry-After"); ra == "" || ra == "0" {
+		t.Fatalf("verify 429 Retry-After = %q", ra)
+	}
 
 	// Settings: PUT bumps the version and tells the user's sockets to refetch.
 	st := decode[dto.Settings](t, e.do("GET", "/api/v1/settings", nil, false))

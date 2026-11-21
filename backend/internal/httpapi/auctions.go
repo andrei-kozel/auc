@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -36,6 +37,9 @@ func userID(r *http.Request) string {
 // writeEngineError writes the §4.9 status and body; internal errors are logged.
 func (h *auctionHandlers) writeEngineError(w http.ResponseWriter, r *http.Request, err error) {
 	status, body := engine.ErrorResponse(err)
+	if secs, ok := engine.RetryAfterSeconds(err); ok && status == http.StatusTooManyRequests {
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+	}
 	if status >= 500 {
 		level := slog.LevelWarn
 		if status == http.StatusInternalServerError {
@@ -124,7 +128,7 @@ func (h *auctionHandlers) verify(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	if last, ok := h.verifyLast[uid]; ok && now.Sub(last) < verifyEvery {
 		h.verifyMu.Unlock()
-		w.Header().Set("Retry-After", strconv.Itoa(int((verifyEvery-now.Sub(last)).Seconds())+1))
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil((verifyEvery-now.Sub(last)).Seconds())))))
 		httpx.WriteError(w, http.StatusTooManyRequests, dto.CodeRateLimited, "verify at most once every 10 seconds")
 		return
 	}

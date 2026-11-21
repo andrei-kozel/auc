@@ -245,6 +245,9 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "unavailable", "server is full")
 		return
 	case http.StatusTooManyRequests:
+		// A connection cap, not a token bucket: a slot frees when one of the client's
+		// sockets closes, so suggest a short wait.
+		w.Header().Set("Retry-After", "5")
 		httpx.WriteError(w, http.StatusTooManyRequests, "rate_limited", "too many connections")
 		return
 	}

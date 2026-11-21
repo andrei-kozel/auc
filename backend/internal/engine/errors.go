@@ -3,6 +3,8 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"math"
+	"time"
 )
 
 // Errors the engine returns besides domain errors (*auction.Error, *auction.DependentsError),
@@ -49,4 +51,23 @@ func (e *LiveAuctionExistsError) Error() string {
 
 func badRequest(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrBadRequest, fmt.Sprintf(format, args...))
+}
+
+// RateLimitedError is ErrRateLimited with the time until the next token.
+type RateLimitedError struct{ RetryAfter time.Duration }
+
+func (e *RateLimitedError) Error() string        { return ErrRateLimited.Error() }
+func (e *RateLimitedError) Is(target error) bool { return target == ErrRateLimited }
+
+// RetryAfterSeconds is the Retry-After value for a rate-limited error: the wait rounded up
+// to whole seconds, at least 1. ok is false for other errors.
+func RetryAfterSeconds(err error) (int, bool) {
+	if !errors.Is(err, ErrRateLimited) {
+		return 0, false
+	}
+	var rl *RateLimitedError
+	if errors.As(err, &rl) {
+		return max(1, int(math.Ceil(rl.RetryAfter.Seconds()))), true
+	}
+	return 1, true
 }

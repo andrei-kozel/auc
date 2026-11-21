@@ -446,8 +446,8 @@ fill:
 			env.res = reply{err: &ConflictError{Seq: a.state.Seq}}
 			continue
 		}
-		if !a.allow(env.typ) {
-			env.res = reply{err: ErrRateLimited}
+		if wait, ok := a.allow(env.typ); !ok {
+			env.res = reply{err: &RateLimitedError{RetryAfter: wait}}
 			continue
 		}
 		d, err := auction.DecideCommand(a.state, env.cmd, auction.DecideContext{
@@ -648,19 +648,30 @@ func isReset(ops []dto.Op) bool { return len(ops) == 1 && ops[0].Op == dto.OpRes
 
 // allow applies the per-auction limits of table-wide commands and undo (review finding 4,
 // QA BUG-02).
-func (a *actor) allow(typ string) bool {
+// When refused it returns how long until the bucket has a token again.
+func (a *actor) allow(typ string) (time.Duration, bool) {
 	switch {
 	case a.e.isHeavy(typ):
-		return a.heavy.Allow()
+		if a.heavy.Allow() {
+			return 0, true
+		}
+		return nextToken(a.heavy), false
 	case a.e.isUndo(typ):
 		if a.undo.Allow() {
-			return true
+			return 0, true
 		}
 		if a.undoCredits > 0 {
 			a.undoCredits--
-			return true
+			return 0, true
 		}
-		return false
+		return nextToken(a.undo), false
 	}
-	return true
+	return 0, true
+}
+
+// nextToken is the wait until l allows one event, without taking it.
+func nextToken(l *rate.Limiter) time.Duration {
+	r := l.Reserve()
+	defer r.Cancel()
+	return r.Delay()
 }
