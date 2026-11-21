@@ -1,8 +1,8 @@
 package auth
 
 import (
-	"crypto/subtle"
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"sync"
