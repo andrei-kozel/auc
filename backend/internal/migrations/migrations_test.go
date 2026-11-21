@@ -260,3 +260,58 @@ func TestAuctionsMigrationRunsAfterIntegrity(t *testing.T) {
 		t.Fatalf("bid_texts.auction_id missing after the out-of-order Up (%v)", err)
 	}
 }
+
+// TestWheelSchema (m2-design §3): auctions may end by the wheel with the chance columns, the
+// own wheel list is one row per streamer with a bounded item count, and rolling 00005 back
+// is refused while a wheel ending exists (it would lose the method).
+func TestWheelSchema(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	exec := func(q string, args ...any) error { _, err := pool.Exec(ctx, q, args...); return err }
+	user := uuid.Must(uuid.NewV7())
+	if err := exec(`INSERT INTO users (id) VALUES ($1)`, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec(`INSERT INTO streamers (user_id, handle) VALUES ($1, 'wheel_streamer')`, user); err != nil {
+		t.Fatal(err)
+	}
+
+	list := `INSERT INTO wheel_lists (streamer_id, version, items, item_count, expires_at) VALUES ($1, $2, '[]', $3, now() + interval '30 days')`
+	if err := exec(list, user, 0, 0); err == nil {
+		t.Error("wheel list version 0 accepted")
+	}
+	if err := exec(list, user, 1, 2001); err == nil {
+		t.Error("wheel list with 2001 items accepted")
+	}
+	if err := exec(list, user, 1, 2000); err != nil {
+		t.Fatalf("valid wheel list rejected: %v", err)
+	}
+	if err := exec(list, user, 1, 0); !db.IsUniqueViolation(err, "wheel_lists_pkey") {
+		t.Errorf("second wheel list: err = %v, want unique violation", err)
+	}
+
+	id := uuid.Must(uuid.NewV7())
+	if err := exec(`INSERT INTO auctions (id, streamer_id, name, type, created_at) VALUES ($1, $2, 'Spin', 'games', now())`, id, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec(`UPDATE auctions SET status = 'ended', ended_at = now(), end_method = 'dice', final_seq = 1 WHERE id = $1`, id); err == nil {
+		t.Error("unknown end method accepted")
+	}
+	if err := exec(`UPDATE auctions SET status = 'ended', ended_at = now(), end_method = 'wheel', final_seq = 3,
+		winner_effective = 300, winner_pool = 1000, winner_at_or_below = 400, winner_spin_seq = 2 WHERE id = $1`, id); err != nil {
+		t.Fatalf("wheel ending rejected: %v", err)
+	}
+	if err := migrations.DownTo(ctx, pool, quiet, 4); err == nil {
+		t.Fatal("rolling back 00005 with a wheel ending succeeded")
+	}
+	if err := exec(`UPDATE auctions SET end_method = 'none' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.DownTo(ctx, pool, quiet, 4); err != nil {
+		t.Fatalf("roll back 00005: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'wheel_lists'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("wheel_lists after rollback: %d (err %v)", n, err)
+	}
+}
