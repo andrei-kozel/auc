@@ -471,3 +471,37 @@ func TestCheckTouchesCatchesMissingTouches(t *testing.T) {
 		}
 	}
 }
+
+// TestSnapshotJSONRoundTrip: the state is stored as a snapshot (auction_snapshots.state);
+// decoding it must give back exactly the same state, live or ended.
+func TestSnapshotJSONRoundTrip(t *testing.T) {
+	for seed := range uint64(40) {
+		t.Run(fmt.Sprint("seed-", seed), func(t *testing.T) {
+			t.Parallel()
+			g := newGenerator(t, seed+2000)
+			g.withEnd = seed%2 == 0
+			for step := range 120 {
+				g.maybeInject()
+				actor, cmd := g.command()
+				_, _ = g.h.try(actor, cmd)
+				if step%10 != 9 {
+					continue
+				}
+				data, err := json.Marshal(g.h.state)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var back Auction
+				if err := json.Unmarshal(data, &back); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(back, g.h.state) {
+					t.Fatalf("step %d: snapshot round trip differs\n got %+v\nwant %+v", step, back, g.h.state)
+				}
+				if err := Check(back); err != nil {
+					t.Fatalf("decoded snapshot: %v", err)
+				}
+			}
+		})
+	}
+}

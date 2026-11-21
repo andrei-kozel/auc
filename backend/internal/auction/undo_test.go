@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -112,55 +113,97 @@ func TestUndoMarkerAndUndoEventsAreFinal(t *testing.T) {
 // TestPropertyUndoOldEventMatchesReplayWithout checks undo of an older event plus its
 // dependents against replaying the log without them: the same lots with the same bids.
 func TestPropertyUndoOldEventMatchesReplayWithout(t *testing.T) {
-	for seed := range uint64(100) {
-		t.Run(fmt.Sprint("seed-", seed), func(t *testing.T) {
-			t.Parallel()
-			rng := rand.New(rand.NewPCG(seed, 0xb0b))
-			h := newHarness(t)
-			for range 30 {
-				_, _ = h.try(streamer, randomCommand(rng, h))
-			}
-			var candidates []Event
-			for _, e := range h.log {
-				if _, ok := eventPermission[e.Type]; ok && e.Causation == 0 {
-					candidates = append(candidates, e)
+	const seeds = 100
+	var compared atomic.Int64
+	t.Run("seeds", func(t *testing.T) {
+		for seed := range uint64(seeds) {
+			t.Run(fmt.Sprint("seed-", seed), func(t *testing.T) {
+				t.Parallel()
+				if undoOldEventMatchesReplay(t, seed) {
+					compared.Add(1)
 				}
-			}
-			if len(candidates) == 0 {
-				return
-			}
-			target := candidates[rng.IntN(len(candidates))]
-			group := append([]int64{target.Seq}, Dependents(h.log, []int64{target.Seq})...)
-			// Commands that produced several events are undone whole.
-			group = expandToCommands(h.log, group)
-			for _, seq := range group {
-				if _, err := Invert(h.log[seq-1]); err != nil {
-					return // the group holds a fact that cannot be undone (e.g. TimerEnded)
-				}
-			}
-
-			var replay Auction
-			for _, e := range h.log {
-				if slices.Contains(group, e.Seq) {
-					continue
-				}
-				e.Seq = replay.Seq + 1
-				next, err := Apply(replay, e)
-				if err != nil {
-					// Events address queue positions, so the log without the group may not
-					// replay at all; undo exists precisely for that case.
-					return
-				}
-				replay = next
-			}
-			if _, err := h.undo(streamer, group...); err != nil {
-				t.Fatalf("undo %v: %v", group, err)
-			}
-			if got, want := canonical(h.state), canonical(replay); !reflect.DeepEqual(got, want) {
-				t.Fatalf("undo of %v differs from replay without it\n undo   %+v\n replay %+v", group, got, want)
-			}
-		})
+			})
+		}
+	})
+	// Skips are legitimate (see below) but must stay rare, or the property proves nothing.
+	t.Logf("compared %d of %d seeds", compared.Load(), seeds)
+	if n := compared.Load(); n < seeds*9/10 {
+		t.Fatalf("only %d of %d seeds were compared", n, seeds)
 	}
+}
+
+// undoOldEventMatchesReplay runs random commands (with paid bids injected), picks an old
+// undoable event and compares undoing it (with its command and dependents) against
+// replaying the log without that group. It reports whether a comparison was made.
+func undoOldEventMatchesReplay(t *testing.T, seed uint64) bool {
+	g := newGenerator(t, seed+500)
+	g.h.ent = Entitlements{} // the replay ignores caps; keep them out of the undo as well
+	h := g.h
+	for range 30 {
+		g.maybeInject()
+		actor, cmd := g.command()
+		_, _ = h.try(actor, cmd)
+	}
+	var candidates []Event
+	for _, e := range h.log {
+		if _, ok := eventPermission[e.Type]; ok && e.Causation == 0 {
+			candidates = append(candidates, e)
+		}
+	}
+	if len(candidates) == 0 {
+		return false
+	}
+	// Try a few targets: a group holding a fact, or a log that cannot replay without the
+	// group, is skipped.
+	g.rng.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
+	for _, target := range candidates[:min(5, len(candidates))] {
+		group, replay, ok := replayWithout(h.log, target.Seq)
+		if ok {
+			return undoMatches(t, h, group, replay)
+		}
+	}
+	return false
+}
+
+// replayWithout returns the undo group of target (its command and dependents) and the state
+// replayed without it; ok is false when that is not possible.
+func replayWithout(log []Event, target int64) (group []int64, replay Auction, ok bool) {
+	group = append([]int64{target}, Dependents(log, []int64{target})...)
+	// Commands that produced several events are undone whole.
+	group = expandToCommands(log, group)
+	for _, seq := range group {
+		if _, err := Invert(log[seq-1]); err != nil {
+			return nil, Auction{}, false // a fact that cannot be undone (TimerEnded, AuctionCreated)
+		}
+	}
+	for _, e := range log {
+		if slices.Contains(group, e.Seq) {
+			continue
+		}
+		e.Seq = replay.Seq + 1
+		next, err := Apply(replay, e)
+		if err != nil {
+			// Events address queue positions, so the log without the group may not replay
+			// at all; undo exists precisely for that case.
+			return nil, Auction{}, false
+		}
+		replay = next
+	}
+	return group, replay, true
+}
+
+func undoMatches(t *testing.T, h *harness, group []int64, replay Auction) bool {
+	if _, err := h.undo(streamer, group...); err != nil {
+		t.Fatalf("undo %v: %v", group, err)
+	}
+	// Timers are compared by the undo tests; here a restored deadline that has passed comes
+	// back ended, which a replay cannot know.
+	got, want := canonical(h.state), canonical(replay)
+	got.Timer, want.Timer = Timer{}, Timer{}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("undo of %v differs from replay without it\n undo   %+v\n replay %+v", group, got, want)
+	}
+	return true
 }
 
 // canonical is the state up to positions: lots by number, bids and pending by id.
