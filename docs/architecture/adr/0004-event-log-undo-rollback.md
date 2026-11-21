@@ -1,0 +1,97 @@
+# ADR-0004: Append-only event log with compensating undo, rollback-to-seq and snapshots
+
+Status: accepted · Date: 2026-11-17 · **Revised 2026-11-17** (personal data out of event payloads;
+see note at the end)
+
+## Context
+
+SPEC "Moderators → Action history and rollback" requires: every change recorded with actor,
+time, before and after; undo of one action (with dependent events shown and reverted together);
+roll back to a point, which is itself logged and undoable; filtering by person and type; real-time
+actor badges. The original's actions log list (lot added/renamed/re-priced/deleted, lots replaced,
+auction cleared, bid processed/split/edited/deleted, reward status changed) must be covered.
+
+## Decision
+
+**Event sourcing for the live auction only.** The event log is the source of truth while an
+auction is live; read models for history/dashboard are projections written when it ends (and
+updated for later edits such as hiding an auction).
+
+Event envelope:
+
+```text
+seq           int64      gap-free per auction, assigned by the actor
+type          string     LotAdded, LotRenamed, BidPlaced, BidSplit, LotsMerged, TimerStarted, ...
+at            timestamp  server time
+actor         {kind: streamer|moderator|system|integration, id}
+payload       json       the change, including the BEFORE values needed to invert it
+touches       []EntityRef  lots/bids/timer/settings the event reads or writes
+causation     seq?       for UndoApplied / RolledBack / auto-actions caused by another event
+```
+
+Rules:
+
+- **Events are facts, never edited or deleted.** Undo appends new events.
+- **No personal data inline.** Payloads (and snapshots) carry `participant_id` and `bid_id`, never
+  the nickname or the bid message; those live in `participants` and `bid_texts` (ADR-0002) and are
+  joined in when building DTOs. This keeps the log immutable while a GDPR erasure replaces the
+  nickname with "Anonymous" and deletes the message in one place (ADR-0013). Free-text the
+  streamer or moderators type (lot names, a manual bid's name typed by a moderator) is not viewer
+  data and stays inline — except a manual bid's nickname, which also goes through `participants`.
+  The single sanctioned exception to immutability is the erasure job's **redaction pass** over
+  denormalised copies (old snapshots, River job args, read models), which it logs.
+- **Invertibility.** Every user-visible event type has `Invert(e) []Command` in the domain package,
+  using the `before` values stored in the payload (e.g. `LotRenamed{lot, from, to}` →
+  rename back). Events that are not invertible (e.g. `WinnerConfirmed`, `RefundsIssued` to Twitch)
+  are marked `final` and block undo/rollback across them.
+- **Undo one action (event E).** Dependents = later, not-yet-undone events whose `touches`
+  intersect E's `touches` (transitively). If empty: append `UndoApplied{target:E}` with the
+  inverse changes. If not: the client gets the dependent list and must confirm undoing them
+  together; the actor then applies the inverses in reverse `seq` order as one batch with one
+  `UndoApplied{targets:[...]}`. Validation runs against current state, so an undo that is no longer
+  valid (e.g. lot already deleted by a later independent action) fails with an explanation.
+- **Permission.** Undoing your own events needs the permission of the original action; undoing
+  others' needs *Undo others* (checked by the actor).
+- **Roll back to seq N.** The actor computes `state(N)` (nearest snapshot ≤ N, replay to N),
+  diffs it against the current state and appends one `RolledBack{toSeq:N, fromSeq:current,
+  diff}` event whose payload is the full diff (so it is invertible: undoing it re-applies the
+  reverse diff). Rollback across a `final` event is refused. Incoming bids that arrived after N
+  are **not discarded**: rollback moves them back to the pending queue (money was paid; bids are
+  never lost).
+- **Snapshots** every 200 events, at unload and at end; loading = snapshot + tail replay. Old
+  snapshots of ended auctions are pruned to the last one.
+- **Deterministic replay.** `Apply` is pure; anything random (wheel spin, random lot) is decided
+  by the actor and recorded in the event payload (`WheelSpun{seed or random.org ticket, winner}`),
+  never recomputed during replay.
+- **Log UI** reads events from the actor's in-memory tail (last 1,000) or from
+  `auction_events` with `WHERE auction_id=$1 AND actor_id=$2 AND type = ANY($3)` — indexes on
+  `(auction_id, actor_id, seq)`.
+
+## Alternatives considered
+
+- **State table + audit log** (mutate rows, write an audit trail): simpler reads, but rollback to
+  a point requires reconstructing state from audit rows anyway, and concurrent edits need row locks.
+- **Command log with re-execution** (undo = drop command and replay the rest): elegant, but replay
+  results change when earlier commands disappear (lot numbers, auto-placement), which confuses
+  moderators and breaks the "bids are never lost" rule.
+- **Full-state versioning per change** (store a snapshot after every event): trivial rollback,
+  but 500-lot auctions with bid arrays make each version large; storage and write amplification
+  grow with lot count × events.
+
+## Consequences
+
+- Every domain change requires an event type, an `Apply`, an `Invert` and a property test
+  (`Apply(Apply(s, e), Invert(e)) == s` for invertible events). This is the main cost and is
+  worth it: it also gives replay-based debugging of production incidents.
+- Event schemas need versioning (`type` + `v`); old events are upcast on load.
+- The log grows ~1–5 k events per busy auction; at 10 k auctions/month that is tens of millions of
+  small rows a year — fine with monthly partitions and pruning snapshots.
+- The abuse cap of 10,000 bids per auction (ADR-0012) bounds the worst-case log and snapshot size.
+- Building the log UI and DTOs needs a join to `participants`; the actor keeps the participant
+  names of its auction in memory and refreshes them on a `ParticipantErased` notification.
+
+## Revised 2026-11-17
+
+Added "no personal data inline" because the owner settled GDPR erasure as pseudonymisation
+(nickname → "Anonymous", messages deleted, amounts kept). Rewriting event payloads on every erasure
+would contradict "events are never edited"; referencing participants by id avoids it.

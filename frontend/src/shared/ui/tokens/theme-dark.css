@@ -1,0 +1,105 @@
+/*
+ * Dark theme — the default. Applies at :root and to any element with data-theme="dark".
+ * Palette: Sage (default). Caesar and Stratos override the accent family via data-palette.
+ * Values from the design file; deviations are marked "AA:" and listed in docs/design-system.md.
+ */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-bg: #0f1110;
+  --color-surface: #181b19;
+  --color-surface-2: #202421;
+  --color-surface-3: #2a2f2b;
+  --color-border: #2b302c;
+  --color-border-strong: #6b736d; /* AA: added, 3.5:1 on surface — form control edges */
+  --color-text: #edf0ee;
+  --color-text-2: #a9b1ac;
+  --color-text-3: #8e968f;
+
+  --color-accent: #8db398;
+  --color-accent-2: #6e9a7b;
+  --color-on-accent: #0d1a12;
+  --color-accent-fg: #9dc4a8;
+  --color-accent-soft: #1f2c24;
+
+  --color-success: #5cc48a;
+  --color-success-soft: #15301f;
+  --color-warning: #edb04c;
+  --color-warning-soft: #33260e;
+  --color-danger: #f07a6d;
+  --color-danger-soft: #3a1916;
+  --color-on-danger: #181b19; /* AA: white on #F07A6D is 2.6:1 */
+  --color-info: #74a9f2;
+  --color-info-soft: #152439;
+
+  --color-scrim: rgb(0 0 0 / 0.6);
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px rgb(0 0 0 / 0.25);
+  --shadow-2: 0 2px 6px rgb(0 0 0 / 0.4), 0 24px 60px rgb(0 0 0 / 0.55);
+
+  /* Wheel slices: fill and ink. The design defines these once per palette, not per mode. */
+  --color-wheel-1: #2f4a37;
+  --color-on-wheel-1: #ffffff;
+  --color-wheel-2: #8db398;
+  --color-on-wheel-2: #0d1a12;
+  --color-wheel-3: #e3e0d6;
+  --color-on-wheel-3: #1a1c1b;
+  --color-wheel-4: #5e7f67;
+  --color-on-wheel-4: #ffffff;
+}
+
+/* Caesar — black, burgundy #6D001A, white */
+[data-palette='caesar'] {
+  --color-wheel-1: #6d001a;
+  --color-on-wheel-1: #ffffff;
+  --color-wheel-2: #1e1a1b;
+  --color-on-wheel-2: #ffffff;
+  --color-wheel-3: #f2ecec;
+  --color-on-wheel-3: #160f11;
+  --color-wheel-4: #b23a55;
+  --color-on-wheel-4: #ffffff;
+}
+
+[data-palette='caesar']:not([data-theme='light']) {
+  --color-bg: #0a0909;
+  --color-surface: #151213;
+  --color-surface-2: #1d191a;
+  --color-surface-3: #272223;
+  --color-border: #2e2829;
+  --color-text: #f6f2f2;
+  --color-text-2: #b3a8aa;
+  --color-text-3: #978c8e;
+  --color-accent: #9e1a38;
+  --color-accent-2: #6d001a;
+  --color-on-accent: #ffffff;
+  --color-accent-fg: #f08a9e;
+  --color-accent-soft: #2b1218;
+}
+
+/* Stratos — black, purple #AC58E9, white */
+[data-palette='stratos'] {
+  --color-wheel-1: #ac58e9;
+  --color-on-wheel-1: #0e0614;
+  --color-wheel-2: #1a1620;
+  --color-on-wheel-2: #ffffff;
+  --color-wheel-3: #efe8f7;
+  --color-on-wheel-3: #130f18;
+  --color-wheel-4: #6a2ba8;
+  --color-on-wheel-4: #ffffff;
+}
+
+[data-palette='stratos']:not([data-theme='light']) {
+  --color-bg: #08070a;
+  --color-surface: #131117;
+  --color-surface-2: #1b1820;
+  --color-surface-3: #25212b;
+  --color-border: #2b2732;
+  --color-text: #f4f1f8;
+  --color-text-2: #ada6b8;
+  --color-text-3: #918a9c;
+  --color-accent: #ac58e9;
+  --color-accent-2: #8a3dd0;
+  --color-on-accent: #0e0614;
+  --color-accent-fg: #c892f2;
+  --color-accent-soft: #231833;
+}

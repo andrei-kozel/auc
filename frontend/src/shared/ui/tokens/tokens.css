@@ -1,0 +1,152 @@
+/*
+ * auc design tokens — primitives that do not change with the theme.
+ * Source: docs/ui/auc — Twitch auction UI.html (Claude Design export, "Design system" board).
+ * Colours that change with the theme live in theme-dark.css / theme-light.css.
+ * Rules: components use these variables only; never hard-code a value. See docs/design-system.md.
+ */
+:root {
+  /* ── Typography ───────────────────────────────────────── */
+  --font-sans: 'DM Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Outfit', 'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  --font-size-2xs: 10px;
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-md: 13px;
+  --font-size-base: 14px;
+  --font-size-lg: 15px;
+  --font-size-xl: 16px;
+  --font-size-2xl: 18px;
+  --font-size-3xl: 20px;
+  --font-size-4xl: 22px;
+  --font-size-5xl: 26px;
+  --font-size-6xl: 28px;
+  --font-size-7xl: 30px;
+  --font-size-8xl: 36px;
+  --font-size-9xl: 44px;
+  --font-size-timer: 92px;
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --font-weight-extrabold: 800;
+
+  --line-height-none: 1;
+  --line-height-tight: 1.1;
+  --line-height-heading: 1.25;
+  --line-height-body: 1.45;
+
+  --letter-spacing-timer: -0.03em;
+  --letter-spacing-display: -0.01em;
+  --letter-spacing-label: 0.06em;
+  --letter-spacing-mask: 0.2em;
+
+  /* Type roles (size / weight) as drawn on the "Type" card */
+  --text-timer-size: var(--font-size-timer);
+  --text-display-size: var(--font-size-9xl);
+  --text-stat-size: var(--font-size-7xl);
+  --text-h1-size: var(--font-size-6xl);
+  --text-h2-size: var(--font-size-2xl);
+  --text-body-size: var(--font-size-base);
+  --text-small-size: var(--font-size-md);
+  --text-caption-size: var(--font-size-sm);
+  --text-label-size: var(--font-size-xs);
+
+  /* ── Spacing · 4 px base ──────────────────────────────── */
+  --space-0: 0;
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-2-5: 10px;
+  --space-3: 12px;
+  --space-3-5: 14px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* ── Radius ───────────────────────────────────────────── */
+  --radius-xs: 6px; /* chip, skeleton line */
+  --radius-sm: 10px; /* tooltip */
+  --radius-control: 12px; /* inputs, selects, lot rows (as drawn in every screen) */
+  --radius-md: 14px; /* toast, option card */
+  --radius-inner: 16px; /* bid card, popover, nested tile */
+  --radius-banner: 18px; /* banner, KPI tile */
+  --radius-lg: 22px; /* card */
+  --radius-xl: 28px; /* panel, modal */
+  --radius-pill: 999px;
+
+  /* ── Sizes ────────────────────────────────────────────── */
+  --control-height-xs: 24px;
+  --control-height-sm: 32px;
+  --control-height-md: 44px;
+  --control-height-lg: 52px;
+  --icon-size-xs: 12px;
+  --icon-size-sm: 14px;
+  --icon-size-md: 16px;
+  --icon-size-lg: 18px;
+  --icon-size-xl: 24px;
+  --border-width: 1px;
+  --border-width-strong: 2px;
+
+  /* ── Focus ────────────────────────────────────────────── */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* ── Motion ───────────────────────────────────────────── */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 320ms;
+  --duration-shimmer: 1.4s;
+  --duration-flash: 1.6s;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --ease-in-out: ease-in-out;
+
+  /* ── Layers ───────────────────────────────────────────── */
+  --z-raised: 1;
+  --z-sticky: 10;
+  --z-dropdown: 20;
+  --z-overlay: 40;
+  --z-modal: 50;
+  --z-popover: 60;
+  --z-toast: 70;
+  --z-tooltip: 80;
+
+  /* ── Layout ───────────────────────────────────────────── */
+  --layout-max-width: 1280px;
+  --layout-gutter: var(--space-4);
+
+  /* ── Lot types (fixed across themes; dots and charts only, never text) ─ */
+  --color-type-games: #5b8def;
+  --color-type-movies: #e07a3f;
+  --color-type-series: #3fb28a;
+  --color-type-anime: #c463d6;
+  --color-type-videos: #d9b23c;
+  --color-type-other: #8a8f99;
+}
+
+/*
+ * Aliases that point at theme colours. They are declared on every element that carries
+ * data-theme (not only :root) so a nested theme scope resolves them against its own colours.
+ */
+:root,
+[data-theme] {
+  --focus-ring-color: var(--color-accent-fg);
+  --color-inverse-bg: var(--color-text);
+  --color-inverse-fg: var(--color-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --duration-slow: 0ms;
+  }
+}

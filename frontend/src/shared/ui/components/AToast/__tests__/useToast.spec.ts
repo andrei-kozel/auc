@@ -1,0 +1,53 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import AToastRegion from '../AToastRegion.vue'
+import { useToast } from '../useToast'
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => {
+  useToast().clearAll()
+  vi.useRealTimers()
+})
+
+describe('useToast', () => {
+  it('auto-dismisses after the duration', () => {
+    const { show, toasts } = useToast()
+    show({ message: 'Saved', duration: 1000 })
+    expect(toasts).toHaveLength(1)
+    vi.advanceTimersByTime(1000)
+    expect(toasts).toHaveLength(0)
+  })
+
+  it('keeps at most three toasts', () => {
+    const { show, toasts } = useToast()
+    for (const m of ['a', 'b', 'c', 'd']) show({ message: m })
+    expect(toasts.map((t) => t.message)).toEqual(['b', 'c', 'd'])
+  })
+
+  it('pauses while hovered and resumes after', () => {
+    const { show, pause, resume, toasts } = useToast()
+    const id = show({ message: 'Hover me', duration: 1000 })
+    pause(id)
+    vi.advanceTimersByTime(5000)
+    expect(toasts).toHaveLength(1)
+    resume(id)
+    vi.advanceTimersByTime(1000)
+    expect(toasts).toHaveLength(0)
+  })
+})
+
+describe('AToastRegion', () => {
+  it('runs the action and dismisses; errors go to the alert region', async () => {
+    const onAction = vi.fn<() => void>()
+    const wrapper = mount(AToastRegion)
+    const { show } = useToast()
+    show({ message: 'Added 1 500 pts', actionLabel: 'Undo', onAction })
+    show({ message: 'Failed', tone: 'danger' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Failed')
+    expect(wrapper.get('[role="status"]').text()).toContain('Added 1 500 pts')
+    await wrapper.get('[role="status"] button').trigger('click')
+    expect(onAction).toHaveBeenCalledOnce()
+    expect(useToast().toasts.map((t) => t.message)).toEqual(['Failed'])
+  })
+})

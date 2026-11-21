@@ -1,0 +1,97 @@
+<script setup lang="ts">
+import { ref, useId, watchEffect } from 'vue'
+
+const props = withDefaults(
+  defineProps<{
+    /** Visible label; or use the default slot. */
+    label?: string
+    description?: string
+    disabled?: boolean
+    indeterminate?: boolean
+    /** Filled, padded row as in the "My screen is hidden" confirmation. */
+    card?: boolean
+    id?: string
+    name?: string
+  }>(),
+  { label: undefined, description: undefined, id: undefined, name: undefined },
+)
+
+const model = defineModel<boolean>({ default: false })
+const generated = useId()
+const inputId = props.id ?? `a-checkbox-${generated}`
+const descId = `${inputId}-desc`
+const inputEl = ref<HTMLInputElement>()
+
+watchEffect(() => {
+  if (inputEl.value) inputEl.value.indeterminate = props.indeterminate
+})
+</script>
+
+<template>
+  <label
+    class="a-checkbox"
+    :class="{ 'a-checkbox--card': card, 'a-checkbox--disabled': disabled }"
+    :for="inputId"
+  >
+    <input
+      :id="inputId"
+      ref="inputEl"
+      v-model="model"
+      class="a-checkbox__input"
+      type="checkbox"
+      :name="name"
+      :disabled="disabled"
+      :aria-describedby="description ? descId : undefined"
+    />
+    <span class="a-checkbox__text">
+      <span class="a-checkbox__label"
+        ><slot>{{ label }}</slot></span
+      >
+      <span v-if="description" :id="descId" class="a-checkbox__description">{{ description }}</span>
+    </span>
+  </label>
+</template>
+
+<style scoped>
+.a-checkbox {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+.a-checkbox--card {
+  display: flex;
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
+
+.a-checkbox--disabled {
+  color: var(--color-text-3);
+  cursor: not-allowed;
+}
+
+.a-checkbox__input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--color-accent);
+  cursor: inherit;
+}
+
+.a-checkbox__text {
+  display: flex;
+  flex-direction: column;
+  padding-top: 1px;
+}
+
+.a-checkbox__description {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-2);
+}
+</style>

@@ -1,0 +1,288 @@
+<script setup lang="ts">
+import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import type { IconName } from '../../icons/icons'
+import { focusableIn, lockScroll, trapTab, unlockScroll } from '../../composables/focus'
+import AIcon from '../AIcon/AIcon.vue'
+import AIconButton from '../AIconButton/AIconButton.vue'
+
+const props = withDefaults(
+  defineProps<{
+    title: string
+    description?: string
+    /** Accessible name of the close button; omit to hide the button. */
+    closeLabel?: string
+    /** sm 440 · md 640 (split bid) · lg 800 */
+    size?: 'sm' | 'md' | 'lg'
+    /** center: dialog · end: side sheet from the right (viewer profile) */
+    placement?: 'center' | 'end'
+    icon?: IconName
+    iconTone?: 'accent' | 'warning' | 'danger'
+    /** Prevent closing on scrim click / Escape (e.g. while saving). */
+    persistent?: boolean
+    /** Selector inside the dialog to focus first; defaults to the first focusable element. */
+    initialFocus?: string
+    /** Teleport target. Point it inside a [data-theme] scope to inherit that theme. */
+    to?: string
+  }>(),
+  {
+    description: undefined,
+    closeLabel: undefined,
+    size: 'sm',
+    placement: 'center',
+    icon: undefined,
+    iconTone: 'accent',
+    initialFocus: undefined,
+    to: 'body',
+  },
+)
+
+const open = defineModel<boolean>('open', { default: false })
+const emit = defineEmits<{ close: [] }>()
+
+const uid = useId()
+const titleId = `a-modal-${uid}-title`
+const descId = `a-modal-${uid}-desc`
+const panel = ref<HTMLElement>()
+let returnFocus: HTMLElement | null = null
+let locked = false
+
+function close() {
+  if (!open.value) return
+  open.value = false
+  emit('close')
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    if (!props.persistent) {
+      event.stopPropagation()
+      close()
+    }
+    return
+  }
+  if (panel.value) trapTab(event, panel.value)
+}
+
+function onScrim() {
+  if (!props.persistent) close()
+}
+
+watch(
+  open,
+  async (isOpen) => {
+    if (typeof document === 'undefined') return
+    if (isOpen) {
+      returnFocus = document.activeElement as HTMLElement | null
+      lockScroll()
+      locked = true
+      await nextTick()
+      const root = panel.value
+      if (!root) return
+      const target =
+        (props.initialFocus && root.querySelector<HTMLElement>(props.initialFocus)) ||
+        focusableIn(root)[0] ||
+        root
+      target.focus()
+    } else {
+      if (locked) unlockScroll()
+      locked = false
+      returnFocus?.focus?.()
+      returnFocus = null
+    }
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (locked) unlockScroll()
+})
+</script>
+
+<template>
+  <Teleport :to="to" defer>
+    <Transition name="a-modal">
+      <div
+        v-if="open"
+        class="a-modal"
+        :class="`a-modal--${placement}`"
+        @keydown="onKeydown"
+        @click.self="onScrim"
+      >
+        <div
+          ref="panel"
+          class="a-modal__panel"
+          :class="`a-modal__panel--${size}`"
+          role="dialog"
+          aria-modal="true"
+          :aria-labelledby="titleId"
+          :aria-describedby="description ? descId : undefined"
+          tabindex="-1"
+        >
+          <header class="a-modal__header">
+            <span v-if="icon" class="a-modal__icon" :class="`a-modal__icon--${iconTone}`">
+              <AIcon :name="icon" :size="18" />
+            </span>
+            <h2 :id="titleId" class="a-modal__title">{{ title }}</h2>
+            <AIconButton
+              v-if="closeLabel"
+              icon="x"
+              :label="closeLabel"
+              variant="subtle"
+              size="md"
+              @click="close"
+            />
+          </header>
+          <p v-if="description" :id="descId" class="a-modal__description">{{ description }}</p>
+          <div class="a-modal__body"><slot :close="close" /></div>
+          <footer v-if="$slots['footer']" class="a-modal__footer">
+            <slot name="footer" :close="close" />
+          </footer>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+</template>
+
+<style scoped>
+.a-modal {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  background: var(--color-scrim);
+}
+
+.a-modal--end {
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+}
+
+.a-modal__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3-5);
+  width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  padding: var(--space-6);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-2);
+}
+
+.a-modal__panel:focus {
+  outline: none;
+}
+
+.a-modal__panel--sm {
+  max-width: 440px;
+}
+
+.a-modal__panel--md {
+  max-width: 640px;
+}
+
+.a-modal__panel--lg {
+  max-width: 800px;
+}
+
+.a-modal--end .a-modal__panel {
+  max-width: 420px;
+  border-radius: var(--radius-xl) 0 0 var(--radius-xl);
+}
+
+.a-modal__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+}
+
+.a-modal__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--space-10);
+  height: var(--space-10);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-fg);
+}
+
+.a-modal__icon--warning {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+.a-modal__icon--danger {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.a-modal__title {
+  flex: 1;
+  font-size: var(--font-size-4xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+.a-modal__description {
+  font-size: var(--font-size-base);
+  color: var(--color-text-2);
+}
+
+.a-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3-5);
+}
+
+.a-modal__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.a-modal-enter-active,
+.a-modal-leave-active {
+  transition: opacity var(--duration-base) var(--ease-standard);
+}
+
+.a-modal-enter-active .a-modal__panel,
+.a-modal-leave-active .a-modal__panel {
+  transition: transform var(--duration-base) var(--ease-standard);
+}
+
+.a-modal-enter-from,
+.a-modal-leave-to {
+  opacity: 0;
+}
+
+.a-modal-enter-from .a-modal__panel,
+.a-modal-leave-to .a-modal__panel {
+  transform: translateY(8px) scale(0.98);
+}
+
+.a-modal--end.a-modal-enter-from .a-modal__panel,
+.a-modal--end.a-modal-leave-to .a-modal__panel {
+  transform: translateX(24px);
+}
+
+@media (max-width: 640px) {
+  .a-modal--center {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .a-modal--center .a-modal__panel {
+    max-height: 92vh;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
+}
+</style>
