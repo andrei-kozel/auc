@@ -33,16 +33,28 @@ export function formatPercent(value: number, locale: string): string {
   return numberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
 }
 
+/** What a date that cannot be read shows (Intl throws RangeError on an invalid Date). */
+const unknownDate = '—'
+
+function formatWith(
+  value: string | number | Date,
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? unknownDate : dateFormat(locale, options).format(date)
+}
+
 export function formatDate(value: string | number | Date, locale: string): string {
-  return dateFormat(locale, { dateStyle: 'medium' }).format(new Date(value))
+  return formatWith(value, locale, { dateStyle: 'medium' })
 }
 
 export function formatDateTime(value: string | number | Date, locale: string): string {
-  return dateFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
+  return formatWith(value, locale, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
 export function formatTime(value: string | number | Date, locale: string): string {
-  return dateFormat(locale, { timeStyle: 'short' }).format(new Date(value))
+  return formatWith(value, locale, { timeStyle: 'short' })
 }
 
 /** What a hidden amount shows: always the same width. */

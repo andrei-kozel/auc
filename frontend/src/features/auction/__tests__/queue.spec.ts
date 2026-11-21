@@ -4,6 +4,7 @@ import { useToast } from '@/shared/ui'
 import { lastOf } from '@/__tests__/fetchMock'
 import { cleanup, commands, mountBoard, page } from './boardHarness'
 import { draggingBid } from '../dragState'
+import { bid, sampleState } from '../__fixtures__/builders'
 
 afterEach(() => {
   cleanup()
@@ -207,5 +208,19 @@ describe('bid queue', () => {
       message: 'Your session ended. Log in again to keep going.',
       actionLabel: 'Log in',
     })
+  })
+})
+
+describe('new lot from a bid (nit)', () => {
+  it('cuts a long message by characters, never through an emoji', async () => {
+    const message = `${'a'.repeat(199)}😀 and more`
+    const s = sampleState()
+    s.pending = [bid('q-9', 10, { message, fromQueue: true, nickname: 'emoji_fan' })]
+    const { wrapper } = await mountBoard({ state: s })
+    await cards(wrapper)[0]!.get('[data-test="bid-new-lot"]').trigger('click')
+    const value = (page().get('[data-test="bid-new-lot-form"] input').element as HTMLInputElement)
+      .value
+    expect(value).toBe(`${'a'.repeat(199)}😀`)
+    expect([...value]).toHaveLength(200)
   })
 })

@@ -24,6 +24,13 @@ describe('AccountView', () => {
     expect(wrapper.text()).toContain(`${window.location.host}/@carlic_live`)
   })
 
+  it('has exactly one main landmark, from the app shell (L32)', async () => {
+    const { wrapper } = await mountView(AccountView, '/', { me })
+    const mains = wrapper.findAll('main')
+    expect(mains).toHaveLength(1)
+    expect(mains[0]?.classes()).toContain('shell__main')
+  })
+
   it.each([
     ['logout', '/api/v1/auth/logout'],
     ['logout-all', '/api/v1/auth/logout-all'],

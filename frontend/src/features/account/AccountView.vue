@@ -37,7 +37,7 @@ async function logOut(scope: 'one' | 'all') {
 
 <template>
   <AppShell>
-    <main class="home__main">
+    <div class="home__main">
       <header class="home__header">
         <LocaleSwitch />
       </header>
@@ -91,12 +91,15 @@ async function logOut(scope: 'one' | 'all') {
         </div>
         <p class="a-text-small">{{ t('account.logoutAllHint') }}</p>
       </ACard>
-    </main>
+    </div>
   </AppShell>
 </template>
 
 <style scoped>
 .home__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
@@ -105,12 +108,6 @@ async function logOut(scope: 'one' | 'all') {
 .home__header {
   display: flex;
   justify-content: flex-end;
-}
-
-.home__main {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
 }
 
 .home__who {
