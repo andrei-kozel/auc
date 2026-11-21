@@ -20,6 +20,7 @@ import BidQueue from '../components/BidQueue.vue'
 import TimerPanel from '../components/TimerPanel.vue'
 import LotBidsDialog from '../components/LotBidsDialog.vue'
 import MergeLotsDialog from '../components/MergeLotsDialog.vue'
+import SplitBidDialog from '../components/SplitBidDialog.vue'
 import { useCommand } from '../useCommand'
 import { useFormat } from '@/shared/i18n/format'
 import { commandErrorMessage } from '../commandErrors'
@@ -38,6 +39,8 @@ const bidsLotId = ref<string | null>(null)
 const bidsOpen = ref(false)
 const mergeLotId = ref<string | null>(null)
 const mergeOpen = ref(false)
+const splitBidId = ref<string | null>(null)
+const splitOpen = ref(false)
 const addLotForm = ref<InstanceType<typeof AddLotForm>>()
 const searchInput = ref<InstanceType<typeof AInput>>()
 const queue = ref<InstanceType<typeof BidQueue>>()
@@ -58,6 +61,11 @@ const winner = computed(() => store.live?.meta.winner)
 function openBids(lotId: string) {
   bidsLotId.value = lotId
   bidsOpen.value = true
+}
+
+function openSplit(bidId: string) {
+  splitBidId.value = bidId
+  splitOpen.value = true
 }
 
 function openMerge(lotId: string) {
@@ -260,6 +268,7 @@ onBeforeUnmount(() => {
               :readonly="readonly"
               :hide-amounts="display.hideAmounts"
               @update:sort="setQueueSort"
+              @split="(bid) => openSplit(bid.id)"
             />
           </aside>
         </div>
@@ -269,6 +278,11 @@ onBeforeUnmount(() => {
           :lot="bidsLotId ? store.live.lots[bidsLotId] : undefined"
           :hide-amounts="display.hideAmounts"
           :readonly="readonly"
+        />
+        <SplitBidDialog
+          v-model:open="splitOpen"
+          :bid="store.pending.find((b) => b.id === splitBidId)"
+          :lots="store.orderedLots"
         />
         <MergeLotsDialog
           v-model:open="mergeOpen"
