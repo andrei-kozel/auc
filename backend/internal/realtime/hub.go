@@ -42,6 +42,11 @@ import (
 type Principal struct {
 	UserID    string
 	SessionID string // the login session the socket was opened with; see CloseSession
+	// Valid re-checks the session behind the socket; nil means never re-checked. It runs
+	// on every ping: ErrUnauthenticated (the session expired, was cleaned up or revoked on
+	// another instance) closes the socket with 4401; any other error (a store outage)
+	// keeps it open.
+	Valid func(ctx context.Context) error
 }
 
 // Authenticator resolves the request's session. Return ErrUnauthenticated (possibly
@@ -77,10 +82,17 @@ var ErrUnauthenticated = errors.New("realtime: not authenticated")
 type Options struct {
 	// AllowedOrigins are the exact origins (scheme://host[:port]) a socket may be opened
 	// from, e.g. "https://auc.example". An empty or "null" Origin is always refused.
-	AllowedOrigins   []string
-	MaxConns         int
-	MaxPerIP         int
-	SendQueue        int
+	AllowedOrigins []string
+	MaxConns       int
+	MaxPerIP       int
+	MaxPerUser     int // sockets per account across all addresses (10)
+	SendQueue      int
+	// SendQueueBytes bounds the bytes waiting in a socket's queue (8 MiB); a client that
+	// lets more pile up is closed with 4008. One frame is always accepted into an empty
+	// queue, so a snapshot larger than the bound still goes out.
+	SendQueueBytes   int64
+	SubscribeRate    rate.Limit // subscribe messages per second per socket (1)
+	SubscribeBurst   int        // (8)
 	PingInterval     time.Duration
 	WriteTimeout     time.Duration
 	ReadLimit        int64
@@ -98,8 +110,20 @@ func (o Options) withDefaults() Options {
 	if o.MaxPerIP <= 0 {
 		o.MaxPerIP = 20
 	}
+	if o.MaxPerUser <= 0 {
+		o.MaxPerUser = 10
+	}
 	if o.SendQueue <= 0 {
 		o.SendQueue = 64
+	}
+	if o.SendQueueBytes <= 0 {
+		o.SendQueueBytes = 8 << 20
+	}
+	if o.SubscribeRate <= 0 {
+		o.SubscribeRate = 1
+	}
+	if o.SubscribeBurst <= 0 {
+		o.SubscribeBurst = 8
 	}
 	if o.PingInterval <= 0 {
 		o.PingInterval = 25 * time.Second
@@ -138,6 +162,7 @@ type Hub struct {
 	conns    map[*conn]struct{}
 	pending  int                  // reserved by reserve, not yet registered; counts towards MaxConns
 	perIP    map[netip.Prefix]int // by ipKey: IPv4 address, IPv6 /64
+	perUser  map[string]int       // by user id, reserved and registered
 	// originPatterns are AllowedOrigins escaped for the library's own check (path.Match).
 	originPatterns []string
 }
@@ -155,7 +180,7 @@ func NewHub(logger *slog.Logger, authn Authenticator, feed Feed, opts Options) *
 	}
 	return &Hub{
 		logger: logger, authn: authn, feed: feed, opts: opts,
-		conns: map[*conn]struct{}{}, perIP: map[netip.Prefix]int{},
+		conns: map[*conn]struct{}{}, perIP: map[netip.Prefix]int{}, perUser: map[string]int{},
 		originPatterns: patterns,
 	}
 }
@@ -214,7 +239,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := ipKey(httpx.ClientIP(r.Context()))
-	switch h.reserve(ip) {
+	switch h.reserve(ip, p.UserID) {
 	case http.StatusServiceUnavailable:
 		w.Header().Set("Retry-After", "1")
 		httpx.WriteError(w, http.StatusServiceUnavailable, "unavailable", "server is full")
@@ -226,7 +251,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	registered := false
 	defer func() {
 		if !registered {
-			h.release(ip)
+			h.release(ip, p.UserID)
 		}
 	}()
 
@@ -251,7 +276,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		hub: h, ws: ws, principal: p, ip: ip,
 		send: make(chan []byte, h.opts.SendQueue), subs: map[string]func(){},
 		ctx: ctx, cancel: cancel,
-		limiter: rate.NewLimiter(h.opts.MessageRate, h.opts.MessageBurst),
+		limiter:     rate.NewLimiter(h.opts.MessageRate, h.opts.MessageBurst),
+		subsLimiter: rate.NewLimiter(h.opts.SubscribeRate, h.opts.SubscribeBurst),
 	}
 	if !h.register(c) {
 		cancel()
@@ -364,8 +390,9 @@ func ipKey(ip netip.Addr) netip.Prefix {
 }
 
 // reserve claims a slot before the upgrade. Reserved and registered sockets both count
-// towards MaxConns, so a burst of concurrent upgrades cannot overshoot it.
-func (h *Hub) reserve(ip netip.Prefix) int {
+// towards MaxConns, so a burst of concurrent upgrades cannot overshoot it. Per address and
+// per account the answer is 429; a full process is 503. userID "" is not counted per user.
+func (h *Hub) reserve(ip netip.Prefix, userID string) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.conns)+h.pending >= h.opts.MaxConns {
@@ -374,24 +401,38 @@ func (h *Hub) reserve(ip netip.Prefix) int {
 	if h.perIP[ip] >= h.opts.MaxPerIP {
 		return http.StatusTooManyRequests
 	}
+	if userID != "" && h.perUser[userID] >= h.opts.MaxPerUser {
+		return http.StatusTooManyRequests
+	}
 	h.perIP[ip]++
+	if userID != "" {
+		h.perUser[userID]++
+	}
 	h.pending++
 	return 0
 }
 
 // release gives back a reservation that never became a registered socket.
-func (h *Hub) release(ip netip.Prefix) {
+func (h *Hub) release(ip netip.Prefix, userID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.pending--
-	h.releaseLocked(ip)
+	h.releaseLocked(ip, userID)
 }
 
-func (h *Hub) releaseLocked(ip netip.Prefix) {
+func (h *Hub) releaseLocked(ip netip.Prefix, userID string) {
 	if h.perIP[ip] <= 1 {
 		delete(h.perIP, ip)
 	} else {
 		h.perIP[ip]--
+	}
+	if userID == "" {
+		return
+	}
+	if h.perUser[userID] <= 1 {
+		delete(h.perUser, userID)
+	} else {
+		h.perUser[userID]--
 	}
 }
 
@@ -418,7 +459,7 @@ func (h *Hub) unregister(c *conn) {
 	clear(c.subs)
 	h.mu.Lock()
 	delete(h.conns, c)
-	h.releaseLocked(c.ip)
+	h.releaseLocked(c.ip, c.principal.UserID)
 	h.mu.Unlock()
 	_ = c.ws.CloseNow()
 	if h.opts.OnConnChange != nil {

@@ -487,7 +487,7 @@ func TestReserveCountsPendingUpgrades(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 50 {
 		wg.Go(func() {
-			if h.reserve(ipKey(netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}))) == 0 {
+			if h.reserve(ipKey(netip.AddrFrom4([4]byte{198, 51, 100, byte(i)})), "") == 0 {
 				ok.Add(1)
 			}
 		})
@@ -496,8 +496,8 @@ func TestReserveCountsPendingUpgrades(t *testing.T) {
 	if n := ok.Load(); n != 3 {
 		t.Fatalf("%d concurrent reservations succeeded, want MaxConns = 3", n)
 	}
-	h.release(ipKey(netip.MustParseAddr("198.51.100.0")))
-	if h.reserve(ipKey(netip.MustParseAddr("203.0.113.1"))) != 0 {
+	h.release(ipKey(netip.MustParseAddr("198.51.100.0")), "")
+	if h.reserve(ipKey(netip.MustParseAddr("203.0.113.1")), "") != 0 {
 		t.Error("a released reservation did not free its slot")
 	}
 }
@@ -508,7 +508,7 @@ func TestPerIPGroupsIPv6By64(t *testing.T) {
 	h := NewHub(quiet, testAuth, nil, Options{MaxPerIP: 1})
 	mustReserve := func(addr string, want int) {
 		t.Helper()
-		if got := h.reserve(ipKey(netip.MustParseAddr(addr))); got != want {
+		if got := h.reserve(ipKey(netip.MustParseAddr(addr)), ""); got != want {
 			t.Errorf("reserve(%s) = %d, want %d", addr, got, want)
 		}
 	}
@@ -592,5 +592,133 @@ func TestCloseUser(t *testing.T) {
 	send(t, b, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
 	if m := read(t, b); m.Type != MsgSnapshot {
 		t.Fatalf("u2 affected by CloseUser(u1): %+v", m)
+	}
+}
+
+// TestSendQueueIsBoundedByBytes: a client that does not read is closed with 4008 once the
+// bytes waiting for it pass SendQueueBytes, long before the count bound.
+func TestSendQueueIsBoundedByBytes(t *testing.T) {
+	f := newFixture(t, Options{SendQueue: 10_000, SendQueueBytes: 1 << 20}, nil)
+	c := f.mustDial(t, "u1")
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	read(t, c)
+	frame := []byte(`{"type":"events","events":[],"pad":"` + strings.Repeat("x", 256<<10) + `"}`)
+	for range 200 { // 50 MB offered, 1 MiB allowed to wait
+		f.feed.publish("auction-1", frame)
+	}
+	if code, _ := readUntilClosed(t, c); code != CloseResync {
+		t.Fatalf("close code = %d, want %d", code, CloseResync)
+	}
+}
+
+// TestOversizedFrameIntoEmptyQueue: one frame larger than the byte bound still goes out.
+func TestOversizedFrameIntoEmptyQueue(t *testing.T) {
+	f := newFixture(t, Options{SendQueueBytes: 1 << 10}, nil)
+	c := f.mustDial(t, "u1")
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	read(t, c)
+	f.feed.publish("auction-1", []byte(`{"type":"events","events":[],"pad":"`+strings.Repeat("x", 4<<10)+`"}`))
+	if m := read(t, c); m.Type != MsgEvents {
+		t.Fatalf("got %+v", m)
+	}
+}
+
+// TestSubscribesAreRateLimited: each subscribe may build a snapshot, so a socket gets a
+// small budget; refused subscribes count too.
+func TestSubscribesAreRateLimited(t *testing.T) {
+	f := newFixture(t, Options{SubscribeRate: 0.001, SubscribeBurst: 3}, nil)
+	c := f.mustDial(t, "u1")
+	for i := range 3 {
+		id := "auction-1"
+		if i == 1 {
+			id = "missing" // a failed subscribe uses the budget as well
+		}
+		send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: id})
+		read(t, c)
+	}
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	if m := read(t, c); m.Type != MsgError || m.Code != ErrCodeRateLimited {
+		t.Fatalf("fourth subscribe: %+v", m)
+	}
+	if n := f.feed.count("auction-1"); n != 1 {
+		t.Fatalf("%d subscriptions", n)
+	}
+}
+
+// TestPerUserSocketCap: one account cannot take every slot from many addresses.
+func TestPerUserSocketCap(t *testing.T) {
+	h := NewHub(quiet, testAuth, nil, Options{MaxPerUser: 2, MaxPerIP: 100})
+	for i, want := range []int{0, 0, http.StatusTooManyRequests} {
+		ip := ipKey(netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}))
+		if got := h.reserve(ip, "u1"); got != want {
+			t.Fatalf("socket %d of u1: %d, want %d", i, got, want)
+		}
+	}
+	if got := h.reserve(ipKey(netip.MustParseAddr("203.0.113.9")), "u2"); got != 0 {
+		t.Fatalf("another user is affected: %d", got)
+	}
+	h.release(ipKey(netip.AddrFrom4([4]byte{198, 51, 100, 0})), "u1")
+	if got := h.reserve(ipKey(netip.MustParseAddr("203.0.113.10")), "u1"); got != 0 {
+		t.Fatalf("a released slot was not given back: %d", got)
+	}
+
+	f := newFixture(t, Options{MaxPerUser: 1}, nil)
+	f.mustDial(t, "u1")
+	if _, resp, err := f.dial(t, "u1"); err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("second socket of u1: err=%v resp=%v, want 429", err, resp)
+	}
+}
+
+// TestSocketClosesWhenItsSessionEnds: the session is re-checked on every ping; an ended
+// session closes the socket with 4401, a store outage does not.
+func TestSocketClosesWhenItsSessionEnds(t *testing.T) {
+	var state atomic.Int32 // 0 valid, 1 store down, 2 ended
+	auth := func(r *http.Request) (Principal, error) {
+		p, err := testAuth(r)
+		p.Valid = func(context.Context) error {
+			switch state.Load() {
+			case 1:
+				return errors.New("connection refused")
+			case 2:
+				return ErrUnauthenticated
+			}
+			return nil
+		}
+		return p, err
+	}
+	srv := httptest.NewUnstartedServer(nil)
+	origin := "http://" + srv.Listener.Addr().String()
+	hub := NewHub(quiet, auth, newTestFeed(), Options{AllowedOrigins: []string{origin}, PingInterval: 50 * time.Millisecond})
+	srv.Config.Handler = httpx.Chain(hub, httpx.RealIP(nil, nil, ""))
+	srv.Start()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = hub.Drain(ctx)
+		srv.Close()
+	})
+	f := &fixture{hub: hub, srv: srv, url: "ws" + strings.TrimPrefix(srv.URL, "http"), origin: origin}
+	c := f.mustDial(t, "u1")
+
+	// Keep a read pending (pongs need it) and record how the socket ends.
+	closed := make(chan websocket.StatusCode, 1)
+	go func() {
+		code, _ := readUntilClosed(t, c)
+		closed <- code
+	}()
+	state.Store(1)
+	select {
+	case code := <-closed:
+		t.Fatalf("socket closed (%d) while the session store was down", code)
+	case <-time.After(300 * time.Millisecond):
+	}
+	state.Store(2)
+	select {
+	case code := <-closed:
+		if code != CloseUnauthorized {
+			t.Fatalf("close code = %d, want 4401", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("socket outlived its session")
 	}
 }

@@ -162,7 +162,29 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 			if err != nil {
 				return realtime.Principal{}, err
 			}
-			return realtime.Principal{UserID: u.ID, SessionID: u.SessionID}, nil
+			// Re-checked on every ping, so a socket does not outlive its session (expiry,
+			// cleanup, revocation on another instance). Lookup is cached (30 s) and does not
+			// extend the session; only the cookie header is kept.
+			cookies := r.Header.Values("Cookie")
+			valid := func(ctx context.Context) error {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/ws", nil)
+				if err != nil {
+					return err
+				}
+				for _, c := range cookies {
+					req.Header.Add("Cookie", c)
+				}
+				switch v, err := sessions.Lookup(req); {
+				case errors.Is(err, auth.ErrNotFound):
+					return realtime.ErrUnauthenticated
+				case err != nil:
+					return err
+				case v.ID != u.ID || v.SessionID != u.SessionID:
+					return realtime.ErrUnauthenticated
+				}
+				return nil
+			}
+			return realtime.Principal{UserID: u.ID, SessionID: u.SessionID, Valid: valid}, nil
 		},
 		eng, // the engine serves subscriptions (m1-design §6.2)
 		realtime.Options{
