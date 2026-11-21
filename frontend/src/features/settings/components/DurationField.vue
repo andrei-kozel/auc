@@ -12,6 +12,11 @@ const props = defineProps<{
   maxMs: number
   disabled?: boolean
   hideLabel?: boolean
+  /**
+   * Changes when the parent replaces the value wholesale (discard, use the other tab's settings):
+   * the field then shows the model again, even if it held text that could not be parsed.
+   */
+  resetKey?: number
 }>()
 const model = defineModel<number>({ required: true })
 const emit = defineEmits<{ valid: [ok: boolean] }>()
@@ -19,13 +24,19 @@ const emit = defineEmits<{ valid: [ok: boolean] }>()
 const { t } = useI18n()
 const text = ref(formatDuration(model.value / 1000))
 
+function showModel() {
+  text.value = formatDuration(model.value / 1000)
+}
+
 watch(model, (ms) => {
-  if (parseDuration(text.value) !== ms) text.value = formatDuration(ms / 1000)
+  if (parseDuration(text.value) !== ms) showModel()
 })
+watch(() => props.resetKey, showModel)
 
 const parsed = computed(() => {
   const value = text.value.trim()
-  if (value === '0' || /^0+(:0+)*$/.test(value)) return 0
+  // Zero written as 0, 0:00 or 0:00:00 (at most hours, minutes and seconds).
+  if (/^0+(:0+){0,2}$/.test(value)) return 0
   return parseDuration(value)
 })
 
@@ -38,6 +49,14 @@ const error = computed(() => {
     })
   return undefined
 })
+
+// A switched-off field cannot be fixed by the user, so it must not keep blocking Save.
+watch(
+  () => props.disabled,
+  (off) => {
+    if (off && error.value) showModel()
+  },
+)
 
 watch(
   [parsed, error],

@@ -30,6 +30,14 @@ const second = 1000
 const minute = 60 * second
 const draft = ref<Settings>(structuredClone(store.settings) as Settings)
 const invalid = reactive(new Set<string>())
+/** Bumped whenever the draft is replaced wholesale, so fields drop text they could not parse. */
+const resetKey = ref(0)
+
+function replaceDraft(next: Settings) {
+  draft.value = structuredClone(next) as Settings
+  invalid.clear()
+  resetKey.value += 1
+}
 
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(store.settings))
 
@@ -45,14 +53,13 @@ watch(
       return
     }
     // Untouched: simply follow. Edited: keep the edits and let the user choose.
-    if (draftJson === JSON.stringify(previous)) draft.value = structuredClone(next) as Settings
+    if (draftJson === JSON.stringify(previous)) replaceDraft(next)
     else remoteChanged.value = true
   },
 )
 
 function useTheirs() {
-  draft.value = structuredClone(store.settings) as Settings
-  invalid.clear()
+  replaceDraft(store.settings)
   remoteChanged.value = false
 }
 
@@ -99,19 +106,17 @@ async function save() {
     toast.show({ message: t('settings.fixErrors'), tone: 'danger' })
     return
   }
-  const next = draft.value
   try {
-    await store.update((target) => {
-      target.timer = next.timer
-      target.display = next.display
-      target.auctionTypes = next.auctionTypes
-      target.wheel = next.wheel
-    })
-    draft.value = structuredClone(store.settings) as Settings
+    // The draft keeps the version it was edited from: if another tab saved meanwhile (and the
+    // user did not choose "Keep my changes"), the server refuses it with 409.
+    await store.save(draft.value)
+    replaceDraft(store.settings)
+    remoteChanged.value = false
     toast.show({ message: t('settings.saved'), tone: 'success' })
   } catch (error) {
     if (error instanceof SettingsConflictError) {
-      draft.value = structuredClone(store.settings) as Settings
+      replaceDraft(store.settings)
+      remoteChanged.value = false
       toast.show({ message: t('settings.conflict'), tone: 'danger', duration: 10000 })
     } else {
       toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
@@ -120,8 +125,7 @@ async function save() {
 }
 
 function discard() {
-  draft.value = structuredClone(store.settings) as Settings
-  invalid.clear()
+  replaceDraft(store.settings)
   remoteChanged.value = false
 }
 
@@ -165,7 +169,9 @@ onMounted(reload)
             <ASkeleton v-for="n in 5" :key="n" shape="block" height="44px" />
           </section>
 
-          <template v-else>
+          <!-- Without loaded settings there is nothing to edit: defaults saved as version 0 would
+               only be refused. The local sections below stay usable. -->
+          <template v-else-if="store.status === 'ready'">
             <ABanner v-if="remoteChanged" tone="warning" data-test="settings-remote">
               {{ t('settings.remoteChanged') }}
               <template #actions>
@@ -183,6 +189,7 @@ onMounted(reload)
               <SettingRow :title="t('settings.timer.initial')">
                 <DurationField
                   v-model="draft.timer.initialMs"
+                  :reset-key="resetKey"
                   :label="t('settings.timer.initial')"
                   hide-label
                   :hint="t('settings.timer.initialHint')"
@@ -195,6 +202,7 @@ onMounted(reload)
               <SettingRow :title="t('settings.timer.step')">
                 <DurationField
                   v-model="draft.timer.stepMs"
+                  :reset-key="resetKey"
                   :label="t('settings.timer.step')"
                   hide-label
                   :hint="t('settings.timer.stepHint')"
@@ -215,6 +223,7 @@ onMounted(reload)
                   <div class="settings__extend-ms">
                     <DurationField
                       v-model="draft.timer[rule.key].ms"
+                      :reset-key="resetKey"
                       :label="`${rule.label}: ${t('settings.timer.extendBy')}`"
                       :min-ms="second"
                       :max-ms="10 * minute"
@@ -227,6 +236,7 @@ onMounted(reload)
               <SettingRow :title="t('settings.timer.skipAbove')">
                 <DurationField
                   v-model="draft.timer.skipAboveMs"
+                  :reset-key="resetKey"
                   :label="t('settings.timer.skipAbove')"
                   hide-label
                   :hint="t('settings.timer.skipAboveHint')"

@@ -140,14 +140,114 @@ describe('SettingsView', () => {
     await form.get('input').setValue('old')
     await form.trigger('submit')
     expect(wrapper.text()).toContain('You already have a type with this name.')
-    await form.get('input').setValue('Board games')
+    // Spaces are collapsed as the server does, so this is the same name as "Old" (L33).
+    await form.get('input').setValue('  OLD ')
     await form.trigger('submit')
-    await wrapper.get('[data-test="custom-type-remove"]').trigger('click')
+    expect(wrapper.text()).toContain('You already have a type with this name.')
+    await form.get('input').setValue('Board   games')
+    await form.trigger('submit')
+    expect(wrapper.findAll('[data-test="custom-type"]')).toHaveLength(2)
+    const rows = () => wrapper.findAll('[data-test="custom-type"]')
+    expect((rows()[1]!.get('input').element as HTMLInputElement).value).toBe('Board games')
+    // Rename the new one, then delete the old one.
+    await rows()[1]!.get('input').setValue('Board games night')
+    await rows()[0]!.get('[data-test="custom-type-remove"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-test="settings-save"]').trigger('click')
     await flushPromises()
     const put = requests.find((r) => r.method === 'PUT')?.body as ReturnType<typeof defaultSettings>
-    expect(put.auctionTypes).toEqual([{ id: 'board-games', name: 'Board games' }])
+    expect(put.auctionTypes).toEqual([{ id: 'board-games', name: 'Board games night' }])
+  })
+
+  it('saving without choosing after a change elsewhere is refused, not overwriting (H13)', async () => {
+    let version = 1
+    const { requests } = mockApi({
+      'GET /api/v1/settings': () => json(200, { ...defaultSettings(), version }),
+      'PUT /api/v1/settings': (r) =>
+        (r.body as { version: number }).version === version
+          ? json(200, { ...(r.body as object), version: version + 1 })
+          : json(409, { code: 'conflict', message: 'stale' }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+    version = 2
+    await useSettingsStore().load()
+    await flushPromises()
+    expect(wrapper.find('[data-test="settings-remote"]').exists()).toBe(true)
+    await wrapper.get('[data-test="settings-save"]').trigger('click')
+    await flushPromises()
+    const puts = requests.filter((r) => r.method === 'PUT')
+    expect(puts).toHaveLength(1)
+    expect((puts[0]!.body as { version: number }).version).toBe(1)
+    expect(lastOf(useToast().toasts)?.message).toContain('changed in another tab')
+    expect(useSettingsStore().settings.version).toBe(2)
+  })
+
+  it('does not offer the server settings form when they failed to load (M19)', async () => {
+    mockApi({
+      'GET /api/v1/settings': () => json(503, { code: 'unavailable', message: 'down' }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Couldn’t load your settings.')
+    expect(wrapper.find('input[data-test="settings-initial"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="settings-pinning"]').exists()).toBe(false)
+    expect(wrapper.find('#appearance').exists()).toBe(true)
+    expect(wrapper.find('#hotkeys').exists()).toBe(true)
+  })
+
+  it('Discard and "use the new settings" also reset text that did not parse (M20)', async () => {
+    let version = 1
+    mockApi({
+      'GET /api/v1/settings': () => json(200, { ...defaultSettings(), version }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    const step = () => wrapper.get('input[data-test="settings-step"]').element as HTMLInputElement
+    await wrapper.get('input[data-test="settings-step"]').setValue('abc')
+    await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Type a time like 1:30')
+    await wrapper.get('.settings__savebar button').trigger('click') // Discard
+    await flushPromises()
+    expect(step().value).toBe('1:00')
+    expect(wrapper.text()).not.toContain('Type a time like 1:30')
+
+    await wrapper.get('input[data-test="settings-step"]').setValue('xyz')
+    await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+    version = 2
+    await useSettingsStore().load()
+    await flushPromises()
+    await wrapper.get('[data-test="settings-remote"]').findAll('button')[0]!.trigger('click')
+    await flushPromises()
+    expect(step().value).toBe('1:00')
+  })
+
+  it('switching off an extend rule with an invalid time does not block Save (M20)', async () => {
+    const { requests } = mockApi({
+      'GET /api/v1/settings': () => json(200, { ...defaultSettings(), version: 3 }),
+      'PUT /api/v1/settings': (r) => json(200, { ...(r.body as object), version: 4 }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    const rule = wrapper.get('[data-test="settings-extendOnBid"] button')
+    await rule.trigger('click') // on
+    await flushPromises()
+    const ms = wrapper
+      .get('[data-test="settings-extendOnBid"]')
+      .element.closest('.settings__extend')!
+      .querySelector('input') as HTMLInputElement
+    ms.value = '99:99'
+    ms.dispatchEvent(new Event('input'))
+    await flushPromises()
+    await rule.trigger('click') // off again
+    await flushPromises()
+    await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+    await wrapper.get('[data-test="settings-save"]').trigger('click')
+    await flushPromises()
+    const put = requests.find((r) => r.method === 'PUT')?.body as ReturnType<typeof defaultSettings>
+    expect(put?.timer.extendOnBid).toEqual({ enabled: false, ms: 30_000 })
   })
 
   it('keeps unsaved edits when settings change elsewhere and lets the user choose', async () => {

@@ -4,7 +4,7 @@
  * `settings` realtime message), saved with optimistic concurrency on `version`.
  */
 import { defineStore } from 'pinia'
-import { ref, shallowRef } from 'vue'
+import { onScopeDispose, ref, shallowRef } from 'vue'
 import { api, isApiError } from '@/shared/api/http'
 import { CodeConflict } from '@/shared/api/generated/dto'
 import { onSettingsChanged } from '@/shared/api/ws'
@@ -73,6 +73,20 @@ export const useSettingsStore = defineStore('settings', () => {
   const status = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const saving = ref(false)
   let pending: Promise<void> | null = null
+  /** Saves run one after another, so each starts from the version the previous one produced. */
+  let queue: Promise<unknown> = Promise.resolve()
+  let inFlight = 0
+
+  /**
+   * Takes settings from the server unless they are older than what the store holds (versions
+   * only grow): a slow GET must not undo a save that finished while it was out.
+   */
+  function accept(result: Settings): void {
+    const next = withDefaults(result)
+    if (status.value === 'ready' && next.version < settings.value.version) return
+    settings.value = next
+    status.value = 'ready'
+  }
 
   function load(): Promise<void> {
     if (pending) return pending
@@ -80,10 +94,7 @@ export const useSettingsStore = defineStore('settings', () => {
     pending = api
       .get<Settings>(settingsPath)
       .then(
-        (result) => {
-          settings.value = withDefaults(result)
-          status.value = 'ready'
-        },
+        (result) => accept(result),
         (error: unknown) => {
           if (status.value !== 'ready') status.value = 'error'
           throw error
@@ -100,18 +111,21 @@ export const useSettingsStore = defineStore('settings', () => {
     await load()
   }
 
-  /**
-   * Saves a changed copy (`change` edits a deep clone). Rejects with SettingsConflictError
-   * when another tab saved first (the newer settings are loaded), or with ApiError.
-   */
-  async function update(change: (draft: Settings) => void): Promise<Settings> {
-    const draft = structuredClone(settings.value) as Settings
-    change(draft)
+  /** Runs `put` after any save in flight; `saving` stays true until the last one is done. */
+  function enqueue(put: () => Promise<Settings>): Promise<Settings> {
+    inFlight += 1
     saving.value = true
+    const run = queue.then(put, put).finally(() => {
+      inFlight -= 1
+      saving.value = inFlight > 0
+    })
+    queue = run.catch(() => {})
+    return run
+  }
+
+  async function put(body: Settings): Promise<Settings> {
     try {
-      const result = await api.put<Settings>(settingsPath, draft)
-      settings.value = withDefaults(result)
-      status.value = 'ready'
+      accept(await api.put<Settings>(settingsPath, body))
       return settings.value
     } catch (error) {
       if (isApiError(error, CodeConflict)) {
@@ -119,14 +133,36 @@ export const useSettingsStore = defineStore('settings', () => {
         throw new SettingsConflictError('settings changed elsewhere')
       }
       throw error
-    } finally {
-      saving.value = false
     }
   }
 
-  onSettingsChanged((version) => {
+  /**
+   * Saves a changed copy of the current settings (`change` edits a deep clone, taken when the
+   * save starts). Rejects with SettingsConflictError when another tab saved first (the newer
+   * settings are loaded), or with ApiError.
+   */
+  function update(change: (draft: Settings) => void): Promise<Settings> {
+    return enqueue(() => {
+      const draft = structuredClone(settings.value) as Settings
+      change(draft)
+      return put(draft)
+    })
+  }
+
+  /**
+   * Saves a whole draft with the version it was edited from, so a draft older than the stored
+   * settings is refused (409 → SettingsConflictError) instead of overwriting them.
+   */
+  function save(draft: Settings): Promise<Settings> {
+    // A JSON copy: the draft may be a reactive proxy, which structuredClone refuses.
+    const body = JSON.parse(JSON.stringify(draft)) as Settings
+    return enqueue(() => put(body))
+  }
+
+  const stopListening = onSettingsChanged((version) => {
     if (version > settings.value.version) void load().catch(() => {})
   })
+  onScopeDispose(stopListening)
 
-  return { settings, status, saving, load, ensureLoaded, update }
+  return { settings, status, saving, load, ensureLoaded, update, save }
 })

@@ -17,12 +17,24 @@ describe('parseAmount', () => {
     expect(parseAmount(text)).toBe(expected)
   })
 
-  it.each(['', 'abc', '1.5', '12,34', '1,5000', '10e3', '--1', '99999999999999999999'])(
-    'rejects %s',
-    (text) => {
-      expect(parseAmount(text)).toBeUndefined()
-    },
-  )
+  it('reads -0 as 0 (L31)', () => {
+    expect(Object.is(parseAmount('-0'), 0)).toBe(true)
+  })
+
+  it.each([
+    '',
+    'abc',
+    '1.5',
+    '12,34',
+    '1,5000',
+    '10e3',
+    '--1',
+    '99999999999999999999',
+    '1,000.000', // mixed separators (L31)
+    '1.000,000',
+  ])('rejects %s', (text) => {
+    expect(parseAmount(text)).toBeUndefined()
+  })
 })
 
 describe('parseDuration', () => {
@@ -36,7 +48,10 @@ describe('parseDuration', () => {
     expect(parseDuration(text)).toBe(expected)
   })
 
-  it.each(['', '1:60', 'a:bc', '1:2:3:4', '1.5'])('rejects %s', (text) => {
-    expect(parseDuration(text)).toBeUndefined()
-  })
+  it.each(['', '1:60', 'a:bc', '1:2:3:4', '1.5', '9'.repeat(30), `${'9'.repeat(20)}:00`])(
+    'rejects %s',
+    (text) => {
+      expect(parseDuration(text)).toBeUndefined()
+    },
+  )
 })

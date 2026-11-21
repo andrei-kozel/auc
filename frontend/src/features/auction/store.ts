@@ -4,7 +4,7 @@
  * The state lives in a shallowRef: a 10,000-bid auction must not become deep reactive proxies.
  */
 import { defineStore } from 'pinia'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { api, ApiError } from '@/shared/api/http'
 import {
   backoffDelay,
@@ -161,6 +161,9 @@ export const useAuctionStore = defineStore('auction', () => {
     phase.value = state.meta.status === 'ended' ? 'ended' : 'live'
     failure.value = null
     retryAttempt = 0
+    // A healthy frame arrived: a retry scheduled for an earlier error would only tear it down.
+    clearTimeout(retryTimer)
+    retryTimer = undefined
   }
 
   function onRealtimeError(error: RealtimeError): void {
@@ -215,6 +218,8 @@ export const useAuctionStore = defineStore('auction', () => {
     // The server allows about one subscribe per second per socket: never loop faster.
     const wait = lastResubscribeAt + minResubscribeMs - Date.now()
     if (wait > 0) {
+      // Starting over from a snapshot: stop applying events to the broken state meanwhile.
+      if (!resume) unsubscribe()
       clearTimeout(retryTimer)
       retryTimer = setTimeout(() => resubscribe(resume), wait)
       return
@@ -227,6 +232,8 @@ export const useAuctionStore = defineStore('auction', () => {
 
   /** Follows an auction: subscribes and waits for its snapshot. */
   function follow(summary: AuctionSummary): void {
+    // A load() still in flight must not replace the auction followed now.
+    loadGeneration += 1
     unsubscribe()
     current.value = summary
     live.value = null
@@ -262,8 +269,10 @@ export const useAuctionStore = defineStore('auction', () => {
 
   /** Creates an auction and follows it. Rejects with ApiError (e.g. live_auction_exists). */
   async function create(request: CreateAuctionRequest): Promise<AuctionSummary> {
+    const mine = ++loadGeneration
     const summary = await api.post<AuctionSummary>('/api/v1/auctions', request)
-    follow(summary)
+    // The user left the board (or something else was followed) meanwhile: do not subscribe.
+    if (mine === loadGeneration) follow(summary)
     return summary
   }
 
@@ -291,10 +300,14 @@ export const useAuctionStore = defineStore('auction', () => {
 
   // Another tab or browser created or ended an auction (QA BUG-07): a new live auction
   // replaces whatever this tab shows (an ended board, or nothing).
-  onAuctionAnnounced(({ auctionId, status }) => {
+  const stopAnnouncements = onAuctionAnnounced(({ auctionId, status }) => {
     if (status !== 'live' || auctionId === current.value?.id) return
     if (phase.value === 'idle') return // not on the board
     void load().catch(() => {})
+  })
+  onScopeDispose(() => {
+    stopAnnouncements()
+    unsubscribe()
   })
 
   return {

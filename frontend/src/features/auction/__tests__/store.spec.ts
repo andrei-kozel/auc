@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { setRealtimeClient } from '@/shared/api/ws'
+import { emitAuctionAnnouncement, setRealtimeClient } from '@/shared/api/ws'
 import { deferred, json, mockApi, mockFetch } from '@/__tests__/fetchMock'
 import { useAuctionStore } from '../store'
 import { createFakeRealtime, type FakeRealtimeClient } from '../__fixtures__/fakeRealtime'
@@ -25,6 +25,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // Stores of earlier tests would otherwise keep listening to announcements.
+  useAuctionStore().$dispose()
   setRealtimeClient(undefined)
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -252,5 +254,74 @@ describe('auction store', () => {
     expect(fake.log).toHaveLength(2)
     await vi.advanceTimersByTimeAsync(1000)
     expect(fake.log).toHaveLength(3)
+  })
+
+  it('a deferred snapshot re-subscribe stops applying events to the broken state (M23)', async () => {
+    vi.useFakeTimers()
+    mockApi({ 'GET /api/v1/auctions/current': () => json(200, { auction: summary }) })
+    const store = useAuctionStore()
+    await store.load()
+    fake.snapshot('auc-1', state({ seq: 3, lots: [lot('l1', 1, 'A', [bid('b1', 100)])] }))
+    fake.events('auc-1', [renamed(9, 'Gap')]) // first re-subscribe goes out at once
+    fake.snapshot('auc-1', state({ seq: 3, lots: [lot('l1', 1, 'A', [bid('b1', 100)])] }))
+    fake.events('auc-1', [renamed(9, 'Gap again')]) // within 1 s: deferred
+    expect(fake.subscriptions.size).toBe(0)
+    fake.events('auc-1', [renamed(4, 'Late')])
+    expect(store.orderedLots[0]?.name).toBe('A')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fake.log).toHaveLength(3)
+    expect(fake.subscriptions.size).toBe(1)
+  })
+
+  it('a healthy frame cancels a pending retry (M23)', async () => {
+    vi.useFakeTimers()
+    mockApi({ 'GET /api/v1/auctions/current': () => json(200, { auction: summary }) })
+    const store = useAuctionStore()
+    await store.load()
+    fake.snapshot('auc-1', state({ seq: 3 }))
+    fake.error('auc-1', { code: 'unavailable', message: 'x' })
+    fake.snapshot('auc-1', state({ seq: 4 }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fake.log).toHaveLength(1)
+    expect(store.live?.seq).toBe(4)
+  })
+
+  it('a load() answering after create() does not drop the new auction (H10)', async () => {
+    const current = deferred<Response>()
+    mockFetch((request) => (request.method === 'POST' ? json(201, summary) : current.promise))
+    const store = useAuctionStore()
+    const loading = store.load()
+    await store.create({ name: 'Friday games night', type: 'games' })
+    expect(fake.subscriptions.has('auc-1')).toBe(true)
+    current.resolve(json(200, { auction: null }))
+    await loading
+    expect(store.current?.id).toBe('auc-1')
+    expect(store.phase).toBe('loading')
+    expect(fake.subscriptions.has('auc-1')).toBe(true)
+  })
+
+  it('does not subscribe when the user left while create() was out (H10)', async () => {
+    const created = deferred<Response>()
+    mockFetch(() => created.promise)
+    const store = useAuctionStore()
+    const creating = store.create({ name: 'Friday games night', type: 'games' })
+    store.leave()
+    created.resolve(json(201, summary))
+    await expect(creating).resolves.toMatchObject({ id: 'auc-1' })
+    expect(fake.subscriptions.size).toBe(0)
+    expect(store.phase).toBe('idle')
+  })
+
+  it('a disposed store stops listening and following (M21)', async () => {
+    const { requests } = mockApi({
+      'GET /api/v1/auctions/current': () => json(200, { auction: summary }),
+    })
+    const store = useAuctionStore()
+    store.follow(summary)
+    expect(fake.subscriptions.size).toBe(1)
+    store.$dispose()
+    expect(fake.subscriptions.size).toBe(0)
+    emitAuctionAnnouncement({ auctionId: 'auc-2', status: 'live' })
+    expect(requests).toHaveLength(0)
   })
 })

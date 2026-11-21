@@ -18,10 +18,12 @@ const { t } = useI18n()
 const name = ref('')
 const tried = ref(false)
 
-const lower = (value: string) => value.trim().toLocaleLowerCase()
+/** As the server stores names: trimmed, inner whitespace runs collapsed to one space. */
+const clean = (value: string) => value.trim().replace(/\s+/gu, ' ')
+const lower = (value: string) => clean(value).toLocaleLowerCase()
 
 function nameError(value: string, ignoreIndex = -1): string | undefined {
-  const trimmed = value.trim()
+  const trimmed = clean(value)
   if (!trimmed) return t('auctionTypesSettings.nameRequired')
   if ([...trimmed].length > MaxTypeLabelLength)
     return t('auctionTypesSettings.nameTooLong', { max: MaxTypeLabelLength })
@@ -47,7 +49,7 @@ function report() {
 function add() {
   tried.value = true
   if (types.value.length >= MaxCustomTypes || nameError(name.value)) return
-  const trimmed = name.value.trim()
+  const trimmed = clean(name.value)
   types.value = [...types.value, { id: customTypeId(trimmed, types.value), name: trimmed }]
   name.value = ''
   tried.value = false
