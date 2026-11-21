@@ -62,7 +62,7 @@ const triggerLabel = computed(() =>
           <AAvatar :name="c.nickname" size="xs" tone="soft" decorative />
           <span class="contrib__nick">{{ c.nickname }}</span>
           <span class="contrib__amount a-num" :class="{ 'a-hidden-amount': hideAmounts }">{{
-            fmt.num(c.amount)
+            fmt.amount(c.amount, hideAmounts)
           }}</span>
         </li>
       </ul>

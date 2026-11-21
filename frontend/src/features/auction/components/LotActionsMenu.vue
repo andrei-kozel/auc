@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { AButton, AIconButton, AInput, APopover } from '@/shared/ui'
 import type { Lot } from '@/shared/api/contract'
 import { useCommand } from '../useCommand'
+import { useSettingsStore } from '@/features/settings/store'
 import { useFormat } from '@/shared/i18n/format'
 import { CodeConflict } from '@/shared/api/generated/dto'
 import { checkAmount } from '../amountInput'
@@ -14,6 +15,7 @@ const emit = defineEmits<{ bids: []; merge: [] }>()
 
 const { t } = useI18n()
 const fmt = useFormat()
+const settings = useSettingsStore()
 const addCost = useCommand()
 const setAmount = useCommand()
 const remove = useCommand()
@@ -31,7 +33,8 @@ const totalCheck = computed(() => checkAmount(total.value, t, { min: 0, num: fmt
 watch(open, (isOpen) => {
   if (!isOpen) return
   cost.value = ''
-  total.value = String(props.lot.total)
+  // Hidden amounts: do not prefill the real total (QA BUG-12).
+  total.value = settings.settings.display.hideAmounts ? '' : String(props.lot.total)
   costTried.value = false
   totalTried.value = false
   confirming.value = false

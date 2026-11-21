@@ -169,7 +169,7 @@ defineExpose({ toggle, reset, add })
         <AButton
           variant="secondary"
           class="a-num"
-          :disabled="busy"
+          :soft-disabled="busy"
           :aria-label="t('timer.subtract', { time: step })"
           data-test="timer-minus"
           @click="add(-1)"
@@ -179,7 +179,7 @@ defineExpose({ toggle, reset, add })
         <AButton
           variant="secondary"
           class="a-num"
-          :disabled="busy"
+          :soft-disabled="busy"
           :aria-label="t('timer.add', { time: step })"
           data-test="timer-plus"
           @click="add(1)"
@@ -189,7 +189,7 @@ defineExpose({ toggle, reset, add })
         <AButton
           variant="secondary"
           class="a-num"
-          :disabled="busy"
+          :soft-disabled="busy"
           :aria-label="t('timer.addDouble', { time: doubleStep })"
           data-test="timer-plus2"
           @click="add(2)"
@@ -218,7 +218,7 @@ defineExpose({ toggle, reset, add })
           icon="reset"
           size="xl"
           :label="t('timer.reset')"
-          :disabled="busy"
+          :soft-disabled="busy"
           data-test="timer-reset"
           @click="reset"
         />
@@ -230,6 +230,7 @@ defineExpose({ toggle, reset, add })
 <style scoped>
 .timer {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5) var(--space-5);

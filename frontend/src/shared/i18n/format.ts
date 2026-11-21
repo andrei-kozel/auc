@@ -45,8 +45,10 @@ export function formatTime(value: string | number | Date, locale: string): strin
   return dateFormat(locale, { timeStyle: 'short' }).format(new Date(value))
 }
 
-export type CountKind =
-  'lots' | 'bids' | 'bidRecords' | 'contributors' | 'moreProblems' | 'waitingBids'
+/** What a hidden amount shows: always the same width. */
+export const maskedAmount = '•••••'
+
+export type CountKind = 'lots' | 'bids' | 'bidRecords' | 'contributors' | 'moreProblems'
 
 /** Locale-aware formatters bound to the current UI language. */
 export function useFormat() {
@@ -58,6 +60,12 @@ export function useFormat() {
     date: (value: string | number | Date) => formatDate(value, current.value),
     dateTime: (value: string | number | Date) => formatDateTime(value, current.value),
     time: (value: string | number | Date) => formatTime(value, current.value),
+    /**
+     * An amount, or a fixed-width mask when amounts are hidden (blind auctions): the mask must
+     * not reveal how many digits the number has.
+     */
+    amount: (value: number, hidden?: boolean) =>
+      hidden ? maskedAmount : formatNumber(value, current.value),
     /** "1 lot", "3 lots"; "1 лот", "3 лота", "5 лотов" (plural forms in messages.count). */
     count: (kind: CountKind, n: number) =>
       t(`count.${kind}`, { n: formatNumber(n, current.value) }, n),

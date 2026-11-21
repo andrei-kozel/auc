@@ -2,7 +2,15 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
-import { ABanner, AButton, AEmptyState, AInput, ASkeleton, useToast } from '@/shared/ui'
+import {
+  ABanner,
+  AButton,
+  AEmptyState,
+  AInput,
+  ASkeleton,
+  useFitToViewport,
+  useToast,
+} from '@/shared/ui'
 import { getRealtimeClient } from '@/shared/api/ws'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { CodeAuctionNotFound } from '@/shared/api/contract'
@@ -49,6 +57,15 @@ const addLotForm = ref<InstanceType<typeof AddLotForm>>()
 const searchInput = ref<InstanceType<typeof AInput>>()
 const queue = ref<InstanceType<typeof BidQueue>>()
 const timerPanel = ref<InstanceType<typeof TimerPanel>>()
+const side = ref<HTMLElement>()
+const boardEl = ref<HTMLElement>()
+// 20 px: the shell's padding (--space-5) above and below.
+useFitToViewport(side, {
+  stickyTop: 20,
+  bottomGap: 20,
+  minHeight: 360,
+  watchEl: boardEl,
+})
 
 const display = computed(() => settingsStore.settings.display)
 const readonly = computed(() => store.phase !== 'live')
@@ -155,7 +172,7 @@ onBeforeUnmount(() => {
 
 <template>
   <AppShell wide>
-    <div class="board">
+    <div ref="boardEl" class="board">
       <ConnectionBanner :status="store.connection" @retry="retryConnection" />
 
       <section
@@ -312,7 +329,7 @@ onBeforeUnmount(() => {
             </p>
           </section>
 
-          <aside class="board__side">
+          <aside ref="side" class="board__side">
             <TimerPanel
               ref="timerPanel"
               :timer="store.live.timer"
@@ -435,9 +452,14 @@ onBeforeUnmount(() => {
 }
 
 .board__side {
+  /* Timer and queue stay in view: no taller than the viewport, sticky while the lots scroll;
+     the queue list scrolls inside its panel (QA round 2). */
+  position: sticky;
+  top: var(--space-5);
   display: flex;
   flex: 1 1 360px;
   flex-direction: column;
+  max-height: var(--fit-max-height, none);
   gap: var(--space-4);
   max-width: 100%;
   min-width: 0;

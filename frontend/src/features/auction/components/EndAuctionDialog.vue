@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AModal } from '@/shared/ui'
-import { useFormat } from '@/shared/i18n/format'
+import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import { CodeConflict, CodeQueueNotEmpty } from '@/shared/api/generated/dto'
 import { isApiError } from '@/shared/api/http'
 import { useAuctionStore } from '../store'
@@ -61,6 +61,8 @@ watch(choice, () => {
 })
 
 function chanceText(lotId: string): string {
+  // Chances reveal the standings too (QA BUG-12).
+  if (hideAmounts.value) return maskedAmount
   const chance = store.chance(lotId)
   return chance === null ? '—' : fmt.pct(chance)
 }
@@ -100,7 +102,7 @@ async function confirm() {
   >
     <form class="end" data-test="end-auction-form" @submit.prevent="confirm">
       <div v-if="blocked || refusedCount > 0" class="end__queue" role="alert" data-test="end-queue">
-        <p>{{ t('endAuction.queueNotEmpty', { bids: fmt.count('waitingBids', waitingCount) }) }}</p>
+        <p>{{ t('endAuction.queueNotEmpty', { n: fmt.num(waitingCount) }, waitingCount) }}</p>
         <AButton variant="secondary" size="sm" data-test="end-go-queue" @click="goToQueue">
           {{ t('endAuction.goToQueue') }}
         </AButton>
@@ -118,7 +120,7 @@ async function confirm() {
             {{
               t('endAuction.topLot', {
                 name: lot.name,
-                amount: hideAmounts ? '•••••' : fmt.num(lot.effective),
+                amount: fmt.amount(lot.effective, hideAmounts),
                 chance: chanceText(lot.id),
               })
             }}

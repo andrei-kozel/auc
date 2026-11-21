@@ -98,13 +98,13 @@ watch(virtual, (on) => {
   >
     <thead>
       <tr>
-        <ATh width="56px">{{ t('lots.colNumber') }}</ATh>
+        <ATh width="52px">{{ t('lots.colNumber') }}</ATh>
         <ATh>{{ t('lots.colLot') }}</ATh>
-        <ATh width="110px">{{ t('lots.colType') }}</ATh>
-        <ATh align="end" width="110px">{{ t('lots.colTotal') }}</ATh>
-        <ATh v-if="showChances" width="150px">{{ t('lots.colChance') }}</ATh>
-        <ATh width="190px">{{ t('lots.colContributors') }}</ATh>
-        <ATh align="end" width="120px"
+        <ATh width="100px">{{ t('lots.colType') }}</ATh>
+        <ATh align="end" width="96px">{{ t('lots.colTotal') }}</ATh>
+        <ATh v-if="showChances" width="136px">{{ t('lots.colChance') }}</ATh>
+        <ATh width="168px">{{ t('lots.colContributors') }}</ATh>
+        <ATh align="end" width="112px"
           ><span class="a-visually-hidden">{{ t('lots.colActions') }}</span></ATh
         >
       </tr>

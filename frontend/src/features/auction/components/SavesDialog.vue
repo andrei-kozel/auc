@@ -281,7 +281,7 @@ async function exportSave(save: SaveSummary) {
               <AButton
                 size="sm"
                 variant="secondary"
-                :disabled="busy === save.id"
+                :soft-disabled="busy === save.id"
                 data-test="save-load-append"
                 @click="loadSave(save, 'append')"
               >
@@ -291,7 +291,8 @@ async function exportSave(save: SaveSummary) {
             <AButton
               v-else
               size="sm"
-              :disabled="!canLoad || busy !== null"
+              :disabled="!canLoad"
+              :soft-disabled="busy !== null"
               data-test="save-load"
               @click="expanded = save.id"
             >
@@ -301,7 +302,7 @@ async function exportSave(save: SaveSummary) {
               size="sm"
               variant="ghost"
               icon-start="external-link"
-              :disabled="busy !== null"
+              :soft-disabled="busy !== null"
               @click="exportSave(save)"
             >
               {{ t('saves.exportOne') }}
@@ -310,7 +311,8 @@ async function exportSave(save: SaveSummary) {
               <AButton
                 size="sm"
                 variant="ghost"
-                :disabled="!canWrite || busy !== null"
+                :disabled="!canWrite"
+                :soft-disabled="busy !== null"
                 data-test="save-overwrite"
                 @click="overwrite(save)"
               >
@@ -320,7 +322,7 @@ async function exportSave(save: SaveSummary) {
                 size="sm"
                 :variant="confirmDelete === save.id ? 'danger-solid' : 'danger'"
                 icon-start="trash"
-                :disabled="busy !== null && busy !== save.id"
+                :soft-disabled="busy !== null && busy !== save.id"
                 :loading="busy === save.id && confirmDelete === save.id"
                 data-test="save-delete"
                 @click="remove(save)"

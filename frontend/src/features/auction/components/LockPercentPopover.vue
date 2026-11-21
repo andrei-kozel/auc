@@ -106,7 +106,7 @@ async function unlock(close: () => void) {
             v-if="locked"
             variant="ghost"
             size="sm"
-            :disabled="busy"
+            :soft-disabled="busy"
             data-test="lock-unlock"
             @click="unlock(close)"
           >

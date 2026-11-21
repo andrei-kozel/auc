@@ -45,7 +45,8 @@ function place(lotId: string, close: () => void) {
         size="sm"
         icon-start="arrow-right"
         v-bind="triggerProps"
-        :disabled="busy || noLots"
+        :disabled="noLots"
+        :soft-disabled="busy"
         data-test="bid-place"
         @click="toggle"
       >

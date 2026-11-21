@@ -64,6 +64,7 @@ async function startRename() {
 }
 
 async function saveName() {
+  if (rename.busy.value) return
   const name = draftName.value.trim()
   if (!name || name === meta.value?.name) {
     editing.value = false
@@ -132,7 +133,7 @@ async function applyType(close: () => void) {
             variant="primary"
             size="sm"
             :label="t('topBar.save')"
-            :disabled="rename.busy.value"
+            :soft-disabled="rename.busy.value"
           />
           <AIconButton
             icon="x"

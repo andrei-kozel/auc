@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AKpi } from '@/shared/ui'
-import { useFormat } from '@/shared/i18n/format'
+import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import { useAuctionStore } from '../store'
 import { topLots } from '../derive'
 
@@ -13,7 +13,7 @@ const { t } = useI18n()
 const fmt = useFormat()
 const store = useAuctionStore()
 
-const masked = '•••••'
+const masked = maskedAmount
 const limits = computed(() => store.live?.limits)
 
 function limitDelta(count: number, max: number | undefined) {

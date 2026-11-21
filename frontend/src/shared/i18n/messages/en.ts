@@ -457,7 +457,8 @@ const en = {
   endAuction: {
     goToQueue: 'Go to the queue',
     queueNotEmptyShort: 'Bids are still waiting in the queue: place or delete them first.',
-    queueNotEmpty: '{bids}: place or delete them first. Nothing carries over to the next auction.',
+    queueNotEmpty:
+      '{n} bid is still waiting in the queue: place or delete it first. Nothing carries over to the next auction. | {n} bids are still waiting in the queue: place or delete them first. Nothing carries over to the next auction.',
     title: 'End auction',
     description: 'Ending is final: the board becomes read-only and the auction moves to history.',
     close: 'Close',
@@ -663,7 +664,6 @@ const en = {
       'This auction has reached its limit of {max} lots. Merge or delete lots to add new ones.',
   },
   count: {
-    waitingBids: '{n} bid is still waiting in the queue | {n} bids are still waiting in the queue',
     lots: '{n} lot | {n} lots',
     bids: '{n} bid | {n} bids',
     bidRecords: '{n} bid record | {n} bid records',

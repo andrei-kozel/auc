@@ -85,7 +85,7 @@ async function apply() {
             <span class="merge__number a-num">#{{ lot.number }}</span>
             <span class="merge__name">{{ lot.name }}</span>
             <span class="merge__amount a-num" :class="{ 'a-hidden-amount': hideAmounts }">{{
-              fmt.num(lot.total)
+              fmt.amount(lot.total, hideAmounts)
             }}</span>
           </span>
         </ACheckbox>
@@ -95,9 +95,15 @@ async function apply() {
         :class="{ 'a-hidden-amount': hideAmounts }"
         aria-live="polite"
       >
-        {{ t('merge.selected', { count: chosen.length, amount: fmt.num(moved) }) }}
+        {{ t('merge.selected', { count: chosen.length, amount: fmt.amount(moved, hideAmounts) }) }}
         <template v-if="target && chosen.length">
-          · {{ t('merge.result', { name: target.name, amount: fmt.num(target.total + moved) }) }}
+          ·
+          {{
+            t('merge.result', {
+              name: target.name,
+              amount: fmt.amount(target.total + moved, hideAmounts),
+            })
+          }}
         </template>
       </p>
       <p v-if="tooMany" class="merge__error" role="alert">

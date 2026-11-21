@@ -33,6 +33,7 @@ const bids = computed<Bid[]>(() => props.lot?.bids ?? [])
 const sum = computed(() => bids.value.reduce((s, b) => s + (b.amount ?? 0), 0))
 
 async function removeBid(bid: Bid) {
+  if (busy.value) return
   if (!props.lot) return
   await run(
     'bid.remove',
@@ -79,7 +80,7 @@ async function removeBid(bid: Bid) {
                 <em v-else class="lot-bids__muted">{{ t('lotBids.noMessage') }}</em>
               </td>
               <td class="lot-bids__num a-num" :class="{ 'a-hidden-amount': hideAmounts }">
-                {{ bid.amount === undefined ? '' : fmt.num(bid.amount) }}
+                {{ bid.amount === undefined ? '' : fmt.amount(bid.amount, hideAmounts) }}
               </td>
               <td class="lot-bids__muted a-num">{{ fmt.time(bid.createdAt) }}</td>
               <td v-if="!readonly" class="lot-bids__actions">
@@ -88,7 +89,7 @@ async function removeBid(bid: Bid) {
                   variant="ghost"
                   size="sm"
                   :label="t('lotBids.remove', { nickname: bid.nickname })"
-                  :disabled="busy"
+                  :soft-disabled="busy"
                   data-test="lot-bid-remove"
                   @click="removeBid(bid)"
                 />
@@ -99,7 +100,7 @@ async function removeBid(bid: Bid) {
             <tr>
               <th scope="row" colspan="2">{{ t('lotBids.sum') }}</th>
               <td class="lot-bids__num a-num" :class="{ 'a-hidden-amount': hideAmounts }">
-                {{ fmt.num(sum) }}
+                {{ fmt.amount(sum, hideAmounts) }}
               </td>
               <td :colspan="readonly ? 1 : 2" />
             </tr>

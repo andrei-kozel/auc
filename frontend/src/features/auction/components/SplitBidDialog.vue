@@ -110,13 +110,13 @@ const why = computed(() => {
   switch (problem.value) {
     case undefined:
       return t('split.ready', {
-        total: fmt.num(total.value),
+        total: fmt.amount(total.value, hideAmounts.value),
         lots: fmt.count('lots', rows.value.length),
       })
     case 'tooMany':
       return t('split.problems.tooMany', { max: MaxSplitParts })
     case 'sum':
-      return t('split.problems.sum', { total: fmt.num(total.value) })
+      return t('split.problems.sum', { total: fmt.amount(total.value, hideAmounts.value) })
     default:
       return t(`split.problems.${problem.value}`)
   }
@@ -200,7 +200,7 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
             :class="{ 'a-hidden-amount': hideAmounts }"
             data-test="split-total"
           >
-            {{ fmt.num(total) }}
+            {{ fmt.amount(total, hideAmounts) }}
           </p>
           <p class="split__muted">{{ t('split.toSplit') }}</p>
         </div>
@@ -219,7 +219,7 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
               ? (lots.find((l) => l.id === s.lotId)?.name ?? s.target)
               : t('split.unknownLot', { name: s.target })
           }}
-          · {{ fmt.num(s.amount) }}
+          · {{ fmt.amount(s.amount, hideAmounts) }}
         </span>
         <AButton variant="ghost" size="sm" @click="useSuggestion">{{
           t('split.useSuggestion')
@@ -292,8 +292,11 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
         >
           {{
             left >= 0
-              ? t('split.remainingValue', { left: fmt.num(left), total: fmt.num(total) })
-              : t('split.over', { over: fmt.num(-left) })
+              ? t('split.remainingValue', {
+                  left: fmt.amount(left, hideAmounts),
+                  total: fmt.amount(total, hideAmounts),
+                })
+              : t('split.over', { over: fmt.amount(-left, hideAmounts) })
           }}
         </span>
       </div>

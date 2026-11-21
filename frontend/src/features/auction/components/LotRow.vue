@@ -70,6 +70,7 @@ async function startRename() {
 }
 
 async function saveName() {
+  if (rename.busy.value) return
   const name = draft.value.trim()
   if (!name || name === props.lot.name) {
     editing.value = false
@@ -144,7 +145,7 @@ function onDrop(event: DragEvent) {
           variant="primary"
           size="sm"
           :label="t('lots.save')"
-          :disabled="rename.busy.value"
+          :soft-disabled="rename.busy.value"
         />
         <AIconButton
           icon="x"
@@ -189,7 +190,7 @@ function onDrop(event: DragEvent) {
     >
     <ATd numeric class="lot-row__total">
       <span :class="{ 'a-hidden-amount': hideAmounts }" data-test="lot-total">{{
-        fmt.num(lot.total)
+        fmt.amount(lot.total, hideAmounts)
       }}</span>
     </ATd>
     <ATd v-if="showChances" class="lot-row__chance">
@@ -218,7 +219,7 @@ function onDrop(event: DragEvent) {
           :class="{ 'lot-row__pinned': lot.pinned }"
           :label="t('lots.pin', { name: lot.name })"
           :pressed="lot.pinned"
-          :disabled="pin.busy.value"
+          :soft-disabled="pin.busy.value"
           data-test="lot-pin"
           @click="togglePin"
         />
@@ -247,7 +248,7 @@ function onDrop(event: DragEvent) {
 }
 
 .lot-row__number {
-  width: 56px;
+  width: 52px;
   font-weight: var(--font-weight-semibold);
 }
 
@@ -317,7 +318,7 @@ function onDrop(event: DragEvent) {
 }
 
 .lot-row__chance {
-  min-width: 128px;
+  min-width: 120px;
 }
 
 .lot-row__chance-value {

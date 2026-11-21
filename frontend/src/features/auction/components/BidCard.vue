@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AIcon, AIconButton, ASourceBadge, useToast } from '@/shared/ui'
 import type { Bid } from '@/shared/api/contract'
-import { useFormat } from '@/shared/i18n/format'
+import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import { nameKey } from '../derive'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
@@ -97,7 +97,7 @@ function onDragEnd() {
         <AIcon name="grip" :size="16" />
       </span>
       <span class="bid-card__amount a-num" :class="{ 'a-hidden-amount': hideAmounts }">{{
-        amount
+        hideAmounts ? maskedAmount : amount
       }}</span>
       <span class="bid-card__unit">{{ t('queue.pts') }}</span>
       <span class="bid-card__spacer" />
@@ -114,7 +114,7 @@ function onDragEnd() {
         v-if="match"
         size="sm"
         icon-start="arrow-right"
-        :disabled="busy"
+        :soft-disabled="busy"
         data-test="bid-to-lot"
         @click="place(match.id)"
       >
@@ -126,7 +126,8 @@ function onDragEnd() {
         variant="secondary"
         size="sm"
         icon-start="shuffle"
-        :disabled="busy || lotCount === 0"
+        :disabled="lotCount === 0"
+        :soft-disabled="busy"
         data-test="bid-random"
         @click="placeRandom"
       >
@@ -136,7 +137,8 @@ function onDragEnd() {
         variant="secondary"
         size="sm"
         icon-start="split"
-        :disabled="busy || lotCount < 2"
+        :disabled="lotCount < 2"
+        :soft-disabled="busy"
         data-test="bid-split"
         @click="emit('split', bid)"
       >
@@ -148,7 +150,7 @@ function onDragEnd() {
         variant="ghost"
         size="sm"
         :label="t('queue.delete', { nickname: bid.nickname })"
-        :disabled="busy"
+        :soft-disabled="busy"
         data-test="bid-delete"
         @click="remove"
       />

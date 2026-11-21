@@ -101,40 +101,46 @@ defineExpose({ focusAdd, focusQueue })
       <AddQueueBidForm v-else ref="form" />
     </template>
 
-    <AEmptyState
-      v-if="bids.length === 0"
-      :title="t('queue.emptyTitle')"
-      :description="t('queue.emptyDescription')"
-      icon="coins"
-      :heading-level="3"
-    />
-    <ol v-else ref="list" class="queue__list" :aria-label="t('queue.listLabel')">
-      <li v-for="bid in visibleBids" :key="bid.id">
-        <BidCard
-          :bid="bid"
-          :readonly="readonly"
-          :hide-amounts="hideAmounts"
-          @split="(b) => emit('split', b)"
-        />
-      </li>
-    </ol>
-    <AButton
-      v-if="hidden > 0"
-      variant="secondary"
-      size="sm"
-      data-test="queue-more"
-      @click="shown += pageSize"
-    >
-      {{ t('queue.showMore', { count: fmt.num(Math.min(pageSize, hidden)) }) }}
-    </AButton>
+    <!-- Only this part scrolls: the header, sort and manual entry stay in view. -->
+    <div class="queue__scroll" data-test="queue-scroll">
+      <AEmptyState
+        v-if="bids.length === 0"
+        :title="t('queue.emptyTitle')"
+        :description="t('queue.emptyDescription')"
+        icon="coins"
+        :heading-level="3"
+        compact
+      />
+      <ol v-else ref="list" class="queue__list" :aria-label="t('queue.listLabel')">
+        <li v-for="bid in visibleBids" :key="bid.id">
+          <BidCard
+            :bid="bid"
+            :readonly="readonly"
+            :hide-amounts="hideAmounts"
+            @split="(b) => emit('split', b)"
+          />
+        </li>
+      </ol>
+      <AButton
+        v-if="hidden > 0"
+        variant="secondary"
+        size="sm"
+        data-test="queue-more"
+        @click="shown += pageSize"
+      >
+        {{ t('queue.showMore', { count: fmt.num(Math.min(pageSize, hidden)) }) }}
+      </AButton>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .queue {
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
   gap: var(--space-2-5);
+  min-height: 0;
   padding: var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
@@ -160,6 +166,18 @@ defineExpose({ focusAdd, focusQueue })
 .queue__sort {
   width: 172px;
   flex: 0 0 auto;
+}
+
+.queue__scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  min-height: 0;
+  margin: 0 calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .queue__list {

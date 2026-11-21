@@ -162,7 +162,7 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | Component | Key props | Emits / model | Notes |
 | --- | --- | --- | --- |
 | `AButton` | `variant` primary·secondary·ghost·danger·danger-solid, `size` sm 32·md 44·lg 52, `loading`, `disabled`, `softDisabled`, `iconStart`, `iconEnd`, `block`, `href`, `type` | `click` | `softDisabled` keeps focus (aria-disabled) so a tooltip can say why: use it for permission-denied actions |
-| `AIconButton` | `icon` **req**, `label` **req**, `variant` secondary·ghost·subtle·primary·inverse, `size` sm 32·md 40·lg 44·xl 52, `pressed` | `click` | `pressed` renders aria-pressed |
+| `AIconButton` | `icon` **req**, `label` **req**, `variant` secondary·ghost·subtle·primary·inverse, `size` sm 32·md 40·lg 44·xl 52, `pressed`, `softDisabled` | `click` | `pressed` renders aria-pressed |
 | `AInput` | `label` **req**, `hideLabel`, `type`, `variant` default·search, `size`, `hint`, `error`, `iconStart`, `numeric`, `disabled`, `readonly` | `v-model` | Extra attributes go to the `<input>`; slots `start`, `end`; `focus()` exposed |
 | `ATextarea` | `label` **req**, `rows`, `maxlength`, `showCount`, `resize`, `hint`, `error` | `v-model` | |
 | `ASelect` | `label` **req**, `options` **req** `{value,label,disabled}[]`, `placeholder`, `hint`, `error`, `size` | `v-model` | Native `<select>` (best keyboard and mobile support) |
@@ -182,7 +182,7 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | `AAvatar` | `name` **req**, `src`, `text`, `size` xs 22·sm 28·md 36·lg 56, `tone` accent·soft·info·neutral, `ring`, `decorative` | | Initials fallback when `src` fails; `initials()` exported |
 | `AAvatarGroup` | `items` **req**, `label` **req**, `max`, `size` | | Overlapping stack with "+N" |
 | `ASkeleton` | `shape` text·pill·circle·block, `width`, `height` | | aria-hidden; mark the container `aria-busy` |
-| `AEmptyState` | `title` **req**, `description`, `icon`, `tone` accent·neutral, `headingLevel` | | Default slot = actions |
+| `AEmptyState` | `title` **req**, `description`, `icon`, `tone` accent·neutral, `headingLevel`, `compact` | | Default slot = actions |
 | `ABanner` | `tone` success·warning·danger·info, `icon`, `compact` | | Slots default, `meta`, `actions`; danger is `role="alert"`, others `role="status"` |
 | `AToast` | `message` **req**, `tone` neutral·danger·success, `actionLabel`, `dismissLabel` | `action`, `dismiss` | Presentational |
 | `AToastRegion` + `useToast()` | `dismissLabel`, `label` | `show({message, tone, actionLabel, onAction, duration})` | Mounted once in `App.vue`; max 3, pause on hover/focus, errors in an assertive region |

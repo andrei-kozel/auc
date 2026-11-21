@@ -281,3 +281,77 @@ describe('small things (BUG-14 and open questions)', () => {
     expect(rows.some((r) => r.find('form').exists())).toBe(true)
   })
 })
+
+describe('QA round 2', () => {
+  it('N1: the queue message agrees in number (it/them)', async () => {
+    const one = state({
+      seq: 4,
+      lots: [lot('a', 1, 'A', [bid('b1', 100)])],
+      pending: [bid('q1', 5, { fromQueue: true })],
+    })
+    const { wrapper } = await mountBoard({ state: one })
+    await wrapper.get('[data-test="top-end-auction"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-test="end-queue"]')?.textContent).toContain(
+      '1 bid is still waiting in the queue: place or delete it first.',
+    )
+  })
+
+  it('N2: a refused bid removal keeps focus on its button in the dialog', async () => {
+    const { wrapper } = await mountBoard({
+      routes: {
+        'POST /api/v1/auctions/auc-1/commands': () => json(409, { code: 'conflict', message: 'x' }),
+      },
+    })
+    document.body.append(wrapper.element)
+    const row = wrapper.findAll('[data-test="lot-row"]')[1]!
+    await row.get('[data-test="lot-actions"]').trigger('click')
+    await page()
+      .findAll('button')
+      .find((b) => b.text() === 'Bids…')!
+      .trigger('click')
+    await flushPromises()
+    const remove = document.querySelectorAll<HTMLButtonElement>('[data-test="lot-bid-remove"]')[2]!
+    remove.focus()
+    remove.click()
+    await flushPromises()
+    expect(document.activeElement).toBe(remove)
+    expect(remove.disabled).toBe(false)
+    expect(lastOf(useToast().toasts)?.message).toBe(
+      'Removing this bid would make the lot’s total negative.',
+    )
+  })
+
+  it('BUG-12: fixed-width masks; end dialog hides chances; New total not prefilled', async () => {
+    const { wrapper } = await mountBoard({ settings: hidden })
+    expect(wrapper.findAll('[data-test="lot-total"]').map((n) => n.text())).toEqual([
+      '•••••',
+      '•••••',
+      '•••••',
+      '•••••',
+    ])
+    const row = wrapper.findAll('[data-test="lot-row"]')[1]!
+    await row.get('[data-test="lot-actions"]').trigger('click')
+    await flushPromises()
+    expect(
+      (page().get('[data-test="lot-set-amount"] input').element as HTMLInputElement).value,
+    ).toBe('')
+  })
+
+  it('BUG-12: the end dialog masks amounts and chances', async () => {
+    const s = state({ seq: 4, lots: [lot('a', 1, 'A', [bid('b1', 100)])] })
+    const { wrapper } = await mountBoard({ state: s, settings: hidden })
+    await wrapper.get('[data-test="top-end-auction"]').trigger('click')
+    await flushPromises()
+    const option = document.querySelector('[data-test="end-option"]')?.textContent ?? ''
+    expect(option).not.toMatch(/\d/)
+    expect(option).toContain('•••••')
+  })
+
+  it('the queue list scrolls inside its panel (header and sort stay outside)', async () => {
+    const { wrapper } = await mountBoard()
+    const scroller = wrapper.get('[data-test="queue-scroll"]')
+    expect(scroller.find('[data-test="bid-card"]').exists()).toBe(true)
+    expect(scroller.find('select[data-test="queue-sort"]').exists()).toBe(false)
+  })
+})

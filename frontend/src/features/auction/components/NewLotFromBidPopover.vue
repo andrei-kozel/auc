@@ -33,7 +33,7 @@ function submit(close: () => void) {
         size="sm"
         icon-start="plus"
         v-bind="triggerProps"
-        :disabled="busy"
+        :soft-disabled="busy"
         data-test="bid-new-lot"
         @click="toggle"
       >
