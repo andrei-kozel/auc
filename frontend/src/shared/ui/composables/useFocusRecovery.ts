@@ -76,15 +76,16 @@ export function useFocusRecovery(
     changes,
     async () => {
       await nextTick()
+      // The container itself may be gone (a list that unmounts when empty): use the fallback.
       const root = container.value
-      if (!root || !lastFocused || lastFocused.isConnected) return
+      if (!lastFocused || lastFocused.isConnected) return
       const active = document.activeElement
       if (active && active !== document.body && active.isConnected) return
       if (lastItem && stillListed?.(lastItem)) {
         forget()
         return
       }
-      const items = root.querySelectorAll<HTMLElement>(itemSelector)
+      const items = root ? [...root.querySelectorAll<HTMLElement>(itemSelector)] : []
       const item = items[Math.min(lastIndex, items.length - 1)]
       const next = item?.querySelector<HTMLElement>(focusable) ?? fallback?.()
       forget()

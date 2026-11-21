@@ -6,7 +6,7 @@ import { MaxTimerMs, type Settings } from '@/shared/api/contract'
 import AppShell from '@/features/shell/AppShell.vue'
 import { commandErrorMessage } from '@/features/auction/commandErrors'
 import { useFormat } from '@/shared/i18n/format'
-import { SettingsConflictError, useSettingsStore } from './store'
+import { SettingsConflictError, mergeSettings, useSettingsStore } from './store'
 import { getRealtimeClient, onRealtimeOpen } from '@/shared/api/ws'
 import DurationField from './components/DurationField.vue'
 import SettingRow from './components/SettingRow.vue'
@@ -34,7 +34,11 @@ const invalid = reactive(new Set<string>())
 /** Bumped whenever the draft is replaced wholesale, so fields drop text they could not parse. */
 const resetKey = ref(0)
 
+/** The settings the draft was started from: what "my changes" are measured against. */
+let base = structuredClone(store.settings) as Settings
+
 function replaceDraft(next: Settings) {
+  base = structuredClone(next) as Settings
   draft.value = structuredClone(next) as Settings
   invalid.clear()
   resetKey.value += 1
@@ -65,8 +69,11 @@ function useTheirs() {
 }
 
 function keepMine() {
-  // Saving now replaces the newer settings with this draft.
-  draft.value = { ...draft.value, version: store.settings.version }
+  // The newer settings plus only what this draft changed: another tab's change to a field this
+  // draft never touched is kept, not silently reverted on save.
+  const theirs = structuredClone(store.settings) as Settings
+  draft.value = mergeSettings(base, JSON.parse(JSON.stringify(draft.value)) as Settings, theirs)
+  base = theirs
   remoteChanged.value = false
 }
 

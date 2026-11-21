@@ -224,3 +224,50 @@ describe('new lot from a bid (nit)', () => {
     expect([...value]).toHaveLength(200)
   })
 })
+
+describe('focus after the last queued bid goes (QA NEW-A1)', () => {
+  it('moves to "Add bid", not the page, when the only card is placed from its menu', async () => {
+    const s = sampleState()
+    s.pending = [bid('q-1', 10, { message: 'x', fromQueue: true, nickname: 'solo' })]
+    const { wrapper, fake } = await mountBoard({ state: s })
+    document.body.append(wrapper.element)
+    const trigger = cards(wrapper)[0]!.get('[data-test="bid-place"]').element as HTMLButtonElement
+    trigger.focus()
+    trigger.click()
+    await flushPromises()
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(
+      document.querySelector('[role="dialog"][data-owner]')?.contains(document.activeElement),
+    ).toBe(true)
+    fake.events('auc-1', [
+      {
+        seq: 13,
+        type: 'BidRemoved',
+        at: '',
+        actor: { kind: 'streamer' },
+        ops: [{ op: 'bid.remove', bidId: 'q-1' }],
+      },
+    ])
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="queue-add-toggle"]').element)
+  })
+
+  it('also when the only card is deleted from its own button', async () => {
+    const s = sampleState()
+    s.pending = [bid('q-1', 10, { message: 'x', fromQueue: true, nickname: 'solo' })]
+    const { wrapper, fake } = await mountBoard({ state: s })
+    document.body.append(wrapper.element)
+    ;(cards(wrapper)[0]!.get('[data-test="bid-delete"]').element as HTMLButtonElement).focus()
+    fake.events('auc-1', [
+      {
+        seq: 13,
+        type: 'BidRemoved',
+        at: '',
+        actor: { kind: 'streamer' },
+        ops: [{ op: 'bid.remove', bidId: 'q-1' }],
+      },
+    ])
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="queue-add-toggle"]').element)
+  })
+})

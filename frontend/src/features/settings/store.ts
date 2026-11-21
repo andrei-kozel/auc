@@ -61,6 +61,30 @@ export function withDefaults(value: unknown): Settings {
   return merge(defaultSettings() as unknown as Plain, value) as unknown as Settings
 }
 
+/**
+ * Three-way merge for "Keep my changes": `theirs` (the newer settings) plus only the fields this
+ * draft changed since `base` (the version it was edited from). Plain objects merge per field,
+ * anything else (numbers, strings, arrays such as the custom types) counts as one value. Where
+ * both sides changed a field, `mine` wins: that is what keeping my changes means. The result
+ * carries `theirs`' version, so saving it is not refused as stale.
+ */
+export function mergeSettings(base: Settings, mine: Settings, theirs: Settings): Settings {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const merge = (b: unknown, m: unknown, t: unknown): unknown => {
+    if (isPlain(b) && isPlain(m) && isPlain(t)) {
+      const out: Plain = { ...t }
+      for (const key of new Set([...Object.keys(m), ...Object.keys(b)])) {
+        if (!(key in m)) continue
+        out[key] = merge(b[key], m[key], t[key])
+      }
+      return out
+    }
+    return same(m, b) ? t : m
+  }
+  const merged = merge(base, mine, theirs) as Settings
+  return JSON.parse(JSON.stringify({ ...merged, version: theirs.version })) as Settings
+}
+
 /** The save lost a race with another tab: the store now holds the newer settings. */
 export class SettingsConflictError extends Error {
   override readonly name = 'SettingsConflictError'

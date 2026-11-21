@@ -383,4 +383,67 @@ describe('SettingsView', () => {
       )
     })
   })
+
+  describe('"Keep my changes" merges instead of overwriting (QA re-check)', () => {
+    function server() {
+      let current = { ...defaultSettings(), version: 1 }
+      const api = mockApi({
+        'GET /api/v1/settings': () => json(200, current),
+        'PUT /api/v1/settings': (r) => {
+          const body = r.body as typeof current
+          if (body.version !== current.version)
+            return json(409, { code: 'conflict', message: 'stale' })
+          current = { ...body, version: current.version + 1 }
+          return json(200, current)
+        },
+      })
+      /** Another tab saves: turns on "Show total running time". */
+      const otherTab = () => {
+        current = {
+          ...current,
+          version: current.version + 1,
+          timer: { ...current.timer, showTotalTime: true },
+        }
+      }
+      return { api, otherTab }
+    }
+    const lastPut = (requests: { method: string; body?: unknown }[]) =>
+      lastOf(requests.filter((r) => r.method === 'PUT'))?.body as ReturnType<typeof defaultSettings>
+
+    it('keeps the other tab’s change to a field this tab did not touch', async () => {
+      const { api, otherTab } = server()
+      const { wrapper } = await mountView(SettingsView, '/settings', { me })
+      await flushPromises()
+      await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+      otherTab()
+      emitSettingsChanged(2)
+      await flushPromises()
+      await wrapper.get('[data-test="settings-remote"]').findAll('button')[1]!.trigger('click')
+      await wrapper.get('[data-test="settings-save"]').trigger('click')
+      await flushPromises()
+      const put = lastPut(api.requests)
+      expect(put.version).toBe(2)
+      expect(put.display.pinning).toBe(false)
+      expect(put.timer.showTotalTime).toBe(true)
+      expect(lastOf(useToast().toasts)?.message).toBe('Settings saved.')
+    })
+
+    it('after a 409 on Save, keeping my changes merges the same way', async () => {
+      const { api, otherTab } = server()
+      const { wrapper } = await mountView(SettingsView, '/settings', { me })
+      await flushPromises()
+      await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+      otherTab() // no message arrives: the save finds out
+      await wrapper.get('[data-test="settings-save"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-test="settings-remote"]').exists()).toBe(true)
+      await wrapper.get('[data-test="settings-remote"]').findAll('button')[1]!.trigger('click')
+      await wrapper.get('[data-test="settings-save"]').trigger('click')
+      await flushPromises()
+      const put = lastPut(api.requests)
+      expect(put.version).toBe(2)
+      expect(put.display.pinning).toBe(false)
+      expect(put.timer.showTotalTime).toBe(true)
+    })
+  })
 })

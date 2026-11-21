@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { json, mockApi } from '@/__tests__/fetchMock'
-import { SettingsConflictError, defaultSettings, useSettingsStore, withDefaults } from '../store'
+import {
+  SettingsConflictError,
+  defaultSettings,
+  mergeSettings,
+  useSettingsStore,
+  withDefaults,
+} from '../store'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -133,5 +139,37 @@ describe('settings store', () => {
       SettingsConflictError,
     )
     expect(requests.find((r) => r.method === 'PUT')?.body).toMatchObject({ version: 1 })
+  })
+})
+
+describe('mergeSettings (Keep my changes)', () => {
+  const base = { ...defaultSettings(), version: 1 }
+  const with_ = (change: (s: ReturnType<typeof defaultSettings>) => void, version = 1) => {
+    const copy = structuredClone({ ...base, version })
+    change(copy)
+    return copy
+  }
+
+  it('keeps the other tab’s change to a field this draft did not touch', () => {
+    const mine = with_((s) => (s.display.pinning = false))
+    const theirs = with_((s) => (s.timer.showTotalTime = true), 2)
+    const merged = mergeSettings(base, mine, theirs)
+    expect(merged.version).toBe(2)
+    expect(merged.display.pinning).toBe(false)
+    expect(merged.timer.showTotalTime).toBe(true)
+  })
+
+  it('takes mine where both changed the same field', () => {
+    const mine = with_((s) => (s.timer.stepMs = 30_000))
+    const theirs = with_((s) => (s.timer.stepMs = 120_000), 2)
+    expect(mergeSettings(base, mine, theirs).timer.stepMs).toBe(30_000)
+  })
+
+  it('treats lists such as custom types as one value', () => {
+    const mine = with_((s) => (s.auctionTypes = [{ id: 'a', name: 'A' }]))
+    const theirs = with_((s) => (s.auctionTypes = [{ id: 'b', name: 'B' }]), 2)
+    expect(mergeSettings(base, mine, theirs).auctionTypes).toEqual([{ id: 'a', name: 'A' }])
+    const untouched = with_(() => {})
+    expect(mergeSettings(base, untouched, theirs).auctionTypes).toEqual([{ id: 'b', name: 'B' }])
   })
 })
