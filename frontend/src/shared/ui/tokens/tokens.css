@@ -26,6 +26,8 @@
   --font-size-8xl: 36px;
   --font-size-9xl: 44px;
   --font-size-timer: 92px;
+  /* Login hero tagline ("Let chat decide."), fluid as drawn on the "10 Login" board */
+  --font-size-hero: clamp(40px, 6vw, 88px);
 
   --font-weight-regular: 400;
   --font-weight-medium: 500;
@@ -37,11 +39,13 @@
   --line-height-tight: 1.1;
   --line-height-heading: 1.25;
   --line-height-body: 1.45;
+  --line-height-hero: 0.95;
 
   --letter-spacing-timer: -0.03em;
   --letter-spacing-display: -0.01em;
   --letter-spacing-label: 0.06em;
   --letter-spacing-mask: 0.2em;
+  --letter-spacing-hero: -0.02em;
 
   /* Type roles (size / weight) as drawn on the "Type" card */
   --text-timer-size: var(--font-size-timer);
@@ -92,6 +96,8 @@
   --icon-size-md: 16px;
   --icon-size-lg: 18px;
   --icon-size-xl: 24px;
+  --logo-mark-md: 30px;
+  --logo-mark-lg: 36px;
   --border-width: 1px;
   --border-width-strong: 2px;
 

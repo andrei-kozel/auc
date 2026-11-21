@@ -4,7 +4,7 @@ The Vue implementation of the auc UI design: tokens, fonts and base components i
 `frontend/src/shared/ui/`, and a living style guide at **`/design-system`** (dev builds only:
 `npm run dev`, then open <http://localhost:5173/design-system>).
 
-Part of the M0/M1 UI foundations (no ROADMAP ID of its own yet; it unblocks M1-05).
+Roadmap story M0-09 (done); it unblocks M1-05.
 
 ## Source
 
@@ -116,7 +116,9 @@ anything shown on stream). Use tabular figures (`.a-num`) for every number that 
 | Label | `.a-text-label` | 11 / 700, +0.06em, uppercase | DM Sans |
 
 Size scale: `--font-size-2xs` 10 · `xs` 11 · `sm` 12 · `md` 13 · `base` 14 · `lg` 15 · `xl` 16 ·
-`2xl` 18 · `3xl` 20 · `4xl` 22 · `5xl` 26 · `6xl` 28 · `7xl` 30 · `8xl` 36 · `9xl` 44 · `timer` 92.
+`2xl` 18 · `3xl` 20 · `4xl` 22 · `5xl` 26 · `6xl` 28 · `7xl` 30 · `8xl` 36 · `9xl` 44 · `timer` 92 ·
+`hero` clamp(40px, 6vw, 88px) (login tagline, with `--line-height-hero` 0.95 and
+`--letter-spacing-hero` −0.02em; the board's clamp starts at 48 px, lowered so it fits at 360 px).
 Weights: 400, 500, 600, 700, 800.
 
 ### Spacing, radius, sizes
@@ -126,6 +128,7 @@ Weights: 400, 500, 600, 700, 800.
 | Radius | `--radius-xs` 6 (chip, skeleton) · `sm` 10 (tooltip) · `control` 12 (inputs, rows) · `md` 14 (toast, option card) · `inner` 16 (bid card, popover) · `banner` 18 (banner, KPI) · `lg` 22 (card) · `xl` 28 (panel, modal) · `pill` 999 |
 | Control height | `--control-height-xs` 24 · `sm` 32 · `md` 44 · `lg` 52 |
 | Icon size | `--icon-size-xs` 12 · `sm` 14 · `md` 16 · `lg` 18 · `xl` 24 |
+| Logo mark | `--logo-mark-md` 30 (headers, "10b Onboarding") · `--logo-mark-lg` 36 ("10 Login" hero) |
 | Focus | 2 px solid `--focus-ring-color` (= accent-fg), offset 2 px, on `:focus-visible` |
 | Layers | `--z-raised` 1 · `sticky` 10 · `dropdown` 20 · `overlay` 40 · `modal` 50 · `popover` 60 · `toast` 70 · `tooltip` 80 |
 | Layout | `--layout-max-width` 1280 · `--layout-gutter` 16 |
@@ -191,6 +194,7 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | `ATooltip` | `text` or `content` slot, `placement`, `delay`, `open`, `width` | | Default slot gets `describedBy` — bind it to the trigger's `aria-describedby`; shows on hover (delayed) and focus, Esc hides |
 | `AIcon` | `name` **req**, `size`, `label`, `strokeWidth` | | 51 icons; decorative unless `label` is given |
 | `ASpinner` | `size`, `label` | | Used by `AButton loading` |
+| `ALogo` | `label` **req** (wordmark, from i18n), `size` md·lg, `tone` accent·inherit | | Star mark from the Login/Onboarding boards; the mark is aria-hidden |
 
 Tests (Vitest, `__tests__/` next to each component) cover AButton, AInput, ACheckbox, ASwitch,
 ASlider, AStepper, ASegmented, ATabs, AModal, APopover, ATooltip, toasts, AScore, ATimer,
