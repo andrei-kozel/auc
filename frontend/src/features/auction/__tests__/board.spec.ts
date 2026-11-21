@@ -260,4 +260,20 @@ describe('auction board', () => {
     const { wrapper } = await mountBoard({ state: custom })
     expect(wrapper.get('[data-test="auction-type"]').text()).toBe('Board games')
   })
+
+  it('warns when the bid or lot limit is reached (M1-12)', async () => {
+    const limited = sampleState()
+    limited.limits = { maxBids: 9, maxLots: 4 }
+    const { wrapper } = await mountBoard({ state: limited })
+    expect(wrapper.get('[data-test="limit-bids"]').text()).toContain('limit of 9 bids')
+    expect(wrapper.get('[data-test="limit-lots"]').text()).toContain('limit of 4 lots')
+    expect(wrapper.get('[data-test="summary-bids"]').text()).toContain('9 of 9')
+    expect(wrapper.get('[data-test="summary-bids"]').text()).toContain('Limit reached')
+  })
+
+  it('no limit banners below the limits', async () => {
+    const { wrapper } = await mountBoard()
+    expect(wrapper.find('[data-test="limit-bids"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="limit-lots"]').exists()).toBe(false)
+  })
 })

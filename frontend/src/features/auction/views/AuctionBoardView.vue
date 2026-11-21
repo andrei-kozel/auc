@@ -200,6 +200,23 @@ onBeforeUnmount(() => {
 
         <BoardSummary :hide-amounts="display.hideAmounts" />
 
+        <template v-if="store.isLive && store.live.limits">
+          <ABanner
+            v-if="store.bidCount >= store.live.limits.maxBids"
+            tone="warning"
+            data-test="limit-bids"
+          >
+            {{ t('limits.bidsReached', { max: fmt.num(store.live.limits.maxBids) }) }}
+          </ABanner>
+          <ABanner
+            v-if="store.lotCount >= store.live.limits.maxLots"
+            tone="warning"
+            data-test="limit-lots"
+          >
+            {{ t('limits.lotsReached', { max: fmt.num(store.live.limits.maxLots) }) }}
+          </ABanner>
+        </template>
+
         <div class="board__grid">
           <section class="board__lots" aria-labelledby="lots-title">
             <div class="board__lots-head">

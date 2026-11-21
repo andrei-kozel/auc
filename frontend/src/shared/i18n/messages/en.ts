@@ -631,6 +631,12 @@ const en = {
     signedInAs: "Signed in as {name} ({'@'}{handle}).",
     manage: 'Sessions and log out',
   },
+  limits: {
+    bidsReached:
+      'This auction has reached its limit of {max} bids. New bids and amounts are refused; ending it or clearing lots frees room.',
+    lotsReached:
+      'This auction has reached its limit of {max} lots. Merge or delete lots to add new ones.',
+  },
 }
 
 export type MessageSchema = typeof en
