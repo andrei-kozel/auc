@@ -77,10 +77,13 @@ func RealIP(logger *slog.Logger, trusted []netip.Prefix, header string) Middlewa
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ip := peerIP(r.RemoteAddr)
 			if header != "" && ip.IsValid() && isTrusted(ip, trusted) {
-				v := strings.TrimSpace(r.Header.Get(header))
+				// Every line of the header counts: a second line (or a list) means the value is
+				// not one address a proxy wrote (M1 review L4).
+				vals := r.Header.Values(header)
+				v := strings.TrimSpace(strings.Join(vals, ","))
 				switch {
 				case v == "":
-				case strings.Contains(v, ","):
+				case len(vals) > 1 || strings.Contains(v, ","):
 					if logger != nil {
 						warn.Do(func() {
 							logger.WarnContext(r.Context(), "client IP header holds a list; using the peer address. CLIENT_IP_HEADER must name a single-address header such as CF-Connecting-IP",
@@ -148,8 +151,12 @@ func Recover(logger *slog.Logger) Middleware {
 				if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 					panic(v)
 				}
+				route := r.Pattern
+				if holder, ok := r.Context().Value(keyRoute).(*string); ok && *holder != "" {
+					route = *holder // the inner route InnerRoute matched (M1 review L5)
+				}
 				logger.ErrorContext(r.Context(), "panic in handler", "panic", v, "request_id", RequestID(r.Context()),
-					"route", r.Pattern, "stack", string(debug.Stack()))
+					"route", route, "stack", string(debug.Stack()))
 				WriteError(w, http.StatusInternalServerError, "internal", "internal error")
 			}()
 			next.ServeHTTP(w, r)

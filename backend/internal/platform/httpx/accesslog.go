@@ -104,8 +104,11 @@ func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, errors.New("httpx: underlying ResponseWriter cannot hijack")
 	}
-	s.hijacked = true
-	return hj.Hijack()
+	conn, rw, err := hj.Hijack()
+	if err == nil {
+		s.hijacked = true
+	}
+	return conn, rw, err
 }
 
 func (s *statusRecorder) statusCode() int {
@@ -131,9 +134,12 @@ func logMethod(m string) string {
 // request never sees the inner pattern by itself.
 func InnerRoute(mux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Deferred, so a panicking handler is still logged under its route (M1 review L5).
+		defer func() {
+			if holder, ok := r.Context().Value(keyRoute).(*string); ok && r.Pattern != "" {
+				*holder = r.Pattern
+			}
+		}()
 		mux.ServeHTTP(w, r) // ServeMux sets r.Pattern on the request it is given
-		if holder, ok := r.Context().Value(keyRoute).(*string); ok && r.Pattern != "" {
-			*holder = r.Pattern
-		}
 	})
 }

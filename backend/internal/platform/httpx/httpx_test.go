@@ -1,9 +1,12 @@
 package httpx
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -335,5 +338,56 @@ func TestAccessLogNamesNestedRoute(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/v1/auctions/abc/commands", nil))
 	if out := buf.String(); !strings.Contains(out, `"route":"POST /api/v1/auctions/{id}/commands"`) {
 		t.Fatalf("nested route not logged:\n%s", out)
+	}
+}
+
+// M1 review L4: a header sent on two lines is not one address a proxy wrote.
+func TestRealIPRefusesMultiLineHeader(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	var got netip.Addr
+	h := RealIP(nil, trusted, "CF-Connecting-IP")(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = ClientIP(r.Context())
+	}))
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "10.1.2.3:5555"
+	r.Header.Add("CF-Connecting-IP", "6.6.6.6")
+	r.Header.Add("CF-Connecting-IP", "203.0.113.7")
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if got.String() != "10.1.2.3" {
+		t.Fatalf("two header lines: ClientIP = %s, want the peer", got)
+	}
+}
+
+// M1 review L5: a panic inside a nested mux is logged (access log and panic line) under the
+// inner route.
+func TestPanicInNestedRouteKeepsTheRoute(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	inner := http.NewServeMux()
+	inner.HandleFunc("POST /api/v1/auctions/{id}/commands", func(http.ResponseWriter, *http.Request) { panic("boom") })
+	root := http.NewServeMux()
+	root.Handle("/api/v1/", InnerRoute(inner))
+	h := Chain(root, AccessLog(logger, AccessLogOptions{}), Recover(logger))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/auctions/abc/commands", nil))
+	if rec.Code != 500 {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if n := strings.Count(buf.String(), `"route":"POST /api/v1/auctions/{id}/commands"`); n != 2 {
+		t.Fatalf("inner route logged %d times, want 2 (panic + access log):\n%s", n, buf.String())
+	}
+}
+
+type failingHijacker struct{ http.ResponseWriter }
+
+func (failingHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return nil, nil, errors.New("no")
+}
+
+// Nit: a failed hijack does not mark the request as upgraded.
+func TestStatusRecorderHijackFailure(t *testing.T) {
+	s := &statusRecorder{ResponseWriter: failingHijacker{httptest.NewRecorder()}}
+	if _, _, err := s.Hijack(); err == nil || s.hijacked {
+		t.Fatalf("err %v, hijacked %v", err, s.hijacked)
 	}
 }

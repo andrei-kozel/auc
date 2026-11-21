@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -44,10 +45,18 @@ func Open(ctx context.Context, url string, opts Options) (*pgxpool.Pool, error) 
 	if timeout == 0 {
 		timeout = 5 * time.Second
 	}
-	cfg.ConnConfig.RuntimeParams["statement_timeout"] = fmt.Sprint(timeout.Milliseconds())
+	stmt, err := millis(timeout)
+	if err != nil {
+		return nil, fmt.Errorf("db: statement timeout: %w", err)
+	}
+	cfg.ConnConfig.RuntimeParams["statement_timeout"] = stmt
 	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "30000"
-	if opts.LockTimeout > 0 {
-		cfg.ConnConfig.RuntimeParams["lock_timeout"] = fmt.Sprint(opts.LockTimeout.Milliseconds())
+	if opts.LockTimeout != 0 {
+		lock, err := millis(opts.LockTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("db: lock timeout: %w", err)
+		}
+		cfg.ConnConfig.RuntimeParams["lock_timeout"] = lock
 	}
 	if opts.ApplicationName != "" {
 		cfg.ConnConfig.RuntimeParams["application_name"] = opts.ApplicationName
@@ -64,6 +73,19 @@ func Open(ctx context.Context, url string, opts Options) (*pgxpool.Pool, error) 
 		return nil, fmt.Errorf("db: ping %s:%d: %w", cfg.ConnConfig.Host, cfg.ConnConfig.Port, err)
 	}
 	return pool, nil
+}
+
+// millis is a positive timeout as a server parameter in whole milliseconds, rounded up: a
+// sub-millisecond value must not become "0", which disables the timeout (M0 L9).
+func millis(d time.Duration) (string, error) {
+	if d < 0 {
+		return "", fmt.Errorf("negative duration %s", d)
+	}
+	ms := d.Milliseconds()
+	if d%time.Millisecond != 0 {
+		ms++
+	}
+	return strconv.FormatInt(ms, 10), nil
 }
 
 // IsUniqueViolation reports whether err is a unique-constraint violation, optionally on the
