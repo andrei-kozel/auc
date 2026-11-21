@@ -1,22 +1,69 @@
-.PHONY: dev-deps backend frontend test lint build
+# Local development and CI entry points. `make help` lists targets.
+# Settings come from .env (copy .env.example); every variable is exported to the recipes.
+-include .env
+export
 
-dev-deps:            ## start Postgres and Redis
-	docker compose up -d postgres redis
+AUC_PG_PORT ?= 5432
+AUC_TEST_DATABASE_URL ?= postgres://auc:auc@localhost:$(AUC_PG_PORT)/auc?sslmode=disable
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+GO_LDFLAGS := -X main.version=$(VERSION)
 
-backend:             ## run the Go API on :8080
-	cd backend && go run ./cmd/api
+.PHONY: help dev-deps backend frontend migrate migrate-status gen test test-integration \
+        lint vuln build docker keygen ci ci-backend ci-frontend
 
-frontend:            ## run the Vue dev server (proxies /api and /ws to :8080)
+help: ## list targets
+	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | column -t -s "$$(printf '\t')"
+
+dev-deps: ## start Postgres (add `--profile scale` in docker compose for Redis)
+	docker compose up -d --wait postgres
+
+backend: ## run the Go server (all roles) with .env
+	cd backend && go run -ldflags "$(GO_LDFLAGS)" ./cmd/api
+
+frontend: ## run the Vite dev server (proxies /api and /ws to AUC_API_URL)
 	cd frontend && npm run dev
 
-test:
+migrate: ## apply database migrations
+	cd backend && go run ./cmd/api migrate up
+
+migrate-status: ## list database migrations
+	cd backend && go run ./cmd/api migrate status
+
+gen: ## regenerate frontend API types from the Go DTOs
+	cd backend && go tool tygo generate
+
+test: ## unit tests (Go tests needing Postgres are skipped)
 	cd backend && go test ./...
 	cd frontend && npm run test:unit -- --run
 
-lint:
-	cd backend && go vet ./...
-	cd frontend && npm run lint
+test-integration: dev-deps ## all Go tests against the compose Postgres, with the race detector
+	cd backend && AUC_TEST_DATABASE_URL='$(AUC_TEST_DATABASE_URL)' go test -race -shuffle=on -count=1 ./...
 
-build:
-	cd backend && go build -o bin/api ./cmd/api
+lint: ## go vet, gofmt check and frontend linters (no auto-fix)
+	cd backend && go vet ./... && test -z "$$(gofmt -l .)" || (gofmt -l . && false)
+	cd frontend && npm run lint:ci
+
+vuln: ## scan Go dependencies for known vulnerabilities
+	cd backend && go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+build: ## build the server binary and the frontend bundle
+	cd backend && go build -trimpath -ldflags "-s -w $(GO_LDFLAGS)" -o bin/api ./cmd/api
 	cd frontend && npm run build
+
+docker: ## build the production image
+	docker build --build-arg VERSION=$(VERSION) -t auc-api:$(VERSION) backend
+
+keygen: ## print a new ENCRYPTION_KEY entry
+	@cd backend && go run ./cmd/api keygen k1
+
+ci: ci-backend ci-frontend ## run what CI runs (needs the compose Postgres)
+
+ci-backend: dev-deps
+	cd backend && go mod tidy -diff
+	cd backend && go tool tygo generate && git diff --exit-code -- ../frontend/src/shared/api/generated
+	cd backend && go vet ./... && test -z "$$(gofmt -l .)"
+	cd backend && AUC_TEST_DATABASE_URL='$(AUC_TEST_DATABASE_URL)' go test -race -shuffle=on -count=1 ./...
+	$(MAKE) vuln
+
+ci-frontend:
+	cd frontend && npm ci && npm run lint:ci && npm run type-check && npm run test:unit -- --run && npm run build-only
