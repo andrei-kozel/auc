@@ -21,6 +21,8 @@ const cursor = ref<string | undefined>()
 const status = ref<'loading' | 'ready' | 'error'>('loading')
 const loadingMore = ref(false)
 const failure = ref('')
+/** Why the last "Load more" failed; the list and the button (to retry) stay. */
+const moreFailure = ref('')
 
 async function fetchPage(after?: string): Promise<AuctionList> {
   const query = new URLSearchParams({ status: 'ended', limit: '20' })
@@ -42,14 +44,15 @@ async function load() {
 }
 
 async function loadMore() {
-  if (!cursor.value) return
+  if (!cursor.value || loadingMore.value) return
   loadingMore.value = true
+  moreFailure.value = ''
   try {
     const page = await fetchPage(cursor.value)
     items.value = [...items.value, ...(page.items ?? [])]
     cursor.value = page.nextCursor || undefined
   } catch (error) {
-    failure.value = apiErrorMessage(error, t)
+    moreFailure.value = apiErrorMessage(error, t)
   } finally {
     loadingMore.value = false
   }
@@ -98,9 +101,11 @@ onMounted(load)
           <li v-for="item in items" :key="item.id" class="history__item" data-test="history-item">
             <div class="history__main">
               <h2 class="history__name">
-                <RouterLink :to="`/history/${item.id}`" class="history__link">{{
-                  item.name
-                }}</RouterLink>
+                <RouterLink
+                  :to="{ name: 'history-result', params: { id: item.id } }"
+                  class="history__link"
+                  >{{ item.name }}</RouterLink
+                >
               </h2>
               <p class="history__meta">
                 <AChip :type="chipType(item.type)">{{
@@ -149,6 +154,9 @@ onMounted(load)
             </div>
           </li>
         </ul>
+        <ABanner v-if="moreFailure" tone="danger" compact data-test="history-more-error">
+          {{ t('history.loadMoreFailed') }} {{ moreFailure }}
+        </ABanner>
         <AButton
           v-if="cursor"
           variant="secondary"

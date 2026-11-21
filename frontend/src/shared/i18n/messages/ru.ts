@@ -501,6 +501,7 @@ const ru: MessageSchema = {
     noWinner: 'Без победителя',
     counts: '{lots} · {bids} · {total} б.',
     open: 'Открыть {name}',
+    loadMoreFailed: 'Не удалось загрузить ещё аукционы.',
     loadMore: 'Показать ещё',
     back: 'Все аукционы',
     resultLoadFailed: 'Не удалось загрузить этот аукцион.',

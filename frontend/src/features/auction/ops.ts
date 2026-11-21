@@ -238,17 +238,20 @@ class Draft {
   }
 
   rename(names: Record<string, string>): void {
+    // Own keys only: a participant id like "toString" must not find Object.prototype members.
+    const nameOf = (id: string): string | undefined =>
+      Object.prototype.hasOwnProperty.call(names, id) ? names[id] : undefined
     const rename = (bid: Bid): Bid => {
-      const nickname = names[bid.participantId]
+      const nickname = nameOf(bid.participantId)
       return nickname === undefined || nickname === bid.nickname ? bid : { ...bid, nickname }
     }
-    if (this.pending.some((bid) => names[bid.participantId] !== undefined)) {
+    if (this.pending.some((bid) => nameOf(bid.participantId) !== undefined)) {
       this.pending = this.pending.map(rename)
       this.pendingCopied = true
     }
     for (const id of this.order) {
       const lot = this.lots[id]
-      if (!lot || !lot.bids.some((bid) => names[bid.participantId] !== undefined)) continue
+      if (!lot || !lot.bids.some((bid) => nameOf(bid.participantId) !== undefined)) continue
       this.writableLots()[id] = { ...lot, bids: lot.bids.map(rename) }
       this.freshLots.add(id)
     }

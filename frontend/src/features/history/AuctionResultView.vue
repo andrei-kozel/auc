@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
 import { ABanner, AButton, AChip, ASkeleton, ATable, ATd, ATh, ATr } from '@/shared/ui'
@@ -24,6 +24,8 @@ const router = useRouter()
 const state = shallowRef<AuctionState | null>(null)
 const status = ref<'loading' | 'ready' | 'error'>('loading')
 const failure = ref('')
+/** The error may go away by itself (network, server busy): offer Retry. */
+const retryable = ref(false)
 
 const lots = computed<Lot[]>(() =>
   state.value ? visibleLots(state.value.lots, { pinning: false, lotSort: 'amount' }) : [],
@@ -39,18 +41,31 @@ const bidCount = computed(() =>
 )
 const total = computed(() => lots.value.reduce((s, lot) => s + lot.total, 0))
 
+let request: AbortController | undefined
+
 async function load(id: string) {
+  // Only the latest request may answer: /history/a1 → /history/a2 must never show a1 under a2.
+  request?.abort()
+  const mine = new AbortController()
+  request = mine
   status.value = 'loading'
   try {
-    state.value = await api.get<AuctionState>(`/api/v1/auctions/${encodeURIComponent(id)}`)
+    const result = await api.get<AuctionState>(`/api/v1/auctions/${encodeURIComponent(id)}`, {
+      signal: mine.signal,
+    })
+    if (request !== mine) return
+    state.value = result
     status.value = 'ready'
   } catch (error) {
-    failure.value =
-      isApiError(error, CodeAuctionNotFound) || isApiError(error, CodeNotFound)
-        ? t('history.notFound')
-        : isApiError(error) && error.status === 403
-          ? t('board.forbidden')
-          : `${t('history.resultLoadFailed')} ${apiErrorMessage(error, t)}`
+    if (request !== mine || mine.signal.aborted) return
+    const notFound = isApiError(error, CodeAuctionNotFound) || isApiError(error, CodeNotFound)
+    const forbidden = isApiError(error) && error.status === 403
+    failure.value = notFound
+      ? t('history.notFound')
+      : forbidden
+        ? t('board.forbidden')
+        : `${t('history.resultLoadFailed')} ${apiErrorMessage(error, t)}`
+    retryable.value = !notFound && !forbidden
     status.value = 'error'
   }
 }
@@ -60,6 +75,11 @@ watch(
   (id) => void load(id),
   { immediate: true },
 )
+
+onBeforeUnmount(() => {
+  request?.abort()
+  request = undefined
+})
 
 function exportLots() {
   const auction = meta.value
@@ -94,9 +114,14 @@ function chanceText(lot: Lot): string {
         <ASkeleton v-for="n in 5" :key="n" shape="block" height="40px" />
       </section>
 
-      <ABanner v-else-if="status === 'error'" tone="danger" data-test="result-error">{{
-        failure
-      }}</ABanner>
+      <ABanner v-else-if="status === 'error'" tone="danger" data-test="result-error"
+        >{{ failure }}
+        <template v-if="retryable" #actions>
+          <AButton variant="secondary" size="sm" data-test="result-retry" @click="load(id)">{{
+            t('common.retry')
+          }}</AButton>
+        </template>
+      </ABanner>
 
       <template v-else-if="state && meta">
         <header class="result__header">
@@ -167,6 +192,7 @@ function chanceText(lot: Lot): string {
               variant="secondary"
               size="sm"
               icon-start="external-link"
+              :disabled="lots.length === 0"
               data-test="result-export"
               @click="exportLots"
             >

@@ -93,3 +93,34 @@ describe('sendCommand', () => {
     expect(retries).toEqual([1, 2])
   })
 })
+
+describe('retry.sleep (M29)', () => {
+  it('rejects at once when the signal is already aborted', async () => {
+    const controller = new AbortController()
+    controller.abort(new DOMException('gone', 'AbortError'))
+    const started = Date.now()
+    await expect(realSleep(10_000, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
+
+  it('rejects when aborted while waiting', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const sleeping = realSleep(10_000, controller.signal)
+    controller.abort(new DOMException('gone', 'AbortError'))
+    await expect(sleeping).rejects.toMatchObject({ name: 'AbortError' })
+    vi.useRealTimers()
+  })
+
+  it('removes its abort listener once it resolved', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const remove = vi.spyOn(controller.signal, 'removeEventListener')
+    const sleeping = realSleep(100, controller.signal)
+    await vi.advanceTimersByTimeAsync(100)
+    await expect(sleeping).resolves.toBeUndefined()
+    expect(remove).toHaveBeenCalledWith('abort', expect.any(Function))
+    controller.abort()
+    vi.useRealTimers()
+  })
+})

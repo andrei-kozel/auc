@@ -500,6 +500,7 @@ const en = {
     noWinner: 'No winner',
     counts: '{lots} · {bids} · {total} pts',
     open: 'Open {name}',
+    loadMoreFailed: 'Couldn’t load more auctions.',
     loadMore: 'Load more',
     back: 'All auctions',
     resultLoadFailed: 'Couldn’t load this auction.',

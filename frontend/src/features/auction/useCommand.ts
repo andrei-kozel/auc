@@ -46,6 +46,9 @@ export function useCommand() {
         },
       })
     } catch (error) {
+      // The caller gave up on this command (its signal aborted): nothing to tell the user.
+      if (options.signal?.aborted || (error instanceof DOMException && error.name === 'AbortError'))
+        return undefined
       options.onError?.(error)
       const specific = isApiError(error) ? options.errors?.[error.code] : undefined
       const sessionEnded = isUnauthorized(error)
