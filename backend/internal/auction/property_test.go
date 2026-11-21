@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -159,15 +160,16 @@ func (g *generator) lotIDs(n int) []string {
 }
 
 // maybeInject sometimes puts a paid (Twitch) bid into the queue, as the M3 inbox will, so
-// the returns-to-queue rules are exercised with non-manual bids too.
-func (g *generator) maybeInject() {
+// the returns-to-queue rules are exercised with non-manual bids too. It reports the event.
+func (g *generator) maybeInject() (Event, bool) {
 	if g.rng.IntN(12) != 0 || g.h.state.Status != StatusLive || g.h.state.BidCount >= g.h.ent.maxBids() {
-		return
+		return Event{}, false
 	}
 	g.paid++
 	b := Bid{ID: fmt.Sprintf("paid-%d", g.paid), ParticipantID: fmt.Sprint("p-viewer-", g.rng.IntN(4)),
 		Amount: int64(g.rng.IntN(900) + 1), Source: SourceTwitch, CreatedAt: g.h.now}
 	g.h.inject(BidQueued{Bid: b, Index: len(g.h.state.Pending)})
+	return g.h.log[len(g.h.log)-1], true
 }
 
 // maybePlacePaid sometimes puts a paid bid straight onto a lot, as a BidPlaced no command
@@ -547,7 +549,16 @@ func undoNewestSeeds(t *testing.T, mu *sync.Mutex, undone map[EventType]int) {
 			t.Parallel()
 			g := newGenerator(t, seed)
 			for step := range 60 {
-				g.maybeInject()
+				if queued, ok := g.maybeInject(); ok {
+					// Its arrival in the queue cannot be undone either (M1 review H1).
+					before := g.h.state.Clone()
+					if _, err := g.h.undo(streamer, queued.Seq); CodeOf(err) != CodeNotInvertible {
+						t.Fatalf("step %d: undo of a paid BidQueued: err = %v, want not_invertible", step, err)
+					}
+					if !reflect.DeepEqual(before, g.h.state) {
+						t.Fatalf("step %d: a refused undo changed the state", step)
+					}
+				}
 				if paid, ok := g.maybePlacePaid(); ok {
 					// Its placement cannot be undone, and refusing must leave the state alone.
 					before := g.h.state.Clone()
@@ -703,3 +714,91 @@ func TestSnapshotJSONRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+// TestPropertyUndoNeverLosesPaidBids injects paid bids into the queue and onto lots (as the
+// M3 inbox and integrations will) among random commands, then undoes random old events with
+// their dependents, by the streamer and by a moderator with Undo others. A paid bid may move
+// between lots and the queue or be split, but no undo ever takes paid points out of the
+// auction (ADR-0004 "bids
+// are never lost"; M1 review H1). Undoing a group that holds a paid arrival is refused.
+func TestPropertyUndoNeverLosesPaidBids(t *testing.T) {
+	var undos, refused atomicCounter
+	t.Run("seeds", func(t *testing.T) {
+		for seed := range uint64(150) {
+			t.Run(fmt.Sprint("seed-", seed), func(t *testing.T) {
+				t.Parallel()
+				g := newGenerator(t, seed+9_000)
+				h := g.h
+				for step := range 80 {
+					g.maybeInject()
+					g.maybePlacePaid()
+					actor, cmd := g.command()
+					_, _ = h.try(actor, cmd)
+					if h.state.Status != StatusLive || g.rng.IntN(3) != 0 {
+						continue
+					}
+					target := h.log[g.rng.IntN(len(h.log))]
+					if target.Causation != 0 {
+						continue
+					}
+					group := append([]int64{target.Seq}, dependents(h.log, []int64{target.Seq})...)
+					undoer := streamer
+					if g.rng.IntN(2) == 0 {
+						undoer = Actor{Kind: ActorModerator, ID: "mod-b", Permissions: PermChangeAmounts | PermUndoOthers}
+					}
+					paidBefore := paidPoints(h.state)
+					before := h.state.Clone()
+					_, err := h.undo(undoer, group...)
+					holdsPaid := slices.ContainsFunc(group, func(seq int64) bool { return isPaidArrival(h.log[seq-1]) })
+					if holdsPaid && CodeOf(err) != CodeNotInvertible {
+						t.Fatalf("step %d: undo %v holding a paid arrival by %s: err = %v, want not_invertible", step, group, undoer.ID, err)
+					}
+					if err != nil {
+						refused.add(1)
+						if !reflect.DeepEqual(before, h.state) {
+							t.Fatalf("step %d: a refused undo changed the state", step)
+						}
+						continue
+					}
+					undos.add(1)
+					// An undo may bring a deleted paid bid back, never take one away.
+					after := paidPoints(h.state)
+					for k, v := range paidBefore {
+						if after[k] < v {
+							t.Fatalf("step %d: undo %v lost paid points of %s: %d -> %d", step, group, k, v, after[k])
+						}
+					}
+				}
+			})
+		}
+	})
+	if undos.load() == 0 || refused.load() == 0 {
+		t.Fatalf("random undos: %d applied, %d refused; widen the generator", undos.load(), refused.load())
+	}
+}
+
+// paidPoints sums the paid bids in the auction (lots and queue) per payment: the parts of a
+// split paid bid count towards the original (TextKey), so undoing a split, which puts the
+// original back, keeps the sum.
+func paidPoints(s Auction) map[string]int64 {
+	out := map[string]int64{}
+	add := func(b Bid) {
+		if b.Source != SourceManual {
+			out[b.TextKey()] += b.Amount
+		}
+	}
+	for _, l := range s.Lots {
+		for _, b := range l.Bids {
+			add(b)
+		}
+	}
+	for _, b := range s.Pending {
+		add(b)
+	}
+	return out
+}
+
+type atomicCounter struct{ n atomic.Int64 }
+
+func (c *atomicCounter) add(d int64) { c.n.Add(d) }
+func (c *atomicCounter) load() int64 { return c.n.Load() }

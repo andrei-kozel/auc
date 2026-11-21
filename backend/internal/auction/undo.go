@@ -38,6 +38,13 @@ func Invert(e Event) ([]Command, error) {
 		}
 		return []Command{placeBidAt{LotID: p.LotID, Bid: p.Bid, Index: p.Index}}, nil
 	case BidQueued:
+		// Only queue.add queues a bid by command; a paid bid enters the queue from outside
+		// (the M3 inbox). Undoing its arrival would delete it without the Delete permission
+		// and lose the payment (ADR-0004 "bids are never lost"; M1 review H1). It leaves the
+		// queue only by being placed, split or deleted (queue.delete).
+		if p.Bid.Source != SourceManual {
+			return nil, errorf(CodeNotInvertible, "%s of a %s bid cannot be undone", e.Type, p.Bid.Source)
+		}
 		return []Command{removeQueued{BidID: p.Bid.ID}}, nil
 	case BidMoved:
 		return []Command{moveBid{BidID: p.BidID, To: p.From, PlacedBy: p.PlacedByFrom}}, nil
@@ -121,6 +128,10 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	for _, e := range log {
 		bySeq[e.Seq] = e
 	}
+	// Order of refusals: what can never be undone (not_invertible) before what this actor may
+	// not undo (forbidden) before what must be undone together (dependents), so a client is
+	// never asked to confirm dependents of an undo that would fail anyway (M1 review L21) and
+	// a paid bid's arrival is not_invertible for everyone (M1 review H1).
 	undone := undoneSeqs(log)
 	for _, seq := range targets {
 		e, ok := bySeq[seq]
@@ -132,7 +143,17 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 		case e.Causation != 0:
 			return nil, errorf(CodeNotInvertible, "event %d is part of an undo", seq)
 		}
-		if err := canUndo(e, ctx.Actor); err != nil {
+		if _, err := Invert(e); err != nil {
+			return nil, err
+		}
+	}
+	for _, e := range log {
+		if e.Seq > targets[0] && IsFinal(e.Type) {
+			return nil, errorf(CodeNotInvertible, "event %d (%s) is final; nothing before it can be undone", e.Seq, e.Type)
+		}
+	}
+	for _, seq := range targets {
+		if err := canUndo(bySeq[seq], ctx.Actor); err != nil {
 			return nil, err
 		}
 	}
@@ -145,11 +166,6 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	}
 	if len(missing) > 0 {
 		return nil, &DependentsError{Seqs: missing}
-	}
-	for _, e := range log {
-		if e.Seq > targets[0] && IsFinal(e.Type) {
-			return nil, errorf(CodeNotInvertible, "event %d (%s) is final; nothing before it can be undone", e.Seq, e.Type)
-		}
 	}
 
 	scratch := s.Clone()
@@ -187,7 +203,7 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 }
 
 // canUndo applies ADR-0004: undoing your own event needs the original permission; undoing
-// someone else's also needs Undo others.
+// someone else's also needs Undo others. DecideUndo has checked that e is invertible.
 func canUndo(e Event, actor Actor) error {
 	need, ok := eventPermission[e.Type]
 	if !ok {
