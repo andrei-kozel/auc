@@ -1,0 +1,158 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { useToast } from '@/shared/ui'
+import { lastOf } from '@/__tests__/fetchMock'
+import { cleanup, commands, mountBoard } from './boardHarness'
+import { draggingBid } from '../dragState'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  useToast().clearAll()
+})
+
+function cards(wrapper: Awaited<ReturnType<typeof mountBoard>>['wrapper']) {
+  return wrapper.findAll('[data-test="bid-card"]')
+}
+
+/** A DataTransfer stand-in (jsdom has none). */
+function dataTransfer() {
+  const data = new Map<string, string>()
+  return {
+    data,
+    get types() {
+      return [...data.keys()]
+    },
+    setData: (type: string, value: string) => void data.set(type, value),
+    getData: (type: string) => data.get(type) ?? '',
+    effectAllowed: 'none',
+    dropEffect: 'none',
+  }
+}
+
+describe('bid queue', () => {
+  it('lists queued bids in the chosen order and saves a new order to settings', async () => {
+    const { wrapper, api } = await mountBoard({
+      routes: {
+        'PUT /api/v1/settings': (request) =>
+          new Response(JSON.stringify({ ...(request.body as object), version: 1 }), {
+            status: 200,
+          }),
+      },
+    })
+    expect(cards(wrapper).map((c) => c.attributes('aria-label'))).toEqual([
+      'Bid of 1,500 pts from night_owl_ru',
+      'Bid of 600 pts from kira_m',
+      'Bid of 300 pts from pixel_pete',
+    ])
+    await wrapper.get('select[data-test="queue-sort"]').setValue('lowest')
+    await flushPromises()
+    expect(api.requests.find((r) => r.method === 'PUT')?.body).toMatchObject({
+      display: { queueSort: 'lowest' },
+    })
+    expect(cards(wrapper)[0]?.attributes('aria-label')).toContain('pixel_pete')
+  })
+
+  it('adds a queue bid by hand', async () => {
+    const { wrapper, api } = await mountBoard()
+    await wrapper.get('[data-test="queue-add-toggle"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('input[data-test="queue-add-nickname"]').setValue('viewer_one')
+    await wrapper.get('input[data-test="queue-add-message"]').setValue('silksong pls')
+    await wrapper.get('input[data-test="queue-add-amount"]').setValue('300')
+    await wrapper.get('[data-test="queue-add-form"]').trigger('submit')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      {
+        type: 'queue.add',
+        payload: { nickname: 'viewer_one', message: 'silksong pls', amount: 300 },
+      },
+    ])
+  })
+
+  it('offers "To {lot}" on an exact name match and places the bid', async () => {
+    const { wrapper, api } = await mountBoard()
+    const first = cards(wrapper)[0]!
+    expect(first.get('[data-test="bid-to-lot"]').text()).toBe('To Elden Ring')
+    expect(cards(wrapper)[2]!.find('[data-test="bid-to-lot"]').exists()).toBe(false)
+    await first.get('[data-test="bid-to-lot"]').trigger('click')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      { type: 'queue.place', payload: { bidId: 'q-1', lotId: 'lot-1' } },
+    ])
+    expect(lastOf(useToast().toasts)?.message).toBe('Added 1,500 pts to Elden Ring')
+  })
+
+  it('places a bid with the keyboard menu, creates a lot from it, picks a random lot and deletes', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99)
+    const { wrapper, api } = await mountBoard()
+    const card = cards(wrapper)[2]!
+    await card.get('[data-test="bid-place"]').trigger('click')
+    const options = card.findAll('[data-test="bid-place-option"]')
+    expect(options).toHaveLength(4)
+    await options[2]!.trigger('click')
+    await flushPromises()
+    await card.get('[data-test="bid-new-lot"]').trigger('click')
+    expect(
+      (card.get('[data-test="bid-new-lot-form"] input').element as HTMLInputElement).value,
+    ).toBe('some indie horror idk, signalis?')
+    await card.get('[data-test="bid-new-lot-form"] input').setValue('Signalis')
+    await card.get('[data-test="bid-new-lot-form"]').trigger('submit')
+    await flushPromises()
+    await card.get('[data-test="bid-random"]').trigger('click')
+    await flushPromises()
+    await card.get('[data-test="bid-delete"]').trigger('click')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      { type: 'queue.place', payload: { bidId: 'q-3', lotId: 'lot-3' } },
+      { type: 'queue.createLot', payload: { bidId: 'q-3', name: 'Signalis' } },
+      { type: 'queue.place', payload: { bidId: 'q-3', lotId: 'lot-4' } },
+      { type: 'queue.delete', payload: { bidId: 'q-3' } },
+    ])
+  })
+
+  it('drags a bid onto a lot', async () => {
+    const { wrapper, api } = await mountBoard()
+    const transfer = dataTransfer()
+    await cards(wrapper)[1]!.trigger('dragstart', { dataTransfer: transfer })
+    expect(draggingBid.value?.id).toBe('q-2')
+    const row = wrapper.findAll('[data-test="lot-row"]')[2]!
+    await row.trigger('dragover', { dataTransfer: transfer })
+    expect(row.text()).toContain('Drop to add 600 pts here')
+    await row.trigger('drop', { dataTransfer: transfer })
+    await cards(wrapper)[1]!.trigger('dragend')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      { type: 'queue.place', payload: { bidId: 'q-2', lotId: 'lot-3' } },
+    ])
+    expect(draggingBid.value).toBeNull()
+  })
+
+  it('ignores drags that are not queued bids', async () => {
+    const { wrapper, api } = await mountBoard()
+    const transfer = dataTransfer()
+    transfer.setData('text/plain', 'hello')
+    const row = wrapper.findAll('[data-test="lot-row"]')[0]!
+    await row.trigger('drop', { dataTransfer: transfer })
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([])
+  })
+
+  it('shows a limit error from the server', async () => {
+    const { wrapper } = await mountBoard({
+      routes: {
+        'POST /api/v1/auctions/auc-1/commands': () =>
+          new Response(JSON.stringify({ code: 'limit', message: 'x', limit: 'bids' }), {
+            status: 409,
+          }),
+      },
+    })
+    await cards(wrapper)[0]!.get('[data-test="bid-delete"]').trigger('click')
+    await flushPromises()
+    expect(lastOf(useToast().toasts)).toMatchObject({
+      tone: 'danger',
+      message: 'This auction has reached its limit of 10,000 bids.',
+    })
+  })
+})

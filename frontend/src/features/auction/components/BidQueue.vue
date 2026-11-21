@@ -1,0 +1,142 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ABadge, AButton, AEmptyState, ASelect } from '@/shared/ui'
+import type { Bid, Lot } from '@/shared/api/contract'
+import { useFormat } from '@/shared/i18n/format'
+import BidCard from './BidCard.vue'
+import AddQueueBidForm from './AddQueueBidForm.vue'
+
+/** "Incoming bids" (design 1): the pending queue in the chosen order, plus manual entry. */
+const props = defineProps<{
+  bids: Bid[]
+  lots: Lot[]
+  sort: string
+  readonly: boolean
+  hideAmounts: boolean
+}>()
+const emit = defineEmits<{ 'update:sort': [value: string]; split: [bid: Bid] }>()
+
+const { t } = useI18n()
+const fmt = useFormat()
+const adding = ref(false)
+const form = ref<InstanceType<typeof AddQueueBidForm>>()
+
+const sortOptions = computed(() => [
+  { value: 'oldest', label: t('queue.sortOldest') },
+  { value: 'newest', label: t('queue.sortNewest') },
+  { value: 'lowest', label: t('queue.sortLowest') },
+  { value: 'highest', label: t('queue.sortHighest') },
+])
+
+async function focusAdd() {
+  adding.value = true
+  await new Promise((resolve) => setTimeout(resolve))
+  form.value?.focus()
+}
+
+defineExpose({ focusAdd })
+</script>
+
+<template>
+  <section class="queue" :aria-labelledby="'queue-title'" data-test="bid-queue">
+    <div class="queue__head">
+      <h2 id="queue-title" class="queue__title">{{ t('queue.title') }}</h2>
+      <ABadge
+        tone="accent"
+        variant="solid"
+        size="sm"
+        numeric
+        :aria-label="t('queue.count', { count: bids.length })"
+      >
+        {{ fmt.num(bids.length) }}
+      </ABadge>
+      <span class="queue__spacer" />
+      <div class="queue__sort">
+        <ASelect
+          :model-value="props.sort"
+          :options="sortOptions"
+          :label="t('queue.sortLabel')"
+          hide-label
+          size="sm"
+          data-test="queue-sort"
+          @update:model-value="(value) => value && emit('update:sort', value)"
+        />
+      </div>
+    </div>
+
+    <template v-if="!readonly">
+      <AButton
+        v-if="!adding"
+        variant="ghost"
+        size="sm"
+        icon-start="plus"
+        data-test="queue-add-toggle"
+        @click="focusAdd"
+      >
+        {{ t('queue.addToggle') }}
+      </AButton>
+      <AddQueueBidForm v-else ref="form" />
+    </template>
+
+    <AEmptyState
+      v-if="bids.length === 0"
+      :title="t('queue.emptyTitle')"
+      :description="t('queue.emptyDescription')"
+      icon="coins"
+      :heading-level="3"
+    />
+    <ol v-else class="queue__list" :aria-label="t('queue.listLabel')">
+      <li v-for="bid in bids" :key="bid.id">
+        <BidCard
+          :bid="bid"
+          :lots="lots"
+          :readonly="readonly"
+          :hide-amounts="hideAmounts"
+          @split="(b) => emit('split', b)"
+        />
+      </li>
+    </ol>
+  </section>
+</template>
+
+<style scoped>
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.queue__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.queue__title {
+  font-family: var(--font-display);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+.queue__spacer {
+  flex: 1 1 auto;
+}
+
+.queue__sort {
+  width: 150px;
+}
+
+.queue__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+</style>

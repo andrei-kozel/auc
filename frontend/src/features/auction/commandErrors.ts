@@ -15,7 +15,12 @@ import {
 type Translate = (key: string, named?: Record<string, unknown>) => string
 
 /** A user-facing message for a failed command or save (M1 design §4.9; M1-12 limits). */
-export function commandErrorMessage(error: unknown, t: Translate, limits?: Limits): string {
+export function commandErrorMessage(
+  error: unknown,
+  t: Translate,
+  limits?: Limits,
+  num: (value: number) => string = String,
+): string {
   if (!isApiError(error)) return t('errors.unknown')
   switch (error.code) {
     case CodeInvalid:
@@ -28,10 +33,10 @@ export function commandErrorMessage(error: unknown, t: Translate, limits?: Limit
       return t('commandErrors.conflict')
     case CodeLimit:
       if (error.limit === 'bids')
-        return t('commandErrors.limitBids', { max: limits?.maxBids ?? 10000 })
+        return t('commandErrors.limitBids', { max: num(limits?.maxBids ?? 10000) })
       if (error.limit === 'lots')
-        return t('commandErrors.limitLots', { max: limits?.maxLots ?? 2000 })
-      if (error.limit === 'saves') return t('commandErrors.limitSaves', { max: MaxNamedSaves })
+        return t('commandErrors.limitLots', { max: num(limits?.maxLots ?? 2000) })
+      if (error.limit === 'saves') return t('commandErrors.limitSaves', { max: num(MaxNamedSaves) })
       return t('commandErrors.limit')
     case CodeEnded:
       return t('commandErrors.ended')

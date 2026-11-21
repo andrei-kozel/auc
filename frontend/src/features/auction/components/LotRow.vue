@@ -1,0 +1,337 @@
+<script setup lang="ts">
+import { computed, nextTick, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { AChip, AIcon, AIconButton, AInput, ATd, ATr } from '@/shared/ui'
+import { MaxLotNameLength, type Lot } from '@/shared/api/contract'
+import { useFormat } from '@/shared/i18n/format'
+import type { Contributor } from '../derive'
+import { useCommand } from '../useCommand'
+import { auctionTypeLabel, chipType } from '../auctionTypes'
+import { BidDragType } from '../amountInput'
+import { draggingBid } from '../dragState'
+import ContributorsPopover from './ContributorsPopover.vue'
+import LotActionsMenu from './LotActionsMenu.vue'
+import LockPercentPopover from './LockPercentPopover.vue'
+
+/** One row of the lot table (design 1): also a drop target for queued bids. */
+const props = defineProps<{
+  lot: Lot
+  /** Winning chance in percent, null = "—". */
+  chance: number | null
+  leader: boolean
+  contributors: Contributor[]
+  showChances: boolean
+  hideAmounts: boolean
+  readonly: boolean
+  /** Highest chance on the board, to scale the bar. */
+  maxChance: number
+}>()
+const emit = defineEmits<{ dropBid: [bidId: string]; bids: []; merge: [] }>()
+
+const { t } = useI18n()
+const fmt = useFormat()
+const rename = useCommand()
+const pin = useCommand()
+
+const editing = ref(false)
+const draft = ref('')
+const input = ref<InstanceType<typeof AInput>>()
+const dropping = ref(false)
+
+const typeText = computed(() => auctionTypeLabel(props.lot.type, undefined, t))
+const chanceText = computed(() => (props.chance === null ? '—' : `${fmt.pct(props.chance)}%`))
+const barWidth = computed(() =>
+  props.chance === null || props.maxChance <= 0
+    ? 0
+    : Math.min(100, (props.chance / props.maxChance) * 100),
+)
+
+async function startRename() {
+  if (props.readonly) return
+  draft.value = props.lot.name
+  editing.value = true
+  await nextTick()
+  input.value?.focus()
+}
+
+async function saveName() {
+  const name = draft.value.trim()
+  if (!name || name === props.lot.name) {
+    editing.value = false
+    return
+  }
+  if (await rename.run('lot.rename', { lotId: props.lot.id, name })) editing.value = false
+}
+
+function togglePin() {
+  void pin.run('lot.pin', { lotId: props.lot.id, pinned: !props.lot.pinned })
+}
+
+function accepts(event: DragEvent): boolean {
+  return !props.readonly && Boolean(event.dataTransfer?.types.includes(BidDragType))
+}
+
+function onDragOver(event: DragEvent) {
+  if (!accepts(event)) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropping.value = true
+}
+
+function onDragLeave(event: DragEvent) {
+  const next = event.relatedTarget as Node | null
+  if (next && (event.currentTarget as HTMLElement).contains(next)) return
+  dropping.value = false
+}
+
+function onDrop(event: DragEvent) {
+  dropping.value = false
+  if (!accepts(event)) return
+  event.preventDefault()
+  const bidId = event.dataTransfer?.getData(BidDragType)
+  if (bidId) emit('dropBid', bidId)
+}
+</script>
+
+<template>
+  <ATr
+    :highlighted="leader"
+    class="lot-row"
+    :class="{ 'lot-row--drop': dropping }"
+    :data-lot-id="lot.id"
+    data-test="lot-row"
+    @dragover="onDragOver"
+    @dragenter="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
+  >
+    <ATd muted numeric class="lot-row__number">#{{ lot.number }}</ATd>
+    <ATd class="lot-row__name-cell">
+      <form
+        v-if="editing"
+        class="lot-row__rename"
+        @submit.prevent="saveName"
+        @keydown.esc.stop="editing = false"
+      >
+        <div class="lot-row__rename-input">
+          <AInput
+            ref="input"
+            v-model="draft"
+            :label="t('lots.renameLabel')"
+            hide-label
+            :maxlength="MaxLotNameLength"
+            size="sm"
+          />
+        </div>
+        <AIconButton
+          type="submit"
+          icon="check"
+          variant="primary"
+          size="sm"
+          :label="t('lots.save')"
+          :disabled="rename.busy.value"
+        />
+        <AIconButton
+          icon="x"
+          variant="ghost"
+          size="sm"
+          :label="t('lots.cancel')"
+          @click="editing = false"
+        />
+      </form>
+      <div v-else class="lot-row__name">
+        <span v-if="leader" class="lot-row__leader" :title="t('lots.leader')">
+          <AIcon name="crown" :size="16" :label="t('lots.leader')" />
+        </span>
+        <span class="lot-row__title" data-test="lot-name" @dblclick="startRename">{{
+          lot.name
+        }}</span>
+        <AIconButton
+          v-if="!readonly"
+          class="lot-row__edit"
+          icon="pencil"
+          variant="ghost"
+          size="sm"
+          :label="t('lots.rename', { name: lot.name })"
+          data-test="lot-rename"
+          @click="startRename"
+        />
+        <span v-if="dropping && draggingBid" class="lot-row__drop-hint a-num">
+          {{ t('lots.dropHere', { amount: fmt.num(draggingBid.amount ?? 0) }) }}
+        </span>
+      </div>
+    </ATd>
+    <ATd
+      ><AChip :type="chipType(lot.type)">{{ typeText }}</AChip></ATd
+    >
+    <ATd numeric class="lot-row__total">
+      <span :class="{ 'a-hidden-amount': hideAmounts }" data-test="lot-total">{{
+        fmt.num(lot.total)
+      }}</span>
+    </ATd>
+    <ATd v-if="showChances" class="lot-row__chance">
+      <span class="lot-row__chance-value a-num" data-test="lot-chance">{{ chanceText }}</span>
+      <span class="lot-row__bar" aria-hidden="true">
+        <span
+          class="lot-row__bar-fill"
+          :class="{ 'lot-row__bar-fill--leader': leader }"
+          :style="{ width: `${barWidth}%` }"
+        />
+      </span>
+    </ATd>
+    <ATd class="lot-row__contributors">
+      <ContributorsPopover
+        :lot-name="lot.name"
+        :contributors="contributors"
+        :hide-amounts="hideAmounts"
+      />
+    </ATd>
+    <ATd align="end" class="lot-row__actions">
+      <template v-if="!readonly">
+        <AIconButton
+          icon="pin"
+          variant="ghost"
+          size="sm"
+          :class="{ 'lot-row__pinned': lot.pinned }"
+          :label="t('lots.pin', { name: lot.name })"
+          :pressed="lot.pinned"
+          :disabled="pin.busy.value"
+          data-test="lot-pin"
+          @click="togglePin"
+        />
+        <LockPercentPopover :lot="lot" />
+        <LotActionsMenu :lot="lot" @bids="emit('bids')" @merge="emit('merge')" />
+      </template>
+      <AIconButton
+        v-else
+        icon="users"
+        variant="ghost"
+        size="sm"
+        :label="t('lots.bids')"
+        @click="emit('bids')"
+      />
+    </ATd>
+  </ATr>
+</template>
+
+<style scoped>
+.lot-row--drop :deep(td) {
+  background: var(--color-accent-soft);
+}
+
+.lot-row--drop :deep(td:first-child) {
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.lot-row__number {
+  width: 56px;
+  font-weight: var(--font-weight-semibold);
+}
+
+.lot-row__name-cell {
+  min-width: 0;
+}
+
+.lot-row__name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.lot-row__leader {
+  display: flex;
+  flex: 0 0 auto;
+  color: var(--color-accent-fg);
+}
+
+.lot-row__title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lot-row__edit {
+  flex: 0 0 auto;
+  opacity: 0;
+}
+
+.lot-row:hover .lot-row__edit,
+.lot-row__edit:focus-visible {
+  opacity: 1;
+}
+
+.lot-row__drop-hint {
+  flex: 0 0 auto;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  line-height: 22px;
+}
+
+.lot-row__rename {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.lot-row__rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.lot-row__total {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+}
+
+.lot-row__chance {
+  min-width: 128px;
+}
+
+.lot-row__chance-value {
+  display: inline-block;
+  width: 56px;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+}
+
+.lot-row__bar {
+  display: inline-block;
+  width: calc(100% - 64px);
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-3);
+  vertical-align: middle;
+}
+
+.lot-row__bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-2);
+  transition: width var(--duration-slow) var(--ease-standard);
+}
+
+.lot-row__bar-fill--leader {
+  background: var(--color-accent);
+}
+
+.lot-row__contributors {
+  max-width: 200px;
+}
+
+.lot-row__actions {
+  white-space: nowrap;
+}
+
+.lot-row__pinned {
+  color: var(--color-accent-fg);
+}
+</style>

@@ -160,6 +160,12 @@ a:hover {
   border: 0;
 }
 
+/* Hide amounts (SPEC "Auction board"): unreadable on stream, still in the accessibility tree. */
+.a-hidden-amount {
+  filter: blur(var(--blur-hidden-amount));
+  user-select: none;
+}
+
 /* ── Keyframes from the design ── */
 @keyframes a-shimmer {
   0% {

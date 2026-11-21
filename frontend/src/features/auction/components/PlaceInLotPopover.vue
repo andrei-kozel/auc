@@ -1,0 +1,132 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { AButton, AInput, APopover } from '@/shared/ui'
+import type { Bid, Lot } from '@/shared/api/contract'
+import { useFormat } from '@/shared/i18n/format'
+import { matchesSearch } from '../derive'
+
+/** Keyboard alternative to dragging a queued bid onto a lot (M1-05 accessibility). */
+const props = defineProps<{ bid: Bid; lots: Lot[]; busy?: boolean }>()
+const emit = defineEmits<{ place: [lotId: string] }>()
+
+const { t } = useI18n()
+const fmt = useFormat()
+const open = ref(false)
+const query = ref('')
+
+const matches = computed(() =>
+  props.lots.filter((lot) => matchesSearch(lot, query.value)).slice(0, 50),
+)
+
+watch(open, (isOpen) => {
+  if (isOpen) query.value = ''
+})
+
+function place(lotId: string, close: () => void) {
+  close()
+  emit('place', lotId)
+}
+</script>
+
+<template>
+  <APopover
+    v-model:open="open"
+    :label="t('queue.placeLabel', { amount: fmt.num(bid.amount ?? 0), nickname: bid.nickname })"
+    :width="280"
+  >
+    <template #trigger="{ toggle, triggerProps }">
+      <AButton
+        variant="secondary"
+        size="sm"
+        icon-start="arrow-right"
+        v-bind="triggerProps"
+        :disabled="busy || lots.length === 0"
+        data-test="bid-place"
+        @click="toggle"
+      >
+        {{ t('queue.placeIn') }}
+      </AButton>
+    </template>
+    <template #default="{ close }">
+      <div class="place">
+        <AInput
+          v-model="query"
+          :label="t('queue.placeSearch')"
+          type="search"
+          size="sm"
+          icon-start="search"
+        />
+        <ul v-if="matches.length" class="place__list" :aria-label="t('lots.title')">
+          <li v-for="lot in matches" :key="lot.id">
+            <button
+              type="button"
+              class="place__item"
+              data-test="bid-place-option"
+              @click="place(lot.id, close)"
+            >
+              <span class="place__number a-num">#{{ lot.number }}</span>
+              <span class="place__name">{{ lot.name }}</span>
+            </button>
+          </li>
+        </ul>
+        <p v-else class="place__none">{{ t('queue.noLots') }}</p>
+      </div>
+    </template>
+  </APopover>
+</template>
+
+<style scoped>
+.place {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.place__list {
+  display: flex;
+  flex-direction: column;
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.place__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--control-height-sm);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.place__item:hover {
+  background: var(--color-surface-2);
+}
+
+.place__number {
+  flex: 0 0 auto;
+  color: var(--color-text-2);
+  font-weight: var(--font-weight-semibold);
+}
+
+.place__name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.place__none {
+  color: var(--color-text-2);
+  font-size: var(--font-size-md);
+}
+</style>
