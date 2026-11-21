@@ -76,4 +76,26 @@ describe('SettingsView', () => {
     expect(lastOf(useToast().toasts)?.message).toContain('changed in another tab')
     expect(wrapper.find('[data-test="settings-save"]').exists()).toBe(false)
   })
+
+  it('adds, renames and deletes custom auction types', async () => {
+    const { requests } = mockApi({
+      'GET /api/v1/settings': () =>
+        json(200, { ...defaultSettings(), auctionTypes: [{ id: 'old', name: 'Old' }] }),
+      'PUT /api/v1/settings': (r) => json(200, { ...(r.body as object), version: 1 }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    const form = wrapper.get('[data-test="custom-type-add"]')
+    await form.get('input').setValue('old')
+    await form.trigger('submit')
+    expect(wrapper.text()).toContain('You already have a type with this name.')
+    await form.get('input').setValue('Board games')
+    await form.trigger('submit')
+    await wrapper.get('[data-test="custom-type-remove"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="settings-save"]').trigger('click')
+    await flushPromises()
+    const put = requests.find((r) => r.method === 'PUT')?.body as ReturnType<typeof defaultSettings>
+    expect(put.auctionTypes).toEqual([{ id: 'board-games', name: 'Board games' }])
+  })
 })

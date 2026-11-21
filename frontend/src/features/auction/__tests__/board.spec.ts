@@ -226,4 +226,38 @@ describe('auction board', () => {
     expect(wrapper.find('[data-test="lot-actions"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="bid-delete"]').exists()).toBe(false)
   })
+
+  it('changes the auction type to a custom one (with its label)', async () => {
+    const { wrapper, api } = await mountBoard({
+      settings: { auctionTypes: [{ id: 'board-games', name: 'Board games' }] },
+    })
+    await wrapper.get('[data-test="auction-type"]').trigger('click')
+    await wrapper.get('select').setValue('custom:board-games')
+    await wrapper.get('form.top-bar__type-form').trigger('submit')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      {
+        type: 'auction.setType',
+        payload: { type: 'custom:board-games', typeLabel: 'Board games' },
+      },
+    ])
+  })
+
+  it('renames the auction', async () => {
+    const { wrapper, api } = await mountBoard()
+    await wrapper.get('[data-test="auction-rename"]').trigger('click')
+    await wrapper.get('[data-test="auction-rename-form"] input').setValue('Saturday')
+    await wrapper.get('[data-test="auction-rename-form"]').trigger('submit')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      { type: 'auction.rename', payload: { name: 'Saturday' } },
+    ])
+  })
+
+  it('shows a custom type label in the top bar', async () => {
+    const custom = sampleState()
+    custom.auction = { ...custom.auction, type: 'custom:board-games', typeLabel: 'Board games' }
+    const { wrapper } = await mountBoard({ state: custom })
+    expect(wrapper.get('[data-test="auction-type"]').text()).toBe('Board games')
+  })
 })

@@ -9,6 +9,7 @@ import { useFormat } from '@/shared/i18n/format'
 import { SettingsConflictError, useSettingsStore } from './store'
 import DurationField from './components/DurationField.vue'
 import SettingRow from './components/SettingRow.vue'
+import AuctionTypesSection from './components/AuctionTypesSection.vue'
 
 /**
  * /settings (design 7, M1-03/05/09/11). Server settings are edited as a draft and saved with
@@ -28,8 +29,10 @@ const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(stor
 
 watch(
   () => store.settings,
-  (next) => {
-    if (!dirty.value || draft.value.version !== next.version)
+  (next, previous) => {
+    // Take the newer settings unless the user has edited the draft since the previous ones.
+    const untouched = JSON.stringify(draft.value) === JSON.stringify(previous)
+    if (untouched || draft.value.version !== next.version)
       draft.value = structuredClone(next) as Settings
   },
 )
@@ -42,6 +45,7 @@ function valid(field: string, ok: boolean) {
 const toc = computed(() => [
   { id: 'timer', label: t('settings.timer.title') },
   { id: 'display', label: t('settings.display.title') },
+  { id: 'types', label: t('auctionTypesSettings.title') },
 ])
 
 const lotSortOptions = computed(() => [
@@ -240,6 +244,16 @@ onMounted(reload)
                   size="sm"
                 />
               </SettingRow>
+            </section>
+
+            <section id="types" class="settings__card" aria-labelledby="settings-types">
+              <h2 id="settings-types" class="settings__h2">
+                {{ t('auctionTypesSettings.title') }}
+              </h2>
+              <AuctionTypesSection
+                v-model="draft.auctionTypes"
+                @valid="(ok) => valid('auctionTypes', ok)"
+              />
             </section>
 
             <div

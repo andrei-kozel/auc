@@ -479,6 +479,21 @@ const en = {
     colChance: 'Chance',
     export: 'Export lots',
   },
+  auctionTypesSettings: {
+    title: 'Auction types',
+    lead: 'Games, Movies, Series, Anime, Videos and Other are always there. Add your own for anything else; auctions keep the name even if you delete the type later.',
+    builtins: 'Built-in types',
+    custom: 'Your types',
+    none: 'No custom types yet.',
+    name: 'Name of type {n}',
+    remove: 'Delete {name}',
+    newName: 'New type',
+    add: 'Add type',
+    nameRequired: 'Give the type a name.',
+    nameTooLong: 'At most {max} characters.',
+    duplicate: 'You already have a type with this name.',
+    max: 'At most {max} custom types.',
+  },
 }
 
 export type MessageSchema = typeof en
