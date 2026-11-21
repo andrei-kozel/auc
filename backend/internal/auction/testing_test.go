@@ -2,6 +2,7 @@ package auction
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +82,24 @@ func (h *harness) applyAll(events []Event) {
 		h.log = append(h.log, e)
 		h.now = h.now.Add(time.Second)
 	}
+}
+
+// placePaid places a paid (Twitch) bid on a lot the way an integration will in M3: as a
+// BidPlaced event that no command produced. It returns the event.
+func (h *harness) placePaid(rng *rand.Rand, lotID string) Event {
+	h.t.Helper()
+	h.ids++
+	bid := Bid{
+		ID: fmt.Sprintf("paid-%03d", h.ids), ParticipantID: fmt.Sprint("viewer-", rng.IntN(5)),
+		Amount: int64(rng.IntN(900) + 1), Source: SourceTwitch, ExternalID: fmt.Sprint("redemption-", h.ids),
+		CreatedAt: h.now, PlacedBy: "auto",
+	}
+	e := Event{
+		Seq: h.state.Seq + 1, Type: EventBidPlaced, V: 1, At: h.now,
+		Actor: Actor{Kind: ActorIntegration}, Payload: BidPlaced{LotID: lotID, Bid: bid},
+	}
+	h.applyAll([]Event{e})
+	return e
 }
 
 func (h *harness) lotByName(name string) Lot {

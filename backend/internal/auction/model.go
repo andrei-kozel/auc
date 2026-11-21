@@ -15,6 +15,7 @@
 package auction
 
 import (
+	"math"
 	"slices"
 	"time"
 )
@@ -41,6 +42,9 @@ const (
 const (
 	DefaultMaxBids   = 10_000
 	MaxLotNameLength = 200
+	// MaxBidAmount bounds the amount of one manual bid (m1-design §2.1). It keeps
+	// total × 9999 (locked lots, basis points) inside int64.
+	MaxBidAmount = 1_000_000_000
 )
 
 // Auction is the in-memory state of one auction, owned by exactly one actor.
@@ -57,9 +61,13 @@ type Auction struct {
 	BidCount      int    `json:"bidCount"`
 }
 
-// New returns an empty live auction.
+// New returns an empty live auction. Slices are empty, not nil, so New, Clone and a JSON
+// round trip all agree.
 func New(id, streamerID, auctionType string) Auction {
-	return Auction{ID: id, StreamerID: streamerID, Type: auctionType, Status: StatusLive, NextLotNumber: 1}
+	return Auction{
+		ID: id, StreamerID: streamerID, Type: auctionType, Status: StatusLive,
+		Timer: Timer{State: TimerStopped}, NextLotNumber: 1, Lots: []Lot{}, Pending: []Bid{},
+	}
 }
 
 // TimerState says whether the timer runs.
@@ -101,14 +109,35 @@ type Lot struct {
 	Total         int64    `json:"total"` // cached sum of Bids, maintained by Apply
 }
 
-// Sum recomputes the total from the bid records. Apply keeps Total equal to it; tests and
-// Check use Sum to prove that.
+// Sum recomputes the total from the bid records. Apply keeps Total equal to it. Sum wraps
+// on int64 overflow; Apply and Check use the checked sumBids instead.
 func (l Lot) Sum() int64 {
 	var sum int64
 	for _, b := range l.Bids {
 		sum += b.Amount
 	}
 	return sum
+}
+
+// sumBids returns the sum of the bid amounts, or false if it overflows int64.
+func sumBids(bids []Bid) (int64, bool) {
+	var sum int64
+	for _, b := range bids {
+		next, ok := addAmount(sum, b.Amount)
+		if !ok {
+			return 0, false
+		}
+		sum = next
+	}
+	return sum, true
+}
+
+// addAmount returns a+b, or false if it overflows int64.
+func addAmount(a, b int64) (int64, bool) {
+	if (b > 0 && a > math.MaxInt64-b) || (b < 0 && a < math.MinInt64-b) {
+		return 0, false
+	}
+	return a + b, true
 }
 
 // Bid is one contribution by one viewer (SPEC "Bid data model").
@@ -150,12 +179,24 @@ func (a *Auction) Lot(id string) (Lot, bool) {
 	return Lot{}, false
 }
 
+// hasBid reports whether a bid with the given id is in any lot or in the pending queue.
+func (a *Auction) hasBid(id string) bool {
+	isID := func(b Bid) bool { return b.ID == id }
+	if slices.ContainsFunc(a.Pending, isID) {
+		return true
+	}
+	return slices.ContainsFunc(a.Lots, func(l Lot) bool { return slices.ContainsFunc(l.Bids, isID) })
+}
+
 // Clone returns a deep copy, so a scratch state can be changed without touching the original.
+// Nil slices stay nil and empty slices stay empty, so reflect.DeepEqual(a, a.Clone()) holds.
 func (a Auction) Clone() Auction {
 	out := a
-	out.Lots = make([]Lot, len(a.Lots))
-	for i, l := range a.Lots {
-		out.Lots[i] = l.clone()
+	if a.Lots != nil {
+		out.Lots = make([]Lot, len(a.Lots))
+		for i, l := range a.Lots {
+			out.Lots[i] = l.clone()
+		}
 	}
 	out.Pending = cloneBids(a.Pending)
 	return out
@@ -178,16 +219,21 @@ func cloneBids(bids []Bid) []Bid {
 	}
 	out := make([]Bid, len(bids))
 	for i, b := range bids {
-		out[i] = b
-		if b.OriginalAmount != nil {
-			v := *b.OriginalAmount
-			out[i].OriginalAmount = &v
-		}
-		if b.Enrichment != nil {
-			e := *b.Enrichment
-			e.Links = slices.Clone(b.Enrichment.Links)
-			out[i].Enrichment = &e
-		}
+		out[i] = cloneBid(b)
 	}
 	return out
+}
+
+// cloneBid returns a copy of b that shares no pointers with it.
+func cloneBid(b Bid) Bid {
+	if b.OriginalAmount != nil {
+		v := *b.OriginalAmount
+		b.OriginalAmount = &v
+	}
+	if b.Enrichment != nil {
+		e := *b.Enrichment
+		e.Links = slices.Clone(b.Enrichment.Links)
+		b.Enrichment = &e
+	}
+	return b
 }

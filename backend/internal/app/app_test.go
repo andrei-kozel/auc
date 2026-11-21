@@ -393,6 +393,42 @@ func TestShutdownDrainsSockets(t *testing.T) {
 	}
 }
 
+// TestServeClosesStartedListenersWhenStartupFails: when a later listener cannot bind, the
+// ones already bound are closed instead of leaking.
+func TestServeClosesStartedListenersWhenStartupFails(t *testing.T) {
+	dbURL := dbtest.NewURL(t)
+	busy, err := net.Listen("tcp", "127.0.0.1:0") // METRICS_ADDR is taken
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	for k, v := range map[string]string{
+		"ENV": "dev", "ROLES": "api", "HTTP_ADDR": "127.0.0.1:0", "METRICS_ADDR": busy.Addr().String(),
+		"DATABASE_URL": dbURL, "PUBLIC_BASE_URL": "http://" + publicHost,
+	} {
+		t.Setenv(k, v)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Serve(context.Background()); err == nil || !strings.Contains(err.Error(), "listen metrics") {
+		t.Fatalf("Serve = %v, want the metrics listen error", err)
+	}
+	addr := a.Addr("http") // bound before metrics failed
+	if addr == "" {
+		t.Fatal("http listener was never bound")
+	}
+	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		c.Close()
+		t.Fatalf("http listener %s still accepts connections after the failed start", addr)
+	}
+}
+
 func assertNoEmailStored(t *testing.T, dbURL string) {
 	t.Helper()
 	ctx := context.Background()
@@ -418,6 +454,17 @@ func assertNoEmailStored(t *testing.T, dbURL string) {
 		}
 		if hits > 0 {
 			t.Errorf("table %s stores the provider's email", table)
+		}
+	}
+}
+
+func TestBurstIsAtLeastOne(t *testing.T) {
+	for _, c := range []struct {
+		rps, seconds float64
+		want         int
+	}{{0.2, 3, 1}, {0.4, 2, 1}, {0.5, 3, 2}, {10, 3, 30}} {
+		if got := burst(c.rps, c.seconds); got != c.want {
+			t.Errorf("burst(%v, %v) = %d, want %d", c.rps, c.seconds, got, c.want)
 		}
 	}
 }

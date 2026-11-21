@@ -22,10 +22,27 @@ func (m NameMap) Nickname(id string) string {
 	return Anonymous
 }
 
+// nickname resolves a participant through n; a nil n resolves everyone to Anonymous.
+func nickname(n Names, participantID string) string {
+	if n == nil {
+		return Anonymous
+	}
+	return n.Nickname(participantID)
+}
+
+// clone copies a pointed-to value so a DTO never aliases domain state.
+func clone[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
 // PrivilegedView says what a streamer or moderator may see.
 type PrivilegedView struct {
 	ViewAmounts bool
-	Names       Names
+	Names       Names                     // nil = every participant is Anonymous
 	Messages    func(bidID string) string // nil = no messages loaded
 }
 
@@ -34,7 +51,7 @@ type PrivilegedView struct {
 func NewLot(l auction.Lot, v PrivilegedView) Lot {
 	out := Lot{
 		ID: l.ID, Number: l.Number, Name: l.Name, Type: l.Type,
-		Links: links(l.Links), Pinned: l.Pinned, LockedPercent: l.LockedPercent,
+		Links: links(l.Links), Pinned: l.Pinned, LockedPercent: clone(l.LockedPercent),
 		Total: l.Total, Bids: make([]Bid, len(l.Bids)),
 	}
 	for i, b := range l.Bids {
@@ -47,7 +64,7 @@ func NewLot(l auction.Lot, v PrivilegedView) Lot {
 func NewBid(b auction.Bid, v PrivilegedView) Bid {
 	out := Bid{
 		ID:           b.ID,
-		Nickname:     v.Names.Nickname(b.ParticipantID),
+		Nickname:     nickname(v.Names, b.ParticipantID),
 		Source:       string(b.Source),
 		CreatedAt:    b.CreatedAt,
 		PlacedBy:     b.PlacedBy,
@@ -59,7 +76,7 @@ func NewBid(b auction.Bid, v PrivilegedView) Bid {
 	if v.ViewAmounts {
 		amount := b.Amount
 		out.Amount = &amount
-		out.OriginalAmount = b.OriginalAmount
+		out.OriginalAmount = clone(b.OriginalAmount)
 		out.Currency = b.Currency
 	}
 	return out
@@ -69,7 +86,7 @@ func NewBid(b auction.Bid, v PrivilegedView) Bid {
 type PublicView struct {
 	ShowTotals    bool
 	ShowNicknames bool
-	Names         Names
+	Names         Names // nil = every participant is Anonymous
 }
 
 // NewPublicLot builds the public lot DTO.
@@ -82,7 +99,7 @@ func NewPublicLot(l auction.Lot, v PublicView) PublicLot {
 	if v.ShowNicknames {
 		seen := map[string]bool{}
 		for _, b := range l.Bids {
-			n := v.Names.Nickname(b.ParticipantID)
+			n := nickname(v.Names, b.ParticipantID)
 			if !seen[n] {
 				seen[n] = true
 				out.Contributors = append(out.Contributors, n)

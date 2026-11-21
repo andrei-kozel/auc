@@ -122,3 +122,93 @@ func TestInternalListenerNeedsSecret(t *testing.T) {
 		t.Fatalf("err = %v, want INTERNAL_SECRET error", err)
 	}
 }
+
+func prodEnv(over map[string]string) map[string]string {
+	m := map[string]string{
+		"ENV":                  "prod",
+		"DATABASE_URL":         "postgres://auc_app:x@db.internal:5432/auc?sslmode=verify-full",
+		"ENCRYPTION_KEY":       "k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		"PUBLIC_BASE_URL":      "https://auc.example",
+		"TWITCH_CLIENT_ID":     "id",
+		"TWITCH_CLIENT_SECRET": "secret",
+	}
+	for k, v := range over {
+		m[k] = v
+	}
+	return m
+}
+
+// The TLS guard judges the connection string the way the driver parses it and fails closed.
+func TestProdDatabaseTLS(t *testing.T) {
+	for _, tc := range []struct {
+		dsn string
+		ok  bool
+	}{
+		{"postgres://auc_app:x@db.internal:5432/auc?sslmode=verify-full", true},
+		{"host=db.internal user=auc_app password=x dbname=auc sslmode=verify-full", true},
+		{"postgres://auc_app:x@db1.internal,db2.internal/auc?sslmode=verify-full", true},
+		{"postgres://auc_app:x@db.internal/auc?sslmode=require", false},
+		{"postgres://auc_app:x@db.internal/auc?sslmode=verify-ca", false}, // no host-name check
+		{"postgres://auc_app:x@db.internal/auc?sslmode=prefer", false},    // plaintext fallback
+		{"postgres://auc_app:x@db.internal/auc", false},                   // default is prefer
+		{"postgres://auc_app:x@db.internal/auc?sslmode=disable", false},
+		// pgx uses the last value of a repeated parameter.
+		{"postgres://auc_app:x@db.internal/auc?sslmode=verify-full&sslmode=disable", false},
+		// key=value DSNs that url.Parse cannot read: these used to skip the check.
+		{"password=p%ss host=::1 user=auc dbname=auc sslmode=disable", false},
+		{"password=p%ss host=db.internal user=auc dbname=auc sslmode=require", false},
+		{"not a connection string at all ===", false},
+	} {
+		_, err := load(lookupFrom(prodEnv(map[string]string{"DATABASE_URL": tc.dsn})))
+		if tc.ok && err != nil {
+			t.Errorf("%q refused: %v", tc.dsn, err)
+		}
+		if !tc.ok && (err == nil || !strings.Contains(err.Error(), "DATABASE_URL")) {
+			t.Errorf("%q accepted in prod (err = %v)", tc.dsn, err)
+		}
+	}
+}
+
+func TestProdDatabaseErrorHidesPassword(t *testing.T) {
+	_, err := load(lookupFrom(prodEnv(map[string]string{"DATABASE_URL": "postgres://u:s3cr3t-pw@db.internal:notaport/auc"})))
+	if err == nil {
+		t.Fatal("invalid DATABASE_URL accepted")
+	}
+	if strings.Contains(err.Error(), "s3cr3t-pw") {
+		t.Fatalf("error leaks the password: %v", err)
+	}
+}
+
+func TestProdRefusals(t *testing.T) {
+	for key, over := range map[string]map[string]string{
+		"TWITCH_ISSUER":   {"TWITCH_ISSUER": "http://127.0.0.1:9999"},
+		"ALLOWED_ORIGINS": {"ALLOWED_ORIGINS": "https://auc.example,http://auc.example"},
+		"PUBLIC_BASE_URL": {"PUBLIC_BASE_URL": "http://auc.example"},
+	} {
+		_, err := load(lookupFrom(prodEnv(over)))
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%v: err = %v, want a %s error", over, err, key)
+		}
+	}
+}
+
+func TestLoadRejectsBadValues(t *testing.T) {
+	for key, val := range map[string][]string{
+		"WS_MAX_CONNS":       {"0", "-1"},
+		"WS_MAX_PER_IP":      {"0", "-5"},
+		"RATE_PUBLIC_PER_IP": {"NaN", "Inf", "-Inf", "0", "-1"},
+		"RATE_API_PER_IP":    {"nan", "+Inf", "0"},
+		"PUBLIC_BASE_URL": {
+			"ftp://auc.example", "https://user:pw@auc.example", "https://auc.example?x=1",
+			"https://auc.example#top", "https://auc.example?", "auc.example",
+		},
+		"ALLOWED_ORIGINS": {",", " , "},
+	} {
+		for _, v := range val {
+			_, err := load(lookupFrom(map[string]string{key: v}))
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Errorf("%s=%q: err = %v, want a %s error", key, v, err, key)
+			}
+		}
+	}
+}

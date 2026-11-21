@@ -1,6 +1,7 @@
 package auction
 
 import (
+	"math"
 	"slices"
 )
 
@@ -25,11 +26,18 @@ func (a *Auction) ApplyInPlace(e Event) error {
 		if a.LotIndex(p.Lot.ID) >= 0 {
 			return errorf(CodeConflict, "lot %s already exists", p.Lot.ID)
 		}
+		if err := a.checkNewBids(p.Lot.Bids); err != nil {
+			return err
+		}
 		lot := p.Lot.clone()
 		if lot.Bids == nil {
 			lot.Bids = []Bid{}
 		}
-		lot.Total = lot.Sum()
+		total, ok := sumBids(lot.Bids)
+		if !ok {
+			return errorf(CodeInvalid, "lot %s total overflows", lot.ID)
+		}
+		lot.Total = total
 		a.Lots = slices.Insert(a.Lots, clamp(p.Index, len(a.Lots)), lot)
 		a.BidCount += len(lot.Bids)
 		a.NextLotNumber = max(a.NextLotNumber, lot.Number+1)
@@ -49,7 +57,7 @@ func (a *Auction) ApplyInPlace(e Event) error {
 		lot := a.Lots[i]
 		for _, b := range lot.Bids {
 			if slices.Contains(p.ReturnedBidIDs, b.ID) {
-				a.Pending = append(a.Pending, cloneBids([]Bid{b})[0])
+				a.Pending = append(a.Pending, cloneBid(b))
 			} else {
 				a.BidCount--
 			}
@@ -61,14 +69,30 @@ func (a *Auction) ApplyInPlace(e Event) error {
 			return errorf(CodeConflict, "lot %s already exists", p.Lot.ID)
 		}
 		lot := p.Lot.clone()
-		lot.Total = lot.Sum()
+		total, ok := sumBids(lot.Bids)
+		if !ok {
+			return errorf(CodeInvalid, "lot %s total overflows", lot.ID)
+		}
+		lot.Total = total
+		// Whether a bid comes out of the pending queue is decided by membership, not by
+		// source (M1: manual bids from the queue return there too). A bid that is not
+		// pending was discarded and comes back as a new record; paid bids are never
+		// discarded, so one missing from the queue means the state has moved on.
+		var discarded []Bid
 		for _, b := range lot.Bids {
 			if j := slices.IndexFunc(a.Pending, func(q Bid) bool { return q.ID == b.ID }); j >= 0 {
 				a.Pending = slices.Delete(a.Pending, j, j+1)
-			} else {
-				a.BidCount++ // a discarded manual bid comes back
+				continue
 			}
+			if b.Source != SourceManual {
+				return errorf(CodeConflict, "bid %s is not pending", b.ID)
+			}
+			discarded = append(discarded, b)
 		}
+		if err := a.checkNewBids(discarded); err != nil {
+			return err
+		}
+		a.BidCount += len(discarded)
 		a.Lots = slices.Insert(a.Lots, clamp(p.Index, len(a.Lots)), lot)
 
 	case BidPlaced:
@@ -76,14 +100,21 @@ func (a *Auction) ApplyInPlace(e Event) error {
 		if i < 0 {
 			return errorf(CodeNotFound, "lot %s", p.LotID)
 		}
+		if a.hasBid(p.Bid.ID) {
+			return errorf(CodeConflict, "bid %s already exists", p.Bid.ID)
+		}
 		lot := &a.Lots[i]
-		bid := cloneBids([]Bid{p.Bid})[0]
+		total, ok := addAmount(lot.Total, p.Bid.Amount)
+		if !ok {
+			return errorf(CodeInvalid, "lot %s total overflows", lot.ID)
+		}
+		bid := cloneBid(p.Bid)
 		if p.Position != nil {
 			lot.Bids = slices.Insert(lot.Bids, clamp(*p.Position, len(lot.Bids)), bid)
 		} else {
 			lot.Bids = append(lot.Bids, bid)
 		}
-		lot.Total += bid.Amount
+		lot.Total = total
 		a.BidCount++
 
 	case BidRemoved:
@@ -96,7 +127,11 @@ func (a *Auction) ApplyInPlace(e Event) error {
 		if j < 0 {
 			return errorf(CodeNotFound, "bid %s", p.Bid.ID)
 		}
-		lot.Total -= lot.Bids[j].Amount
+		total, ok := addAmount(lot.Total, -lot.Bids[j].Amount)
+		if !ok || lot.Bids[j].Amount == math.MinInt64 {
+			return errorf(CodeInvalid, "lot %s total overflows", lot.ID)
+		}
+		lot.Total = total
 		lot.Bids = slices.Delete(lot.Bids, j, j+1)
 		a.BidCount--
 
@@ -107,6 +142,18 @@ func (a *Auction) ApplyInPlace(e Event) error {
 		return errorf(CodeInvalid, "cannot apply payload %T", e.Payload)
 	}
 	a.Seq = e.Seq
+	return nil
+}
+
+// checkNewBids rejects bids whose ids are already in the auction or repeat within bids.
+func (a *Auction) checkNewBids(bids []Bid) error {
+	seen := make(map[string]bool, len(bids))
+	for _, b := range bids {
+		if seen[b.ID] || a.hasBid(b.ID) {
+			return errorf(CodeConflict, "bid %s already exists", b.ID)
+		}
+		seen[b.ID] = true
+	}
 	return nil
 }
 

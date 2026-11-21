@@ -5,9 +5,11 @@
 package config
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/netip"
 	"net/url"
 	"os"
@@ -15,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Env is the deployment environment.
@@ -148,16 +152,26 @@ func load(lookup lookupFunc) (Config, error) {
 	cfg.Roles = parseRoles(e, e.str("ROLES", "api,worker,ingest"))
 
 	base, err := url.Parse(e.str("PUBLIC_BASE_URL", "http://localhost:5173"))
-	if err != nil || base.Scheme == "" || base.Host == "" {
-		e.fail("PUBLIC_BASE_URL", fmt.Errorf("must be an absolute URL such as https://example.com"))
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" ||
+		base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || base.Opaque != "" {
+		e.fail("PUBLIC_BASE_URL", fmt.Errorf("must be an http(s) URL such as https://example.com, without credentials, query or fragment"))
 		base = &url.URL{Scheme: "http", Host: "localhost:5173"}
 	}
 	base.Path = strings.TrimSuffix(base.Path, "/")
 	cfg.PublicBaseURL = base
 
 	cfg.AllowedOrigins = parseOrigins(e, e.str("ALLOWED_ORIGINS", base.Scheme+"://"+base.Host))
+	if len(cfg.AllowedOrigins) == 0 {
+		e.fail("ALLOWED_ORIGINS", errors.New("must list at least one origin"))
+	}
 	cfg.TrustedProxies = parsePrefixes(e, e.str("TRUSTED_PROXY_CIDRS", ""))
 
+	if cfg.WSMaxConns <= 0 {
+		e.fail("WS_MAX_CONNS", errors.New("must be positive"))
+	}
+	if cfg.WSMaxPerIP <= 0 {
+		e.fail("WS_MAX_PER_IP", errors.New("must be positive"))
+	}
 	if cfg.MaxBodyBytes <= 0 {
 		e.fail("MAX_BODY_BYTES", errors.New("must be positive"))
 	}
@@ -179,8 +193,8 @@ func (c Config) validateProd(e *envReader) {
 	if c.DatabaseURL == DefaultDatabaseURL {
 		e.fail("DATABASE_URL", errors.New("the development default is not allowed in prod"))
 	}
-	if u, err := url.Parse(c.DatabaseURL); err == nil && u.Query().Get("sslmode") != "verify-full" {
-		e.fail("DATABASE_URL", errors.New("must use sslmode=verify-full in prod"))
+	if err := requireVerifiedTLS(c.DatabaseURL); err != nil {
+		e.fail("DATABASE_URL", err)
 	}
 	if c.EncryptionKey == "" {
 		e.fail("ENCRYPTION_KEY", errors.New("required in prod"))
@@ -199,6 +213,31 @@ func (c Config) validateProd(e *envReader) {
 	if c.TwitchIssuer != DefaultTwitchIssuer {
 		e.fail("TWITCH_ISSUER", errors.New("may only be overridden in dev"))
 	}
+}
+
+// requireVerifiedTLS fails closed unless every host the driver may connect to (the primary
+// and each fallback) uses TLS with certificate and host-name verification, which is what
+// sslmode=verify-full yields. It parses the string exactly as the driver does, so key=value
+// DSNs and repeated parameters are judged by their effective value. sslmode=verify-ca is
+// refused too: it does not check the host name.
+func requireVerifiedTLS(dsn string) error {
+	cfg, err := pgconn.ParseConfig(dsn)
+	if err != nil {
+		// The parse error can quote the password; never include it.
+		return errors.New("is not a valid PostgreSQL connection string")
+	}
+	verified := func(t *tls.Config) bool {
+		return t != nil && !t.InsecureSkipVerify && t.ServerName != ""
+	}
+	if !verified(cfg.TLSConfig) {
+		return errors.New("must use sslmode=verify-full in prod")
+	}
+	for _, fb := range cfg.Fallbacks {
+		if !verified(fb.TLSConfig) {
+			return errors.New("must use sslmode=verify-full for every host in prod")
+		}
+	}
+	return nil
 }
 
 func parseRoles(e envReader, raw string) []Role {
@@ -305,7 +344,7 @@ func (e *envReader) float(key string, fallback float64) float64 {
 		return fallback
 	}
 	v, err := strconv.ParseFloat(raw, 64)
-	if err != nil || v <= 0 {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
 		e.fail(key, fmt.Errorf("must be a positive number, got %q", raw))
 		return fallback
 	}

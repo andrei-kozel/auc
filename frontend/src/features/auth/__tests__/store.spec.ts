@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { browser, useAuthStore } from '../store'
+import { getRealtimeClient, peekRealtimeClient } from '@/shared/api/ws'
 import type { Me } from '@/shared/api/generated/dto'
 import { ApiError } from '@/shared/api/http'
 import { deferred, json, lastOf, mockApi, noContent } from '@/__tests__/fetchMock'
@@ -135,6 +136,119 @@ describe('auth store', () => {
     await expect(auth.claimHandle('carlic')).resolves.toEqual(me)
     expect(auth.me?.streamer?.handle).toBe('carlic')
     expect(lastOf(requests)?.body).toEqual({ handle: 'carlic' })
+  })
+
+  it('fetchMe: stays authenticated while a refetch runs', async () => {
+    const second = deferred<Response>()
+    let calls = 0
+    mockApi({ 'GET /api/v1/me': () => (++calls === 1 ? json(200, me) : second.promise) })
+    const auth = useAuthStore()
+    await auth.fetchMe()
+    const refetch = auth.fetchMe()
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.status).toBe('authenticated')
+    second.resolve(json(200, { ...me, streamer: null }))
+    await refetch
+    expect(auth.hasHandle).toBe(false)
+  })
+
+  it('fetchMe: an answer that arrives after logout is ignored', async () => {
+    const late = deferred<Response>()
+    let calls = 0
+    const { fn } = mockApi({
+      'GET /api/v1/me': () => (++calls === 1 ? json(200, me) : late.promise),
+      'POST /api/v1/auth/logout': () => noContent(),
+    })
+    const auth = useAuthStore()
+    await auth.fetchMe()
+    const stale = auth.fetchMe()
+    await auth.logout()
+    late.resolve(json(200, me))
+    await stale
+    expect(auth.status).toBe('anonymous')
+    expect(auth.me).toBeNull()
+
+    // The stale request is not shared with later callers either.
+    const getsBefore = fn.mock.calls.length
+    void auth.fetchMe().catch(() => undefined)
+    expect(fn.mock.calls.length).toBe(getsBefore + 1)
+  })
+
+  it('fetchMe: a failure that arrives after logout does not set loadError', async () => {
+    const late = deferred<Response>()
+    let calls = 0
+    mockApi({
+      'GET /api/v1/me': () => (++calls === 1 ? json(200, me) : late.promise),
+      'POST /api/v1/auth/logout': () => noContent(),
+    })
+    const auth = useAuthStore()
+    await auth.fetchMe()
+    const stale = auth.fetchMe()
+    await auth.logout()
+    late.resolve(json(503, { code: 'unavailable', message: 'down' }))
+    await expect(stale).rejects.toBeInstanceOf(ApiError)
+    expect(auth.status).toBe('anonymous')
+    expect(auth.loadError).toBeNull()
+  })
+
+  it('fetchMe: an answer that arrives after claimHandle is ignored', async () => {
+    const late = deferred<Response>()
+    let calls = 0
+    mockApi({
+      'GET /api/v1/me': () => (++calls === 1 ? json(200, { ...me, streamer: null }) : late.promise),
+      'POST /api/v1/me/handle': () => json(201, me),
+    })
+    const auth = useAuthStore()
+    await auth.fetchMe()
+    const stale = auth.fetchMe()
+    await auth.claimHandle('carlic')
+    late.resolve(json(200, { ...me, streamer: null }))
+    await stale
+    expect(auth.hasHandle).toBe(true)
+    expect(auth.me?.streamer?.handle).toBe('carlic')
+  })
+
+  it('logout and claimHandle clear a previous loadError', async () => {
+    let meStatus = 200
+    mockApi({
+      'GET /api/v1/me': () =>
+        meStatus === 200 ? json(200, me) : json(503, { code: 'unavailable', message: 'down' }),
+      'POST /api/v1/auth/logout': () => noContent(),
+      'POST /api/v1/me/handle': () => json(201, me),
+    })
+    const auth = useAuthStore()
+    await auth.fetchMe()
+    meStatus = 503
+    await expect(auth.fetchMe()).rejects.toBeInstanceOf(ApiError)
+    expect(auth.loadError?.code).toBe('unavailable')
+    expect(auth.isAuthenticated).toBe(true)
+    await auth.logout()
+    expect(auth.loadError).toBeNull()
+
+    await expect(auth.fetchMe()).rejects.toBeInstanceOf(ApiError)
+    expect(auth.loadError?.code).toBe('unavailable')
+    await auth.claimHandle('carlic')
+    expect(auth.loadError).toBeNull()
+  })
+
+  it('logout closes the realtime client only if it exists', async () => {
+    mockApi({ 'POST /api/v1/auth/logout': () => noContent() })
+    const auth = useAuthStore()
+    expect(peekRealtimeClient()).toBeUndefined()
+    await auth.logout()
+    expect(peekRealtimeClient()).toBeUndefined()
+
+    const close = vi.spyOn(getRealtimeClient(), 'close')
+    await auth.logout()
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failed logout keeps the realtime connection', async () => {
+    mockApi({ 'POST /api/v1/auth/logout': () => json(500, { code: 'internal', message: 'x' }) })
+    const auth = useAuthStore()
+    const close = vi.spyOn(getRealtimeClient(), 'close')
+    await expect(auth.logout()).rejects.toBeInstanceOf(ApiError)
+    expect(close).not.toHaveBeenCalled()
   })
 
   it('claimHandle: rejects with the API error code', async () => {

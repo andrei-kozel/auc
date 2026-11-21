@@ -8,7 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,12 +22,17 @@ import (
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-// testAuth accepts the user named in the X-Test-User header.
+// testAuth accepts the user named in the X-Test-User header, with the session in
+// X-Test-Session. The user "db-down" stands for a failing session store.
 func testAuth(r *http.Request) (Principal, error) {
-	if u := r.Header.Get("X-Test-User"); u != "" {
-		return Principal{UserID: u}, nil
+	switch u := r.Header.Get("X-Test-User"); u {
+	case "":
+		return Principal{}, ErrUnauthenticated
+	case "db-down":
+		return Principal{}, errors.New("connection refused")
+	default:
+		return Principal{UserID: u, SessionID: r.Header.Get("X-Test-Session")}, nil
 	}
-	return Principal{}, errors.New("no session")
 }
 
 func testAuthz(_ context.Context, p Principal, auctionID string) error {
@@ -38,16 +46,19 @@ func testAuthz(_ context.Context, p Principal, auctionID string) error {
 }
 
 type fixture struct {
-	hub *Hub
-	srv *httptest.Server
-	url string
+	hub    *Hub
+	srv    *httptest.Server
+	url    string
+	origin string // the test server's own origin, always allowed
 }
 
 func newFixture(t *testing.T, opts Options, configure func(*http.Server)) *fixture {
 	t.Helper()
+	srv := httptest.NewUnstartedServer(nil) // the listener exists already, so its origin is known
+	origin := "http://" + srv.Listener.Addr().String()
+	opts.AllowedOrigins = append(opts.AllowedOrigins, origin)
 	hub := NewHub(quiet, testAuth, testAuthz, opts)
-	h := httpx.Chain(hub, httpx.RealIP(nil, ""))
-	srv := httptest.NewUnstartedServer(h)
+	srv.Config.Handler = httpx.Chain(hub, httpx.RealIP(nil, nil, ""))
 	if configure != nil {
 		configure(srv.Config)
 	}
@@ -58,17 +69,23 @@ func newFixture(t *testing.T, opts Options, configure func(*http.Server)) *fixtu
 		_ = hub.Drain(ctx)
 		srv.Close()
 	})
-	return &fixture{hub: hub, srv: srv, url: "ws" + strings.TrimPrefix(srv.URL, "http")}
+	return &fixture{hub: hub, srv: srv, url: "ws" + strings.TrimPrefix(srv.URL, "http"), origin: origin}
 }
 
+// dial opens a socket as user from the fixture's own (allowed) origin.
 func (f *fixture) dial(t *testing.T, user string) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	h := http.Header{}
+	h := http.Header{"Origin": {f.origin}}
 	if user != "" {
 		h.Set("X-Test-User", user)
 	}
+	return f.dialHeader(t, h)
+}
+
+func (f *fixture) dialHeader(t *testing.T, h http.Header) (*websocket.Conn, *http.Response, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
 	c, resp, err := websocket.Dial(ctx, f.url, &websocket.DialOptions{HTTPHeader: h})
 	if c != nil {
 		c.SetReadLimit(1 << 24)
@@ -83,6 +100,11 @@ func (f *fixture) mustDial(t *testing.T, user string) *websocket.Conn {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
+	return mustHello(t, c)
+}
+
+func mustHello(t *testing.T, c *websocket.Conn) *websocket.Conn {
+	t.Helper()
 	if hello := read(t, c); hello.Type != MsgHello || hello.ServerTime == 0 || hello.HeartbeatMs == 0 {
 		t.Fatalf("first message = %+v, want hello with server time", hello)
 	}
@@ -112,6 +134,28 @@ func send(t *testing.T, c *websocket.Conn, m ClientMessage) {
 	}
 }
 
+// eventually polls cond until it holds or the deadline passes.
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func errorCode(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	if resp == nil || resp.Body == nil {
+		return ""
+	}
+	var body struct{ Code string }
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	return body.Code
+}
+
 // readUntilClosed drains messages and returns the close status.
 func readUntilClosed(t *testing.T, c *websocket.Conn) (websocket.StatusCode, string) {
 	t.Helper()
@@ -137,14 +181,73 @@ func TestRejectsUnauthenticatedBeforeUpgrade(t *testing.T) {
 	}
 }
 
-func TestRejectsForeignOrigin(t *testing.T) {
+func TestAuthenticatorFailureIs503(t *testing.T) {
 	f := newFixture(t, Options{}, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	h := http.Header{"X-Test-User": {"u1"}, "Origin": {"https://evil.example"}}
-	_, resp, err := websocket.Dial(ctx, f.url, &websocket.DialOptions{HTTPHeader: h})
-	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("err=%v resp=%v, want 403 for a foreign Origin", err, resp)
+	_, resp, err := f.dial(t, "db-down")
+	if err == nil || resp == nil || resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("err=%v resp=%v, want 503 with Retry-After when the session store fails", err, resp)
+	}
+	if code := errorCode(t, resp); code != "unavailable" {
+		t.Errorf("code = %q, want unavailable", code)
+	}
+}
+
+// TestOriginIsCheckedExactlyAndFirst: only exact allowed origins pass. The library's own
+// check would let an empty Origin through and accept any scheme for the request's host.
+// The user "db-down" would get 503 from the authenticator, so a 403 also shows the Origin
+// is checked before the session lookup.
+func TestOriginIsCheckedExactlyAndFirst(t *testing.T) {
+	f := newFixture(t, Options{AllowedOrigins: []string{"https://auc.example"}}, nil)
+	host := strings.TrimPrefix(f.origin, "http://")
+	for name, origin := range map[string]string{
+		"none":                     "",
+		"null":                     "null",
+		"foreign":                  "https://evil.example",
+		"scheme downgrade":         "http://auc.example",
+		"same host, other scheme":  "https://" + host,
+		"allowed origin with path": "https://auc.example/",
+	} {
+		h := http.Header{"X-Test-User": {"db-down"}}
+		if origin != "" {
+			h.Set("Origin", origin)
+		}
+		_, resp, err := f.dialHeader(t, h)
+		if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s (%q): err=%v resp=%v, want 403", name, origin, err, resp)
+		}
+	}
+	for _, origin := range []string{f.origin, "https://auc.example"} {
+		c, _, err := f.dialHeader(t, http.Header{"X-Test-User": {"u1"}, "Origin": {origin}})
+		if err != nil {
+			t.Fatalf("allowed origin %q refused: %v", origin, err)
+		}
+		mustHello(t, c)
+	}
+}
+
+// TestIPv6Origin: "[::1]" must be matched literally, not as a path.Match character class,
+// by the library's second check.
+func TestIPv6Origin(t *testing.T) {
+	f := newFixture(t, Options{AllowedOrigins: []string{"http://[::1]:5173"}}, nil)
+	c, _, err := f.dialHeader(t, http.Header{"X-Test-User": {"u1"}, "Origin": {"http://[::1]:5173"}})
+	if err != nil {
+		t.Fatalf("IPv6 origin refused: %v", err)
+	}
+	mustHello(t, c)
+	if _, resp, err := f.dialHeader(t, http.Header{"X-Test-User": {"u1"}, "Origin": {"http://[::2]:5173"}}); err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Errorf("other IPv6 origin: err=%v resp=%v, want 403", err, resp)
+	}
+}
+
+func TestEscapeGlob(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://auc.example": "https://auc.example",
+		"http://[::1]:5173":   `http://\[::1\]:5173`,
+		`a*b?c\d`:             `a\*b\?c\\d`,
+	} {
+		if got := escapeGlob(in); got != want {
+			t.Errorf("escapeGlob(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -165,20 +268,45 @@ func TestSubscribePublishAndAuthorization(t *testing.T) {
 		t.Fatalf("got %+v, want not_found", m)
 	}
 
-	f.hub.Publish("other", 1, json.RawMessage(`{"x":0}`)) // not subscribed: must not arrive
-	f.hub.Publish("auction-1", 7, json.RawMessage(`{"type":"LotAdded"}`))
+	_ = f.hub.Publish("other", 1, json.RawMessage(`{"x":0}`)) // not subscribed: must not arrive
+	if err := f.hub.Publish("auction-1", 7, json.RawMessage(`{"type":"LotAdded"}`)); err != nil {
+		t.Fatal(err)
+	}
 	m := read(t, c)
 	if m.Type != MsgEvent || m.Seq != 7 || string(m.Event) != `{"type":"LotAdded"}` {
 		t.Fatalf("got %+v, want event seq 7", m)
 	}
 
 	send(t, c, ClientMessage{Type: MsgUnsubscribe, AuctionID: "auction-1"})
-	time.Sleep(50 * time.Millisecond)
-	f.hub.mu.RLock()
-	n := len(f.hub.byAuction["auction-1"])
-	f.hub.mu.RUnlock()
-	if n != 0 {
-		t.Fatalf("%d subscribers after unsubscribe", n)
+	eventually(t, "unsubscribe", func() bool {
+		f.hub.mu.RLock()
+		defer f.hub.mu.RUnlock()
+		return len(f.hub.byAuction["auction-1"]) == 0
+	})
+}
+
+func TestPublishRejectsMalformedEvent(t *testing.T) {
+	f := newFixture(t, Options{}, nil)
+	c := f.mustDial(t, "u1")
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	read(t, c)
+	if err := f.hub.Publish("auction-1", 1, json.RawMessage(`{"broken"`)); err == nil {
+		t.Fatal("Publish accepted invalid JSON")
+	}
+	if err := f.hub.Publish("auction-1", 2, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if m := read(t, c); m.Seq != 2 {
+		t.Fatalf("got %+v, want only the valid event (seq 2)", m)
+	}
+}
+
+func TestOversizedAuctionIDIsNotEchoed(t *testing.T) {
+	f := newFixture(t, Options{}, nil)
+	c := f.mustDial(t, "u1")
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: strings.Repeat("a", 10<<10)})
+	if m := read(t, c); m.Type != MsgError || m.Code != "bad_request" || m.AuctionID != "" {
+		t.Fatalf("got type=%s code=%s auctionId len %d, want bad_request without the id", m.Type, m.Code, len(m.AuctionID))
 	}
 }
 
@@ -207,7 +335,7 @@ func TestSurvivesServerTimeouts(t *testing.T) {
 		close(got)
 	}()
 	time.Sleep(700 * time.Millisecond) // > 3 × the server timeouts
-	f.hub.Publish("auction-1", 1, json.RawMessage(`{}`))
+	_ = f.hub.Publish("auction-1", 1, json.RawMessage(`{}`))
 	if m, ok := <-got; !ok || m.Type != MsgEvent {
 		t.Fatalf("socket did not survive idle time past the server timeouts (got %+v, ok=%v)", m, ok)
 	}
@@ -221,7 +349,7 @@ func TestSlowConsumerIsClosedWithResync(t *testing.T) {
 
 	big := json.RawMessage(`"` + strings.Repeat("x", 256<<10) + `"`)
 	for i := range 200 { // ~50 MB: far more than the socket buffers hold
-		f.hub.Publish("auction-1", int64(i+1), big)
+		_ = f.hub.Publish("auction-1", int64(i+1), big)
 	}
 	if code, _ := readUntilClosed(t, c); code != CloseResync {
 		t.Fatalf("close code = %d, want %d (resync)", code, CloseResync)
@@ -257,11 +385,103 @@ func TestDrainClosesWith1012AndRefusesNewSockets(t *testing.T) {
 	}
 }
 
+// TestDrainTimeoutReturnsPromptly: clients that never answer the close frame must not hold
+// Drain (or the hub lock) past its deadline; their sockets are torn down once it expires.
+func TestDrainTimeoutReturnsPromptly(t *testing.T) {
+	f := newFixture(t, Options{}, nil)
+	for range 3 {
+		f.mustDial(t, "u1") // after hello, never read again: the close reply never comes
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := f.hub.Drain(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Drain = %v, want deadline exceeded", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Drain took %v after a 200ms deadline", d)
+	}
+	// Well under the library's 5 s close-handshake timeout.
+	eventually(t, "sockets to close after the drain deadline", func() bool { return f.hub.Conns() == 0 })
+}
+
 func TestPerIPLimit(t *testing.T) {
 	f := newFixture(t, Options{MaxPerIP: 1}, nil)
 	f.mustDial(t, "u1")
-	if _, resp, err := f.dial(t, "u1"); err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+	_, resp, err := f.dial(t, "u1")
+	if err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("second socket from one IP: err=%v resp=%v, want 429", err, resp)
+	}
+	if code := errorCode(t, resp); code != "rate_limited" {
+		t.Errorf("code = %q, want rate_limited", code)
+	}
+}
+
+func TestMaxConnsIs503Unavailable(t *testing.T) {
+	f := newFixture(t, Options{MaxConns: 1}, nil)
+	f.mustDial(t, "u1")
+	_, resp, err := f.dial(t, "u2")
+	if err == nil || resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("socket over MaxConns: err=%v resp=%v, want 503", err, resp)
+	}
+	if code := errorCode(t, resp); code != "unavailable" {
+		t.Errorf("code = %q, want unavailable", code)
+	}
+}
+
+// TestReserveCountsPendingUpgrades: reservations not yet registered count towards
+// MaxConns, so concurrent upgrades cannot overshoot it.
+func TestReserveCountsPendingUpgrades(t *testing.T) {
+	h := NewHub(quiet, testAuth, testAuthz, Options{MaxConns: 3, MaxPerIP: 100})
+	var ok atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 50 {
+		wg.Go(func() {
+			if h.reserve(ipKey(netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}))) == 0 {
+				ok.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := ok.Load(); n != 3 {
+		t.Fatalf("%d concurrent reservations succeeded, want MaxConns = 3", n)
+	}
+	h.release(ipKey(netip.MustParseAddr("198.51.100.0")))
+	if h.reserve(ipKey(netip.MustParseAddr("203.0.113.1"))) != 0 {
+		t.Error("a released reservation did not free its slot")
+	}
+}
+
+// TestPerIPGroupsIPv6By64: one subscriber usually holds a whole /64, so per-address
+// counting would let it take every slot.
+func TestPerIPGroupsIPv6By64(t *testing.T) {
+	h := NewHub(quiet, testAuth, testAuthz, Options{MaxPerIP: 1})
+	mustReserve := func(addr string, want int) {
+		t.Helper()
+		if got := h.reserve(ipKey(netip.MustParseAddr(addr))); got != want {
+			t.Errorf("reserve(%s) = %d, want %d", addr, got, want)
+		}
+	}
+	mustReserve("2001:db8:1:2::1", 0)
+	mustReserve("2001:db8:1:2:ffff::9", http.StatusTooManyRequests) // same /64
+	mustReserve("2001:db8:1:3::1", 0)                               // next /64
+	mustReserve("203.0.113.7", 0)
+	mustReserve("::ffff:203.0.113.7", http.StatusTooManyRequests) // v4-mapped is the same client
+	mustReserve("203.0.113.8", 0)
+}
+
+func TestTrailingJSONClosesWithPolicy(t *testing.T) {
+	for _, frame := range []string{
+		`{"type":"unsubscribe","auctionId":"x"}}`,
+		`{"type":"unsubscribe","auctionId":"x"}]`,
+		`{"type":"unsubscribe"} {"type":"unsubscribe"}`,
+	} {
+		f := newFixture(t, Options{}, nil)
+		c := f.mustDial(t, "u1")
+		_ = c.Write(context.Background(), websocket.MessageText, []byte(frame))
+		if code, _ := readUntilClosed(t, c); code != ClosePolicy {
+			t.Errorf("%s: close code = %d, want %d", frame, code, ClosePolicy)
+		}
 	}
 }
 
@@ -287,6 +507,27 @@ func TestMalformedMessageClosesWithPolicy(t *testing.T) {
 	_ = c.Write(context.Background(), websocket.MessageText, []byte(`{"type":"subscribe","admin":true}`))
 	if code, _ := readUntilClosed(t, c); code != ClosePolicy {
 		t.Fatalf("close code = %d, want %d", code, ClosePolicy)
+	}
+}
+
+func TestCloseSessionClosesOnlyThatSession(t *testing.T) {
+	f := newFixture(t, Options{}, nil)
+	dial := func(session string) *websocket.Conn {
+		c, _, err := f.dialHeader(t, http.Header{"X-Test-User": {"u1"}, "X-Test-Session": {session}, "Origin": {f.origin}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mustHello(t, c)
+	}
+	a, b := dial("s1"), dial("s2")
+	f.hub.CloseSession("s1", CloseUnauthorized, "logged out")
+	f.hub.CloseSession("", CloseUnauthorized, "logged out") // no-op, never "every socket without a session"
+	if code, _ := readUntilClosed(t, a); code != CloseUnauthorized {
+		t.Fatalf("s1 close code = %d, want 4401", code)
+	}
+	send(t, b, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	if m := read(t, b); m.Type != MsgSubscribed {
+		t.Fatalf("same user's other session affected by CloseSession(s1): %+v", m)
 	}
 }
 

@@ -52,7 +52,16 @@ type placeBidAt struct {
 	Index int
 }
 
-func (AddLot) permission() Permission     { return PermEditLots }
+// AddLot with an amount also places a manual bid, so it needs Change amounts as well
+// (m1-design §2.5 lot.add). Any non-zero amount asks for it: a negative one is rejected as
+// invalid afterwards, but only for actors who could have sent a valid one.
+func (c AddLot) permission() Permission {
+	if c.Amount != 0 {
+		return PermEditLots | PermChangeAmounts
+	}
+	return PermEditLots
+}
+
 func (RenameLot) permission() Permission  { return PermEditLots }
 func (DeleteLot) permission() Permission  { return PermDelete }
 func (AddCost) permission() Permission    { return PermChangeAmounts }

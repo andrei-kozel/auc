@@ -52,8 +52,60 @@ func TestEventJSONRejectsUnknownAndNewerVersions(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"seq":1,"type":"LotRenamed","v":99,"payload":{}}`), &e); err == nil {
 		t.Error("newer payload version accepted")
 	}
+	for name, data := range map[string]string{
+		"version 0":       `{"seq":1,"type":"LotRenamed","v":0,"payload":{}}`,
+		"no version":      `{"seq":1,"type":"LotRenamed","payload":{}}`,
+		"negative":        `{"seq":1,"type":"LotRenamed","v":-1,"payload":{}}`,
+		"null payload":    `{"seq":1,"type":"LotRenamed","v":1,"payload":null}`,
+		"missing payload": `{"seq":1,"type":"LotRenamed","v":1}`,
+	} {
+		if err := json.Unmarshal([]byte(data), &e); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
 	// Unknown fields from a newer binary are ignored (ADR-0010).
 	if err := json.Unmarshal([]byte(`{"seq":1,"type":"LotRenamed","v":1,"payload":{"lotId":"l","from":"a","to":"b","extra":1},"future":true}`), &e); err != nil {
 		t.Errorf("unknown fields rejected: %v", err)
+	}
+}
+
+// TestEventJSONRoundTripPopulated covers the fields the harness-driven round trip leaves
+// empty: returned and discarded ids, Position 0, OriginalAmount and Enrichment.
+func TestEventJSONRoundTripPopulated(t *testing.T) {
+	orig := int64(500)
+	locked := 25.5
+	paid := Bid{
+		ID: "b-paid", ParticipantID: "v1", InboxID: "inbox-1", Amount: 700, OriginalAmount: &orig,
+		Currency: "RUB", Source: SourceDonationAlerts, ExternalID: "ext-1", CreatedAt: t0, PlacedBy: "auto",
+		SplitGroupID: "g1", Enrichment: &Enrichment{Title: "Hades", Type: "games",
+			Links: []Link{{Kind: "steam", URL: "https://store.steampowered.com/app/1145360"}}, Score: 9, Confidence: 0.85},
+	}
+	manual := Bid{ID: "b-manual", ParticipantID: "p", Amount: 10, Source: SourceManual, CreatedAt: t0, PlacedBy: "streamer-1"}
+	lot := Lot{ID: "l1", Number: 3, Name: "Hades", Type: "games", Pinned: true, LockedPercent: &locked,
+		Links: []Link{{Kind: "steam", URL: "u"}}, Bids: []Bid{manual, paid}, Total: 710}
+	zero := 0
+	actor := Actor{Kind: ActorStreamer, ID: "streamer-1"}
+	events := []Event{
+		{Seq: 4, Type: EventLotDeleted, V: 1, At: t0, Actor: actor, Payload: LotDeleted{Lot: lot, Index: 2,
+			ReturnedBidIDs: []string{"b-paid"}, DiscardedBidIDs: []string{"b-manual"}}},
+		{Seq: 5, Type: EventLotRestored, V: 1, At: t0, Actor: actor, Causation: 4, Payload: LotRestored{Lot: lot, Index: 2}},
+		{Seq: 6, Type: EventBidPlaced, V: 1, At: t0, Actor: actor, Causation: 3, Payload: BidPlaced{LotID: "l1", Bid: paid, Position: &zero}},
+		{Seq: 7, Type: EventBidRemoved, V: 1, At: t0, Actor: actor, Payload: BidRemoved{LotID: "l1", Bid: paid, Index: 1}},
+	}
+	for _, e := range events {
+		data, err := json.Marshal(e)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", e.Type, err)
+		}
+		var back Event
+		if err := json.Unmarshal(data, &back); err != nil {
+			t.Fatalf("unmarshal %s: %v\n%s", e.Type, err, data)
+		}
+		if !reflect.DeepEqual(e, back) {
+			t.Errorf("%s round trip differs:\n got %+v\nwant %+v\n%s", e.Type, back, e, data)
+		}
+		if e.Type == EventBidPlaced && !strings.Contains(string(data), `"position":0`) {
+			t.Errorf("Position 0 was dropped: %s", data)
+		}
 	}
 }

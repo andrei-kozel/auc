@@ -2,6 +2,8 @@ package dto
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,17 +37,45 @@ func marshal(t *testing.T, v any) string {
 }
 
 // TestPublicLotNeverLeaks is the field-level privacy test required by ADR-0011: whatever
-// the settings, a public lot has no per-person amounts, messages, ids or source data.
+// the settings, a public lot has no per-person amounts, messages, ids or source data. It
+// checks the exact key set, so a new field fails here until it is reviewed.
 func TestPublicLotNeverLeaks(t *testing.T) {
-	for _, v := range []PublicView{
-		{Names: names},
-		{ShowTotals: true, ShowNicknames: true, Names: names},
+	for _, c := range []struct {
+		view PublicView
+		keys []string
+	}{
+		{PublicView{Names: names}, []string{"links", "name", "number", "type"}},
+		{PublicView{ShowTotals: true, ShowNicknames: true, Names: names}, []string{"contributors", "links", "name", "number", "total", "type"}},
 	} {
-		out := marshal(t, NewPublicLot(sampleLot(), v))
-		for _, banned := range []string{"1000", `"500`, "EUR", "secret", "amount", "message", "currency", "externalId", "p1", "p2"} {
-			if strings.Contains(out, banned) {
-				t.Errorf("public lot (%+v) contains %q: %s", v, banned, out)
+		out := marshal(t, NewPublicLot(sampleLot(), c.view))
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(out), &obj); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Sorted(maps.Keys(obj)); !slices.Equal(got, c.keys) {
+			t.Errorf("public lot (%+v) keys = %v, want %v: %s", c.view, got, c.keys, out)
+		}
+		var links []map[string]json.RawMessage
+		if err := json.Unmarshal(obj["links"], &links); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range links {
+			if got := slices.Sorted(maps.Keys(l)); !slices.Equal(got, []string{"kind", "url"}) {
+				t.Errorf("link keys = %v", got)
 			}
+		}
+		// The only numbers are number and total (checked by the key set and below); no ids,
+		// currencies or source data may hide in the string values either.
+		if string(obj["number"]) != "15" {
+			t.Errorf("number = %s", obj["number"])
+		}
+		for _, banned := range []string{"EUR", "secret", "p1", "p2"} {
+			if strings.Contains(out, banned) {
+				t.Errorf("public lot (%+v) contains %q: %s", c.view, banned, out)
+			}
+		}
+		if c.view.ShowTotals && string(obj["total"]) != "1500" {
+			t.Errorf("total = %s, want 1500", obj["total"])
 		}
 	}
 }
@@ -84,5 +114,33 @@ func TestErasedParticipantIsAnonymous(t *testing.T) {
 	lot := NewLot(sampleLot(), PrivilegedView{Names: NameMap{"p1": "viewer_one"}})
 	if lot.Bids[1].Nickname != Anonymous {
 		t.Errorf("unknown participant nickname = %q, want %q", lot.Bids[1].Nickname, Anonymous)
+	}
+}
+
+func TestNilNamesAreAnonymous(t *testing.T) {
+	lot := NewLot(sampleLot(), PrivilegedView{})
+	for _, b := range lot.Bids {
+		if b.Nickname != Anonymous {
+			t.Errorf("nickname with nil Names = %q, want %q", b.Nickname, Anonymous)
+		}
+	}
+	pub := NewPublicLot(sampleLot(), PublicView{ShowNicknames: true})
+	if !slices.Equal(pub.Contributors, []string{Anonymous}) {
+		t.Errorf("contributors with nil Names = %v, want [%s]", pub.Contributors, Anonymous)
+	}
+}
+
+func TestBuildersDoNotAliasDomainState(t *testing.T) {
+	src := sampleLot()
+	pct := 25.0
+	src.LockedPercent = &pct
+	lot := NewLot(src, PrivilegedView{ViewAmounts: true, Names: names})
+	*src.LockedPercent = 99
+	*src.Bids[0].OriginalAmount = 99
+	if lot.LockedPercent == nil || *lot.LockedPercent != 25 {
+		t.Errorf("LockedPercent follows the domain value: %v", lot.LockedPercent)
+	}
+	if lot.Bids[0].OriginalAmount == nil || *lot.Bids[0].OriginalAmount != 5 {
+		t.Errorf("OriginalAmount follows the domain value: %v", lot.Bids[0].OriginalAmount)
 	}
 }

@@ -1,13 +1,11 @@
 import { defineStore } from 'pinia'
-import { computed, ref, shallowRef } from 'vue'
-import { ApiError, api, isApiError } from '@/shared/api/http'
+import { computed, onScopeDispose, ref, shallowRef } from 'vue'
+import { ApiError, api, isUnauthorized } from '@/shared/api/http'
+import { onRealtimeUnauthorized, peekRealtimeClient } from '@/shared/api/ws'
 import type { ClaimHandleRequest, Me } from '@/shared/api/generated/dto'
 import { sanitizeReturnTo } from '@/shared/lib/returnTo'
 
 export type AuthStatus = 'idle' | 'loading' | 'authenticated' | 'anonymous'
-
-/** Not logged in (or no longer): the API answered 401. */
-const isUnauthorized = (error: unknown) => isApiError(error) && error.status === 401
 
 export const loginPath = '/api/v1/auth/twitch/login'
 
@@ -24,6 +22,8 @@ export const useAuthStore = defineStore('auth', () => {
   /** Why the last `fetchMe` failed for a reason other than "not logged in" (e.g. offline). */
   const loadError = shallowRef<ApiError | null>(null)
   let pending: Promise<Me | null> | null = null
+  /** Bumped when the state changes for a reason newer than any `GET /me` in flight. */
+  let epoch = 0
 
   const isAuthenticated = computed(() => status.value === 'authenticated')
   const hasHandle = computed(() => Boolean(me.value?.streamer))
@@ -31,20 +31,39 @@ export const useAuthStore = defineStore('auth', () => {
   function setAnonymous(): void {
     me.value = null
     status.value = 'anonymous'
+    loadError.value = null
   }
+
+  /** A `GET /me` still in flight answers for an older state: it must not overwrite this one. */
+  function invalidatePending(): void {
+    epoch += 1
+    pending = null
+  }
+
+  // The realtime connection found the session gone (4401, or 401 behind a failed upgrade).
+  onScopeDispose(
+    onRealtimeUnauthorized(() => {
+      invalidatePending()
+      setAnonymous()
+    }),
+  )
 
   /**
    * Loads the logged-in user. Concurrent calls share one request. Resolves with `null` when
    * not logged in (401); rejects with `ApiError` on other failures, leaving the previous state.
+   * A signed-in user stays signed in (`isAuthenticated`) while the request runs. An answer that
+   * arrives after `logout()` or `claimHandle()` changed the state is ignored.
    */
   function fetchMe(): Promise<Me | null> {
     if (pending) return pending
     const previous = status.value
-    status.value = 'loading'
-    pending = api
+    const current = epoch
+    if (previous !== 'authenticated') status.value = 'loading'
+    const request: Promise<Me | null> = api
       .get<Me>('/api/v1/me')
       .then(
         (result) => {
+          if (current !== epoch) return me.value
           me.value = result
           status.value = 'authenticated'
           loadError.value = null
@@ -52,19 +71,21 @@ export const useAuthStore = defineStore('auth', () => {
         },
         (error: unknown) => {
           if (isUnauthorized(error)) {
-            setAnonymous()
-            loadError.value = null
+            if (current === epoch) setAnonymous()
             return null
           }
-          status.value = previous
-          loadError.value = error instanceof ApiError ? error : null
+          if (current === epoch) {
+            status.value = previous
+            loadError.value = error instanceof ApiError ? error : null
+          }
           throw error
         },
       )
       .finally(() => {
-        pending = null
+        if (pending === request) pending = null
       })
-    return pending
+    pending = request
+    return request
   }
 
   /** Loads the user once; later calls reuse the known state. */
@@ -86,7 +107,10 @@ export const useAuthStore = defineStore('auth', () => {
       // Already logged out on the server: the outcome the user wanted.
       if (!isUnauthorized(error)) throw error
     }
+    invalidatePending()
     setAnonymous()
+    // Only if something created it: closing must not instantiate the client.
+    peekRealtimeClient()?.close()
   }
 
   /** Ends this session. */
@@ -104,11 +128,16 @@ export const useAuthStore = defineStore('auth', () => {
     const body: ClaimHandleRequest = { handle }
     try {
       const result = await api.post<Me>('/api/v1/me/handle', body)
+      invalidatePending()
       me.value = result
       status.value = 'authenticated'
+      loadError.value = null
       return result
     } catch (error) {
-      if (isUnauthorized(error)) setAnonymous()
+      if (isUnauthorized(error)) {
+        invalidatePending()
+        setAnonymous()
+      }
       throw error
     }
   }

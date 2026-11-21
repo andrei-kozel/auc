@@ -2,6 +2,8 @@ package auction
 
 import (
 	"errors"
+	"math"
+	"math/rand/v2"
 	"reflect"
 	"strings"
 	"testing"
@@ -53,6 +55,10 @@ func TestDecideRejections(t *testing.T) {
 		{"empty name", streamer, AddLot{Name: "   "}, CodeInvalid},
 		{"long name", streamer, AddLot{Name: strings.Repeat("я", MaxLotNameLength+1)}, CodeInvalid},
 		{"negative amount", streamer, AddLot{Name: "B", Amount: -1}, CodeInvalid},
+		{"amount above max", streamer, AddLot{Name: "B", Amount: MaxBidAmount + 1, ParticipantID: "p"}, CodeInvalid},
+		{"add cost above max", streamer, AddCost{LotID: lot, Amount: MaxBidAmount + 1, ParticipantID: "p"}, CodeInvalid},
+		{"add cost MaxInt64", streamer, AddCost{LotID: lot, Amount: math.MaxInt64, ParticipantID: "p"}, CodeInvalid},
+		{"nil command", streamer, nil, CodeInvalid},
 		{"amount without participant", streamer, AddLot{Name: "B", Amount: 10}, CodeInvalid},
 		{"rename unknown lot", streamer, RenameLot{LotID: "nope", Name: "x"}, CodeNotFound},
 		{"zero add cost", streamer, AddCost{LotID: lot, Amount: 0, ParticipantID: "p"}, CodeInvalid},
@@ -138,5 +144,187 @@ func TestCodeOfOtherErrors(t *testing.T) {
 	}
 	if CodeOf(&DependentsError{Seqs: []int64{3}}) != CodeDependents {
 		t.Fatal("CodeOf(DependentsError) should be dependents")
+	}
+}
+
+// The fixture modA holds Change amounts; an editor holds only Edit lots (H7).
+var editor = Actor{Kind: ActorModerator, ID: "mod-e", Permissions: PermEditLots}
+
+func TestAddLotAmountNeedsChangeAmounts(t *testing.T) {
+	h := newHarness(t)
+	for _, amount := range []int64{10, -1} {
+		_, err := h.try(editor, AddLot{Name: "B", Amount: amount, ParticipantID: "p"})
+		if CodeOf(err) != CodeForbidden {
+			t.Errorf("amount %d without Change amounts: err = %v, want forbidden", amount, err)
+		}
+	}
+	if len(h.state.Lots) != 0 || h.state.BidCount != 0 {
+		t.Fatalf("a refused AddLot changed the state: %s", lotNames(h.state))
+	}
+	added := h.do(editor, AddLot{Name: "B"})
+	if _, err := h.undo(editor, added[0].Seq); err != nil {
+		t.Fatalf("editor undoing its own AddLot: %v", err)
+	}
+	if _, err := h.try(Actor{Kind: ActorModerator, ID: "mod-c", Permissions: PermChangeAmounts}, AddLot{Name: "C"}); CodeOf(err) != CodeForbidden {
+		t.Errorf("AddLot without Edit lots: err = %v, want forbidden", err)
+	}
+}
+
+func TestAddLotAcceptsMaxBidAmount(t *testing.T) {
+	h := newHarness(t)
+	h.do(streamer, AddLot{Name: "A", Amount: MaxBidAmount, ParticipantID: "p"})
+	if got := h.state.Lots[0].Total; got != MaxBidAmount {
+		t.Fatalf("total = %d, want %d", got, MaxBidAmount)
+	}
+}
+
+func TestRejectedCommandDrawsNoIDs(t *testing.T) {
+	h := newHarness(t)
+	ctx := h.ctx(streamer)
+	ctx.NewID = func() string { t.Fatal("NewID called for a rejected command"); return "" }
+	if _, err := Decide(h.state, AddLot{Name: "A", Amount: 10}, ctx); CodeOf(err) != CodeInvalid {
+		t.Fatalf("err = %v, want invalid (no participant)", err)
+	}
+	ctx.Entitlements = Entitlements{MaxBids: 1}
+	s := h.state.Clone()
+	s.BidCount = 1 // at the limit
+	if _, err := Decide(s, AddLot{Name: "A", Amount: 10, ParticipantID: "p"}, ctx); CodeOf(err) != CodeLimit {
+		t.Fatalf("err = %v, want limit", err)
+	}
+}
+
+// TestInt64Overflow covers H8: a total that would pass math.MaxInt64 is refused by Apply,
+// and Check no longer accepts a wrapped total.
+func TestInt64Overflow(t *testing.T) {
+	h := newHarness(t)
+	h.do(streamer, AddLot{Name: "A", Amount: 1, ParticipantID: "p"})
+	lot := h.state.Lots[0]
+	huge := Bid{ID: "paid-huge", ParticipantID: "v", Amount: math.MaxInt64, Source: SourceTwitch, CreatedAt: t0, PlacedBy: "auto"}
+	e := Event{Seq: h.state.Seq + 1, Type: EventBidPlaced, V: 1, At: t0, Actor: Actor{Kind: ActorIntegration}, Payload: BidPlaced{LotID: lot.ID, Bid: huge}}
+	if _, err := Apply(h.state, e); CodeOf(err) != CodeInvalid {
+		t.Fatalf("Apply of MaxInt64 + 1: err = %v, want invalid", err)
+	}
+	wrapped := Lot{ID: lot.ID, Number: lot.Number, Name: "A", Bids: []Bid{lot.Bids[0], huge}}
+	if _, err := Apply(h.state, Event{Seq: h.state.Seq + 1, Type: EventLotAdded, V: 1, Payload: LotAdded{Lot: Lot{ID: "l2", Number: 9, Name: "B", Bids: []Bid{{ID: "x1", Amount: 1}, {ID: "x2", Amount: math.MaxInt64}}}}}); CodeOf(err) != CodeInvalid {
+		t.Errorf("LotAdded with overflowing bids: err = %v, want invalid", err)
+	}
+	if _, err := decide(h.state, placeBidAt{LotID: lot.ID, Bid: huge}, h.ctx(streamer), false); CodeOf(err) != CodeInvalid {
+		t.Errorf("placeBidAt of MaxInt64 + 1: err = %v, want invalid", err)
+	}
+
+	s := h.state.Clone()
+	wrapped.Total = wrapped.Sum() // wraps to MinInt64, so Total == Sum() as before the fix
+	s.Lots[0] = wrapped
+	s.BidCount = 2
+	if err := Check(s); err == nil {
+		t.Error("Check accepted a wrapped lot total")
+	}
+}
+
+func TestCheckLotTotals(t *testing.T) {
+	state := func(amounts ...int64) Auction {
+		s := New("a", "s", "games")
+		l := Lot{ID: "l", Number: 1, Name: "A", Bids: []Bid{}}
+		for i, a := range amounts {
+			l.Bids = append(l.Bids, Bid{ID: string(rune('a' + i)), Amount: a, Source: SourceManual})
+		}
+		l.Total = l.Sum()
+		s.Lots, s.NextLotNumber, s.BidCount = []Lot{l}, 2, len(amounts)
+		return s
+	}
+	// OP-1: a negative manual adjustment bid is fine while the lot total stays >= 0.
+	if err := Check(state(10, -4)); err != nil {
+		t.Errorf("negative bid with a positive total: %v", err)
+	}
+	if err := Check(state(10, -10)); err != nil {
+		t.Errorf("total of zero: %v", err)
+	}
+	if err := Check(state(10, -11)); err == nil {
+		t.Error("Check accepted a negative lot total")
+	}
+}
+
+func TestNewAndCloneAreDeepEqual(t *testing.T) {
+	a := New("a", "s", "games")
+	if a.Timer.State != TimerStopped || a.Lots == nil || a.Pending == nil {
+		t.Fatalf("New = %+v, want a stopped timer and empty (non-nil) slices", a)
+	}
+	h := newHarness(t)
+	h.do(streamer, AddLot{Name: "A", Amount: 10, ParticipantID: "p"})
+	h.do(streamer, AddLot{Name: "B"})
+	h.placePaid(rand.New(rand.NewPCG(1, 1)), h.state.Lots[0].ID)
+	for name, s := range map[string]Auction{"new": a, "zero value": {}, "populated": h.state} {
+		if !reflect.DeepEqual(s, s.Clone()) {
+			t.Errorf("%s: Clone differs from the original:\n got %+v\nwant %+v", name, s.Clone(), s)
+		}
+	}
+}
+
+func TestPlaceBidAtClonesTheBid(t *testing.T) {
+	h := newHarness(t)
+	h.do(streamer, AddLot{Name: "A"})
+	orig := int64(300)
+	bid := Bid{ID: "b", ParticipantID: "v", Amount: 3, OriginalAmount: &orig, Source: SourceTwitch,
+		Enrichment: &Enrichment{Title: "t", Links: []Link{{Kind: "steam", URL: "u"}}}}
+	events, err := decide(h.state, placeBidAt{LotID: h.state.Lots[0].ID, Bid: bid}, h.ctx(streamer), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := events[0].Payload.(BidPlaced).Bid
+	if got.OriginalAmount == bid.OriginalAmount || got.Enrichment == bid.Enrichment || &got.Enrichment.Links[0] == &bid.Enrichment.Links[0] {
+		t.Fatal("placeBidAt shares pointers with the bid it was given")
+	}
+	if !reflect.DeepEqual(got, bid) {
+		t.Fatalf("placed bid = %+v, want %+v", got, bid)
+	}
+}
+
+// TestApplyRejectsDuplicateBidIDs covers M19: a bid id may appear once across all lots and
+// the pending queue.
+func TestApplyRejectsDuplicateBidIDs(t *testing.T) {
+	h := newHarness(t)
+	h.do(streamer, AddLot{Name: "A", Amount: 10, ParticipantID: "p"})
+	h.do(streamer, AddLot{Name: "B"})
+	a, b := h.state.Lots[0], h.state.Lots[1]
+	dup := a.Bids[0]
+	next := func(p Payload) Event {
+		return Event{Seq: h.state.Seq + 1, Type: p.EventType(), V: 1, At: t0, Actor: Actor{Kind: ActorIntegration}, Payload: p}
+	}
+	cases := map[string]Event{
+		"BidPlaced in another lot":          next(BidPlaced{LotID: b.ID, Bid: dup}),
+		"LotAdded with a used id":           next(LotAdded{Lot: Lot{ID: "l-new", Number: 9, Name: "C", Bids: []Bid{dup}}}),
+		"LotAdded repeating an id":          next(LotAdded{Lot: Lot{ID: "l-new", Number: 9, Name: "C", Bids: []Bid{{ID: "z", Amount: 1}, {ID: "z", Amount: 1}}}}),
+		"LotRestored with a used manual id": next(LotRestored{Lot: Lot{ID: "l-new", Number: 9, Name: "C", Bids: []Bid{dup}}}),
+		"LotRestored with a paid bid not pending": next(LotRestored{Lot: Lot{ID: "l-new", Number: 9, Name: "C",
+			Bids: []Bid{{ID: "gone", Amount: 5, Source: SourceTwitch}}}}),
+	}
+	for name, e := range cases {
+		if _, err := Apply(h.state, e); CodeOf(err) != CodeConflict {
+			t.Errorf("%s: err = %v, want conflict", name, err)
+		}
+	}
+	if _, err := decide(h.state, placeBidAt{LotID: b.ID, Bid: dup}, h.ctx(streamer), false); CodeOf(err) != CodeConflict {
+		t.Errorf("placeBidAt of a bid in another lot: err = %v, want conflict", err)
+	}
+}
+
+// TestLotRestoredTakesPendingBidsByMembership: a manual bid that sits in the pending queue
+// (M1: FromQueue) is taken out of the queue, not counted as a new record.
+func TestLotRestoredTakesPendingBidsByMembership(t *testing.T) {
+	s := New("a", "s", "games")
+	queued := Bid{ID: "q1", ParticipantID: "name:bob", Amount: 7, Source: SourceManual}
+	s.Pending, s.BidCount = []Bid{queued}, 1
+	e := Event{Seq: 1, Type: EventLotRestored, V: 1, Payload: LotRestored{Lot: Lot{ID: "l", Number: 1, Name: "A",
+		Bids: []Bid{queued, {ID: "m1", Amount: 3, Source: SourceManual}}}}}
+	out, err := Apply(s, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.NextLotNumber = 2 // LotRestored does not move it; the lot came from an earlier LotAdded
+	if len(out.Pending) != 0 || out.BidCount != 2 || out.Lots[0].Total != 10 {
+		t.Fatalf("pending = %v, BidCount = %d, total = %d; want empty, 2, 10", out.Pending, out.BidCount, out.Lots[0].Total)
+	}
+	if err := Check(out); err != nil {
+		t.Fatal(err)
 	}
 }

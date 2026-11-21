@@ -5,13 +5,12 @@ import { useI18n } from 'vue-i18n'
 import { ABanner, AButton, AIcon, AInput, ALogo } from '@/shared/ui'
 import LocaleSwitch from '@/shared/i18n/LocaleSwitch.vue'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
-import { isApiError } from '@/shared/api/http'
+import { isApiError, isUnauthorized } from '@/shared/api/http'
 import {
   CodeHandleInvalid,
   CodeHandleReserved,
   CodeHandleTaken,
   CodeHasHandle,
-  CodeUnauthorized,
 } from '@/shared/api/generated/dto'
 import { sanitizeReturnTo } from '@/shared/lib/returnTo'
 import { useAuthStore } from '../store'
@@ -35,6 +34,26 @@ const handleInput = computed({
     handle.value = String(value).toLowerCase()
   },
 })
+
+/**
+ * Lower-cases the field itself. v-model alone misses one case: when the lower-cased text
+ * equals the current handle ('foo' → 'Foo'), nothing reactive changes, so the input would keep
+ * showing 'Foo'. Runs on the native input (AInput passes listeners through).
+ */
+function lowerCaseField(event: Event) {
+  const el = event.target
+  if (!(el instanceof HTMLInputElement) || (event as InputEvent).isComposing) return
+  const lower = el.value.toLowerCase()
+  if (lower === el.value) return
+  const { selectionStart, selectionEnd } = el
+  el.value = lower
+  if (selectionStart !== null && selectionEnd !== null) {
+    el.setSelectionRange(
+      Math.min(selectionStart, lower.length),
+      Math.min(selectionEnd, lower.length),
+    )
+  }
+}
 
 const { result, markUnavailable } = useHandleAvailability(handle)
 const inputRef = ref<InstanceType<typeof AInput>>()
@@ -92,20 +111,32 @@ async function submit() {
       error.code === CodeHandleInvalid ||
       error.code === CodeHandleReserved
     ) {
-      markUnavailable(value, error.code)
-      inputRef.value?.focus()
+      // Only about the handle we sent: the user may have typed another one meanwhile.
+      if (handle.value === value) {
+        markUnavailable(value, error.code)
+        inputRef.value?.focus()
+      }
     } else if (error.code === CodeHasHandle) {
-      // Picked in another tab meanwhile: nothing left to do here.
-      await auth.fetchMe().catch(() => undefined)
-      await router.replace(returnTo.value)
-    } else if (error.code === CodeUnauthorized) {
-      await router.replace({ path: '/login', query: { returnTo: route.fullPath } })
+      // Picked in another tab meanwhile: reload the account, then nothing left to do here.
+      try {
+        const current = await auth.fetchMe()
+        if (current === null) await toLogin()
+        else await router.replace(returnTo.value)
+      } catch (refreshError) {
+        submitError.value = apiErrorMessage(refreshError, t)
+      }
+    } else if (isUnauthorized(error)) {
+      await toLogin()
     } else {
       submitError.value = apiErrorMessage(error, t)
     }
   } finally {
     submitting.value = false
   }
+}
+
+function toLogin() {
+  return router.replace({ path: '/login', query: { returnTo: route.fullPath } })
 }
 
 const loggingOut = ref(false)
@@ -146,6 +177,7 @@ async function logOut() {
             autocapitalize="none"
             spellcheck="false"
             data-test="handle-input"
+            @input="lowerCaseField"
           >
             <template #start><span class="onboarding__at" aria-hidden="true">@</span></template>
           </AInput>
