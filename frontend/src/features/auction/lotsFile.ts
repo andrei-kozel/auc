@@ -65,7 +65,32 @@ export function downloadText(fileName: string, text: string, type = 'application
 /** A problem with one line/row (1-based) or with the whole input. */
 export interface ImportIssue {
   line?: number
-  code: 'json' | 'format' | 'version' | 'shape' | 'name' | 'amount' | 'empty' | 'columns'
+  code:
+    | 'json'
+    | 'format'
+    | 'version'
+    | 'shape'
+    | 'name'
+    | 'amount'
+    | 'empty'
+    | 'columns'
+    | 'link'
+    | 'tooBig'
+  /** A warning: the lot was kept (e.g. a non-http link dropped). */
+  warning?: boolean
+}
+
+/** Largest file or pasted text the importer reads (bytes / UTF-16 units). */
+export const MaxImportBytes = 2 * 1024 * 1024
+
+/** Only http(s) links are kept from imported files. */
+export function isWebLink(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
 }
 
 export interface ImportResult {
@@ -88,7 +113,7 @@ function validAmount(value: number | undefined): value is number {
   return value !== undefined && Number.isSafeInteger(value) && value >= 0 && value <= MaxBidAmount
 }
 
-function savedLot(value: unknown): SavedLot | ImportIssue['code'] {
+function savedLot(value: unknown): { lot: SavedLot; droppedLinks: number } | ImportIssue['code'] {
   if (typeof value !== 'object' || value === null) return 'shape'
   const raw = value as Record<string, unknown>
   const name = cleanName(raw.name)
@@ -96,6 +121,7 @@ function savedLot(value: unknown): SavedLot | ImportIssue['code'] {
   const amount = raw.amount === undefined ? 0 : raw.amount
   if (typeof amount !== 'number' || !validAmount(amount)) return 'amount'
   const lot: SavedLot = { name, amount }
+  let droppedLinks = 0
   if (typeof raw.type === 'string' && raw.type) lot.type = raw.type
   if (Array.isArray(raw.links)) {
     const links = raw.links.filter(
@@ -103,8 +129,10 @@ function savedLot(value: unknown): SavedLot | ImportIssue['code'] {
         typeof l === 'object' &&
         l !== null &&
         typeof l.kind === 'string' &&
-        typeof l.url === 'string',
+        typeof l.url === 'string' &&
+        isWebLink(l.url),
     )
+    droppedLinks = raw.links.length - links.length
     if (links.length) lot.links = links
   }
   if (raw.pinned === true) lot.pinned = true
@@ -115,7 +143,7 @@ function savedLot(value: unknown): SavedLot | ImportIssue['code'] {
     raw.lockedBp <= 9999
   )
     lot.lockedBp = raw.lockedBp
-  return lot
+  return { lot, droppedLinks }
 }
 
 /** Parses an exported `auc.lots` file. Unknown format or version → an issue, no lots. */
@@ -134,9 +162,13 @@ export function parseLotsFile(text: string): ImportResult {
   const lots: SavedLot[] = []
   const issues: ImportIssue[] = []
   file.lots.forEach((value, index) => {
-    const lot = savedLot(value)
-    if (typeof lot === 'string') issues.push({ line: index + 1, code: lot })
-    else lots.push(lot)
+    const parsed = savedLot(value)
+    if (typeof parsed === 'string') {
+      issues.push({ line: index + 1, code: parsed })
+      return
+    }
+    lots.push(parsed.lot)
+    if (parsed.droppedLinks > 0) issues.push({ line: index + 1, code: 'link', warning: true })
   })
   if (lots.length === 0 && issues.length === 0) issues.push({ code: 'empty' })
   const result: ImportResult = { lots, issues }

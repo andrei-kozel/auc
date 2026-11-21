@@ -276,4 +276,45 @@ describe('import and export', () => {
     const { parseLotsFile } = await import('../lotsFile')
     expect(parseLotsFile(text).lots).toEqual(file.lots)
   })
+
+  it('keeps the user’s CSV column choice when the text is edited', async () => {
+    await openImport()
+    tab('CSV')
+    await flushPromises()
+    const area = one<HTMLTextAreaElement>('textarea[data-test="import-csv"]')
+    type(area, 'id;title;points\n1;Elden Ring;9 000\n')
+    await flushPromises()
+    const name = one<HTMLSelectElement>('select[data-test="import-name-column"]')!
+    name.value = '0'
+    name.dispatchEvent(new Event('change'))
+    await flushPromises()
+    type(area, 'id;title;points\n1;Elden Ring;9 000\n2;Frieren;300\n')
+    await flushPromises()
+    expect(one<HTMLSelectElement>('select[data-test="import-name-column"]')?.value).toBe('0')
+  })
+
+  it('refuses text over 2 MB and truncates a long save name to 100 characters', async () => {
+    const { api } = await openImport({
+      'POST /api/v1/saves': () => json(201, { ...summary('s9', 'x'), lots: [] }),
+    })
+    tab('Pasted list')
+    await flushPromises()
+    type(one<HTMLTextAreaElement>('textarea[data-test="import-list"]'), 'A\n'.repeat(1_100_000))
+    await flushPromises()
+    expect(one('[data-test="import-too-big"]')).not.toBeNull()
+    expect(one<HTMLButtonElement>('[data-test="import-submit"]')?.disabled).toBe(true)
+    type(one<HTMLTextAreaElement>('textarea[data-test="import-list"]'), 'A, 5')
+    all('[role="radio"]')
+      .find((r) => r.textContent?.trim() === 'Keep as a save')
+      ?.click()
+    await flushPromises()
+    const nameInput = one<HTMLInputElement>('input[data-test="import-save-name"]')!
+    nameInput.removeAttribute('maxlength')
+    type(nameInput, 'n'.repeat(150))
+    await flushPromises()
+    one('[data-test="import-submit"]')?.click()
+    await flushPromises()
+    const body = writes(api.requests)[0]?.body as { name: string }
+    expect(body.name).toHaveLength(100)
+  })
 })

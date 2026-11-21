@@ -584,6 +584,8 @@ const en = {
     previewMore: 'and {count} more',
     tooMany: 'An auction holds at most {max} lots; this import has {count}.',
     issues: {
+      link: 'Line {line}: a link that isn’t http(s) was dropped; the lot is kept.',
+      tooBig: 'This is too big to import (at most 2 MB).',
       json: 'This file isn’t valid JSON.',
       format: 'This isn’t an auc lots file.',
       version: 'This file comes from a newer version of auc.',

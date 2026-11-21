@@ -134,3 +134,30 @@ describe('CSV', () => {
     })
   })
 })
+
+describe('import safety', () => {
+  it('keeps only http(s) links and reports the dropped ones as warnings', () => {
+    const text = JSON.stringify({
+      format: 'auc.lots',
+      version: 1,
+      lots: [
+        {
+          name: 'A',
+          amount: 1,
+          links: [
+            { kind: 'steam', url: 'https://store.steampowered.com/app/1' },
+            { kind: 'x', url: 'javascript:alert(1)' },
+            { kind: 'y', url: 'data:text/html,hi' },
+          ],
+        },
+        { name: 'B', amount: 2, links: [{ kind: 'imdb', url: 'http://imdb.com/title/tt1' }] },
+      ],
+    })
+    const result = parseLotsFile(text)
+    expect(result.lots.map((l) => l.links?.map((k) => k.url))).toEqual([
+      ['https://store.steampowered.com/app/1'],
+      ['http://imdb.com/title/tt1'],
+    ])
+    expect(result.issues).toEqual([{ line: 1, code: 'link', warning: true }])
+  })
+})

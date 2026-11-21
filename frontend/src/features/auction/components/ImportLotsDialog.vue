@@ -24,6 +24,7 @@ import {
   parseCsv,
   parseLotList,
   parseLotsFile,
+  MaxImportBytes,
   type ImportIssue,
   type ImportResult,
 } from '../lotsFile'
@@ -55,6 +56,13 @@ const destination = ref<Destination>('append')
 const saveName = ref('')
 const saving = ref(false)
 const readError = ref(false)
+const tooBig = ref(false)
+
+/** Cuts text to `max` characters (code points), as the server counts them. */
+function truncate(text: string, max: number): string {
+  const chars = [...text]
+  return chars.length > max ? chars.slice(0, max).join('') : text
+}
 
 const canTouchTable = computed(() => store.phase === 'live')
 
@@ -77,7 +85,12 @@ const tabs = computed(() => [
   { id: 'csv' as const, label: t('importLots.tabCsv') },
 ])
 
-const csvRows = computed(() => (csvText.value.trim() ? parseCsv(csvText.value) : []))
+const textTooBig = computed(
+  () => list.value.length > MaxImportBytes || csvText.value.length > MaxImportBytes,
+)
+const csvRows = computed(() =>
+  csvText.value.trim() && csvText.value.length <= MaxImportBytes ? parseCsv(csvText.value) : [],
+)
 const columnCount = computed(() => csvRows.value.reduce((n, row) => Math.max(n, row.length), 0))
 const columnOptions = computed(() =>
   Array.from({ length: columnCount.value }, (_, i) => ({
@@ -90,9 +103,16 @@ const costOptions = computed(() => [
   ...columnOptions.value,
 ])
 
+/** The user picked columns or the header flag: later edits of the text keep their choice. */
+const columnsTouched = ref(false)
+
 // Sensible defaults when a CSV arrives: name = first text column, cost = last numeric column.
 watch(csvRows, (rows) => {
-  if (!rows.length) return
+  if (!rows.length) {
+    columnsTouched.value = false
+    return
+  }
+  if (columnsTouched.value) return
   const last = rows[rows.length - 1] ?? []
   const numeric = last.map((cell) => /^[\d\s.,']+$/.test(cell.trim()) && cell.trim() !== '')
   const nameIndex = numeric.findIndex((isNumber) => !isNumber)
@@ -107,7 +127,9 @@ const result = computed<ImportResult | null>(() => {
     case 'file':
       return fileResult.value
     case 'list':
-      return list.value.trim() ? parseLotList(list.value) : null
+      return list.value.trim() && list.value.length <= MaxImportBytes
+        ? parseLotList(list.value)
+        : null
     case 'csv':
       if (!csvRows.value.length) return null
       return csvToLots(csvRows.value, {
@@ -141,14 +163,22 @@ async function readFile(event: Event, kind: 'file' | 'csv') {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   readError.value = false
+  tooBig.value = false
   if (!file) return
+  if (file.size > MaxImportBytes) {
+    tooBig.value = true
+    input.value = ''
+    return
+  }
   try {
     const text = await file.text()
     if (kind === 'file') {
       fileResult.value = parseLotsFile(text)
       fileName.value = file.name
-      if (fileResult.value.name && !saveName.value) saveName.value = fileResult.value.name
+      if (fileResult.value.name && !saveName.value)
+        saveName.value = truncate(fileResult.value.name, MaxSaveNameLength)
     } else {
+      columnsTouched.value = false
       csvText.value = text
     }
   } catch {
@@ -168,7 +198,7 @@ async function runImport() {
   if (destination.value === 'save') {
     saving.value = true
     try {
-      const name = saveName.value.trim()
+      const name = truncate(saveName.value.trim(), MaxSaveNameLength)
       await savesApi.create({ name, lots: lots.value })
       toast.show({ message: t('importLots.savedAs', { count, name }), tone: 'success' })
       open.value = false
@@ -180,7 +210,10 @@ async function runImport() {
     return
   }
   const sourceName =
-    (source.value === 'file' ? fileResult.value?.name || fileName.value : '') || undefined
+    truncate(
+      source.value === 'file' ? fileResult.value?.name || fileName.value : '',
+      MaxSaveNameLength,
+    ) || undefined
   const payload = {
     mode: destination.value,
     reason: 'import' as const,
@@ -246,6 +279,7 @@ async function runImport() {
             <div v-if="columnCount > 0" class="import__columns">
               <ASelect
                 v-model="nameColumn"
+                @update:model-value="columnsTouched = true"
                 :label="t('importLots.nameColumn')"
                 :options="columnOptions"
                 size="sm"
@@ -253,6 +287,7 @@ async function runImport() {
               />
               <ASelect
                 v-model="costColumn"
+                @update:model-value="columnsTouched = true"
                 :label="t('importLots.costColumn')"
                 :options="costOptions"
                 size="sm"
@@ -260,6 +295,7 @@ async function runImport() {
               />
               <ACheckbox
                 v-model="header"
+                @update:model-value="columnsTouched = true"
                 :label="t('importLots.header')"
                 data-test="import-header"
               />
@@ -269,6 +305,9 @@ async function runImport() {
       </ATabs>
 
       <p v-if="readError" class="import__issue" role="alert">{{ t('importLots.readError') }}</p>
+      <p v-if="tooBig || textTooBig" class="import__issue" role="alert" data-test="import-too-big">
+        {{ t('importLots.issues.tooBig') }}
+      </p>
 
       <section
         v-if="result"
@@ -403,6 +442,10 @@ async function runImport() {
 .import__issue {
   color: var(--color-danger);
   font-size: var(--font-size-md);
+}
+
+.import__issue--warning {
+  color: var(--color-warning);
 }
 
 .import__destination {

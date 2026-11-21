@@ -38,6 +38,8 @@ const transientCodes = new Set(['unavailable', 'busy', 'rate_limited'])
 /** Minimum wait before re-subscribing after a transient error (backoff with jitter is added). */
 export const resubscribeDelayMs = { value: 1000 }
 
+const minResubscribeMs = 1000
+
 function reportError(error: unknown): void {
   if (typeof globalThis.reportError === 'function') globalThis.reportError(error)
   else console.error(error)
@@ -69,6 +71,7 @@ export const useAuctionStore = defineStore('auction', () => {
   let stopFollowing: (() => void) | null = null
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let retryAttempt = 0
+  let lastResubscribeAt = 0
   let loadGeneration = 0
   /** Bumped on every follow/leave so late callbacks of an old subscription are ignored. */
   let generation = 0
@@ -202,6 +205,14 @@ export const useAuctionStore = defineStore('auction', () => {
   function resubscribe(resume: boolean): void {
     const id = current.value?.id
     if (!id) return
+    // The server allows about one subscribe per second per socket: never loop faster.
+    const wait = lastResubscribeAt + minResubscribeMs - Date.now()
+    if (wait > 0) {
+      clearTimeout(retryTimer)
+      retryTimer = setTimeout(() => resubscribe(resume), wait)
+      return
+    }
+    lastResubscribeAt = Date.now()
     const afterSeq = resume ? live.value?.seq : undefined
     unsubscribe()
     subscribe(id, afterSeq)
