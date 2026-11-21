@@ -34,8 +34,12 @@ func decideSplitBid(s *Auction, c SplitBid, ctx DecideContext) ([]Payload, error
 		return nil, errorf(CodeInvalid, "parts sum to %d, the bid is %d", sum, src.Amount)
 	}
 	for _, p := range c.Parts {
-		if s.LotIndex(p.LotID) < 0 {
+		lot, ok := s.Lot(p.LotID)
+		if !ok {
 			return nil, errorf(CodeNotFound, "lot %s", p.LotID)
+		}
+		if _, ok := addAmount(lot.Total, p.Amount); !ok {
+			return nil, errorf(CodeInvalid, "lot %s total would overflow", p.LotID)
 		}
 	}
 	if err := checkBidCap(s, ctx, len(c.Parts)-1); err != nil {
@@ -64,7 +68,7 @@ func decideUnsplit(s *Auction, c unsplit) ([]Payload, error) {
 		if !ok || bidIndex(lot.Bids, part.Bid.ID) < 0 {
 			return nil, errorf(CodeConflict, "split part %s is no longer in lot %s", part.Bid.ID, part.LotID)
 		}
-		if lot.Total-part.Bid.Amount < 0 {
+		if t, ok := subAmount(lot.Total, part.Bid.Amount); !ok || t < 0 {
 			return nil, errorf(CodeConflict, "taking part %s back would make lot %s negative", part.Bid.ID, part.LotID)
 		}
 	}
@@ -72,9 +76,11 @@ func decideUnsplit(s *Auction, c unsplit) ([]Payload, error) {
 }
 
 func decideMergeLots(s *Auction, c MergeLots, ctx DecideContext) ([]Payload, error) {
-	if s.LotIndex(c.TargetLotID) < 0 {
+	target, ok := s.Lot(c.TargetLotID)
+	if !ok {
 		return nil, errorf(CodeNotFound, "lot %s", c.TargetLotID)
 	}
+	total := target.Total
 	if n := len(c.SourceLotIDs); n < 1 || n > MaxMergeSources {
 		return nil, errorf(CodeInvalid, "a merge needs 1..%d source lots", MaxMergeSources)
 	}
@@ -88,6 +94,9 @@ func decideMergeLots(s *Auction, c MergeLots, ctx DecideContext) ([]Payload, err
 		i := s.LotIndex(id)
 		if i < 0 {
 			return nil, errorf(CodeNotFound, "lot %s", id)
+		}
+		if total, ok = addAmount(total, s.Lots[i].Total); !ok {
+			return nil, errorf(CodeInvalid, "lot %s total would overflow", c.TargetLotID)
 		}
 		out.Sources = append(out.Sources, MergeSource{Lot: s.Lots[i].clone(), Index: i})
 	}
@@ -117,11 +126,13 @@ func decideUnmerge(s *Auction, c unmerge, ctx DecideContext) ([]Payload, error) 
 			if !inTarget[b.ID] {
 				return nil, errorf(CodeConflict, "bid %s is no longer in lot %s", b.ID, p.TargetLotID)
 			}
-			movedTotal += b.Amount
+			if movedTotal, ok = addAmount(movedTotal, b.Amount); !ok {
+				return nil, errorf(CodeConflict, "unmerging would overflow lot %s", src.Lot.ID)
+			}
 		}
 		locks = append(locks, src.Lot.LockedBP)
 	}
-	if target.Total-movedTotal < 0 {
+	if t, ok := subAmount(target.Total, movedTotal); !ok || t < 0 {
 		return nil, errorf(CodeConflict, "unmerging would make lot %s negative", p.TargetLotID)
 	}
 	if err := checkLockSum(CodeConflict, lockSum(s, nil, locks...)); err != nil {

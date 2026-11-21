@@ -315,7 +315,7 @@ func decideRemoveBid(s *Auction, c RemoveBid) ([]Payload, error) {
 	if j < 0 {
 		return nil, errorf(CodeNotFound, "bid %s in lot %s", c.BidID, c.LotID)
 	}
-	if lot.Total-lot.Bids[j].Amount < 0 {
+	if t, ok := subAmount(lot.Total, lot.Bids[j].Amount); !ok || t < 0 {
 		return nil, errorf(CodeConflict, "removing bid %s would make lot %s negative", c.BidID, c.LotID)
 	}
 	return []Payload{BidRemoved{LotID: lot.ID, Bid: cloneBid(lot.Bids[j]), Index: j}}, nil

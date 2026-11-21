@@ -353,11 +353,14 @@ func (a *Auction) merge(p LotsMerged) error {
 	if err != nil {
 		return err
 	}
-	for _, b := range moved {
-		if err := target.insertBid(b, len(target.Bids)); err != nil {
-			return err
-		}
+	// The total is recomputed from the bid records, not added bid by bid: a negative manual
+	// correction may follow a large bid, and only the result must fit int64 (M1 review M1).
+	bids := append(slices.Clip(target.Bids), moved...)
+	total, ok := sumBids(bids)
+	if !ok {
+		return errorf(CodeInvalid, "lot %s total overflows", target.ID)
 	}
+	target.Bids, target.Total = bids, total
 	return nil
 }
 
@@ -369,15 +372,16 @@ func (a *Auction) unmerge(p LotsMerged) error {
 	moved := toSet(p.MovedBidIDs)
 	kept := target.Bids[:0:0]
 	for _, b := range target.Bids {
-		if moved[b.ID] {
-			if err := target.subTotal(b.Amount); err != nil {
-				return err
-			}
-		} else {
+		if !moved[b.ID] {
 			kept = append(kept, b)
 		}
 	}
-	target.Bids = kept
+	// Recomputed from the kept records, not subtracted bid by bid (M1 review M1).
+	total, ok := sumBids(kept)
+	if !ok {
+		return errorf(CodeInvalid, "lot %s total overflows", target.ID)
+	}
+	target.Bids, target.Total = kept, total
 	for _, src := range p.Sources {
 		if a.LotIndex(src.Lot.ID) >= 0 {
 			return errorf(CodeConflict, "lot %s already exists", src.Lot.ID)
