@@ -2,9 +2,8 @@
  * M1 API and realtime shapes (docs/architecture/m1-design.md §5, §6, §8) for the features.
  *
  * Thin adapter over the generated types: everything the backend already generates (tygo,
- * `./generated/`) is re-exported from there; the shapes it does not generate yet (saves,
- * the lots file, typed command payloads) are written here from the design doc. Features import
- * from this file only, so picking up new generated types is a change here.
+ * `./generated/`) is re-exported from there; only the wire-type → payload map, a few narrow
+ * string unions and client-side limits are written here. Features import from this file only.
  */
 export type {
   AuctionList,
@@ -52,104 +51,56 @@ export {
 } from './generated/dto'
 export { MsgEvents, MsgSettings, MsgSnapshot } from './generated/realtime'
 
-import type { Link } from './generated/dto'
-
 export type TimerState = 'stopped' | 'running' | 'paused'
 export type QueueSort = 'oldest' | 'newest' | 'lowest' | 'highest'
 export type LotSort = 'amount' | 'number'
 
 // ── Saves, import and export (§8.2, §8.3) ───────────────────────────────────────────────
 
-export interface SavedLot {
-  name: string
-  amount: number
-  type?: string
-  links?: Link[]
-  pinned?: boolean
-  lockedBp?: number
-}
+export type { LotsFile, Save, SaveList, SaveSummary, SaveWriteRequest } from './generated/dto'
+export {
+  LotsFileFormat,
+  LotsFileVersion,
+  MaxNamedSaves,
+  SaveKindAutosave,
+  SaveKindNamed,
+  SaveKindSafety,
+} from './generated/dto'
+export type { SavedLot, SplitPart } from './generated/commands'
 
 export type SaveKind = 'named' | 'autosave' | 'safety'
 
-/**
- * A save as listed and fetched. The doc names `Save` and `SaveList` without fields; these are
- * the `saves` columns (§3). `lots` is only present on `GET /saves/{id}`.
- */
-export interface Save {
-  id: string
-  kind: SaveKind | string
-  name: string
-  auctionType: string
-  typeLabel: string
-  lots?: SavedLot[]
-  lotCount: number
-  total: number
-  createdAt: string
-  updatedAt: string
-}
+// ── Commands (§2.5, generated/commands.ts) ──────────────────────────────────────────────
 
-export interface SaveList {
-  items: Save[]
-}
+import type * as cmd from './generated/commands'
 
-export interface SaveWriteRequest {
-  name: string
-  lots?: SavedLot[]
-  fromAuctionId?: string
-}
-
-export const LotsFileFormat = 'auc.lots'
-export const LotsFileVersion = 1
-
-export interface LotsFile {
-  format: string
-  version: number
-  exportedAt: string
-  name: string
-  auctionType: string
-  typeLabel?: string
-  lots: SavedLot[]
-}
-
-// ── Commands (§2.5; generated/commands.ts once B generates it) ──────────────────────────
-
-export interface SplitPart {
-  lotId: string
-  amount: number
-}
-
-/** Wire type → payload. */
+/** Wire type → payload (the generated structs; `mode` narrowed to the two wire values). */
 export interface CommandPayloads {
-  'lot.add': { name: string; amount?: number }
-  'lot.rename': { lotId: string; name: string }
-  'lot.delete': { lotId: string }
-  'lot.addCost': { lotId: string; amount: number }
-  'lot.setAmount': { lotId: string; amount: number }
-  'lot.pin': { lotId: string; pinned: boolean }
-  'lot.lock': { lotId: string; lockedBp: number | null }
-  'lot.merge': { targetLotId: string; sourceLotIds: string[] }
-  'lots.clear': Record<string, never>
-  'lots.replace': {
-    mode: 'replace' | 'append'
-    reason: 'load' | 'import'
-    sourceName?: string
-    lots: SavedLot[]
-  }
-  'bid.remove': { lotId: string; bidId: string }
-  'queue.add': { nickname: string; message: string; amount: number }
-  'queue.place': { bidId: string; lotId: string }
-  'queue.createLot': { bidId: string; name: string }
-  'queue.split': { bidId: string; parts: SplitPart[] }
-  'queue.delete': { bidId: string }
-  'timer.start': Record<string, never>
-  'timer.pause': Record<string, never>
-  'timer.reset': Record<string, never>
-  'timer.add': { deltaMs: number }
-  'timer.set': { remainingMs: number }
-  'auction.rename': { name: string }
-  'auction.setType': { type: string; typeLabel?: string }
-  'auction.end': { winnerLotId: string | null }
-  undo: { seqs: number[] }
+  'lot.add': cmd.AddLot
+  'lot.rename': cmd.RenameLot
+  'lot.delete': cmd.DeleteLot
+  'lot.addCost': cmd.AddCost
+  'lot.setAmount': cmd.SetLotAmount
+  'lot.pin': cmd.PinLot
+  'lot.lock': cmd.LockLot
+  'lot.merge': cmd.MergeLots
+  'lots.clear': cmd.ClearLots
+  'lots.replace': cmd.ReplaceLots & { mode: 'replace' | 'append' }
+  'bid.remove': cmd.RemoveBid
+  'queue.add': cmd.AddPendingBid
+  'queue.place': cmd.PlacePendingBid
+  'queue.createLot': cmd.CreateLotFromBid
+  'queue.split': cmd.SplitBid
+  'queue.delete': cmd.DeletePendingBid
+  'timer.start': cmd.StartTimer
+  'timer.pause': cmd.PauseTimer
+  'timer.reset': cmd.ResetTimer
+  'timer.add': cmd.AddTime
+  'timer.set': cmd.SetTime
+  'auction.rename': cmd.RenameAuction
+  'auction.setType': cmd.SetAuctionType
+  'auction.end': cmd.EndAuction
+  undo: cmd.Undo
 }
 
 export type CommandType = keyof CommandPayloads
@@ -165,7 +116,6 @@ export const MaxTimerMs = 86_400_000
 export const MaxSplitParts = 20
 export const MaxMergeSources = 50
 export const MaxSaveNameLength = 100
-export const MaxNamedSaves = 50
 export const MaxCustomTypes = 20
 export const BuiltinAuctionTypes = [
   'games',

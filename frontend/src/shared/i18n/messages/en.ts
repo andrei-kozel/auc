@@ -144,6 +144,7 @@ const en = {
     notInvertible: 'This change can’t be undone.',
     dependents: 'Undo isn’t possible: later changes depend on this one.',
     busy: 'The server is busy. Try again in a moment.',
+    handleRequired: 'Pick your public handle first (Account).',
     noAuction: 'No auction is open.',
   },
   topBar: {

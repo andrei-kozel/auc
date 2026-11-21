@@ -6,6 +6,7 @@ import {
   CodeDependents,
   CodeEnded,
   CodeInvalid,
+  CodeHandleRequired,
   CodeLimit,
   CodeNotInvertible,
   MaxNamedSaves,
@@ -48,6 +49,8 @@ export function commandErrorMessage(
       return t('commandErrors.dependents')
     case CodeBusy:
       return t('commandErrors.busy')
+    case CodeHandleRequired:
+      return t('commandErrors.handleRequired')
     case 'no_auction':
       return t('commandErrors.noAuction')
     default:
