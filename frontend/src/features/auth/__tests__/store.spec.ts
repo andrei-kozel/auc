@@ -258,4 +258,21 @@ describe('auth store', () => {
     const auth = useAuthStore()
     await expect(auth.claimHandle('carlic')).rejects.toMatchObject({ code: 'handle_taken' })
   })
+
+  it('claimHandle answering after logout does not sign back in (L28)', async () => {
+    const claimed = deferred<Response>()
+    mockApi({
+      'GET /api/v1/me': () => json(200, { ...me, streamer: null }),
+      'POST /api/v1/me/handle': () => claimed.promise,
+      'POST /api/v1/auth/logout': () => noContent(),
+    })
+    const auth = useAuthStore()
+    await auth.fetchMe()
+    const claiming = auth.claimHandle('carlic')
+    await auth.logout()
+    claimed.resolve(json(200, me))
+    await claiming
+    expect(auth.status).toBe('anonymous')
+    expect(auth.me).toBeNull()
+  })
 })

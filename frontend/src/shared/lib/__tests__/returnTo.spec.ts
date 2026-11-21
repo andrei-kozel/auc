@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sanitizeReturnTo } from '../returnTo'
+import { afterAuthTarget, sanitizeReturnTo } from '../returnTo'
 
 describe('sanitizeReturnTo', () => {
   it.each(['/', '/settings', '/onboarding/handle?returnTo=%2Fx', '/a/b?c=d#e', '/@streamer/live'])(
@@ -46,5 +46,24 @@ describe('sanitizeReturnTo', () => {
 
   it('uses the given fallback', () => {
     expect(sanitizeReturnTo('//x', '/home')).toBe('/home')
+  })
+})
+
+describe('afterAuthTarget (L27)', () => {
+  it.each([
+    ['/login', '/'],
+    ['/login/', '/'],
+    ['/login#top', '/'],
+    ['/login?x=1', '/'],
+    ['/onboarding/handle', '/'],
+    ['/onboarding/handle/', '/'],
+    ['/login?returnTo=/settings', '/settings'],
+    ['/onboarding/handle?returnTo=%2Fhistory', '/history'],
+    ['/onboarding/handle?returnTo=/login', '/'],
+    ['/settings#hotkeys', '/settings#hotkeys'],
+    ['/loginx', '/loginx'],
+    ['//evil.example', '/'],
+  ])('%s → %s', (value, expected) => {
+    expect(afterAuthTarget(value)).toBe(expected)
   })
 })

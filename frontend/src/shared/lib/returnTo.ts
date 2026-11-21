@@ -23,3 +23,20 @@ export function sanitizeReturnTo(value: unknown, fallback = '/'): string {
   }
   return raw
 }
+
+/** Pages that only make sense before signing in or picking a handle. */
+const authPages = new Set(['/login', '/onboarding/handle'])
+
+/**
+ * Where to go after login or onboarding: a safe `returnTo`, but never back to the login page or
+ * the handle picker themselves (in any spelling: `/login/`, `/login?x`, `/login#y`). If one of
+ * them carries its own `returnTo`, that one is followed instead (a few levels at most).
+ */
+export function afterAuthTarget(value: unknown, depth = 0): string {
+  const target = sanitizeReturnTo(value)
+  const url = new URL(target, BASE)
+  const path = url.pathname.replace(/\/+$/, '') || '/'
+  if (!authPages.has(path)) return target
+  const inner = url.searchParams.get('returnTo')
+  return inner && depth < 3 ? afterAuthTarget(inner, depth + 1) : '/'
+}

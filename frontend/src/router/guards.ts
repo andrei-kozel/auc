@@ -1,5 +1,5 @@
 import type { RouteLocationNormalized, RouteLocationRaw, Router } from 'vue-router'
-import { sanitizeReturnTo } from '@/shared/lib/returnTo'
+import { afterAuthTarget } from '@/shared/lib/returnTo'
 import { useAuthStore } from '@/features/auth/store'
 
 declare module 'vue-router' {
@@ -20,11 +20,8 @@ export const onboardingRoute = '/onboarding/handle'
 
 type AuthStore = ReturnType<typeof useAuthStore>
 
-/** Where to go after login or onboarding; never back to the login page itself. */
-function afterAuth(returnTo: unknown): string {
-  const target = sanitizeReturnTo(returnTo)
-  return target === loginRoute || target.startsWith(`${loginRoute}?`) ? '/' : target
-}
+/** Where to go after login or onboarding; never back to the login page or the handle picker. */
+const afterAuth = afterAuthTarget
 
 /**
  * Decides where a navigation may go. Loads the user once (shared request) the first time a

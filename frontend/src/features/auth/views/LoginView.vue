@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ABanner, AButton, ALogo } from '@/shared/ui'
 import LocaleSwitch from '@/shared/i18n/LocaleSwitch.vue'
-import { sanitizeReturnTo } from '@/shared/lib/returnTo'
+import { afterAuthTarget } from '@/shared/lib/returnTo'
 import { useAuthStore } from '../store'
 
 /** Codes the backend puts in `/login?error=` after a failed Twitch round trip. */
@@ -22,7 +22,7 @@ const auth = useAuthStore()
 const { t, locale } = useI18n()
 
 const app = computed(() => t('app.name'))
-const returnTo = computed(() => sanitizeReturnTo(route.query.returnTo))
+const returnTo = computed(() => afterAuthTarget(route.query.returnTo))
 
 const errorMessage = computed(() => {
   const raw = route.query.error
