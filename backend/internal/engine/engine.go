@@ -45,10 +45,22 @@ type Options struct {
 	HeavyCommands []string
 	HeavyEvery    time.Duration // 3 s
 	HeavyBurst    int           // 10
-	Entitlements  auction.Entitlements
+	// UndoCommands have a bucket of their own (UndoBurst, then one per UndoEvery), so a
+	// spent heavy budget never blocks undoing a clear or a load. Every successful heavy
+	// command also grants one undo credit, used when the undo bucket is empty: a clear or
+	// load that went through can always be undone (QA BUG-02). An undo can only reverse a
+	// large event that a (limited) heavy command wrote, so undo cannot amplify storage.
+	UndoCommands []string
+	UndoEvery    time.Duration // 1 s
+	UndoBurst    int           // 20
+	Entitlements auction.Entitlements
 	// CheckInvariants runs auction.Check after every event (ENV=dev and tests); a violation
 	// is logged at error level and stops the actor.
 	CheckInvariants bool
+	// OnAuctionChange is told when an auction is created ("live") or ended ("ended"), so
+	// every tab of the streamer can follow (the app sends a realtime `auction` message).
+	// It must not block.
+	OnAuctionChange func(streamerID, auctionID, status string)
 	NewID           func() string
 	Now             func() time.Time
 }
@@ -74,6 +86,8 @@ func (o Options) withDefaults() Options {
 	def(&o.IdemTTL, 10*time.Minute)
 	def(&o.AcquireRetry, 3*time.Second)
 	def(&o.HeavyEvery, 3*time.Second)
+	def(&o.UndoEvery, time.Second)
+	defInt(&o.UndoBurst, 20)
 	defInt(&o.Mailbox, 256)
 	defInt(&o.Control, 64)
 	defInt(&o.MaxBatch, 64)
@@ -84,7 +98,10 @@ func (o Options) withDefaults() Options {
 	defInt(&o.IdemMax, 20_000)
 	defInt(&o.HeavyBurst, 10)
 	if o.HeavyCommands == nil {
-		o.HeavyCommands = []string{auction.CmdLotsClear, auction.CmdLotsReplace, auction.CmdUndo}
+		o.HeavyCommands = []string{auction.CmdLotsClear, auction.CmdLotsReplace}
+	}
+	if o.UndoCommands == nil {
+		o.UndoCommands = []string{auction.CmdUndo}
 	}
 	if o.Entitlements.MaxBids <= 0 {
 		o.Entitlements.MaxBids = auction.DefaultMaxBids
@@ -174,6 +191,8 @@ func (e *Engine) commit(ctx context.Context, b commitBatch) error {
 }
 
 func (e *Engine) isHeavy(typ string) bool { return slices.Contains(e.opts.HeavyCommands, typ) }
+
+func (e *Engine) isUndo(typ string) bool { return slices.Contains(e.opts.UndoCommands, typ) }
 
 // Start runs the batched lease renewal until ctx is done or Drain is called.
 func (e *Engine) Start(ctx context.Context) {
@@ -450,5 +469,11 @@ func (e *Engine) forget(a *actor) {
 	if e.actors[a.id] == a {
 		delete(e.actors, a.id)
 		e.m.actorsLive.Dec()
+	}
+}
+
+func (e *Engine) auctionChanged(streamerID, auctionID string, status auction.Status) {
+	if e.opts.OnAuctionChange != nil {
+		e.opts.OnAuctionChange(streamerID, auctionID, string(status))
 	}
 }

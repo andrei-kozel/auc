@@ -149,6 +149,13 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		Entitlements:    auction.Entitlements{MaxBids: cfg.MaxBidsPerAuction, MaxLots: cfg.MaxLotsPerAuction},
 		CheckInvariants: !cfg.IsProd(),
 		NewID:           newID,
+		OnAuctionChange: func(streamerID, auctionID, status string) {
+			// The hub is built below; the engine only calls this after commands, by then
+			// it is set.
+			if h := a.hub; h != nil {
+				h.PublishUser(streamerID, realtime.ServerMessage{Type: realtime.MsgAuction, AuctionID: auctionID, Status: status})
+			}
+		},
 	})
 	eng.Start(bgCtx)
 	a.engine = eng

@@ -19,6 +19,7 @@ const (
 	MsgEvents   = "events"   // the events of one commit batch, consecutive seqs
 	MsgError    = "error"
 	MsgSettings = "settings" // the user's settings changed: refetch them
+	MsgAuction  = "auction"  // one of the user's auctions was created or ended: auctionId, status
 )
 
 // Error codes in `error` messages.
@@ -64,6 +65,8 @@ type ServerMessage struct {
 	Events []dto.LiveEvent `json:"events,omitempty"`
 	// settings
 	Version int `json:"version,omitempty"`
+	// auction (with auctionId): "live" when created, "ended" when it ended
+	Status string `json:"status,omitempty"`
 	// error
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`

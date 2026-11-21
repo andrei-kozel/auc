@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -528,5 +529,142 @@ func TestDrainWaitsForActivations(t *testing.T) {
 	}
 	if len(e.liveActors()) != 0 || !leaseReleased(t, h, id) {
 		t.Fatal("an activation finished during drain left an actor or a held lease")
+	}
+}
+
+// QA BUG-01: the streamer's own participant keeps its name in every auction after the
+// first, in the state and in the live ops.
+func TestOwnNameInEveryAuction(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("inst-1")
+	first := h.create(e, "First", "games")
+	h.submit(e, first, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "a", Amount: 10}))
+	h.submit(e, first, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{}))
+	waitUntil(t, func() bool { return len(e.liveActors()) == 0 })
+
+	second := h.create(e, "Second", "games")
+	sub := newSink()
+	cancel, err := e.Subscribe(context.Background(), realtime.Principal{UserID: h.user}, second, 0, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	res := h.submit(e, second, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "b", Amount: 20}))
+	if nick := lotByName(h.state(e, second), "b").Bids[0].Nickname; nick != "Cool_Streamer" {
+		t.Fatalf("state nickname in the second auction = %q", nick)
+	}
+	frames := sub.waitFor(t, "events", func(f []realtime.ServerMessage) bool { return lastSeq(f) == res.Seq })
+	found := false
+	for _, f := range frames {
+		for _, ev := range f.Events {
+			for _, op := range ev.Ops {
+				if op.Op == dto.OpBidAdd {
+					found = true
+					if op.Bid.Nickname != "Cool_Streamer" {
+						t.Fatalf("bid.add nickname = %q", op.Bid.Nickname)
+					}
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no bid.add op")
+	}
+}
+
+// QA BUG-02: a clear (or load) that went through can always be undone, even when the
+// heavy budget and the undo bucket are spent; undo spam stays bounded.
+func TestUndoOfClearIsNeverRateLimited(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("inst-1", func(o *Options) {
+		o.HeavyBurst, o.HeavyEvery = 2, time.Hour
+		o.UndoBurst, o.UndoEvery = 1, time.Hour
+	})
+	id := h.create(e, "Undo", "games")
+	addLot := func(name string) dto.CommandResult { // one event, so undo needs no dependents
+		return h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: name}))
+	}
+	undo := func(seq int64) error {
+		_, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdUndo, auction.Undo{Seqs: []int64{seq}}))
+		return err
+	}
+	addLot("a")
+	c1 := h.submit(e, id, cmdReq(auction.CmdLotsClear, auction.ClearLots{}))
+	if err := undo(c1.FirstSeq); err != nil { // the undo bucket's only token
+		t.Fatalf("undo of the first clear: %v", err)
+	}
+	c2 := h.submit(e, id, cmdReq(auction.CmdLotsClear, auction.ClearLots{})) // heavy budget now spent
+	if _, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdLotsClear, auction.ClearLots{})); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("third clear: %v, want rate limited", err)
+	}
+	if err := undo(c2.FirstSeq); err != nil { // bucket empty: a credit from a clear
+		t.Fatalf("undo of the second clear: %v", err)
+	}
+	if n := len(h.state(e, id).Lots); n != 1 {
+		t.Fatalf("%d lots after undoing the clear, want 1", n)
+	}
+	// Two clears granted two credits; one is left, then undo is limited again.
+	if err := undo(addLot("b").FirstSeq); err != nil {
+		t.Fatalf("undo with the last credit: %v", err)
+	}
+	if err := undo(addLot("c").FirstSeq); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("undo past bucket and credits: %v, want rate limited", err)
+	}
+}
+
+// QA BUG-07: creating and ending an auction is announced to the streamer.
+func TestAuctionChangesAreAnnounced(t *testing.T) {
+	h := newHarness(t)
+	var mu sync.Mutex
+	var got []string
+	e := h.engine("inst-1", func(o *Options) {
+		o.OnAuctionChange = func(streamerID, auctionID, status string) {
+			mu.Lock()
+			defer mu.Unlock()
+			got = append(got, streamerID+" "+auctionID+" "+status)
+		}
+	})
+	id := h.create(e, "Announced", "games")
+	h.submit(e, id, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{}))
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{h.user + " " + id + " live", h.user + " " + id + " ended"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("announcements = %v, want %v", got, want)
+	}
+}
+
+// QA BUG-15: non-domain errors never expose engine internals.
+func TestErrorMessagesAreGeneric(t *testing.T) {
+	for _, err := range []error{ErrForbidden, ErrNotFound, ErrHandleRequired, ErrBusy, ErrUnavailable, ErrRateLimited,
+		&ConflictError{Seq: 3}, &LiveAuctionExistsError{AuctionID: "x"}, errors.New("pq: secret internals")} {
+		_, body := ErrorResponse(err)
+		if body.Message == "" || strings.Contains(body.Message, "engine") || strings.Contains(body.Message, "secret") {
+			t.Errorf("%v → message %q", err, body.Message)
+		}
+	}
+	if _, body := ErrorResponse(badRequest("clientCmdId must match x")); body.Message != "clientCmdId must match x" {
+		t.Errorf("bad request message = %q", body.Message)
+	}
+	if _, body := ErrorResponse(&auction.Error{Code: auction.CodeInvalid, Msg: "name is empty"}); body.Message != "name is empty" {
+		t.Errorf("domain message = %q", body.Message)
+	}
+}
+
+// Ending with pending bids is refused with 409 queue_not_empty and the count.
+func TestEndWithPendingBidsIsQueueNotEmpty(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("inst-1")
+	id := h.create(e, "Queue", "games")
+	for _, nick := range []string{"one", "two"} {
+		h.submit(e, id, cmdReq(auction.CmdQueueAdd, map[string]any{"nickname": nick, "message": "", "amount": 5}))
+	}
+	_, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{}))
+	status, body := ErrorResponse(err)
+	if status != 409 || body.Code != dto.CodeQueueNotEmpty || body.Count == nil || *body.Count != 2 {
+		t.Fatalf("end with 2 pending bids: %d %+v (count %v)", status, body, body.Count)
+	}
+	if ErrorCode(err) != dto.CodeQueueNotEmpty {
+		t.Fatalf("code = %s", ErrorCode(err))
 	}
 }

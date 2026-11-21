@@ -74,7 +74,9 @@ type actor struct {
 	rules        auction.TimerRules
 	rulesVersion int // settings version of rules; older changes are ignored
 	subs         map[*subscription]struct{}
-	heavy        *rate.Limiter // lots.clear / lots.replace / undo per auction
+	heavy        *rate.Limiter // lots.clear / lots.replace per auction
+	undo         *rate.Limiter // undo per auction
+	undoCredits  int           // one per successful heavy command, for when undo is empty
 
 	mailbox chan *envelope
 	ctl     chan func(*actor)
@@ -147,6 +149,7 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		done:    make(chan struct{}),
 		timer:   time.NewTimer(time.Hour),
 		heavy:   rate.NewLimiter(rate.Every(e.opts.HeavyEvery), e.opts.HeavyBurst),
+		undo:    rate.NewLimiter(rate.Every(e.opts.UndoEvery), e.opts.UndoBurst),
 	}
 	a.timer.Stop()
 	if err := a.load(ctx); err != nil {
@@ -443,7 +446,7 @@ fill:
 			env.res = reply{err: &ConflictError{Seq: a.state.Seq}}
 			continue
 		}
-		if e.isHeavy(env.typ) && !a.heavy.Allow() {
+		if !a.allow(env.typ) {
 			env.res = reply{err: ErrRateLimited}
 			continue
 		}
@@ -495,6 +498,9 @@ fill:
 		env.res = reply{res: dto.CommandResult{Seq: a.state.Seq}}
 		if len(d.Events) > 0 {
 			env.res.res.FirstSeq = d.Events[0].Seq
+			if e.isHeavy(env.typ) {
+				a.undoCredits = min(a.undoCredits+1, e.opts.HeavyBurst)
+			}
 		}
 		texts = append(texts, d.Texts...)
 		if d.Autosave != nil {
@@ -565,6 +571,7 @@ fill:
 	}
 
 	if ended {
+		a.e.auctionChanged(a.streamerID, a.id, auction.StatusEnded)
 		a.stop = stopEnded
 		return
 	}
@@ -638,3 +645,22 @@ func (a *actor) maybeSnapshot() {
 }
 
 func isReset(ops []dto.Op) bool { return len(ops) == 1 && ops[0].Op == dto.OpReset }
+
+// allow applies the per-auction limits of table-wide commands and undo (review finding 4,
+// QA BUG-02).
+func (a *actor) allow(typ string) bool {
+	switch {
+	case a.e.isHeavy(typ):
+		return a.heavy.Allow()
+	case a.e.isUndo(typ):
+		if a.undo.Allow() {
+			return true
+		}
+		if a.undoCredits > 0 {
+			a.undoCredits--
+			return true
+		}
+		return false
+	}
+	return true
+}
