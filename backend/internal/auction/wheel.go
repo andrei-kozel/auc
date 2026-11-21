@@ -18,14 +18,16 @@ import (
 
 // Wheel limits.
 const (
-	SpinLeadMs       = 500            // StartAt = decide time + lead, so all tabs start together
-	MinSpinMs        = 1_000          // shortest spin
-	MaxSpinMs        = 60_000         // longest spin
-	DefaultSpinMs    = 12_000         // fixed duration when the rules are unset (settings default)
-	MaxDividing      = 8              // 1 = off
-	DivideMinShareBP = 1_000          // a slot is divided only if its share is ≥ 10 %
-	MaxWheelTotal    = 1<<53 - 1      // Σ weights; every position is exact in a JS number
-	MaxWheelItems    = DefaultMaxLots // own list size (2,000)
+	SpinLeadMs       = 500       // StartAt = decide time + lead, so all tabs start together
+	MinSpinMs        = 1_000     // shortest spin
+	MaxSpinMs        = 60_000    // longest spin
+	DefaultSpinMs    = 12_000    // fixed duration when the rules are unset (settings default)
+	MaxDividing      = 8         // 1 = off
+	DivideMinShareBP = 1_000     // a slot is divided only if its share is ≥ 10 %
+	MaxWheelTotal    = 1<<53 - 1 // Σ weights; tickets and positions are exact integers in a JS number
+	// (the rendered angle is a float64 in degrees and resolves a single position only up to
+	// about 10^14 positions; beyond that the drawing is approximate, the result stays exact)
+	MaxWheelItems = DefaultMaxLots // own list size (2,000)
 )
 
 // WheelSlot is one slot of a wheel. The auction wheel keys slots by lot id and leaves Name
@@ -287,7 +289,8 @@ func atOrBelow(slots []WheelSlot, w int64) int64 {
 // RandomFrom returns a uniform sampler over [0, n) that reads r, via crypto/rand.Int
 // (rejection sampling, no modulo bias). Production passes crypto/rand.Reader; tests pass a
 // seeded math/rand/v2 ChaCha8 (an io.Reader). Errors from r are returned; n ≤ 0 is
-// CodeInvalid.
+// CodeInvalid. The sampler is safe for concurrent use only if r is: crypto/rand.Reader is, a
+// ChaCha8 is not, so a seeded source shared between goroutines (actors) needs a mutex.
 func RandomFrom(r io.Reader) func(n int64) (int64, error) {
 	return func(n int64) (int64, error) {
 		if n <= 0 {
@@ -318,8 +321,10 @@ func AuctionSlots(s Auction) []WheelSlot {
 // is live and its slots (keys and weights, in order) equal AuctionSlots now.
 //
 // Staleness is derived, never stored: renaming or pinning a lot keeps a spin current; any
-// change of an effective amount, a lot with weight > 0 added or removed, or a lock change
-// makes it stale; an undo that restores the exact weights makes it current again.
+// change of an effective amount or a lot with weight > 0 added or removed makes it stale (a
+// lock change does when it changes a weight); any later change that restores the exact
+// weights — an undo, or edits that happen to restore them — makes it current again, since
+// the spin was drawn on exactly those weights (fair, and intended).
 func SpinCurrent(s Auction) bool {
 	return s.Spin != nil && s.Status == StatusLive &&
 		slices.EqualFunc(s.Spin.Slots, AuctionSlots(s), func(a, b WheelSlot) bool {

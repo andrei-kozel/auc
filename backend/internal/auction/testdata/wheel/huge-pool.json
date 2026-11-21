@@ -1,0 +1,90 @@
+{
+  "name": "huge-pool",
+  "description": "T = 10^12: a slice of weight 1 wins; endDeg resolves it only at ~1e-12 relative precision",
+  "spin": {
+    "id": "spin-huge-pool",
+    "slots": [
+      {
+        "key": "lot-a",
+        "weight": 400000000000
+      },
+      {
+        "key": "lot-b",
+        "weight": 599999999999
+      },
+      {
+        "key": "lot-c",
+        "weight": 1
+      }
+    ],
+    "total": 1000000000000,
+    "ticket": 999999999999,
+    "winnerIndex": 2,
+    "atOrBelow": 1,
+    "dividing": 1,
+    "prevStopPos": 999999999,
+    "prevTotal": 1000000000,
+    "startAt": "2026-11-21T18:42:00.75Z",
+    "durationMs": 20000
+  },
+  "startAtMs": 1795286520750,
+  "segments": [
+    {
+      "slot": 0,
+      "piece": 0,
+      "from": 0,
+      "len": 400000000000
+    },
+    {
+      "slot": 1,
+      "piece": 0,
+      "from": 400000000000,
+      "len": 599999999999
+    },
+    {
+      "slot": 2,
+      "piece": 0,
+      "from": 999999999999,
+      "len": 1
+    }
+  ],
+  "stopPos": 999999999999,
+  "startDeg": 1.800000291041215e-7,
+  "endDeg": 1.8002310753217898e-10,
+  "turns": 13,
+  "deltaDeg": 5039.99999982018,
+  "samples": [
+    {
+      "p": 0,
+      "rotationDeg": 1.800000291041215e-7
+    },
+    {
+      "p": 0.1,
+      "rotationDeg": 1365.8400001312684
+    },
+    {
+      "p": 0.25,
+      "rotationDeg": 2913.7500000760415
+    },
+    {
+      "p": 0.5,
+      "rotationDeg": 4410.000000022657
+    },
+    {
+      "p": 0.75,
+      "rotationDeg": 4961.2500000029895
+    },
+    {
+      "p": 0.9,
+      "rotationDeg": 5034.96000000036
+    },
+    {
+      "p": 0.999,
+      "rotationDeg": 5039.999994960181
+    },
+    {
+      "p": 1,
+      "rotationDeg": 5040.00000000018
+    }
+  ]
+}

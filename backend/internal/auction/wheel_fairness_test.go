@@ -15,10 +15,16 @@ import (
 // sampler RandomFrom, so the code under test is the code that runs in production and the
 // results are reproducible: there are no flakes, and a failure is a real failure.
 //
-// The verdict is Pearson's chi-square goodness of fit, χ² = Σ (O−E)²/E with E = N·w/T,
-// against the upper α = 0.001 quantile of the χ² distribution. Each test that must pass is
-// paired with negative controls (broken pickers) that must fail the same check, so the
-// check is shown to discriminate.
+// Exactness comes from enumeration: TestFairnessExactEndToEnd walks every ticket through
+// wheel.spin and TestFairnessExactMapping every ticket through the layout, so any weight or
+// mapping error, however small, fails. The statistical tests below only add that the drawn
+// tickets are uniform. Their verdict is Pearson's chi-square goodness of fit,
+// χ² = Σ (O−E)²/E with E = N·w/T, against the upper α = 0.001 quantile of the χ²
+// distribution; each is paired with negative controls that must fail the same check. Their
+// power is limited (estimated from the noncentral χ², relative error on the 15 % slot):
+// at N = 10,000 per seed, +11 % is caught about a quarter to half of the time and 2–5 %
+// essentially never — only gross errors; at N = 1,000,000, +2 % is caught ~99 % and +1 %
+// ~20 % of the time.
 
 // χ² upper quantiles at α = 0.001 (standard tables).
 const (
@@ -77,9 +83,52 @@ func TestFairnessLayout(t *testing.T) {
 	}
 }
 
-// TestFairnessEndToEnd is the M2 "Done when": 10,000 spins through DecideCommand(wheel.spin)
-// and Apply, the clock moved to each spin's EndsAt; winner frequencies match the effective
-// shares (χ² ≤ 29.588, df = 10, α = 0.001) for each of five fixed seeds.
+// TestFairnessExactEndToEnd makes the M2 "Done when" exact: a scripted source walks every
+// ticket in [0, Total) through DecideCommand(wheel.spin) and Apply, and each lot must win
+// exactly its effective amount of tickets (locks included). A weight off by one fails it.
+func TestFairnessExactEndToEnd(t *testing.T) {
+	h, weights := fairnessLots(t, 1)
+	var total, next int64
+	h.random = func(n int64) (int64, error) {
+		if total == 0 {
+			total = n
+		} else if n != total {
+			t.Fatalf("ticket range changed from %d to %d", total, n)
+		}
+		v := next
+		next++
+		return v, nil
+	}
+	index := map[string]int{}
+	for i, l := range h.state.Lots {
+		index[l.ID] = i
+	}
+	wins := make([]int64, len(weights))
+	for total == 0 || next < total {
+		d, err := DecideCommand(h.state, WheelSpin{}, h.ctx(streamer))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.state.ApplyInPlace(d.Events[0]); err != nil {
+			t.Fatal(err)
+		}
+		sp := h.state.Spin
+		wins[index[sp.Slots[sp.WinnerIndex].Key]]++
+		h.now = sp.EndsAt()
+	}
+	if err := Check(h.state); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(wins, weights) {
+		t.Fatalf("wins per lot over all %d tickets = %v, want the effective amounts %v", total, wins, weights)
+	}
+}
+
+// TestFairnessEndToEnd: 10,000 random spins through DecideCommand(wheel.spin) and Apply, the
+// clock moved to each spin's EndsAt; winner frequencies match the effective shares
+// (χ² ≤ 29.588, df = 10, α = 0.001) for each of five fixed seeds. This checks the seeded
+// source end to end; it detects only gross errors (see the top of the file), exactness is
+// TestFairnessExactEndToEnd.
 func TestFairnessEndToEnd(t *testing.T) {
 	const n = 10_000
 	for _, seed := range fairnessSeeds {
@@ -156,6 +205,45 @@ func TestFairnessNegativeControls(t *testing.T) {
 	}
 }
 
+// TestFairnessBiasedSourceInProductionPath: the χ² check must also fail when the bias sits
+// in the injected source on the production path (h.random → DecideCommand), not in a
+// hand-written picker: a sampler that uses only 12 random bits (tickets ≥ 4096 of 6,471 never
+// drawn, so the last lots never win).
+func TestFairnessBiasedSourceInProductionPath(t *testing.T) {
+	const n = 10_000
+	for _, seed := range fairnessSeeds {
+		h, weights := fairnessLots(t, seed)
+		r := chachaReader(seed)
+		h.random = func(m int64) (int64, error) {
+			var b [2]byte
+			_, err := io.ReadFull(r, b[:])
+			return int64(uint16(b[0])|uint16(b[1]&0x0f)<<8) % m, err
+		}
+		index := map[string]int{}
+		for i, l := range h.state.Lots {
+			index[l.ID] = i
+		}
+		counts := make([]int64, len(weights))
+		for range n {
+			d, err := DecideCommand(h.state, WheelSpin{}, h.ctx(streamer))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.state.ApplyInPlace(d.Events[0]); err != nil {
+				t.Fatal(err)
+			}
+			sp := h.state.Spin
+			counts[index[sp.Slots[sp.WinnerIndex].Key]]++
+			h.now = sp.EndsAt()
+		}
+		chi2 := chiSquare(counts, weights)
+		t.Logf("12-bit source, seed %d: χ² = %.1f", seed, chi2)
+		if chi2 <= chi2Crit10 {
+			t.Errorf("a 12-bit source passed the fairness check (χ² = %.3f) with seed %d", chi2, seed)
+		}
+	}
+}
+
 func pickWith(random func(int64) (int64, error), weights []int64) (int, error) {
 	var total int64
 	for _, w := range weights {
@@ -169,7 +257,8 @@ func pickWith(random func(int64) (int64, error), weights []int64) (int, error) {
 }
 
 // TestFairnessSamplerPower: 1,000,000 draws of RandomFrom + PickWinner over the same weights
-// and the same verdict; at this N a ~1 % relative error on a slot would be detected.
+// and the same verdict; at this N a +2 % relative error on the 15 % slot is detected about
+// 99 % of the time, +1 % only about 20 %.
 func TestFairnessSamplerPower(t *testing.T) {
 	if testing.Short() {
 		t.Skip("1,000,000 draws; CI runs without -short")
@@ -357,6 +446,9 @@ func TestFairnessExactMapping(t *testing.T) {
 				win, err := PickWinner(weights, uint64(ticket))
 				if err != nil {
 					t.Fatal(err)
+				}
+				if got := slotOf(slots, ticket); got != win { // DrawSpin's winner, every ticket
+					t.Fatalf("%s: slotOf(ticket %d) = %d, PickWinner = %d", name, ticket, got, win)
 				}
 				wins[win]++
 				pos := stopPosIn(segs, slots, ticket)
