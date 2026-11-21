@@ -2,12 +2,13 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AInput, APopover } from '@/shared/ui'
-import type { Bid, Lot } from '@/shared/api/contract'
+import type { Bid } from '@/shared/api/contract'
+import { useAuctionStore } from '../store'
 import { useFormat } from '@/shared/i18n/format'
 import { matchesSearch } from '../derive'
 
 /** Keyboard alternative to dragging a queued bid onto a lot (M1-05 accessibility). */
-const props = defineProps<{ bid: Bid; lots: Lot[]; busy?: boolean }>()
+defineProps<{ bid: Bid; busy?: boolean }>()
 const emit = defineEmits<{ place: [lotId: string] }>()
 
 const { t } = useI18n()
@@ -15,9 +16,12 @@ const fmt = useFormat()
 const open = ref(false)
 const query = ref('')
 
+const store = useAuctionStore()
+// Lots are read only while the menu is open, so a closed menu never re-renders on lot changes.
 const matches = computed(() =>
-  props.lots.filter((lot) => matchesSearch(lot, query.value)).slice(0, 50),
+  open.value ? store.orderedLots.filter((lot) => matchesSearch(lot, query.value)).slice(0, 50) : [],
 )
+const noLots = computed(() => store.lotCount === 0)
 
 watch(open, (isOpen) => {
   if (isOpen) query.value = ''
@@ -41,7 +45,7 @@ function place(lotId: string, close: () => void) {
         size="sm"
         icon-start="arrow-right"
         v-bind="triggerProps"
-        :disabled="busy || lots.length === 0"
+        :disabled="busy || noLots"
         data-test="bid-place"
         @click="toggle"
       >

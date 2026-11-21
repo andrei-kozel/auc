@@ -28,7 +28,7 @@ const lots = computed(() => limitDelta(store.lotCount, limits.value?.maxLots))
 
 const leader = computed(() => {
   const id = store.leaderId
-  const lot = id ? store.live?.lots[id] : undefined
+  const lot = id ? store.lotById(id) : undefined
   if (lot) {
     const chance = store.chance(lot.id)
     return {

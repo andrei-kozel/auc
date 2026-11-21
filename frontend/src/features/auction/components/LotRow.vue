@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { AChip, AIcon, AIconButton, AInput, ATd, ATr } from '@/shared/ui'
 import { MaxLotNameLength, type Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
-import type { Contributor } from '../derive'
+import { contributorsOf } from '../derive'
 import { useCommand } from '../useCommand'
 import { auctionTypeLabel, chipType } from '../auctionTypes'
 import { BidDragType } from '../amountInput'
@@ -19,7 +19,6 @@ const props = defineProps<{
   /** Winning chance in percent, null = "—". */
   chance: number | null
   leader: boolean
-  contributors: Contributor[]
   showChances: boolean
   hideAmounts: boolean
   readonly: boolean
@@ -38,6 +37,7 @@ const draft = ref('')
 const input = ref<InstanceType<typeof AInput>>()
 const dropping = ref(false)
 
+const contributors = computed(() => contributorsOf(props.lot))
 const typeText = computed(() => auctionTypeLabel(props.lot.type, undefined, t))
 const chanceText = computed(() => (props.chance === null ? '—' : `${fmt.pct(props.chance)}%`))
 const barWidth = computed(() =>

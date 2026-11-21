@@ -67,8 +67,24 @@ export interface Contributor {
   bids: number
 }
 
-/** Per-person sums of a lot's bids, largest first (ties by first contribution). */
+const contributorCache = new WeakMap<Lot, Contributor[]>()
+
+/** Trimmed, lower-cased name: the key for exact-name matches. */
+export function nameKey(name: string | undefined): string {
+  return (name ?? '').trim().toLocaleLowerCase()
+}
+
+/** Per-person sums of a lot's bids, largest first. Cached per lot object (lots are immutable). */
 export function contributorsOf(lot: Lot): Contributor[] {
+  let cached = contributorCache.get(lot)
+  if (!cached) {
+    cached = computeContributors(lot)
+    contributorCache.set(lot, cached)
+  }
+  return cached
+}
+
+function computeContributors(lot: Lot): Contributor[] {
   const byId = new Map<string, Contributor>()
   for (const b of lot.bids) {
     const key = b.participantId || `nick:${b.nickname}`
@@ -155,9 +171,9 @@ export function sortedPending(pending: readonly Bid[], sort: QueueSort | string 
 
 /** A lot whose name equals the text (trimmed, case-insensitive), for the "To {lot}" button. */
 export function exactLotMatch(lots: readonly Lot[], text: string | undefined): Lot | undefined {
-  const needle = (text ?? '').trim().toLocaleLowerCase()
+  const needle = nameKey(text)
   if (!needle) return undefined
-  return lots.find((lot) => lot.name.trim().toLocaleLowerCase() === needle)
+  return lots.find((lot) => nameKey(lot.name) === needle)
 }
 
 /** The lot table as a save (client-side `TableOf`, §8.3): totals only, no bid records. */

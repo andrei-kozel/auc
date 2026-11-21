@@ -259,6 +259,7 @@ const ru: MessageSchema = {
     message: 'Сообщение',
     amount: 'Сумма',
     submit: 'В очередь',
+    showMore: 'Показать ещё {count}',
     placedToast: 'Добавлено {amount} б. в «{name}»',
   },
   sources: {

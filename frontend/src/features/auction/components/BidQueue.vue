@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ABadge, AButton, AEmptyState, ASelect } from '@/shared/ui'
-import type { Bid, Lot } from '@/shared/api/contract'
+import type { Bid } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import BidCard from './BidCard.vue'
 import AddQueueBidForm from './AddQueueBidForm.vue'
@@ -10,7 +10,6 @@ import AddQueueBidForm from './AddQueueBidForm.vue'
 /** "Incoming bids" (design 1): the pending queue in the chosen order, plus manual entry. */
 const props = defineProps<{
   bids: Bid[]
-  lots: Lot[]
   sort: string
   readonly: boolean
   hideAmounts: boolean
@@ -20,6 +19,13 @@ const emit = defineEmits<{ 'update:sort': [value: string]; split: [bid: Bid] }>(
 const { t } = useI18n()
 const fmt = useFormat()
 const adding = ref(false)
+/** Cards rendered at once; more on request, so 1,000 queued bids never become 1,000 cards. */
+const pageSize = 50
+const shown = ref(pageSize)
+const visibleBids = computed(() =>
+  props.bids.length > shown.value ? props.bids.slice(0, shown.value) : props.bids,
+)
+const hidden = computed(() => Math.max(0, props.bids.length - shown.value))
 const form = ref<InstanceType<typeof AddQueueBidForm>>()
 
 const sortOptions = computed(() => [
@@ -87,16 +93,24 @@ defineExpose({ focusAdd })
       :heading-level="3"
     />
     <ol v-else class="queue__list" :aria-label="t('queue.listLabel')">
-      <li v-for="bid in bids" :key="bid.id">
+      <li v-for="bid in visibleBids" :key="bid.id">
         <BidCard
           :bid="bid"
-          :lots="lots"
           :readonly="readonly"
           :hide-amounts="hideAmounts"
           @split="(b) => emit('split', b)"
         />
       </li>
     </ol>
+    <AButton
+      v-if="hidden > 0"
+      variant="secondary"
+      size="sm"
+      data-test="queue-more"
+      @click="shown += pageSize"
+    >
+      {{ t('queue.showMore', { count: fmt.num(Math.min(pageSize, hidden)) }) }}
+    </AButton>
   </section>
 </template>
 

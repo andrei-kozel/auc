@@ -2,9 +2,10 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AIcon, AIconButton, ASourceBadge, useToast } from '@/shared/ui'
-import type { Bid, Lot } from '@/shared/api/contract'
+import type { Bid } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
-import { exactLotMatch } from '../derive'
+import { nameKey } from '../derive'
+import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { sourceLabel } from '../sources'
 import { BidDragType } from '../amountInput'
@@ -13,7 +14,7 @@ import PlaceInLotPopover from './PlaceInLotPopover.vue'
 import NewLotFromBidPopover from './NewLotFromBidPopover.vue'
 
 /** A queued bid (design 1): drag onto a lot, or use the buttons (keyboard). */
-const props = defineProps<{ bid: Bid; lots: Lot[]; readonly: boolean; hideAmounts: boolean }>()
+const props = defineProps<{ bid: Bid; readonly: boolean; hideAmounts: boolean }>()
 const emit = defineEmits<{ split: [bid: Bid] }>()
 
 const { t } = useI18n()
@@ -22,14 +23,20 @@ const toast = useToast()
 const { run, busy } = useCommand()
 
 const amount = computed(() => fmt.num(props.bid.amount ?? 0))
-const match = computed(() => exactLotMatch(props.lots, props.bid.message))
+const store = useAuctionStore()
+// O(1): the store keeps one name → lot map; this card re-renders only if its match changes.
+const match = computed(() => {
+  const key = nameKey(props.bid.message)
+  return key ? store.lotByName.get(key) : undefined
+})
+const lotCount = computed(() => store.lotCount)
 const label = computed(() =>
   t('queue.cardLabel', { amount: amount.value, nickname: props.bid.nickname }),
 )
 const sourceText = computed(() => sourceLabel(props.bid.source, t))
 
 async function place(lotId: string) {
-  const lot = props.lots.find((l) => l.id === lotId)
+  const lot = store.lotById(lotId)
   const result = await run('queue.place', { bidId: props.bid.id, lotId })
   if (result && lot)
     toast.show({
@@ -39,9 +46,10 @@ async function place(lotId: string) {
 }
 
 function placeRandom() {
-  if (props.lots.length === 0) return
+  const lots = store.orderedLots
+  if (lots.length === 0) return
   // Not fairness-critical (OP-13): a plain client-side pick.
-  const lot = props.lots[Math.floor(Math.random() * props.lots.length)]
+  const lot = lots[Math.floor(Math.random() * lots.length)]
   if (lot) void place(lot.id)
 }
 
@@ -111,12 +119,12 @@ function onDragEnd() {
         {{ t('queue.toLot', { name: match.name }) }}
       </AButton>
       <NewLotFromBidPopover :bid="bid" :busy="busy" @create="createLot" />
-      <PlaceInLotPopover :bid="bid" :lots="lots" :busy="busy" @place="place" />
+      <PlaceInLotPopover :bid="bid" :busy="busy" @place="place" />
       <AButton
         variant="secondary"
         size="sm"
         icon-start="shuffle"
-        :disabled="busy || lots.length === 0"
+        :disabled="busy || lotCount === 0"
         data-test="bid-random"
         @click="placeRandom"
       >
@@ -126,7 +134,7 @@ function onDragEnd() {
         variant="secondary"
         size="sm"
         icon-start="split"
-        :disabled="busy || lots.length < 2"
+        :disabled="busy || lotCount < 2"
         data-test="bid-split"
         @click="emit('split', bid)"
       >

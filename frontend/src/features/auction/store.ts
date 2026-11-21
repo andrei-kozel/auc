@@ -10,6 +10,7 @@ import { getRealtimeClient, type ConnectionStatus, type RealtimeError } from '@/
 import type {
   AuctionState,
   AuctionSummary,
+  Bid,
   CommandPayloads,
   CommandResult,
   CommandType,
@@ -21,6 +22,9 @@ import type {
 import { OpsGapError, applyOps, fromState, type LiveAuction } from './ops'
 import { sendCommand, type SendOptions } from './commands'
 import * as derive from './derive'
+
+const noIds: string[] = []
+const noBids: Bid[] = []
 
 export type AuctionPhase = 'idle' | 'loading' | 'none' | 'live' | 'ended' | 'error'
 
@@ -57,22 +61,45 @@ export const useAuctionStore = defineStore('auction', () => {
   let generation = 0
 
   // ── getters ──
-  const orderedLots = computed<Lot[]>(() => (live.value ? derive.orderedLots(live.value) : []))
+  // Each getter depends on the narrowest stable piece of `live`: applyOps keeps unchanged
+  // containers by identity, so an unrelated op (a timer tick) leaves these values identical and
+  // no lot row or bid card re-renders (M1 review, render isolation).
+  const lotsById = computed<Record<string, Lot> | undefined>(() => live.value?.lots)
+  const lotOrder = computed<string[]>(() => live.value?.lotOrder ?? noIds)
+  const pending = computed<Bid[]>(() => live.value?.pending ?? noBids)
+  const orderedLots = computed<Lot[]>(() => {
+    const lots = lotsById.value
+    return lots ? lotOrder.value.map((id) => lots[id]).filter((lot): lot is Lot => !!lot) : []
+  })
   const totalAmount = computed(() => derive.totalAmount(orderedLots.value))
   const sumEffective = computed(() => derive.sumEffective(orderedLots.value))
   const leaderId = computed(() => derive.leaderOf(orderedLots.value))
-  const bidCount = computed(() => (live.value ? derive.bidCount(live.value) : 0))
-  const lotCount = computed(() => live.value?.lotOrder.length ?? 0)
-  const pending = computed(() => live.value?.pending ?? [])
+  const bidCount = computed(
+    () => pending.value.length + orderedLots.value.reduce((n, lot) => n + lot.bids.length, 0),
+  )
+  const lotCount = computed(() => lotOrder.value.length)
+  /** Lots by trimmed, lower-cased name, for the bid cards' "To {lot}" (first lot wins). */
+  const lotByName = computed(() => {
+    const map = new Map<string, Lot>()
+    for (const lot of orderedLots.value) {
+      const key = derive.nameKey(lot.name)
+      if (!map.has(key)) map.set(key, lot)
+    }
+    return map
+  })
   const isLive = computed(() => phase.value === 'live')
 
+  function lotById(lotId: string): Lot | undefined {
+    return lotsById.value?.[lotId]
+  }
+
   function chance(lotId: string): number | null {
-    const lot = live.value?.lots[lotId]
+    const lot = lotsById.value?.[lotId]
     return lot ? derive.chanceOf(lot, sumEffective.value) : null
   }
 
   function contributors(lotId: string): derive.Contributor[] {
-    const lot = live.value?.lots[lotId]
+    const lot = lotsById.value?.[lotId]
     return lot ? derive.contributorsOf(lot) : []
   }
 
@@ -232,6 +259,8 @@ export const useAuctionStore = defineStore('auction', () => {
     leaderId,
     bidCount,
     lotCount,
+    lotByName,
+    lotById,
     pending,
     isLive,
     chance,

@@ -298,7 +298,6 @@ onBeforeUnmount(() => {
             <BidQueue
               ref="queue"
               :bids="sortedQueue"
-              :lots="store.orderedLots"
               :sort="display.queueSort"
               :readonly="readonly"
               :hide-amounts="display.hideAmounts"

@@ -260,6 +260,7 @@ const en = {
     message: 'Message',
     amount: 'Amount',
     submit: 'Add to queue',
+    showMore: 'Show {count} more',
     placedToast: 'Added {amount} pts to {name}',
   },
   sources: {
