@@ -1,20 +1,34 @@
 package dto
 
 import (
+	"encoding/json"
 	"testing"
 
 	"auc/backend/internal/auction"
 )
 
-// M1 review L38: derived amounts above 2^53 − 1 reach browsers clamped, never rounded.
-func TestDerivedAmountsAreJSSafe(t *testing.T) {
+// M1 review L38: effective amounts above 2^53 − 1 are sent unclamped; after a JSON round
+// trip into float64 (what a browser does) two distinct top lots stay distinct and ordered.
+func TestHugeEffectiveAmountsStayOrdered(t *testing.T) {
 	bp := 9999
-	h := NewLotHeader(auction.Lot{ID: "l", Total: 10, LockedBP: &bp}, 99_990_000_000_000_000)
-	if h.Effective != maxSafeInteger || h.Total != 10 {
-		t.Fatalf("header = %+v", h)
+	a := NewLotHeader(auction.Lot{ID: "a", Total: 1, LockedBP: &bp}, 9_998_000_000_000_000)
+	b := NewLotHeader(auction.Lot{ID: "b", Total: 2, LockedBP: &bp}, 10_000_000_000_000_000)
+	raw, err := json.Marshal([]LotHeader{a, b})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := JSSafe(42); got != 42 {
-		t.Fatalf("JSSafe(42) = %d", got)
+	var got []struct {
+		ID        string  `json:"id"`
+		Effective float64 `json:"effective"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !(got[0].Effective < got[1].Effective) {
+		t.Fatalf("after a float64 round trip: %+v", got)
+	}
+	if d := got[1].Effective - got[0].Effective; d < 1e12 {
+		t.Fatalf("difference %v, want about 2e12", d)
 	}
 }
 

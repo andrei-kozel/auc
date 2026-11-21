@@ -391,3 +391,34 @@ func TestReviewIntegrityConstraints(t *testing.T) {
 		t.Error("negative total accepted")
 	}
 }
+
+// M1 review fix-review: 00006 adds its constraints NOT VALID (short locks) and 00008
+// validates them, so after Up every one of them is validated.
+func TestReviewConstraintsAreValidated(t *testing.T) {
+	pool := dbtest.New(t)
+	rows, err := pool.Query(context.Background(), `SELECT conname, convalidated FROM pg_constraint WHERE conname = ANY($1)`,
+		[]string{"bid_texts_auction_same_streamer_fkey", "auctions_live_no_result", "auctions_winner_lot", "saves_counts_nonnegative", "auctions_streamer_id_id_key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for rows.Next() {
+		var name string
+		var ok bool
+		if err := rows.Scan(&name, &ok); err != nil {
+			t.Fatal(err)
+		}
+		got[name] = ok
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 5 {
+		t.Fatalf("constraints found: %v", got)
+	}
+	for name, ok := range got {
+		if !ok {
+			t.Errorf("%s is not validated", name)
+		}
+	}
+}
