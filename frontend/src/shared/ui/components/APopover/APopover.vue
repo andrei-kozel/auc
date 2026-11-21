@@ -163,6 +163,22 @@ function listen(on: boolean) {
   window[method]('resize', onViewportChange)
 }
 
+/**
+ * Moves focus into the panel once it can take it: the panel is `visibility: hidden` until it has
+ * been placed, and browsers do not focus hidden elements, so wait for the render that shows it
+ * (and one more frame if it is still hidden). Focus goes to the first focusable item, else the
+ * panel itself.
+ */
+async function focusPanel() {
+  await nextTick()
+  const el = panel.value
+  if (!open.value || !el) return
+  if (getComputedStyle(el).visibility === 'hidden')
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  if (!open.value || panel.value !== el) return
+  ;(focusableIn(el)[0] ?? el).focus()
+}
+
 watch(open, async (isOpen) => {
   if (typeof document === 'undefined') return
   if (isOpen) {
@@ -171,7 +187,7 @@ watch(open, async (isOpen) => {
     await nextTick()
     if (!open.value) return // closed again before it rendered
     reposition()
-    panel.value?.focus()
+    await focusPanel()
   } else {
     listen(false)
   }

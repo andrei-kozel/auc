@@ -53,12 +53,12 @@ afterEach(() => {
 })
 
 describe('APopover', () => {
-  it('toggles with aria-expanded and focuses the panel', async () => {
+  it('toggles with aria-expanded and moves focus to the first control in the panel', async () => {
     const wrapper = await openPopover()
     const trigger = wrapper.get('#trigger')
     expect(trigger.attributes('aria-expanded')).toBe('true')
     expect(panel()?.id).toBe(trigger.attributes('aria-controls'))
-    expect(document.activeElement).toBe(panel())
+    expect(document.activeElement).toBe(document.getElementById('inner'))
     await trigger.trigger('click')
     await flushPromises()
     expect(trigger.attributes('aria-expanded')).toBe('false')
@@ -149,6 +149,40 @@ describe('APopover', () => {
     expect(tab.defaultPrevented).toBe(true)
     expect(panel()).toBeNull()
     expect(document.activeElement).toBe(wrapper.get('#trigger').element)
+    wrapper.unmount()
+  })
+
+  it('focuses only once the panel is visible (browsers skip hidden elements; QA BUG-A)', async () => {
+    const seen: string[] = []
+    const focus = HTMLElement.prototype.focus
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement) {
+      const owner = this.closest<HTMLElement>('.a-popover__panel')
+      if (owner) seen.push(getComputedStyle(owner).visibility)
+      focus.call(this)
+    })
+    const wrapper = await openPopover()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen).not.toContain('hidden')
+    expect(panel()!.contains(document.activeElement)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('focuses the panel itself when it has no controls', async () => {
+    const Bare = defineComponent({
+      components: { APopover },
+      setup: () => ({ open: ref(false) }),
+      template: `<APopover v-model:open="open" label="Info">
+          <template #trigger="{ toggle, triggerProps }">
+            <button id="t" v-bind="triggerProps" @click="toggle">i</button>
+          </template>
+          <p>Just text</p>
+        </APopover>`,
+    })
+    const wrapper = mount(Bare, { attachTo: document.body })
+    await wrapper.get('#t').trigger('click')
+    await flushPromises()
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(document.activeElement).toBe(panel())
     wrapper.unmount()
   })
 })
