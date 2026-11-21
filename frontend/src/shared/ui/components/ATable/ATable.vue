@@ -37,6 +37,8 @@ withDefaults(
 .a-table-scroll {
   width: 100%;
   overflow-x: auto;
+  /* Only maxHeight tables scroll vertically; nothing in a row may add an inner scrollbar. */
+  overflow-y: hidden;
 }
 
 .a-table {

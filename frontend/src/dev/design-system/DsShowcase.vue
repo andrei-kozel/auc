@@ -555,7 +555,7 @@ const mods = [
         <AButton variant="secondary" icon-start="user" @click="sheetOpen = true">
           Open side sheet
         </AButton>
-        <APopover v-model:open="popoverOpen" label="Contributors to Elden Ring">
+        <APopover v-model:open="popoverOpen" label="Contributors to Elden Ring" :to="portal">
           <template #trigger="{ toggle, triggerProps }">
             <AButton variant="ghost" size="sm" v-bind="triggerProps" @click="toggle">
               by night_owl_ru +4

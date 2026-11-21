@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
 import { lastOf } from '@/__tests__/fetchMock'
-import { cleanup, commands, mountBoard } from './boardHarness'
+import { cleanup, commands, mountBoard, page } from './boardHarness'
 import { draggingBid } from '../dragState'
 
 afterEach(() => {
@@ -89,16 +89,16 @@ describe('bid queue', () => {
     const { wrapper, api } = await mountBoard()
     const card = cards(wrapper)[2]!
     await card.get('[data-test="bid-place"]').trigger('click')
-    const options = card.findAll('[data-test="bid-place-option"]')
+    const options = page().findAll('[data-test="bid-place-option"]')
     expect(options).toHaveLength(4)
     await options[2]!.trigger('click')
     await flushPromises()
     await card.get('[data-test="bid-new-lot"]').trigger('click')
     expect(
-      (card.get('[data-test="bid-new-lot-form"] input').element as HTMLInputElement).value,
+      (page().get('[data-test="bid-new-lot-form"] input').element as HTMLInputElement).value,
     ).toBe('some indie horror idk, signalis?')
-    await card.get('[data-test="bid-new-lot-form"] input').setValue('Signalis')
-    await card.get('[data-test="bid-new-lot-form"]').trigger('submit')
+    await page().get('[data-test="bid-new-lot-form"] input').setValue('Signalis')
+    await page().get('[data-test="bid-new-lot-form"]').trigger('submit')
     await flushPromises()
     await card.get('[data-test="bid-random"]').trigger('click')
     await flushPromises()

@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { focusableIn } from '../../composables/focus'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     /** Accessible name of the popover panel. */
     label: string
+    /** Preferred side and alignment; the panel flips and shifts to stay in the viewport. */
     placement?: 'bottom-start' | 'bottom-end' | 'top-start' | 'top-end'
-    /** Panel width in px. */
+    /** Panel width in px (narrowed to fit small screens). */
     width?: number
+    /**
+     * Teleport target. The panel floats above the page (never clipped by a scrolling or
+     * overflow-hidden ancestor); point it inside a [data-theme] scope to inherit that theme.
+     */
+    to?: string
   }>(),
-  { placement: 'bottom-start', width: 270 },
+  { placement: 'bottom-start', width: 270, to: 'body' },
 )
 
 const open = defineModel<boolean>('open', { default: false })
@@ -18,27 +25,95 @@ const panelId = `a-popover-${uid}`
 const root = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
 
+/** Gap between trigger and panel, and the minimum margin to the viewport edges (px). */
+const gap = 8
+const margin = 8
+
+/** False until the panel has been measured and placed (it stays invisible until then). */
+const placed = ref(false)
+const position = ref<{ top: number; left: number; maxHeight: number; side: 'top' | 'bottom' }>({
+  top: 0,
+  left: 0,
+  maxHeight: 0,
+  side: 'bottom',
+})
+
 const triggerProps = computed(() => ({
   'aria-expanded': (open.value ? 'true' : 'false') as 'true' | 'false',
   'aria-controls': panelId,
   'aria-haspopup': 'dialog' as const,
 }))
 
+const panelStyle = computed(() => ({
+  position: 'fixed' as const,
+  top: `${position.value.top}px`,
+  left: `${position.value.left}px`,
+  width: `${props.width}px`,
+  maxHeight: position.value.maxHeight > 0 ? `${position.value.maxHeight}px` : undefined,
+  visibility: placed.value ? undefined : ('hidden' as const),
+}))
+
 function toggle() {
   open.value = !open.value
+}
+
+function triggerElement(): HTMLElement | null | undefined {
+  return root.value?.querySelector<HTMLElement>(`[aria-controls="${panelId}"]`)
 }
 
 function close(restoreFocus = true) {
   if (!open.value) return
   open.value = false
-  if (restoreFocus) {
-    const trigger = root.value?.querySelector<HTMLElement>(`[aria-controls="${panelId}"]`)
-    trigger?.focus()
+  if (restoreFocus) triggerElement()?.focus()
+}
+
+/**
+ * Places the panel next to the trigger with fixed coordinates: the preferred side if it fits,
+ * else the side with more room; aligned to the trigger's start or end edge and shifted to stay
+ * inside the viewport. Closes when the trigger has scrolled out of view.
+ */
+function reposition() {
+  const anchor = root.value
+  const el = panel.value
+  if (!anchor || !el) return
+  const rect = anchor.getBoundingClientRect()
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) {
+    close(false)
+    return
   }
+  const width = Math.min(props.width, vw - 2 * margin)
+  // scrollHeight: the natural height even when an earlier placement capped it.
+  const height = Math.max(el.offsetHeight, el.scrollHeight)
+  const below = vh - rect.bottom - gap - margin
+  const above = rect.top - gap - margin
+  const preferTop = props.placement.startsWith('top')
+  let side: 'top' | 'bottom' = preferTop ? 'top' : 'bottom'
+  if (side === 'bottom' && height > below && above > below) side = 'top'
+  else if (side === 'top' && height > above && below > above) side = 'bottom'
+  const room = side === 'bottom' ? below : above
+  const shown = Math.min(height, Math.max(room, 0))
+  const top = side === 'bottom' ? rect.bottom + gap : rect.top - gap - shown
+  const alignEnd = props.placement.endsWith('end')
+  const wanted = alignEnd ? rect.right - width : rect.left
+  const left = Math.min(Math.max(wanted, margin), vw - width - margin)
+  position.value = {
+    top: Math.max(margin, top),
+    left: Math.max(margin, left),
+    maxHeight: height > room && room > 0 ? room : 0,
+    side,
+  }
+  placed.value = true
+}
+
+function inside(target: EventTarget | null): boolean {
+  const node = target as Node | null
+  return Boolean(node && (root.value?.contains(node) || panel.value?.contains(node)))
 }
 
 function onDocumentPointer(event: PointerEvent) {
-  if (root.value && !root.value.contains(event.target as Node)) close(false)
+  if (!inside(event.target)) close(false)
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -48,81 +123,104 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
+/** The panel lives at the end of <body>: Tab past either end goes back to the trigger. */
+function onPanelKeydown(event: KeyboardEvent) {
+  onKeydown(event)
+  if (event.key !== 'Tab' || !panel.value) return
+  const items = focusableIn(panel.value)
+  const first = items[0]
+  const last = items[items.length - 1]
+  const active = document.activeElement
+  const leaving = event.shiftKey
+    ? !first || active === first || active === panel.value
+    : !last || active === last
+  if (!leaving) return
+  event.preventDefault()
+  close()
+}
+
+let frame = 0
+function onViewportChange() {
+  if (frame) return
+  frame = requestAnimationFrame(() => {
+    frame = 0
+    if (open.value) reposition()
+  })
+}
+
+function listen(on: boolean) {
+  const method = on ? 'addEventListener' : 'removeEventListener'
+  document[method]('pointerdown', onDocumentPointer as EventListener, true)
+  // Capture: scrolling of any ancestor (the lot table, a dialog body) moves the trigger.
+  window[method]('scroll', onViewportChange, true)
+  window[method]('resize', onViewportChange)
+}
+
 watch(open, async (isOpen) => {
   if (typeof document === 'undefined') return
   if (isOpen) {
-    document.addEventListener('pointerdown', onDocumentPointer, true)
+    placed.value = false
+    listen(true)
     await nextTick()
+    reposition()
     panel.value?.focus()
   } else {
-    document.removeEventListener('pointerdown', onDocumentPointer, true)
+    listen(false)
   }
 })
 
-onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointer, true))
+onBeforeUnmount(() => {
+  listen(false)
+  if (frame) cancelAnimationFrame(frame)
+})
 </script>
 
 <template>
   <span ref="root" class="a-popover" @keydown="onKeydown">
     <slot name="trigger" :toggle="toggle" :open="open" :trigger-props="triggerProps" />
-    <Transition name="a-popover">
-      <div
-        v-if="open"
-        :id="panelId"
-        ref="panel"
-        class="a-popover__panel"
-        :class="`a-popover__panel--${placement}`"
-        :style="{ width: `${width}px` }"
-        role="dialog"
-        :aria-label="label"
-        tabindex="-1"
-      >
-        <slot :close="close" />
-      </div>
-    </Transition>
+    <Teleport :to="to" defer>
+      <Transition name="a-popover">
+        <div
+          v-if="open"
+          :id="panelId"
+          ref="panel"
+          class="a-popover__panel"
+          :class="`a-popover__panel--${position.side}`"
+          :style="panelStyle"
+          role="dialog"
+          :aria-label="label"
+          tabindex="-1"
+          @keydown="onPanelKeydown"
+        >
+          <slot :close="close" />
+        </div>
+      </Transition>
+    </Teleport>
   </span>
 </template>
 
 <style scoped>
 .a-popover {
-  position: relative;
   display: inline-flex;
 }
 
 .a-popover__panel {
-  position: absolute;
+  position: fixed;
   z-index: var(--z-popover);
-  max-width: calc(100vw - 2 * var(--layout-gutter));
+  max-width: calc(100vw - 2 * var(--space-2));
   padding: var(--space-3);
+  overflow-y: auto;
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-inner);
   background: var(--color-surface);
   color: var(--color-text);
+  text-align: start;
+  white-space: normal;
   box-shadow: var(--shadow-2);
 }
 
 .a-popover__panel:focus {
   outline: none;
-}
-
-.a-popover__panel--bottom-start {
-  top: calc(100% + var(--space-2));
-  left: 0;
-}
-
-.a-popover__panel--bottom-end {
-  top: calc(100% + var(--space-2));
-  right: 0;
-}
-
-.a-popover__panel--top-start {
-  bottom: calc(100% + var(--space-2));
-  left: 0;
-}
-
-.a-popover__panel--top-end {
-  bottom: calc(100% + var(--space-2));
-  right: 0;
 }
 
 .a-popover-enter-active,
@@ -132,9 +230,15 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
     transform var(--duration-fast) var(--ease-out);
 }
 
-.a-popover-enter-from,
-.a-popover-leave-to {
+.a-popover-enter-from.a-popover__panel--bottom,
+.a-popover-leave-to.a-popover__panel--bottom {
   opacity: 0;
   transform: translateY(-4px);
+}
+
+.a-popover-enter-from.a-popover__panel--top,
+.a-popover-leave-to.a-popover__panel--top {
+  opacity: 0;
+  transform: translateY(4px);
 }
 </style>

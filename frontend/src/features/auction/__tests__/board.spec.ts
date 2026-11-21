@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, type DOMWrapper } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
-import { cleanup, commands, mountBoard } from './boardHarness'
+import { cleanup, commands, mountBoard, page } from './boardHarness'
 import { bid, lot, sampleState, state } from '../__fixtures__/builders'
 
 afterEach(() => {
@@ -91,17 +91,17 @@ describe('auction board', () => {
     const { wrapper, api } = await mountBoard()
     const row = wrapper.findAll('[data-test="lot-row"]')[1]!
     await row.get('[data-test="lot-actions"]').trigger('click')
-    await row.get('[data-test="lot-add-cost"] input').setValue('50')
-    await row.get('[data-test="lot-add-cost"]').trigger('submit')
+    await page().get('[data-test="lot-add-cost"] input').setValue('50')
+    await page().get('[data-test="lot-add-cost"]').trigger('submit')
     await flushPromises()
     await row.get('[data-test="lot-actions"]').trigger('click')
-    await row.get('[data-test="lot-set-amount"] input').setValue('120')
-    await row.get('[data-test="lot-set-amount"]').trigger('submit')
+    await page().get('[data-test="lot-set-amount"] input').setValue('120')
+    await page().get('[data-test="lot-set-amount"]').trigger('submit')
     await flushPromises()
     await row.get('[data-test="lot-actions"]').trigger('click')
-    await row.get('[data-test="lot-delete"]').trigger('click')
+    await page().get('[data-test="lot-delete"]').trigger('click')
     expect(commands(api.requests)).toHaveLength(2)
-    await row.get('[data-test="lot-delete"]').trigger('click')
+    await page().get('[data-test="lot-delete"]').trigger('click')
     await flushPromises()
     expect(commands(api.requests)).toEqual([
       { type: 'lot.addCost', payload: { lotId: 'lot-1', amount: 50 } },
@@ -116,7 +116,7 @@ describe('auction board', () => {
     expect(row.get('[data-test="contributors"]').text()).toContain('viewer_one')
     expect(row.get('[data-test="contributors"]').text()).toContain('+2')
     await row.get('[data-test="contributors"]').trigger('click')
-    const items = row
+    const items = page()
       .findAll('[data-test="contributors-list"] li')
       .map((li) => `${li.get('.contrib__nick').text()} ${li.get('.contrib__amount').text()}`)
     expect(items).toEqual(['viewer_one 4,200', 'night_owl_ru 2,500', 'streamer 300'])
@@ -126,8 +126,8 @@ describe('auction board', () => {
     const { wrapper, api } = await mountBoard()
     const row = wrapper.findAll('[data-test="lot-row"]')[2]!
     await row.get('[data-test="lot-lock"]').trigger('click')
-    await row.get('input[data-test="lock-percent"]').setValue('25,5')
-    await row.get('[data-test="lock-form"]').trigger('submit')
+    await page().get('input[data-test="lock-percent"]').setValue('25,5')
+    await page().get('[data-test="lock-form"]').trigger('submit')
     await flushPromises()
     expect(commands(api.requests)).toEqual([
       { type: 'lot.lock', payload: { lotId: 'lot-3', lockedBp: 2550 } },
@@ -145,18 +145,20 @@ describe('auction board', () => {
     const { wrapper, api } = await mountBoard({ state: locked })
     const rowB = wrapper.findAll('[data-test="lot-row"]').find((r) => r.text().includes('B'))!
     await rowB.get('[data-test="lot-lock"]').trigger('click')
-    await rowB.get('input[data-test="lock-percent"]').setValue('40')
-    await rowB.get('[data-test="lock-form"]').trigger('submit')
+    await page().get('input[data-test="lock-percent"]').setValue('40')
+    await page().get('[data-test="lock-form"]').trigger('submit')
     await flushPromises()
     expect(commands(api.requests)).toEqual([])
-    expect(rowB.text()).toContain('less than 100%')
+    expect(page().get('[data-test="lock-form"]').text()).toContain('less than 100%')
   })
 
   it('opens the bids of a lot and removes one', async () => {
     const { wrapper, api } = await mountBoard()
     const row = wrapper.findAll('[data-test="lot-row"]')[1]!
     await row.get('[data-test="lot-actions"]').trigger('click')
-    const bidsButton = row.findAll('button').find((b) => b.text() === 'Bids…')!
+    const bidsButton = page()
+      .findAll('button')
+      .find((b) => b.text() === 'Bids…')!
     await bidsButton.trigger('click')
     await flushPromises()
     const rows = document.querySelectorAll('[data-test="lot-bid"]')
@@ -172,7 +174,7 @@ describe('auction board', () => {
     const { wrapper, api } = await mountBoard()
     const row = wrapper.findAll('[data-test="lot-row"]')[1]!
     await row.get('[data-test="lot-actions"]').trigger('click')
-    await row.get('[data-test="lot-merge"]').trigger('click')
+    await page().get('[data-test="lot-merge"]').trigger('click')
     await flushPromises()
     const options = document.querySelectorAll<HTMLInputElement>(
       '[data-test="merge-option"] input, input[data-test="merge-option"]',
@@ -232,8 +234,8 @@ describe('auction board', () => {
       settings: { auctionTypes: [{ id: 'board-games', name: 'Board games' }] },
     })
     await wrapper.get('[data-test="auction-type"]').trigger('click')
-    await wrapper.get('select').setValue('custom:board-games')
-    await wrapper.get('form.top-bar__type-form').trigger('submit')
+    await page().get('form.top-bar__type-form select').setValue('custom:board-games')
+    await page().get('form.top-bar__type-form').trigger('submit')
     await flushPromises()
     expect(commands(api.requests)).toEqual([
       {

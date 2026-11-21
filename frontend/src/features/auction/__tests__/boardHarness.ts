@@ -1,4 +1,4 @@
-import { flushPromises } from '@vue/test-utils'
+import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import { setRealtimeClient } from '@/shared/api/ws'
 import { json, mockApi, type Handler, type RecordedRequest } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
@@ -72,4 +72,9 @@ export function cleanup() {
   for (const wrapper of mountedBoards.splice(0)) wrapper.unmount()
   setRealtimeClient(undefined)
   document.body.innerHTML = ''
+}
+
+/** The whole document: popover panels are teleported to <body>, outside the mounted board. */
+export function page() {
+  return new DOMWrapper(document.body)
 }
