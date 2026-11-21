@@ -444,3 +444,77 @@ func TestCheckRejectsInconsistentSpins(t *testing.T) {
 		}
 	}
 }
+
+// --- own wheel list (M2-04) ------------------------------------------------------------------
+
+func TestValidateWheelItems(t *testing.T) {
+	got, err := ValidateWheelItems([]WheelItem{{Name: "  Alice ", Amount: 5}, {Name: "Bob", Amount: 1}, {Name: "Кэрол", Amount: MaxBidAmount}})
+	want := []WheelItem{{Name: "Alice", Amount: 5}, {Name: "Bob", Amount: 1}, {Name: "Кэрол", Amount: MaxBidAmount}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("ValidateWheelItems = %+v, %v; want %+v", got, err, want)
+	}
+	if got, err := ValidateWheelItems(nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty list = %#v, %v; want an empty, non-nil list", got, err)
+	}
+	full := make([]WheelItem, MaxWheelItems)
+	for i := range full {
+		full[i] = WheelItem{Name: "x", Amount: MaxBidAmount}
+	}
+	if _, err := ValidateWheelItems(full); err != nil {
+		t.Fatalf("%d items at the maximum amount: %v", MaxWheelItems, err)
+	}
+	bad := map[string]WheelItem{
+		"empty name":     {Name: "  ", Amount: 1},
+		"invisible name": {Name: "​", Amount: 1},
+		"control":        {Name: "a\nb", Amount: 1},
+		"bidi":           {Name: "a‮b", Amount: 1},
+		"NUL":            {Name: "a\x00", Amount: 1},
+		"bad UTF-8":      {Name: "\xff", Amount: 1},
+		"long name":      {Name: strings.Repeat("я", MaxLotNameLength+1), Amount: 1},
+		"zero":           {Name: "a", Amount: 0},
+		"negative":       {Name: "a", Amount: -5},
+		"too large":      {Name: "a", Amount: MaxBidAmount + 1},
+	}
+	for name, it := range bad {
+		_, err := ValidateWheelItems([]WheelItem{{Name: "ok", Amount: 1}, it})
+		if CodeOf(err) != CodeInvalid || !strings.Contains(err.Error(), "item 2:") {
+			t.Errorf("%s: err = %v, want invalid naming item 2", name, err)
+		}
+	}
+	if _, err := ValidateWheelItems(append(full, WheelItem{Name: "one more", Amount: 1})); CodeOf(err) != CodeInvalid {
+		t.Errorf("%d items: err = %v, want invalid", MaxWheelItems+1, err)
+	}
+}
+
+func TestOwnListSpin(t *testing.T) {
+	items, err := ValidateWheelItems([]WheelItem{{Name: "Alice", Amount: 5}, {Name: "Bob", Amount: 1}, {Name: "Carol", Amount: 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots := ItemSlots(items)
+	if want := []WheelSlot{{Name: "Alice", Weight: 5}, {Name: "Bob", Weight: 1}, {Name: "Carol", Weight: 10}}; !slices.Equal(slots, want) {
+		t.Fatalf("ItemSlots = %+v", slots)
+	}
+	if got := ItemSlots(nil); got == nil {
+		t.Fatal("ItemSlots(nil) is nil")
+	}
+	sp, err := DrawSpin(slots, nil, WheelRules{}, t0, seededRandom(4), func() string { return "own-1" })
+	if err != nil || checkSpin(sp) != nil || sp.Seq != 0 {
+		t.Fatalf("own spin = %+v, %v", sp, err)
+	}
+	next, err := DrawSpin(slots, &sp, WheelRules{}, sp.EndsAt(), seededRandom(5), func() string { return "own-2" })
+	if err != nil || next.PrevTotal != 16 || next.PrevStopPos != sp.StopPos() {
+		t.Fatalf("own re-spin = %+v, %v", next, err)
+	}
+	if _, err := DrawSpin(ItemSlots(nil), nil, WheelRules{}, t0, seededRandom(4), func() string { return "x" }); CodeOf(err) != CodeWheelEmpty {
+		t.Fatalf("empty own list: err = %v, want wheel_empty", err)
+	}
+	data, _ := json.Marshal(items[0])
+	if string(data) != `{"name":"Alice","amount":5}` {
+		t.Fatalf("WheelItem JSON = %s", data)
+	}
+	data, _ = json.Marshal(slots[0])
+	if string(data) != `{"key":"","name":"Alice","weight":5}` {
+		t.Fatalf("own-list WheelSlot JSON = %s", data)
+	}
+}

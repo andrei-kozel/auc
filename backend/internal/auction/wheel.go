@@ -324,12 +324,44 @@ func SpinCurrent(s Auction) bool {
 // MaxBidAmount, at most MaxWheelItems items, Σ amounts ≤ MaxWheelTotal. Errors are
 // CodeInvalid. The result is never nil.
 func ValidateWheelItems(items []WheelItem) ([]WheelItem, error) {
-	return nil, errorf(CodeInvalid, "not implemented") // M2-04
+	if len(items) > MaxWheelItems {
+		return nil, errorf(CodeInvalid, "the wheel list has %d items, at most %d", len(items), MaxWheelItems)
+	}
+	out := make([]WheelItem, len(items))
+	var total int64
+	for i, it := range items {
+		name, err := cleanText("name", it.Name, MaxLotNameLength)
+		if err != nil {
+			return nil, itemError(i, err)
+		}
+		if err := checkAmount(it.Amount, 1); err != nil {
+			return nil, itemError(i, err)
+		}
+		if total += it.Amount; total > MaxWheelTotal {
+			return nil, errorf(CodeInvalid, "the wheel list's total exceeds %d", int64(MaxWheelTotal))
+		}
+		out[i] = WheelItem{Name: name, Amount: it.Amount}
+	}
+	return out, nil
 }
 
-// ItemSlots returns the wheel slots of an own list: no keys, Name = item name.
+// itemError prefixes a domain error with the 1-based item number.
+func itemError(i int, err error) error {
+	var de *Error
+	if errors.As(err, &de) {
+		return &Error{Code: de.Code, Msg: fmt.Sprintf("item %d: %s", i+1, de.Msg)}
+	}
+	return err
+}
+
+// ItemSlots returns the wheel slots of an own list: no keys, Name = item name. The result
+// is never nil.
 func ItemSlots(items []WheelItem) []WheelSlot {
-	return nil // M2-04
+	out := make([]WheelSlot, len(items))
+	for i, it := range items {
+		out[i] = WheelSlot{Name: it.Name, Weight: it.Amount}
+	}
+	return out
 }
 
 func (s Spin) clone() Spin {
