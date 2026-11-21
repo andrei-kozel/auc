@@ -397,7 +397,7 @@ func undoNewestSeeds(t *testing.T, mu *sync.Mutex, undone map[EventType]int) {
 // notYetUndoable lists event types whose commands land in later stories.
 var notYetUndoable = map[EventType]bool{
 
-	EventAuctionRenamed: true, EventAuctionTypeChanged: true, EventLotsReplaced: true,
+	EventLotsReplaced: true,
 }
 
 func jsonRoundTrip(t testing.TB, e Event) Event {
