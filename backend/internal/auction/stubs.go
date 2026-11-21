@@ -7,7 +7,6 @@ func notImplemented(what string) ([]Payload, error) {
 	return nil, errorf(CodeInvalid, "%s: not implemented", what)
 }
 
-func decideLockLot(*Auction, LockLot) ([]Payload, error) { return notImplemented(CmdLotLock) }
 func decideEndAuction(*Auction, EndAuction, DecideContext) ([]Payload, error) {
 	return notImplemented(CmdAuctionEnd)
 }
