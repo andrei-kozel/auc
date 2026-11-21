@@ -26,13 +26,14 @@ import (
 // LeakedEmail is the email the fake provider puts in every ID token.
 const LeakedEmail = "must-not-be-stored@example.com"
 
-// Provider is a running fake OIDC provider.
+// Provider is a fake OIDC provider.
 type Provider struct {
-	Server       *httptest.Server
+	Server       *httptest.Server // set by New; nil for a provider served by NewProvider
 	ClientID     string
 	ClientSecret string
 
-	key *rsa.PrivateKey
+	issuer string
+	key    *rsa.PrivateKey
 
 	mu          sync.Mutex
 	subject     string
@@ -46,27 +47,44 @@ type grant struct {
 	nonce, challenge, method, redirect string
 }
 
-// New starts a provider; it stops when the test ends.
+// New starts a provider on a test server; it stops when the test ends.
 func New(t testing.TB) *Provider {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	srv := httptest.NewUnstartedServer(nil)
+	p, err := NewProvider("http://" + srv.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &Provider{ClientID: "test-client", ClientSecret: "test-secret", key: key, codes: map[string]grant{},
-		subject: "12345", username: "Cool_Streamer"}
+	srv.Config.Handler = p.Handler()
+	srv.Start()
+	p.Server = srv
+	t.Cleanup(srv.Close)
+	return p
+}
+
+// NewProvider returns a provider that will be reachable at issuer; serve Handler there.
+// Used by tests and by the development command cmd/devoidc.
+func NewProvider(issuer string) (*Provider, error) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, err
+	}
+	return &Provider{ClientID: "test-client", ClientSecret: "test-secret", issuer: issuer, key: key,
+		codes: map[string]grant{}, subject: "12345", username: "Cool_Streamer"}, nil
+}
+
+// Handler serves discovery, JWKS, authorize and token.
+func (p *Provider) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", p.discovery)
 	mux.HandleFunc("GET /keys", p.jwks)
 	mux.HandleFunc("GET /authorize", p.authorize)
 	mux.HandleFunc("POST /token", p.token)
-	p.Server = httptest.NewServer(mux)
-	t.Cleanup(p.Server.Close)
-	return p
+	return mux
 }
 
 // Issuer is the issuer URL to configure (TWITCH_ISSUER).
-func (p *Provider) Issuer() string { return p.Server.URL }
+func (p *Provider) Issuer() string { return p.issuer }
 
 // SetUser sets the identity the next login returns.
 func (p *Provider) SetUser(subject, preferredUsername string) {
