@@ -369,6 +369,22 @@ describe('import and export', () => {
     expect(one('[data-test="import-preview"]')).toBeNull()
   })
 
+  it('shows dropped links as warnings, not errors (nit)', async () => {
+    await openImport()
+    const text = JSON.stringify({
+      format: 'auc.lots',
+      version: 1,
+      name: 'Friday',
+      auctionType: 'games',
+      lots: [{ name: 'A', amount: 1, links: [{ kind: 'x', url: 'javascript:alert(1)' }] }],
+    })
+    const input = one<HTMLInputElement>('[data-test="import-file"]')!
+    Object.defineProperty(input, 'files', { value: [new File([text], 'friday.json')] })
+    input.dispatchEvent(new Event('change'))
+    await vi.waitFor(() => expect(one('[data-test="import-issues"] li')).not.toBeNull())
+    expect(one('[data-test="import-issues"] li')?.classList).toContain('import__issue--warning')
+  })
+
   it('imports CSV with picked columns into a new save', async () => {
     const { api } = await openImport({
       'POST /api/v1/saves': () => json(201, { ...summary('s9', 'From CSV'), lots: [] }),

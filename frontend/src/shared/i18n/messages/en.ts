@@ -615,7 +615,9 @@ const en = {
     previewMore: 'and {count} more',
     tooMany: 'An auction holds at most {max} lots; this import has {count}.',
     issues: {
-      link: 'Line {line}: a link that isn’t http(s) was dropped; the lot is kept.',
+      link: 'Line {line}: a link that can’t be used was dropped (http(s) only, at most 10 per lot); the lot is kept.',
+      locked:
+        'Line {line}: its locked chance was dropped; locked shares must add up to less than 100%.',
       tooBig: 'This is too big to import (at most 2 MB).',
       json: 'This file isn’t valid JSON.',
       format: 'This isn’t an auc lots file.',

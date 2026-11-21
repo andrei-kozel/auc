@@ -343,7 +343,12 @@ async function runImport() {
           {{ t('importLots.previewMore', { count: lots.length - 8 }) }}
         </p>
         <ul v-if="shownIssues.length" class="import__issues" data-test="import-issues">
-          <li v-for="(issue, i) in shownIssues" :key="i" class="import__issue">
+          <li
+            v-for="(issue, i) in shownIssues"
+            :key="i"
+            class="import__issue"
+            :class="{ 'import__issue--warning': issue.warning }"
+          >
             {{ issueText(issue) }}
           </li>
           <li v-if="moreIssues" class="import__issue">

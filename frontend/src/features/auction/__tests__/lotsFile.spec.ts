@@ -92,6 +92,24 @@ describe('pasted list', () => {
     ])
   })
 
+  it('reads "," as a thousands separator in the amount (M26)', () => {
+    expect(parseLotList('Hades, 1,000\nHades, Part II, 2,500\nDune; 1.000.000').lots).toEqual([
+      { name: 'Hades', amount: 1000 },
+      { name: 'Hades, Part II', amount: 2500 },
+      { name: 'Dune', amount: 1_000_000 },
+    ])
+  })
+
+  it('refuses a line whose amount is not valid instead of folding it into the name (M26)', () => {
+    expect(parseLotList('Game, 99999999999999999999\nGame, 1,5000')).toEqual({
+      lots: [],
+      issues: [
+        { line: 1, code: 'amount' },
+        { line: 2, code: 'amount' },
+      ],
+    })
+  })
+
   it('flags lines without a name; empty input', () => {
     expect(parseLotList(',300').issues).toEqual([{ line: 1, code: 'name' }])
     expect(parseLotList('  \n ')).toEqual({ lots: [], issues: [{ code: 'empty' }] })
@@ -159,5 +177,55 @@ describe('import safety', () => {
       ['http://imdb.com/title/tt1'],
     ])
     expect(result.issues).toEqual([{ line: 1, code: 'link', warning: true }])
+  })
+
+  it('keeps locked shares below 100 % in total (M26)', () => {
+    const text = JSON.stringify({
+      format: 'auc.lots',
+      version: 1,
+      name: 'x',
+      auctionType: 'games',
+      lots: [
+        { name: 'A', amount: 1, lockedBp: 6000 },
+        { name: 'B', amount: 1, lockedBp: 4000 },
+        { name: 'C', amount: 1, lockedBp: 3999 },
+      ],
+    })
+    const result = parseLotsFile(text)
+    expect(result.lots.map((l) => l.lockedBp)).toEqual([6000, undefined, 3999])
+    expect(result.issues).toEqual([{ line: 2, code: 'locked', warning: true }])
+  })
+
+  it('checks links as the server does: kind, host, characters, count (M26)', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ kind: 'web', url: `https://e.com/${i}` }))
+    const text = JSON.stringify({
+      format: 'auc.lots',
+      version: 1,
+      name: 'x',
+      auctionType: 'games',
+      lots: [
+        {
+          name: 'A',
+          amount: 1,
+          links: [
+            { kind: 'Steam!', url: 'https://store.steampowered.com' },
+            { kind: 'web', url: 'https://:80' },
+            { kind: 'web', url: 'https://e.com/a b' },
+            { kind: 'web', url: 'https://e.com/\u202e' },
+            { kind: 'steam', url: 'https://store.steampowered.com/app/1' },
+          ],
+        },
+        { name: 'B', amount: 1, links: many },
+      ],
+    })
+    const result = parseLotsFile(text)
+    expect(result.lots[0]?.links).toEqual([
+      { kind: 'steam', url: 'https://store.steampowered.com/app/1' },
+    ])
+    expect(result.lots[1]?.links).toHaveLength(10)
+    expect(result.issues).toEqual([
+      { line: 1, code: 'link', warning: true },
+      { line: 2, code: 'link', warning: true },
+    ])
   })
 })

@@ -57,7 +57,9 @@ export function downloadText(fileName: string, text: string, type = 'application
   document.body.append(link)
   link.click()
   link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 0)
+  // Some browsers start reading the blob only after click() returns: revoking at once can cancel
+  // the download. A minute is plenty and the blob is small.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
 // ── import ──
@@ -75,6 +77,7 @@ export interface ImportIssue {
     | 'empty'
     | 'columns'
     | 'link'
+    | 'locked'
     | 'tooBig'
   /** A warning: the lot was kept (e.g. a non-http link dropped). */
   warning?: boolean
@@ -83,14 +86,34 @@ export interface ImportIssue {
 /** Largest file or pasted text the importer reads (bytes / UTF-16 units). */
 export const MaxImportBytes = 2 * 1024 * 1024
 
-/** Only http(s) links are kept from imported files. */
+/** As the server (auction.cleanLinks): at most 10 links per lot, URLs of at most 2,048 bytes. */
+export const MaxLinksPerLot = 10
+const MaxLinkUrlBytes = 2048
+const linkKindPattern = /^[a-z0-9_-]{1,32}$/
+/** Control characters, whitespace and bidi overrides/isolates, which the server refuses in URLs. */
+const unsafeUrlChars = /[\p{Cc}\s\u202A-\u202E\u2066-\u2069]/u
+const utf8 = new TextEncoder()
+
+/** Only absolute http(s) links with a host are kept from imported files (as the server). */
 export function isWebLink(url: string): boolean {
+  if (!url || unsafeUrlChars.test(url) || utf8.encode(url).length > MaxLinkUrlBytes) return false
   try {
     const parsed = new URL(url)
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname !== ''
   } catch {
     return false
   }
+}
+
+function validLink(value: unknown): value is Link {
+  if (typeof value !== 'object' || value === null) return false
+  const link = value as Partial<Link>
+  return (
+    typeof link.kind === 'string' &&
+    linkKindPattern.test(link.kind) &&
+    typeof link.url === 'string' &&
+    isWebLink(link.url)
+  )
 }
 
 export interface ImportResult {
@@ -124,14 +147,10 @@ function savedLot(value: unknown): { lot: SavedLot; droppedLinks: number } | Imp
   let droppedLinks = 0
   if (typeof raw.type === 'string' && raw.type) lot.type = raw.type
   if (Array.isArray(raw.links)) {
-    const links = raw.links.filter(
-      (l): l is Link =>
-        typeof l === 'object' &&
-        l !== null &&
-        typeof l.kind === 'string' &&
-        typeof l.url === 'string' &&
-        isWebLink(l.url),
-    )
+    const links = raw.links
+      .filter(validLink)
+      .slice(0, MaxLinksPerLot)
+      .map((l) => ({ kind: l.kind, url: l.url }))
     droppedLinks = raw.links.length - links.length
     if (links.length) lot.links = links
   }
@@ -161,13 +180,24 @@ export function parseLotsFile(text: string): ImportResult {
   if (!Array.isArray(file.lots)) return { lots: [], issues: [{ code: 'shape' }] }
   const lots: SavedLot[] = []
   const issues: ImportIssue[] = []
+  /** Locked shares must add up to less than 100 % (10,000 bp), as the server checks. */
+  let lockedSum = 0
   file.lots.forEach((value, index) => {
     const parsed = savedLot(value)
     if (typeof parsed === 'string') {
       issues.push({ line: index + 1, code: parsed })
       return
     }
-    lots.push(parsed.lot)
+    const { lot } = parsed
+    if (lot.lockedBp !== undefined) {
+      if (lockedSum + lot.lockedBp >= 10_000) {
+        delete lot.lockedBp
+        issues.push({ line: index + 1, code: 'locked', warning: true })
+      } else {
+        lockedSum += lot.lockedBp
+      }
+    }
+    lots.push(lot)
     if (parsed.droppedLinks > 0) issues.push({ line: index + 1, code: 'link', warning: true })
   })
   if (lots.length === 0 && issues.length === 0) issues.push({ code: 'empty' })
@@ -178,10 +208,30 @@ export function parseLotsFile(text: string): ImportResult {
   return result
 }
 
+/** Text that is meant as a number: digits with grouping separators or a sign, nothing else. */
+const numberLike = /^[\s\d.,'’+\-−]*\d[\s\d.,'’+\-−]*$/u
+
+/**
+ * Splits `name<sep>amount` at the first separator followed by nothing but a number, so the
+ * amount may use "," as a thousands separator ("Hades, 1,000" → Hades, 1000) and the name may
+ * contain separators ("Hades, Part II, 500"). `amount` is null when the line has no amount, and
+ * undefined when it ends in a number that is not a valid amount (too large, malformed).
+ */
+function splitListLine(line: string): { name: string; amount: number | null | undefined } {
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (ch !== ',' && ch !== ';' && ch !== '\t') continue
+    const tail = line.slice(i + 1).trim()
+    if (numberLike.test(tail)) return { name: line.slice(0, i), amount: parseAmount(tail) }
+  }
+  return { name: line, amount: null }
+}
+
 /**
  * A pasted list: one lot per line, `name` or `name,amount` (also `name;amount` or a tab).
- * The amount is whatever follows the last separator when it is a whole number; otherwise the
- * whole line is the name ("Hades, Part II" stays one name).
+ * The amount may use thousands separators; a line without one is a name ("Hades, Part II"
+ * stays one name) worth 0. A line ending in a number that is not a valid amount is refused
+ * rather than imported with the number in its name.
  */
 export function parseLotList(text: string): ImportResult {
   const lots: SavedLot[] = []
@@ -189,16 +239,13 @@ export function parseLotList(text: string): ImportResult {
   text.split(/\r?\n/).forEach((raw, index) => {
     const line = raw.trim()
     if (!line) return
-    const match = /^(.*)[,;\t]\s*([^,;\t]*)$/.exec(line)
-    let name: string | undefined = line
-    let amount = 0
-    if (match) {
-      const parsed = parseAmount(match[2] ?? '')
-      if (parsed !== undefined) {
-        name = match[1]
-        amount = parsed
-      }
+    const split = splitListLine(line)
+    if (split.amount === undefined) {
+      issues.push({ line: index + 1, code: 'amount' })
+      return
     }
+    const name = split.name
+    const amount = split.amount ?? 0
     const clean = cleanName(name)
     if (!clean) issues.push({ line: index + 1, code: 'name' })
     else if (!validAmount(amount)) issues.push({ line: index + 1, code: 'amount' })
