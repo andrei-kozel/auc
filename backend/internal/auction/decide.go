@@ -343,15 +343,19 @@ func decideRestoreLot(s *Auction, c restoreLot, ctx DecideContext) ([]Payload, e
 }
 
 func decidePlaceBidAt(s *Auction, c placeBidAt, ctx DecideContext) ([]Payload, error) {
-	if s.LotIndex(c.LotID) < 0 {
-		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
+	lot, ok := s.Lot(c.LotID)
+	if !ok {
+		return nil, errorf(CodeConflict, "lot %s no longer exists", c.LotID) // an inverse: the state moved on
 	}
 	if _, where := s.findBid(c.Bid.ID); where != "" {
 		return nil, errorf(CodeConflict, "bid %s already placed", c.Bid.ID)
 	}
-	lot, _ := s.Lot(c.LotID)
-	if _, ok := addAmount(lot.Total, c.Bid.Amount); !ok {
+	total, ok := addAmount(lot.Total, c.Bid.Amount)
+	if !ok {
 		return nil, errorf(CodeInvalid, "lot %s total would overflow", c.LotID)
+	}
+	if total < 0 {
+		return nil, errorf(CodeConflict, "putting bid %s back would make lot %s negative", c.Bid.ID, c.LotID)
 	}
 	pos := c.Index
 	return []Payload{BidPlaced{LotID: c.LotID, Bid: cloneBid(c.Bid), Position: &pos}}, nil
