@@ -77,6 +77,13 @@ async function mountWheel(
 
 const page = () => new DOMWrapper(document.body)
 
+/** The result dialog opens by itself on a live reveal; a spin that ended before load needs the toolbar button. */
+async function openResult(wrapper: { find: (s: string) => DOMWrapper<Element> }) {
+  if (page().find('[data-test="wheel-winner"]').exists()) return
+  await wrapper.find('[data-test="wheel-show-result"]').trigger('click')
+  await flushPromises()
+}
+
 beforeEach(() => {
   clock = T0_MS
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
@@ -147,18 +154,22 @@ describe('WheelView — auction wheel', () => {
     const spun = buildSpin(lots, 500, { seq: 11, startAtMs: clock + 500, durationMs: 4000 })
     fake.events(state.auction.id, [spinEvent(11, spun)])
     await flushPromises()
-    expect(wrapper.find('[data-test="wheel-winner"]').exists()).toBe(false)
+    expect(page().find('[data-test="wheel-winner"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="wheel-spin"]').attributes('aria-busy')).toBe('true')
+    expect(wrapper.find('[data-test="wheel-subtitle"]').text()).toContain('spinning…')
 
     clock += 4500
     vi.advanceTimersByTime(4500)
     await flushPromises()
-    expect(wrapper.find('[data-test="wheel-winner-name"]').text()).toBe('Frieren')
-    expect(wrapper.find('[data-test="wheel-winner-chance"]').text()).toBe('70.00%')
-    expect(wrapper.find('[data-test="wheel-winner-at-or-below"]').text()).toBe('100.00%')
+    // The result opens as a dialog by itself.
+    expect(page().find('[data-test="wheel-winner-name"]').text()).toBe('Frieren')
+    expect(page().find('[data-test="wheel-winner-chance"]').text()).toBe('70.00%')
+    expect(page().find('[data-test="wheel-winner-at-or-below"]').text()).toBe('100.00%')
+    expect(page().find('[data-test="wheel-winner"]').text()).toContain('Spin #11')
     expect(wrapper.find('[data-test="wheel-announcer"]').text()).toBe('The wheel picked Frieren.')
+    expect(wrapper.find('[data-test="wheel-subtitle"]').text()).toContain('winner: Frieren')
 
-    await wrapper.find('[data-test="wheel-confirm"]').trigger('click')
+    await page().find('[data-test="wheel-confirm"]').trigger('click')
     await flushPromises()
     await page().find('[data-test="wheel-confirm-submit"]').trigger('submit')
     await flushPromises()
@@ -171,8 +182,11 @@ describe('WheelView — auction wheel', () => {
   it('shows a stale spin and does not offer Confirm', async () => {
     const spun = buildSpin(lots, 0, { seq: 9, startAtMs: T0_MS - 60_000, current: false })
     const { wrapper } = await mountWheel({ state: buildState({ seq: 10, lots, spin: spun }) })
-    expect(wrapper.find('[data-test="wheel-winner-stale"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="wheel-confirm"]').exists()).toBe(false)
+    // Joined after the end: the dialog stays closed until asked for.
+    expect(page().find('[data-test="wheel-winner"]').exists()).toBe(false)
+    await openResult(wrapper)
+    expect(page().find('[data-test="wheel-winner-stale"]').exists()).toBe(true)
+    expect(page().find('[data-test="wheel-confirm"]').exists()).toBe(false)
     // Joined after the end: the result is shown but not announced again.
     expect(wrapper.find('[data-test="wheel-announcer"]').text()).toBe('')
   })
@@ -184,7 +198,10 @@ describe('WheelView — auction wheel', () => {
       settings: { display: { ...defaultSettings().display, hideAmounts: true } },
     })
     expect(wrapper.find('[data-test="wheel-slots"]').text()).not.toContain('%')
-    expect(wrapper.find('[data-test="wheel-winner-chance"]').text()).toBe('•••••')
+    expect(wrapper.find('[data-test="wheel-slots"]').text()).not.toContain('pts')
+    await openResult(wrapper)
+    expect(page().find('[data-test="wheel-winner-chance"]').text()).toBe('•••••')
+    expect(page().find('[data-test="wheel-winner-points"]').exists()).toBe(false)
   })
 
   it('refuses confirm while bids wait and links to the queue', async () => {
@@ -196,7 +213,8 @@ describe('WheelView — auction wheel', () => {
       pending: [bid('q1', 5, { fromQueue: true })],
     })
     const { wrapper, router } = await mountWheel({ state })
-    await wrapper.find('[data-test="wheel-confirm"]').trigger('click')
+    await openResult(wrapper)
+    await page().find('[data-test="wheel-confirm"]').trigger('click')
     await flushPromises()
     expect(page().find('[data-test="wheel-confirm-queue"]').text()).toContain('1 bid is still')
     const go = page()
@@ -254,7 +272,8 @@ describe('WheelView — own list', () => {
     })
     const post = api.requests.find((r) => r.url === '/api/v1/wheel/spin')
     expect(post?.body).toMatchObject({ version: 1 })
-    expect(wrapper.find('[data-test="wheel-winner-name"]').text()).toBe('Alice')
+    await openResult(wrapper)
+    expect(page().find('[data-test="wheel-winner-name"]').text()).toBe('Alice')
   })
 
   it('plays an own spin from another tab', async () => {
@@ -271,7 +290,8 @@ describe('WheelView — own list', () => {
     })
     await flushPromises()
     // The list is empty (version 0) while the spin was drawn on it: still shown as the result.
-    expect(wrapper.find('[data-test="wheel-winner-name"]').text()).toBe('Zed')
+    await openResult(wrapper)
+    expect(page().find('[data-test="wheel-winner-name"]').text()).toBe('Zed')
   })
 })
 
@@ -284,7 +304,8 @@ describe('WheelView — review regressions', () => {
     clock += 4500
     vi.advanceTimersByTime(4500)
     await flushPromises()
-    await wrapper.find('[data-test="wheel-confirm"]').trigger('click')
+    await openResult(wrapper)
+    await page().find('[data-test="wheel-confirm"]').trigger('click')
     await flushPromises()
     expect(page().find('[data-test="wheel-confirm-form"]').exists()).toBe(true)
 
@@ -299,12 +320,12 @@ describe('WheelView — review regressions', () => {
     expect(page().find('[data-test="wheel-confirm-form"]').exists()).toBe(false)
   })
 
-  it('moves focus to the result heading once the confirmed auction ends', async () => {
+  it('shows the result again, confirmed, once the auction ends with this spin', async () => {
     const spun = buildSpin(lots, 0, { seq: 9, startAtMs: T0_MS - 60_000 })
     const { wrapper, fake, state } = await mountWheel({
       state: buildState({ seq: 10, lots, spin: spun }),
     })
-    ;(wrapper.find('[data-test="wheel-confirm"]').element as HTMLElement).focus()
+    expect(page().find('[data-test="wheel-winner"]').exists()).toBe(false)
     const ended = {
       ...state.auction,
       status: 'ended',
@@ -332,8 +353,10 @@ describe('WheelView — review regressions', () => {
       },
     ])
     await flushPromises()
-    expect(wrapper.find('[data-test="wheel-confirm"]').exists()).toBe(false)
-    expect(document.activeElement?.id).toBe('wheel-winner-name')
+    expect(page().find('[data-test="wheel-winner"]').text()).toContain('Confirmed')
+    expect(page().find('[data-test="wheel-confirm"]').exists()).toBe(false)
+    expect(document.activeElement?.getAttribute('data-test')).toBe('wheel-winner-close')
+    void wrapper
   })
 
   it('does not announce an own result after the list changed mid-spin; the editor is read-only while spinning (M3)', async () => {
@@ -368,7 +391,8 @@ describe('WheelView — review regressions', () => {
     clock += 4500
     vi.advanceTimersByTime(4500)
     await flushPromises()
-    expect(wrapper.find('[data-test="wheel-winner"]').exists()).toBe(false)
+    expect(page().find('[data-test="wheel-winner"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="wheel-show-result"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="wheel-announcer"]').text()).toBe('')
     expect(wrapper.find('[data-test="own-locked"]').exists()).toBe(false)
   })
@@ -545,5 +569,56 @@ describe('WheelView — review regressions', () => {
     expect(wrapper.find('[data-test="own-full"]').exists()).toBe(false)
     expect(wrapper.text().split('The list is full').length - 1).toBe(1)
     expect(useOwnWheelStore().items).toHaveLength(2000)
+  })
+})
+
+describe('WheelView — design update (wheel page)', () => {
+  it('spins from the hub in the middle of the wheel', async () => {
+    const { wrapper, api } = await mountWheel()
+    await wrapper.find('[data-test="wheel-hub"]').trigger('click')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([{ type: 'wheel.spin', payload: {} }])
+  })
+
+  it('the hub does nothing while spinning is blocked and points at the reason', async () => {
+    const state = buildState({
+      seq: 10,
+      lots,
+      timer: timer({ state: 'running', endsAtMs: T0_MS + 60_000, runningSinceMs: T0_MS }),
+    })
+    const { wrapper, api } = await mountWheel({ state })
+    const hub = wrapper.find('[data-test="wheel-hub"]')
+    expect(hub.attributes('aria-disabled')).toBe('true')
+    expect(hub.attributes('aria-describedby')).toBe(
+      wrapper.find('[data-test="wheel-spin-reason"]').attributes('id'),
+    )
+    await hub.trigger('click')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([])
+  })
+
+  it('opens spin settings from the toolbar and saves them to the account', async () => {
+    let saved: Settings | undefined
+    const { wrapper } = await mountWheel({
+      routes: {
+        'PUT /api/v1/settings': (request) => {
+          saved = request.body as Settings
+          return json(200, { ...saved, version: saved.version + 1 })
+        },
+      },
+    })
+    const chip = wrapper.find('[data-test="wheel-settings-open"]')
+    expect(chip.text()).toBe('12 s')
+    await chip.trigger('click')
+    await flushPromises()
+    const form = page().find('[data-test="wheel-settings-form"]')
+    expect(form.exists()).toBe(true)
+    const random = form.findAll('[role="radio"]').find((r) => r.text() === 'Random')
+    await random?.trigger('click')
+    await page().find('[data-test="wheel-settings-form"]').trigger('submit')
+    await flushPromises()
+    expect(saved?.wheel.duration.mode).toBe('random')
+    expect(page().find('[data-test="wheel-settings-form"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="wheel-settings-open"]').text()).toBe('8–16 s')
   })
 })

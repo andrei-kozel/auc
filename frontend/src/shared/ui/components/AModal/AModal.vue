@@ -167,7 +167,8 @@ onBeforeUnmount(() => {
   gap: var(--space-3-5);
   width: 100%;
   max-height: 100%;
-  overflow: auto;
+  /* Only the body scrolls: the title and the actions stay in view. */
+  overflow: hidden;
   padding: var(--space-6);
   border-radius: var(--radius-xl);
   background: var(--color-surface);
@@ -235,10 +236,30 @@ onBeforeUnmount(() => {
   color: var(--color-text-2);
 }
 
+.a-modal__header,
+.a-modal__description,
+.a-modal__footer {
+  flex: none;
+}
+
 .a-modal__body {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--space-3-5);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /*
+   * Room for focus rings (a scroll box clips them) and a gutter in the panel's padding for a
+   * thin scrollbar, so it sits inside the dialog instead of on its rounded edge.
+   */
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-4)) calc(-1 * var(--space-1))
+    calc(-1 * var(--space-1));
+  padding: var(--space-1) var(--space-1-5) var(--space-1) var(--space-1);
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
 }
 
 .a-modal__footer {

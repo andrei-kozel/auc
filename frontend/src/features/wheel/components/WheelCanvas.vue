@@ -16,7 +16,12 @@ const props = defineProps<{
   label: string
   /** Shown for a slot whose lot is gone. */
   missingName: string
+  /** Slot index to keep bright while the others are dimmed (the revealed winner). */
+  focus?: number
 }>()
+
+/** Opacity of the slices that are not the focused winner (design "3 · Wheel"). */
+const dimmedAlpha = 0.3
 
 const canvas = ref<HTMLCanvasElement>()
 const theme = useTheme()
@@ -81,8 +86,11 @@ function draw() {
   const turn = Math.PI * 2
   const top = -Math.PI / 2
   const many = model.segments.length > MaxLabelledSegments
+  const alphaOf = (slot: number) =>
+    props.focus === undefined || slot === props.focus ? 1 : dimmedAlpha
   model.segments.forEach((segment, index) => {
     const colour = model.colours[index] ?? 1
+    ctx.globalAlpha = alphaOf(segment.slot)
     const a0 = top + (segment.from / model.total) * turn
     const a1 = top + ((segment.from + segment.len) / model.total) * turn
     ctx.beginPath()
@@ -97,6 +105,7 @@ function draw() {
       ctx.stroke()
     }
   })
+  ctx.globalAlpha = 1
 
   if (many) return
   const fontSize = Math.max(11, Math.min(15, cssSize / 40))
@@ -111,6 +120,7 @@ function draw() {
     if (!text) return
     const mid = top + ((segment.from + segment.len / 2) / model.total) * turn
     ctx.save()
+    ctx.globalAlpha = alphaOf(segment.slot)
     ctx.translate(centre, centre)
     ctx.rotate(mid)
     ctx.fillStyle = ink[(model.colours[index] ?? 1) - 1] ?? border
@@ -131,7 +141,7 @@ function setRotation(deg: number) {
   if (el) el.style.transform = `rotate(${deg}deg)`
 }
 
-watch(() => props.model.signature, queueDraw)
+watch(() => [props.model.signature, props.focus], queueDraw)
 watch([theme.theme, theme.palette], queueDraw)
 
 onMounted(() => {

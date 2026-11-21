@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
@@ -27,18 +27,21 @@ import { CodeSpinStale } from '@/shared/api/contract'
 import { itemsModel, lotsModel, spinModel, type WheelModel } from '../model'
 import { useSpinPlayback, type PlaybackFrame } from '../useSpinPlayback'
 import WheelCanvas from '../components/WheelCanvas.vue'
+import WheelPointer from '../components/WheelPointer.vue'
 import WheelSlotList from '../components/WheelSlotList.vue'
 import SpinButton from '../components/SpinButton.vue'
 import WinnerReveal from '../components/WinnerReveal.vue'
 import ConfirmWinnerDialog from '../components/ConfirmWinnerDialog.vue'
+import SpinSettingsDialog from '../components/SpinSettingsDialog.vue'
 import CenterImage from '../components/CenterImage.vue'
 import OwnListEditor from '../components/OwnListEditor.vue'
 
 /**
- * /wheel (M2-01…M2-05, design "3 · Wheel" and "3b · Winner reveal"). Two sources: the live
- * auction's lots (spins are auction events; the winner can be confirmed, which ends the
- * auction) and the streamer's own list (spins never touch an auction). The server draws every
- * spin; this page only plays it on the server clock.
+ * /wheel (M2-01…M2-05, design "3 · Wheel"). Two sources: the live auction's lots (spins are
+ * auction events; the winner can be confirmed, which ends the auction) and the streamer's own
+ * list (spins never touch an auction). The server draws every spin; this page only plays it on
+ * the server clock. The result opens as a dialog over the wheel; spin settings open as a
+ * dialog from the toolbar.
  */
 type Source = 'auction' | 'own'
 
@@ -96,6 +99,7 @@ const hideAmounts = computed(() => isAuction.value && settingsStore.settings.dis
 const activeSpin = computed<Spin | null>(() => (isAuction.value ? auction.spin : own.spin))
 
 const canvas = ref<InstanceType<typeof WheelCanvas>>()
+const pointer = ref<InstanceType<typeof WheelPointer>>()
 const debugEl = ref<HTMLElement>()
 const announcement = ref('')
 let lastRotation = 0
@@ -103,6 +107,7 @@ let lastRotation = 0
 function onFrame(frame: PlaybackFrame) {
   lastRotation = frame.rotation
   canvas.value?.setRotation(frame.rotation)
+  pointer.value?.follow(frame.rotation)
   const el = debugEl.value
   if (el)
     el.textContent = `p ${frame.p.toFixed(4)}  rotation ${frame.rotation.toFixed(3)}°  serverNow−startAt ${Math.round(frame.elapsedMs)} ms`
@@ -114,6 +119,7 @@ async function onReveal(spin: Spin) {
   if (!isAuction.value && !own.spinCurrent) return
   const name = winnerNameOf(spin)
   announcement.value = ''
+  resultOpen.value = true
   await nextTick()
   announcement.value = t('wheel.announce', { name: name || '—' })
 }
@@ -172,6 +178,11 @@ const revealed = computed(() => {
 const winnerSlot = computed(() =>
   revealed.value && showSpinLayout.value ? revealed.value.spin.winnerIndex : undefined,
 )
+/** The result dialog; closing it keeps the result on the page (reopen from the toolbar). */
+const resultOpen = ref(false)
+watch(revealed, (now) => {
+  if (!now) resultOpen.value = false
+})
 const auctionLive = computed(() => auction.phase === 'live')
 const stale = computed(
   () => isAuction.value && auctionLive.value && !!revealed.value && !revealed.value.spin.current,
@@ -233,31 +244,46 @@ function goToQueue() {
   void router.push({ path: '/', query: { focus: 'queue' } })
 }
 
-const durationText = computed(() => {
+/** Toolbar chip: "12 s" or "8–16 s", plus "×2" when dividing. */
+const durationChip = computed(() => {
   const duration = wheelSettings.value.duration
   const text =
     duration.mode === 'random'
-      ? t('wheel.durationRandom', {
+      ? t('wheel.durationRangeShort', {
           min: fmt.num(duration.minMs / 1000),
           max: fmt.num(duration.maxMs / 1000),
         })
-      : t('wheel.durationFixed', { seconds: fmt.num(duration.fixedMs / 1000) })
+      : t('wheel.durationShort', { seconds: fmt.num(duration.fixedMs / 1000) })
   const dividing = wheelSettings.value.dividing
-  return dividing > 1 ? `${text} ${t('wheel.dividing', { n: dividing })}` : text
+  return dividing > 1 ? `${text} · ×${fmt.num(dividing)}` : text
 })
+const settingsOpen = ref(false)
 
+const status = computed(() => {
+  if (spinning.value) return t('wheel.status.spinning')
+  if (revealed.value && !stale.value)
+    return t('wheel.status.winner', { name: revealed.value.name || '—' })
+  return isAuction.value ? t('wheel.status.weighted') : t('wheel.status.own')
+})
 const subtitle = computed(() =>
   isAuction.value
     ? t('wheel.subtitleAuction', {
         name: auction.meta?.name ?? '',
         lots: fmt.count('lots', model.value.slots.length),
+        status: status.value,
       })
-    : t('wheel.subtitleOwn', { items: fmt.count('items', own.items.length) }),
+    : t('wheel.subtitleOwn', {
+        items: fmt.count('items', own.items.length),
+        status: status.value,
+      }),
 )
+
+// ── spin controls ──
+const reasonId = useId()
+const canSpin = computed(() => !blockedReason.value && !spinning.value && !sending.value)
 
 // ── confirm ──
 const confirmOpen = ref(false)
-const stageCard = ref<HTMLElement>()
 
 // A newer spin replaces the one being confirmed: close the dialog for good (it must never
 // reopen for the next result) and put focus back on the Spin button.
@@ -267,19 +293,19 @@ watch(
     if (!confirmOpen.value) return
     confirmOpen.value = false
     await nextTick()
-    stageCard.value?.querySelector<HTMLElement>('[data-test="wheel-spin"]')?.focus()
+    document.querySelector<HTMLElement>('[data-test="wheel-spin"]')?.focus()
   },
 )
 
-// Confirmed: the Confirm button is gone, so focus moves to the result's heading (unless the
-// user is already elsewhere, e.g. another tab confirmed).
-watch(confirmedSpin, async (now, before) => {
-  if (!now || before) return
-  await nextTick()
-  const active = document.activeElement
-  if (active && active !== document.body && !stageCard.value?.contains(active)) return
-  document.getElementById('wheel-winner-name')?.focus()
+// Confirmed (here or in another tab): show the result again, now saying the auction ended.
+watch(confirmedSpin, (now, before) => {
+  if (!now || before || !revealed.value) return
+  resultOpen.value = true
 })
+
+function openHistory() {
+  if (auction.current) void router.push(`/history/${auction.current.id}`)
+}
 
 // ── lifecycle ──
 watch(
@@ -349,6 +375,39 @@ onBeforeUnmount(() => {
           :label="t('wheel.sourceLabel')"
           data-test="wheel-source"
         />
+        <div
+          v-if="!deciding"
+          class="wheel__toolbar"
+          role="toolbar"
+          :aria-label="t('wheel.controls')"
+        >
+          <button
+            type="button"
+            class="wheel__chip a-num"
+            :aria-label="t('wheel.settingsOpen', { value: durationChip })"
+            data-test="wheel-settings-open"
+            @click="settingsOpen = true"
+          >
+            <AIcon name="sliders" :size="16" />
+            {{ durationChip }}
+          </button>
+          <AButton
+            v-if="revealed && !resultOpen"
+            variant="secondary"
+            icon-start="trophy"
+            data-test="wheel-show-result"
+            @click="resultOpen = true"
+          >
+            {{ t('wheel.showResult') }}
+          </AButton>
+          <SpinButton
+            :label="spinning ? t('wheel.spinning') : t('wheel.spin')"
+            :blocked="!!blockedReason"
+            :describedby="blockedReason ? reasonId : undefined"
+            :busy="sending || spinning"
+            @spin="spin"
+          />
+        </div>
       </header>
 
       <ABanner
@@ -366,12 +425,7 @@ onBeforeUnmount(() => {
       >
         {{ t('wheel.ended') }}
         <template #actions>
-          <AButton
-            v-if="auction.current"
-            variant="secondary"
-            size="sm"
-            @click="router.push(`/history/${auction.current.id}`)"
-          >
+          <AButton v-if="auction.current" variant="secondary" size="sm" @click="openHistory">
             {{ t('wheel.openHistory') }}
           </AButton>
         </template>
@@ -384,6 +438,45 @@ onBeforeUnmount(() => {
           }}</AButton>
         </template>
       </ABanner>
+      <div
+        v-if="blockedReason && !deciding && !(isAuction && auction.phase === 'ended')"
+        :id="reasonId"
+        class="wheel__reason"
+        data-test="wheel-spin-reason"
+      >
+        <AIcon name="alert-triangle" :size="16" />
+        <p>{{ blockedReason }}</p>
+        <template v-if="isAuction && auctionLive && (timerRunning || waiting > 0)">
+          <AButton
+            v-if="timerRunning"
+            size="sm"
+            variant="secondary"
+            icon-start="pause"
+            :loading="pauseCommand.busy.value"
+            data-test="wheel-pause-timer"
+            @click="pauseTimer"
+          >
+            {{ t('wheel.pauseTimer') }}
+          </AButton>
+          <AButton
+            v-else
+            size="sm"
+            variant="secondary"
+            data-test="wheel-go-queue"
+            @click="goToQueue"
+          >
+            {{ t('wheel.goToQueue') }}
+          </AButton>
+        </template>
+      </div>
+      <!-- The ended banner already says why; keep the id for aria-describedby. -->
+      <span
+        v-else-if="blockedReason && !deciding"
+        :id="reasonId"
+        class="a-visually-hidden"
+        data-test="wheel-spin-reason"
+        >{{ blockedReason }}</span
+      >
 
       <section
         v-if="deciding"
@@ -396,81 +489,7 @@ onBeforeUnmount(() => {
         <ASkeleton shape="block" height="52px" width="200px" />
       </section>
       <div v-else class="wheel__layout">
-        <section ref="stageCard" class="wheel__stage-card" :aria-label="t('wheel.title')">
-          <div class="wheel__stage">
-            <WheelCanvas ref="canvas" :model="model" :label="wheelLabel" missing-name="—" />
-            <span class="wheel__pointer" aria-hidden="true" />
-            <span class="wheel__hub" aria-hidden="true">
-              <CenterImage :image="wheelSettings.centerImage" />
-            </span>
-            <pre
-              v-if="debug"
-              ref="debugEl"
-              class="wheel__debug"
-              aria-hidden="true"
-              data-test="wheel-debug"
-            />
-          </div>
-
-          <p v-if="reduced && spinning" class="wheel__countdown a-num" data-test="wheel-countdown">
-            {{ t('wheel.resultIn', { n: fmt.num(playback.secondsLeft.value) }) }}
-          </p>
-
-          <SpinButton
-            :label="spinning ? t('wheel.spinning') : t('wheel.spin')"
-            :reason="blockedReason"
-            :busy="sending || spinning"
-            @spin="spin"
-          >
-            <template v-if="isAuction && auctionLive && (timerRunning || waiting > 0)" #actions>
-              <AButton
-                v-if="timerRunning"
-                size="sm"
-                variant="secondary"
-                icon-start="pause"
-                :loading="pauseCommand.busy.value"
-                data-test="wheel-pause-timer"
-                @click="pauseTimer"
-              >
-                {{ t('wheel.pauseTimer') }}
-              </AButton>
-              <AButton
-                v-else
-                size="sm"
-                variant="secondary"
-                data-test="wheel-go-queue"
-                @click="goToQueue"
-              >
-                {{ t('wheel.goToQueue') }}
-              </AButton>
-            </template>
-          </SpinButton>
-          <p class="wheel__hint">
-            {{ durationText }}
-            <RouterLink to="/settings#wheel" class="wheel__link">{{
-              t('wheel.settingsLink')
-            }}</RouterLink>
-          </p>
-
-          <WinnerReveal
-            v-if="revealed"
-            :source="isAuction ? 'auction' : 'own'"
-            :name="revealed.name"
-            :weight="revealed.weight"
-            :total="revealed.spin.total"
-            :at-or-below="revealed.spin.atOrBelow"
-            :hidden="hideAmounts"
-            :can-confirm="isAuction && auctionLive && revealed.spin.current"
-            :stale="stale"
-            :ended="isAuction && confirmedSpin"
-            :respin-blocked="!!blockedReason"
-            :respin-busy="sending"
-            @respin="spin"
-            @confirm="confirmOpen = true"
-          />
-        </section>
-
-        <div class="wheel__side">
+        <aside class="wheel__side" :class="{ 'wheel__side--own': !isAuction }">
           <section
             v-if="!isAuction && own.phase === 'loading'"
             class="wheel__loading"
@@ -481,13 +500,78 @@ onBeforeUnmount(() => {
           </section>
           <OwnListEditor v-if="!isAuction && own.phase === 'ready'" :locked="spinning" />
           <WheelSlotList :model="model" :hidden="hideAmounts" :winner="winnerSlot" />
-        </div>
+        </aside>
+
+        <section class="wheel__stage-card" :aria-label="t('wheel.title')">
+          <div class="wheel__stage">
+            <WheelCanvas
+              ref="canvas"
+              :model="model"
+              :label="wheelLabel"
+              missing-name="—"
+              :focus="resultOpen ? winnerSlot : undefined"
+            />
+            <WheelPointer ref="pointer" :model="model" :reduced="reduced" />
+            <button
+              type="button"
+              class="wheel__hub"
+              :class="{
+                'wheel__hub--ready': canSpin,
+                'wheel__hub--text': wheelSettings.centerImage.kind === 'none',
+              }"
+              :aria-label="t('wheel.spin')"
+              :aria-disabled="canSpin ? undefined : 'true'"
+              :aria-describedby="blockedReason ? reasonId : undefined"
+              data-test="wheel-hub"
+              @click="spin"
+            >
+              <span v-if="wheelSettings.centerImage.kind === 'none'" aria-hidden="true">
+                {{ spinning ? '' : t('wheel.hubLabel') }}
+              </span>
+              <CenterImage v-else :image="wheelSettings.centerImage" />
+            </button>
+            <p
+              v-if="reduced && spinning"
+              class="wheel__countdown a-num"
+              data-test="wheel-countdown"
+            >
+              {{ t('wheel.resultIn', { n: fmt.num(playback.secondsLeft.value) }) }}
+            </p>
+            <pre
+              v-if="debug"
+              ref="debugEl"
+              class="wheel__debug"
+              aria-hidden="true"
+              data-test="wheel-debug"
+            />
+          </div>
+        </section>
       </div>
 
       <div class="a-visually-hidden" aria-live="polite" data-test="wheel-announcer">
         {{ announcement }}
       </div>
 
+      <WinnerReveal
+        v-if="revealed"
+        v-model:open="resultOpen"
+        :source="isAuction ? 'auction' : 'own'"
+        :name="revealed.name"
+        :weight="revealed.weight"
+        :total="revealed.spin.total"
+        :at-or-below="revealed.spin.atOrBelow"
+        :seq="isAuction ? revealed.spin.seq : undefined"
+        :duration-ms="revealed.spin.durationMs"
+        :hidden="hideAmounts"
+        :can-confirm="isAuction && auctionLive && revealed.spin.current"
+        :stale="stale"
+        :ended="isAuction && confirmedSpin"
+        :respin-blocked="!!blockedReason"
+        :respin-busy="sending"
+        @respin="spin"
+        @confirm="confirmOpen = true"
+        @history="openHistory"
+      />
       <ConfirmWinnerDialog
         v-if="revealed && isAuction"
         v-model:open="confirmOpen"
@@ -497,6 +581,7 @@ onBeforeUnmount(() => {
         @respin="spin"
         @go-to-queue="goToQueue"
       />
+      <SpinSettingsDialog v-model:open="settingsOpen" />
     </div>
   </AppShell>
 </template>
@@ -512,12 +597,13 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-3) var(--space-4);
   padding: var(--space-1) var(--space-1) 0;
 }
 
 .wheel__back {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   width: var(--control-height-md);
@@ -528,24 +614,58 @@ onBeforeUnmount(() => {
 }
 
 .wheel__title {
-  flex: 1 1 260px;
+  flex: 1 1 240px;
   min-width: 0;
 }
 
-.wheel__subtitle,
-.wheel__hint {
+.wheel__subtitle {
   color: var(--color-text-2);
 }
 
-.wheel__hint {
-  font-size: var(--font-size-md);
-  text-align: center;
+.wheel__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
 }
 
-.wheel__link {
-  margin-left: var(--space-1);
-  color: var(--color-accent-fg);
-  font-weight: var(--font-weight-semibold);
+.wheel__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-height-md);
+  padding: 0 var(--space-3-5);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font: inherit;
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.wheel__chip:hover {
+  background: var(--color-surface-3);
+}
+
+.wheel__reason {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2-5) var(--space-4);
+  border-radius: var(--radius-banner);
+  background: var(--color-warning-soft);
+  color: var(--color-text);
+  font-size: var(--font-size-md);
+}
+
+.wheel__reason p {
+  flex: 1 1 240px;
 }
 
 .wheel__layout {
@@ -555,14 +675,32 @@ onBeforeUnmount(() => {
   gap: var(--space-4);
 }
 
+.wheel__side {
+  display: flex;
+  flex: 1 1 300px;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 360px;
+}
+
+.wheel__side--own {
+  max-width: 440px;
+}
+
 .wheel__stage-card {
   display: flex;
-  flex: 999 1 560px;
-  flex-direction: column;
+  flex: 999 1 520px;
   align-items: center;
-  gap: var(--space-5);
+  justify-content: center;
   min-width: 0;
   padding: var(--space-6);
+  /*
+   * The canvas turns with a CSS transform; a turned square's box is up to √2 larger and would
+   * add page scrollbars that come and go during a spin. Clip it here (not on the stage, which
+   * would cut off the pointer above the rim). `clip` makes no scroll container.
+   */
+  overflow: clip;
   border-radius: var(--radius-xl);
   background: var(--color-surface);
   box-shadow: var(--shadow-1);
@@ -570,32 +708,56 @@ onBeforeUnmount(() => {
 
 .wheel__stage {
   position: relative;
-  width: 100%;
-  max-width: 600px;
-}
-
-.wheel__pointer {
-  position: absolute;
-  top: calc(-1 * var(--space-1));
-  left: 50%;
-  width: 0;
-  height: 0;
-  border-top: 32px solid var(--color-text);
-  border-right: 18px solid transparent;
-  border-left: 18px solid transparent;
-  transform: translateX(-50%);
+  width: min(100%, 860px, calc(100dvh - 200px));
+  min-width: min(100%, 280px);
 }
 
 .wheel__hub {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 23%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20%;
   aspect-ratio: 1;
-  border: 6px solid var(--color-border);
+  padding: 0;
+  overflow: hidden;
+  border: 6px solid var(--color-surface);
   border-radius: 50%;
   background: var(--color-surface);
+  box-shadow: var(--shadow-2);
+  color: var(--color-text);
+  font-family: var(--font-display);
+  font-size: clamp(14px, 2.2vw, 20px);
+  font-weight: var(--font-weight-extrabold);
+  letter-spacing: 0.08em;
   transform: translate(-50%, -50%);
+  cursor: default;
+}
+
+.wheel__hub--text {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.wheel__hub--ready {
+  cursor: pointer;
+  animation: wheel-breathe 2.4s ease-in-out infinite;
+}
+
+.wheel__countdown {
+  position: absolute;
+  bottom: 8%;
+  left: 50%;
+  padding: var(--space-1) var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+  font-family: var(--font-display);
+  font-size: var(--font-size-5xl);
+  font-weight: var(--font-weight-bold);
+  transform: translateX(-50%);
 }
 
 .wheel__debug {
@@ -608,20 +770,6 @@ onBeforeUnmount(() => {
   background: var(--color-inverse-bg);
   color: var(--color-inverse-fg);
   font-size: var(--font-size-xs);
-}
-
-.wheel__countdown {
-  font-family: var(--font-display);
-  font-size: var(--font-size-5xl);
-  font-weight: var(--font-weight-bold);
-}
-
-.wheel__side {
-  display: flex;
-  flex: 1 1 380px;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-width: 0;
 }
 
 .wheel__deciding {
@@ -645,5 +793,38 @@ onBeforeUnmount(() => {
   padding: var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
+}
+
+/* Narrow screens: the wheel first, the list under it. */
+@media (width < 900px) {
+  .wheel__side {
+    order: 1;
+    max-width: none;
+  }
+
+  .wheel__stage-card {
+    padding: var(--space-4);
+  }
+}
+
+@keyframes wheel-breathe {
+  0%,
+  100% {
+    box-shadow:
+      var(--shadow-2),
+      0 0 0 0 var(--color-accent-soft);
+  }
+
+  50% {
+    box-shadow:
+      var(--shadow-2),
+      0 0 0 16px var(--color-accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wheel__hub--ready {
+    animation: none;
+  }
 }
 </style>

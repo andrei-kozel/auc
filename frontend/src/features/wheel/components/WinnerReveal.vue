@@ -1,21 +1,27 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, AIcon } from '@/shared/ui'
+import { AButton, AModal } from '@/shared/ui'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import { percentOf } from '../model'
 
 /**
- * The result of a spin (design "3b · Winner reveal"): the winner, its chance and the chance of
- * any lot at or below it (SPEC "interesting facts"), then Confirm (auction wheel) or Spin again.
+ * The result of a spin as a dialog over the wheel (design "3 · Wheel", winner card): the
+ * winner, its chance, points and spin number, the chance of any lot at or below it (SPEC
+ * "interesting facts"), then Confirm (auction wheel) or Spin again. Closing it keeps the
+ * result on the page (highlighted lot, header button to reopen).
  */
+const open = defineModel<boolean>('open', { default: false })
 const props = defineProps<{
   source: 'auction' | 'own'
   name: string
   weight: number
   total: number
   atOrBelow: number
-  /** Hide amounts: chances reveal the standings, so they are masked. */
+  /** Auction spins: the spin number shown as "Spin #n". */
+  seq?: number
+  durationMs: number
+  /** Hide amounts: chances and points reveal the standings, so they are masked. */
   hidden?: boolean
   /** Auction: the spin can be confirmed (lots unchanged, auction live). */
   canConfirm?: boolean
@@ -23,11 +29,11 @@ const props = defineProps<{
   stale?: boolean
   /** Auction: ended with this winner. */
   ended?: boolean
-  /** Why spinning again is not possible now (shown on the Spin button instead). */
+  /** Why spinning again is not possible now (the reason is shown on the page). */
   respinBlocked?: boolean
   respinBusy?: boolean
 }>()
-const emit = defineEmits<{ respin: []; confirm: [] }>()
+const emit = defineEmits<{ respin: []; confirm: []; history: [] }>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -38,93 +44,118 @@ const chance = computed(() =>
 const atOrBelowChance = computed(() =>
   props.hidden ? maskedAmount : `${fmt.pct(percentOf(props.atOrBelow, props.total))}%`,
 )
+const title = computed(() =>
+  props.source === 'auction' ? t('winner.eyebrowAuction') : t('winner.eyebrowOwn'),
+)
+const spunFor = computed(() =>
+  t('winner.spunFor', { n: fmt.num(Math.round(props.durationMs / 1000)) }),
+)
+const initialFocus = computed(() =>
+  props.ended ? '[data-test="wheel-winner-close"]' : '[data-test="wheel-respin"]',
+)
+
+function respin() {
+  open.value = false
+  emit('respin')
+}
+
+function confirm() {
+  if (!props.canConfirm) return
+  open.value = false
+  emit('confirm')
+}
 </script>
 
 <template>
-  <section class="reveal" aria-labelledby="wheel-winner-name" data-test="wheel-winner">
-    <p class="reveal__eyebrow">
-      <AIcon name="trophy" :size="16" />
-      {{ source === 'auction' ? t('winner.eyebrowAuction') : t('winner.eyebrowOwn') }}
-    </p>
-    <h2 id="wheel-winner-name" class="reveal__name" tabindex="-1" data-test="wheel-winner-name">
-      {{ name || '—' }}
-    </h2>
-    <dl class="reveal__facts">
-      <div class="reveal__fact">
-        <dt>{{ t('winner.chance') }}</dt>
-        <dd class="reveal__value a-num" data-test="wheel-winner-chance">{{ chance }}</dd>
-        <dd class="reveal__hint">
-          {{
-            hidden
-              ? t('winner.chanceHintHidden')
-              : t('winner.chanceHint', { total: fmt.num(total) })
-          }}
-        </dd>
-      </div>
-      <div class="reveal__fact">
-        <dt>{{ t('winner.atOrBelow') }}</dt>
-        <dd class="reveal__value a-num" data-test="wheel-winner-at-or-below">
-          {{ atOrBelowChance }}
-        </dd>
-        <dd class="reveal__hint">{{ t('winner.atOrBelowHint') }}</dd>
-      </div>
-    </dl>
-    <p v-if="ended" class="reveal__note reveal__note--done" role="status">
-      {{ t('winner.ended') }}
-    </p>
-    <p v-else-if="stale" class="reveal__note reveal__note--warning" data-test="wheel-winner-stale">
-      {{ t('winner.stale') }}
-    </p>
-    <p v-else-if="source === 'own'" class="reveal__note">{{ t('winner.ownNote') }}</p>
-    <div v-if="!ended" class="reveal__actions">
-      <AButton
-        v-if="source === 'auction' && !stale"
-        icon-start="check"
-        :soft-disabled="!canConfirm"
-        data-test="wheel-confirm"
-        @click="canConfirm && emit('confirm')"
+  <AModal
+    v-model:open="open"
+    :title="title"
+    :close-label="t('wheel.close')"
+    icon="trophy"
+    :initial-focus="initialFocus"
+  >
+    <div class="winner" data-test="wheel-winner">
+      <p id="wheel-winner-name" class="winner__name" data-test="wheel-winner-name">
+        {{ name || '—' }}
+      </p>
+      <ul class="winner__chips">
+        <li class="winner__chip">
+          <span class="a-num" data-test="wheel-winner-chance">{{ chance }}</span>
+          {{ t('winner.chanceChip') }}
+        </li>
+        <li v-if="!hidden" class="winner__chip a-num" data-test="wheel-winner-points">
+          {{ t('wheel.points', { amount: fmt.num(weight) }) }}
+        </li>
+        <li v-if="seq !== undefined" class="winner__chip a-num">
+          {{ t('winner.spinNumber', { n: fmt.num(seq) }) }}
+        </li>
+      </ul>
+      <p class="winner__fact">
+        <span class="a-num" data-test="wheel-winner-at-or-below">{{ atOrBelowChance }}</span>
+        {{ t('winner.atOrBelowHint') }}
+      </p>
+      <p v-if="ended" class="winner__note winner__note--done" role="status">
+        {{ t('winner.ended') }}
+      </p>
+      <p
+        v-else-if="stale"
+        class="winner__note winner__note--warning"
+        data-test="wheel-winner-stale"
       >
-        {{ t('winner.confirm') }}
-      </AButton>
-      <AButton
-        variant="secondary"
-        icon-start="refresh"
-        :soft-disabled="respinBlocked"
-        :loading="respinBusy"
-        data-test="wheel-respin"
-        @click="!respinBlocked && emit('respin')"
-      >
-        {{ t('winner.respin') }}
-      </AButton>
+        {{ t('winner.stale') }}
+      </p>
+      <p v-else class="winner__note">
+        {{ spunFor }}
+        {{ source === 'own' ? t('winner.ownNote') : t('winner.confirmNote') }}
+      </p>
     </div>
-  </section>
+
+    <template #footer="{ close }">
+      <template v-if="ended">
+        <AButton variant="secondary" icon-start="clock" @click="emit('history')">
+          {{ t('wheel.openHistory') }}
+        </AButton>
+        <AButton data-test="wheel-winner-close" @click="close">{{ t('wheel.close') }}</AButton>
+      </template>
+      <template v-else>
+        <AButton
+          v-if="source === 'auction' && !stale"
+          variant="secondary"
+          icon-start="flag"
+          :soft-disabled="!canConfirm"
+          data-test="wheel-confirm"
+          @click="confirm"
+        >
+          {{ t('winner.confirm') }}
+        </AButton>
+        <AButton v-else variant="secondary" data-test="wheel-winner-close" @click="close">
+          {{ t('wheel.close') }}
+        </AButton>
+        <AButton
+          icon-end="arrow-right"
+          :soft-disabled="respinBlocked"
+          :loading="respinBusy"
+          data-test="wheel-respin"
+          @click="!respinBlocked && respin()"
+        >
+          {{ t('winner.respin') }}
+        </AButton>
+      </template>
+    </template>
+  </AModal>
 </template>
 
 <style scoped>
-.reveal {
+.winner {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  width: 100%;
-  max-width: 560px;
-  padding: var(--space-5);
-  border: 2px solid var(--color-accent);
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-}
-
-.reveal__eyebrow {
-  display: flex;
   align-items: center;
-  gap: var(--space-2);
-  color: var(--color-accent-fg);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-extrabold);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  gap: var(--space-3-5);
+  text-align: center;
+  animation: winner-pop 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
 
-.reveal__name {
+.winner__name {
   font-family: var(--font-display);
   font-size: var(--font-size-9xl);
   font-weight: var(--font-weight-extrabold);
@@ -132,62 +163,66 @@ const atOrBelowChance = computed(() =>
   overflow-wrap: anywhere;
 }
 
-.reveal__facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: var(--space-2-5);
-  margin: 0;
-}
-
-.reveal__fact {
+.winner__chips {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-  padding: var(--space-3-5);
-  border-radius: var(--radius-banner);
-  background: var(--color-surface-2);
-}
-
-.reveal__fact dt,
-.reveal__hint {
-  color: var(--color-text-2);
-  font-size: var(--font-size-sm);
-}
-
-.reveal__fact dd {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.reveal__value {
-  font-family: var(--font-display);
-  font-size: var(--font-size-7xl);
+.winner__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 32px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-bold);
 }
 
-.reveal__note {
+.winner__fact,
+.winner__note {
   color: var(--color-text-2);
   font-size: var(--font-size-md);
 }
 
-.reveal__note--warning {
+.winner__fact .a-num {
+  color: var(--color-text);
+  font-weight: var(--font-weight-bold);
+}
+
+.winner__note--warning {
   padding: var(--space-2-5) var(--space-3);
   border-radius: var(--radius-control);
   background: var(--color-warning-soft);
   color: var(--color-text);
 }
 
-.reveal__note--done {
+.winner__note--done {
   color: var(--color-success);
   font-weight: var(--font-weight-semibold);
 }
 
-.reveal__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+@keyframes winner-pop {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
-.reveal__actions > :first-child {
-  flex: 1 1 auto;
+@media (prefers-reduced-motion: reduce) {
+  .winner {
+    animation: none;
+  }
 }
 </style>

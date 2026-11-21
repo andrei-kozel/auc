@@ -5,8 +5,9 @@ import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import { percentOf, type WheelModel } from '../model'
 
 /**
- * Who is on the wheel and their chance (design "3 · Wheel", Participants), largest first.
- * With *Hide amounts* the chances and bars are hidden: they reveal the standings (M1 §12).
+ * Who is on the wheel (design "3 · Wheel", "Lots in the wheel"), largest first: chance, a bar
+ * relative to the leader and the points. With *Hide amounts* the chances, bars and points are
+ * hidden: they reveal the standings (M1 §12).
  */
 const props = defineProps<{
   model: WheelModel
@@ -26,18 +27,25 @@ const rows = computed(() => {
       index,
       name: slot.name || '—',
       colour: slot.colour,
+      weight: slot.weight,
       chance: percentOf(slot.weight, total),
       bar: top > 0 ? (slot.weight / top) * 100 : 0,
     }))
     .sort((a, b) => b.chance - a.chance || a.index - b.index)
 })
+
+const totalLabel = computed(() =>
+  props.hidden
+    ? fmt.count('items', props.model.slots.length)
+    : t('wheel.points', { amount: fmt.num(props.model.total) }),
+)
 </script>
 
 <template>
   <section class="slots" aria-labelledby="wheel-slots-title">
     <header class="slots__head">
       <h2 id="wheel-slots-title" class="slots__title">{{ t('wheel.participants') }}</h2>
-      <span class="slots__count a-num">{{ fmt.count('items', model.slots.length) }}</span>
+      <span class="slots__total a-num" data-test="wheel-slots-total">{{ totalLabel }}</span>
     </header>
     <p v-if="rows.length === 0" class="slots__empty">{{ t('wheel.noParticipants') }}</p>
     <ol v-else class="slots__list" :aria-label="t('wheel.listCaption')" data-test="wheel-slots">
@@ -49,12 +57,17 @@ const rows = computed(() => {
       >
         <span class="slots__swatch" :class="`slots__swatch--${row.colour}`" aria-hidden="true" />
         <span class="slots__name">{{ row.name }}</span>
-        <span v-if="!hidden" class="slots__bar" aria-hidden="true">
-          <span class="slots__fill" :style="{ width: `${row.bar}%` }" />
-        </span>
         <span class="slots__chance a-num">{{
           hidden ? maskedAmount : `${fmt.pct(row.chance)}%`
         }}</span>
+        <template v-if="!hidden">
+          <span class="slots__bar" aria-hidden="true">
+            <span class="slots__fill" :style="{ width: `${row.bar}%` }" />
+          </span>
+          <span class="slots__points a-num">{{
+            t('wheel.points', { amount: fmt.num(row.weight) })
+          }}</span>
+        </template>
       </li>
     </ol>
   </section>
@@ -65,8 +78,8 @@ const rows = computed(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: var(--space-4) var(--space-4);
-  border-radius: var(--radius-lg);
+  padding: var(--space-4) var(--space-4) var(--space-3);
+  border-radius: var(--radius-xl);
   background: var(--color-surface);
   box-shadow: var(--shadow-1);
 }
@@ -76,7 +89,7 @@ const rows = computed(() => {
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-1-5);
 }
 
 .slots__title {
@@ -85,14 +98,17 @@ const rows = computed(() => {
   font-weight: var(--font-weight-semibold);
 }
 
-.slots__count,
+.slots__total,
 .slots__empty {
   color: var(--color-text-2);
   font-size: var(--font-size-sm);
 }
 
 .slots__list {
-  max-height: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 640px;
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -101,13 +117,14 @@ const rows = computed(() => {
 
 .slots__row {
   display: grid;
-  grid-template-columns: 12px minmax(0, 1fr) 70px 64px;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-2-5);
-  min-height: 34px;
-  border-bottom: 1px solid var(--color-border);
+  gap: var(--space-1) var(--space-2-5);
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-control);
+  transition: background-color var(--duration-base);
   content-visibility: auto;
-  contain-intrinsic-size: auto 34px;
+  contain-intrinsic-size: auto 52px;
 }
 
 .slots__row--winner {
@@ -145,8 +162,15 @@ const rows = computed(() => {
   white-space: nowrap;
 }
 
+.slots__chance {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+  text-align: right;
+}
+
 .slots__bar {
-  height: 6px;
+  grid-column: 2;
+  height: 4px;
   overflow: hidden;
   border-radius: var(--radius-pill);
   background: var(--color-surface-3);
@@ -156,12 +180,19 @@ const rows = computed(() => {
   display: block;
   height: 100%;
   background: var(--color-accent);
+  transition: width 0.5s;
 }
 
-.slots__chance {
-  grid-column: 4;
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-bold);
+.slots__points {
+  color: var(--color-text-2);
+  font-size: var(--font-size-xs);
   text-align: right;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slots__row,
+  .slots__fill {
+    transition: none;
+  }
 }
 </style>
