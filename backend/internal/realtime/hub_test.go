@@ -747,3 +747,44 @@ func TestNegativeAfterSeqIsNamed(t *testing.T) {
 		t.Fatalf("got %+v", m)
 	}
 }
+
+// Missing tests of the M1 review: the subscription cap per socket, binary frames and a
+// client that stops answering pings.
+func TestMaxSubscriptionsPerSocket(t *testing.T) {
+	f := newFixture(t, Options{MaxSubscriptions: 1}, nil)
+	c := f.mustDial(t, "owner")
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	if m := read(t, c); m.Type != MsgSnapshot {
+		t.Fatalf("first subscribe: %+v", m)
+	}
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "secret"})
+	if m := read(t, c); m.Type != MsgError || m.Code != ErrCodeRateLimited || m.AuctionID != "secret" {
+		t.Fatalf("second subscription: %+v", m)
+	}
+	// Re-subscribing to the same auction replaces it and is not refused.
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1", AfterSeq: 1})
+	if m := read(t, c); m.Type != MsgSnapshot {
+		t.Fatalf("resubscribe: %+v", m)
+	}
+}
+
+func TestBinaryFrameClosesWithPolicy(t *testing.T) {
+	f := newFixture(t, Options{}, nil)
+	c := f.mustDial(t, "u1")
+	if err := c.Write(context.Background(), websocket.MessageBinary, []byte(`{"type":"unsubscribe"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if code, reason := readUntilClosed(t, c); code != ClosePolicy || reason != "text frames only" {
+		t.Fatalf("close = %d %q", code, reason)
+	}
+}
+
+func TestUnansweredPingsCloseTheSocket(t *testing.T) {
+	f := newFixture(t, Options{PingInterval: 50 * time.Millisecond, WriteTimeout: 200 * time.Millisecond}, nil)
+	f.mustDial(t, "u1") // never reads again, so it never answers a ping
+	eventually(t, "the socket to be dropped", func() bool {
+		f.hub.mu.Lock()
+		defer f.hub.mu.Unlock()
+		return len(f.hub.conns) == 0
+	})
+}

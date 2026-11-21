@@ -69,8 +69,8 @@ func (t *tail) liveFrom(afterSeq, seq int64) ([]json.RawMessage, bool) {
 		return nil, false
 	}
 	first := t.entries[0].event.Seq
-	if afterSeq+1 < first {
-		return nil, false
+	if afterSeq+1 < first || afterSeq+1-first > int64(len(t.entries)) {
+		return nil, false // before the tail, or past it (never for a seq <= the current one)
 	}
 	out := make([]json.RawMessage, 0, seq-afterSeq)
 	for _, e := range t.entries[afterSeq+1-first:] {

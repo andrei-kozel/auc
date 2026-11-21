@@ -278,7 +278,7 @@ func TestManyOpsBecomeOneReset(t *testing.T) {
 	}
 	evs, err := m.run(auction.CmdLotsReplace, auction.ReplaceLots{Mode: auction.ReplaceModeAppend, Reason: auction.ReplaceReasonImport, Lots: lots})
 	if err != nil {
-		t.Skipf("lots.replace: %v", err)
+		t.Fatalf("lots.replace: %v", err)
 	}
 	if len(evs) != 1 || len(evs[0].Ops) != 1 || evs[0].Ops[0].Op != dto.OpReset {
 		t.Fatalf("got %d events, first with %d ops; want one reset", len(evs), len(evs[0].Ops))

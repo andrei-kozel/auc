@@ -178,7 +178,7 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		return nil, errNotOwner
 	}
 	a.rules, a.wheel, a.rulesVersion = settings.TimerRules(sett), settings.WheelRules(sett), sett.Version
-	a.lastCommand = time.Now()
+	a.lastCommand = e.opts.Now()
 	e.logger.Info("auction actor started", "auction", id, "epoch", epoch, "seq", a.state.Seq)
 	return a, nil
 }
@@ -333,7 +333,7 @@ func (a *actor) checkRules() {
 func (a *actor) idle() bool {
 	a.pruneSubs()
 	return len(a.subs) == 0 && len(a.mailbox) == 0 && a.state.Timer.State != auction.TimerRunning &&
-		time.Since(a.lastCommand) >= a.e.opts.IdleAfter
+		a.e.opts.Now().Sub(a.lastCommand) >= a.e.opts.IdleAfter
 }
 
 // pruneSubs drops cancelled subscriptions (their cancel may not have reached ctl).
@@ -454,7 +454,7 @@ fill:
 	}
 	for _, env := range envs {
 		if !env.system {
-			a.lastCommand = time.Now()
+			a.lastCommand = e.opts.Now()
 			break
 		}
 	}
