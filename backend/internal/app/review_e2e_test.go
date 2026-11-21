@@ -13,6 +13,7 @@ import (
 	"auc/backend/internal/config"
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/db/dbtest"
+	"auc/backend/internal/realtime"
 )
 
 // doRaw sends body as is (application/json, allowed Origin).
@@ -158,5 +159,55 @@ func TestSavesValidateLikeLoad(t *testing.T) {
 	wantStatus(t, resp, http.StatusCreated)
 	if s := decode[dto.Save](t, resp); s.Total != 3*auction.MaxBidAmount+1 || s.Lots[0].Name != "Big" {
 		t.Errorf("big save: %+v", s)
+	}
+}
+
+// Missing test of the M1 review: ended auctions page by cursor, newest first, and stay
+// the owner's alone (IDOR on ended auctions: HTTP and socket).
+func TestEndedAuctionsPageAndStayPrivate(t *testing.T) {
+	alice := startApp(t)
+	alice.login("/")
+	wantStatus(t, alice.do("POST", "/api/v1/me/handle", dto.ClaimHandleRequest{Handle: "alice_history"}, true), http.StatusCreated)
+	var ids []string
+	for i := range 3 {
+		resp := alice.do("POST", "/api/v1/auctions", dto.CreateAuctionRequest{Name: "Ended " + string(rune('A'+i)), Type: "games"}, true)
+		wantStatus(t, resp, http.StatusCreated)
+		id := decode[dto.AuctionSummary](t, resp).ID
+		wantStatus(t, alice.do("POST", "/api/v1/auctions/"+id+"/commands", command(auction.CmdAuctionEnd, 100+i, auction.EndAuction{}), true), http.StatusOK)
+		ids = append(ids, id)
+	}
+	page1 := decode[dto.AuctionList](t, alice.do("GET", "/api/v1/auctions?status=ended&limit=2", nil, false))
+	if len(page1.Items) != 2 || page1.Items[0].ID != ids[2] || page1.Items[1].ID != ids[1] || page1.NextCursor == "" {
+		t.Fatalf("first page = %+v", page1)
+	}
+	page2 := decode[dto.AuctionList](t, alice.do("GET", "/api/v1/auctions?status=ended&limit=2&cursor="+page1.NextCursor, nil, false))
+	if len(page2.Items) != 1 || page2.Items[0].ID != ids[0] || page2.NextCursor != "" {
+		t.Fatalf("second page = %+v", page2)
+	}
+	wantStatus(t, alice.do("GET", "/api/v1/auctions?status=ended&cursor=not-a-cursor", nil, false), http.StatusBadRequest)
+
+	bob := alice.asNewBrowser()
+	alice.oidc.SetUser("bob-history", "Bob")
+	bob.login("/")
+	wantStatus(t, bob.do("POST", "/api/v1/me/handle", dto.ClaimHandleRequest{Handle: "bob_history"}, true), http.StatusCreated)
+	wantStatus(t, bob.do("GET", "/api/v1/auctions/"+ids[0], nil, false), http.StatusForbidden)
+	wantStatus(t, bob.do("POST", "/api/v1/saves", dto.SaveWriteRequest{Name: "x", FromAuctionID: ids[0]}, true), http.StatusForbidden)
+	if list := decode[dto.AuctionList](t, bob.do("GET", "/api/v1/auctions?status=ended", nil, false)); len(list.Items) != 0 {
+		t.Fatalf("bob lists alice's auctions: %+v", list)
+	}
+	// Alice's cursor shows Bob nothing either: it only positions within his own list.
+	if list := decode[dto.AuctionList](t, bob.do("GET", "/api/v1/auctions?status=ended&cursor="+page1.NextCursor, nil, false)); len(list.Items) != 0 {
+		t.Fatalf("bob pages alice's auctions: %+v", list)
+	}
+	ws, err := bob.dialWS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := readWS(t, ws); m.Type != realtime.MsgHello {
+		t.Fatalf("first frame %+v", m)
+	}
+	sendWS(t, ws, realtime.ClientMessage{Type: realtime.MsgSubscribe, AuctionID: ids[0]})
+	if m := readWS(t, ws); m.Type != realtime.MsgError || m.Code != realtime.ErrCodeForbidden {
+		t.Fatalf("bob's subscribe to an ended auction = %+v, want forbidden", m)
 	}
 }
