@@ -433,3 +433,95 @@ func TestLostAckOfTheEnd(t *testing.T) {
 		t.Fatalf("command after the end: %v", err)
 	}
 }
+
+// bigLot adds a lot with n manual bids, so deleting it writes a large event.
+func (h *harness) bigLot(e *Engine, id, name string, n int) string {
+	h.t.Helper()
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: name}))
+	lot := lotByName(h.state(e, id), name).ID
+	for range n {
+		h.submit(e, id, cmdReq(auction.CmdLotAddCost, auction.AddCost{LotID: lot, Amount: 1}))
+	}
+	return lot
+}
+
+func undoCredits(t *testing.T, e *Engine, id string) int {
+	t.Helper()
+	a, _, err := e.get(context.Background(), id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := -1
+	if err := a.query(context.Background(), func(a *actor) { n = a.undoCredits }); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// H6: large events (lot.delete of a big lot, an undo restoring it) take the heavy budget;
+// undo credits go only to accepted undos and are granted after the commit.
+func TestLargeEventsAreRateLimited(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("inst-1", func(o *Options) {
+		o.HeavyBurst, o.HeavyEvery = 1, time.Hour
+		o.LargeEventBytes = 2048
+	})
+	id := h.create(e, "Large", "games")
+	a := h.bigLot(e, id, "A", 20)
+	b := h.bigLot(e, id, "B", 20)
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "small commands stay unlimited"}))
+
+	delA := h.submit(e, id, cmdReq(auction.CmdLotDelete, auction.DeleteLot{LotID: a}))
+	if n := undoCredits(t, e, id); n != 1 {
+		t.Fatalf("%d undo credits after a large delete, want 1", n)
+	}
+	_, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdLotDelete, auction.DeleteLot{LotID: b}))
+	if status, body := ErrorResponse(err); status != 429 || body.Code != "rate_limited" {
+		t.Fatalf("second large delete: %d %+v", status, body)
+	}
+	if lotByName(h.state(e, id), "B").ID == "" {
+		t.Fatal("the refused delete was applied")
+	}
+	// A refused undo does not spend the credit.
+	if _, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdUndo, auction.Undo{Seqs: []int64{1}})); err == nil {
+		t.Fatal("undo of the creation accepted")
+	}
+	// The large undo of the delete uses the credit (the heavy budget is spent).
+	h.submit(e, id, cmdReq(auction.CmdUndo, auction.Undo{Seqs: []int64{delA.FirstSeq}}))
+	if lot := lotByName(h.state(e, id), "A"); len(lot.Bids) != 20 {
+		t.Fatalf("restored lot A has %d bids", len(lot.Bids))
+	}
+	if n := undoCredits(t, e, id); n != 0 {
+		t.Fatalf("%d undo credits left, want 0", n)
+	}
+	if _, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdLotDelete, auction.DeleteLot{LotID: a})); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("large delete with no budget: %v", err)
+	}
+	h.verify(e, id)
+}
+
+// H6.3: a heavy command whose commit fails grants no undo credit.
+func TestUndoCreditOnlyAfterCommit(t *testing.T) {
+	h := newHarness(t)
+	var failing atomic.Bool
+	e := h.engineHooks("inst-1", hooks{commit: func(ctx context.Context, b commitBatch, real func(context.Context, commitBatch) error) error {
+		if failing.Load() {
+			return errors.New("injected: commit failed")
+		}
+		return real(ctx, b)
+	}})
+	id := h.create(e, "Credits", "games")
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "a"}))
+	failing.Store(true)
+	if _, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdLotsClear, auction.ClearLots{})); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("clear with a failing commit: %v", err)
+	}
+	failing.Store(false)
+	if n := undoCredits(t, e, id); n != 0 {
+		t.Fatalf("%d undo credits after a failed clear, want 0", n)
+	}
+	h.submit(e, id, cmdReq(auction.CmdLotsClear, auction.ClearLots{}))
+	if n := undoCredits(t, e, id); n != 1 {
+		t.Fatalf("%d undo credits after a clear, want 1", n)
+	}
+}

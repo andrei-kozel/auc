@@ -47,13 +47,18 @@ type Options struct {
 	HeavyEvery    time.Duration // 3 s
 	HeavyBurst    int           // 10
 	// UndoCommands have a bucket of their own (UndoBurst, then one per UndoEvery), so a
-	// spent heavy budget never blocks undoing a clear or a load. Every successful heavy
-	// command also grants one undo credit, used when the undo bucket is empty: a clear or
-	// load that went through can always be undone (QA BUG-02). An undo can only reverse a
-	// large event that a (limited) heavy command wrote, so undo cannot amplify storage.
+	// spent heavy budget never blocks undoing a clear or a load. Every committed heavy
+	// command (and every large event, below) grants one undo credit, used when the undo
+	// bucket is empty or the undo itself is large: whatever went through can be undone (QA
+	// BUG-02). Credits are spent only by accepted undos.
 	UndoCommands []string
 	UndoEvery    time.Duration // 1 s
 	UndoBurst    int           // 20
+	// LargeEventBytes: any other command whose events encode to more than this (lot.delete
+	// or lot.merge of lots with thousands of bids, an undo restoring them) takes a heavy token
+	// or, for undo, a credit. So large events are written at the heavy rate however they are
+	// made, and undo cannot amplify storage (M1 review H6.1).
+	LargeEventBytes int // 64 KiB
 	// SpinCommands (wheel.spin) have a bucket of their own per auction: SpinBurst at once,
 	// then one per SpinEvery (m2-design §4). With spin_in_progress this bounds spins to
 	// about one per spin duration. wheel.confirm is not limited.
@@ -109,6 +114,7 @@ func (o Options) withDefaults() Options {
 	defInt(&o.TailMinKeep, 100)
 	defInt(&o.IdemMax, 20_000)
 	defInt(&o.HeavyBurst, 10)
+	defInt(&o.LargeEventBytes, 64<<10)
 	if o.HeavyCommands == nil {
 		o.HeavyCommands = []string{auction.CmdLotsClear, auction.CmdLotsReplace}
 	}

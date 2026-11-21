@@ -430,7 +430,12 @@ fill:
 	}
 	e.m.batchSize.Observe(float64(len(envs)))
 
+	// Undo credits spent by this batch are refunded if it fails; credits earned are granted
+	// only after its commit (M1 review H6.3).
+	var spentCredits, earnedCredits int
 	fail := func(err error) {
+		a.undoCredits += spentCredits
+		spentCredits, earnedCredits = 0, 0
 		for _, env := range envs {
 			a.answer(env, reply{err: err})
 			e.m.command(err)
@@ -495,7 +500,8 @@ fill:
 			env.res = reply{err: &ConflictError{Seq: a.state.Seq}}
 			continue
 		}
-		if wait, ok := a.allow(env.typ); !ok {
+		wait, ok, needCredit := a.allow(env.typ)
+		if !ok {
 			env.res = reply{err: &RateLimitedError{RetryAfter: wait}}
 			continue
 		}
@@ -511,10 +517,25 @@ fill:
 			env.res = reply{err: err}
 			continue
 		}
+		// Every event is encoded once: sized here for the large-event limit, then stored and
+		// sized for the tail.
+		datas := make([][]byte, len(d.Events))
+		size := 0
+		for i, ev := range d.Events {
+			if datas[i], err = json.Marshal(ev); err != nil {
+				panic(err) // domain events always marshal
+			}
+			size += len(datas[i])
+		}
+		wait, ok, tookHeavy := a.allowDecision(env.typ, size, needCredit, &spentCredits)
+		if !ok {
+			env.res = reply{err: &RateLimitedError{RetryAfter: wait}}
+			continue
+		}
 		for _, t := range d.Texts {
 			a.view.texts[t.BidID] = t.Message
 		}
-		for _, ev := range d.Events {
+		for i, ev := range d.Events {
 			ops, err := a.diff.apply(&a.state, ev)
 			if err == nil && e.opts.CheckInvariants {
 				if cerr := auction.Check(a.state); cerr != nil {
@@ -535,10 +556,7 @@ fill:
 			if err != nil {
 				panic(err) // our own DTOs always marshal
 			}
-			data, err := json.Marshal(ev) // encoded once: stored, and sized for the tail
-			if err != nil {
-				panic(err) // domain events always marshal
-			}
+			data := datas[i]
 			stored = append(stored, storedEvent{Event: ev, ClientCmdID: env.clientCmdID, UserID: env.userID, Data: data, size: len(data)})
 			lives = append(lives, live)
 			resets = append(resets, isReset(ops))
@@ -548,8 +566,10 @@ fill:
 		env.res = reply{res: dto.CommandResult{Seq: a.state.Seq}}
 		if len(d.Events) > 0 {
 			env.res.res.FirstSeq = d.Events[0].Seq
-			if e.isHeavy(env.typ) {
-				a.undoCredits = min(a.undoCredits+1, e.opts.HeavyBurst)
+			if e.isHeavy(env.typ) || tookHeavy {
+				// Only what took the heavy budget earns a credit (not an undo paid with
+				// one), granted once the batch is committed (H6.3).
+				earnedCredits++
 			}
 		}
 		texts = append(texts, d.Texts...)
@@ -600,6 +620,7 @@ fill:
 			}
 			return
 		}
+		a.undoCredits = min(a.undoCredits+earnedCredits, e.opts.HeavyBurst)
 		for i, se := range stored {
 			if se.Event.Type == auction.EventWheelSpun {
 				e.m.spins.Inc()
@@ -743,32 +764,62 @@ func (a *actor) pruneView() {
 
 func isReset(ops []dto.Op) bool { return len(ops) == 1 && ops[0].Op == dto.OpReset }
 
-// allow applies the per-auction limits of table-wide commands, undo (review finding 4,
-// QA BUG-02) and wheel spins (m2-design §4).
-// When refused it returns how long until the bucket has a token again.
-func (a *actor) allow(typ string) (time.Duration, bool) {
+// allow applies the per-auction limits that can be checked before deciding: table-wide
+// commands, undo (review finding 4, QA BUG-02) and wheel spins (m2-design §4). When refused
+// it returns how long until the bucket has a token again. An undo while its bucket is empty
+// is not refused here: needCredit says it may still go through on an undo credit, which
+// allowDecision spends only if the undo is accepted (M1 review H6.2).
+func (a *actor) allow(typ string) (wait time.Duration, ok, needCredit bool) {
 	switch {
 	case a.e.isHeavy(typ):
 		if a.heavy.Allow() {
-			return 0, true
+			return 0, true, false
 		}
-		return nextToken(a.heavy), false
+		return nextToken(a.heavy), false, false
 	case a.e.isUndo(typ):
 		if a.undo.Allow() {
-			return 0, true
+			return 0, true, false
 		}
-		if a.undoCredits > 0 {
-			a.undoCredits--
-			return 0, true
-		}
-		return nextToken(a.undo), false
+		return 0, true, true
 	case a.e.isSpin(typ):
 		if a.spin.Allow() {
-			return 0, true
+			return 0, true, false
 		}
-		return nextToken(a.spin), false
+		return nextToken(a.spin), false, false
 	}
-	return 0, true
+	return 0, true, false
+}
+
+// allowDecision applies the limits that need the decision: a command (other than the
+// table-wide ones, which took a heavy token already) whose events encode to more than
+// LargeEventBytes takes a heavy token too, so lot.delete and lot.merge of big lots, and
+// undoing them, cannot write megabytes per second (M1 review H6.1). An undo may use an undo
+// credit instead (earned by every heavy command, so whatever went through can be undone);
+// an undo whose own bucket was empty always needs one. *spent counts the credits used;
+// tookHeavy says a heavy token was taken here.
+func (a *actor) allowDecision(typ string, size int, needCredit bool, spent *int) (wait time.Duration, ok, tookHeavy bool) {
+	e := a.e
+	if size > e.opts.LargeEventBytes && !e.isHeavy(typ) && !needCredit {
+		if a.heavy.Allow() {
+			return 0, true, true
+		}
+		if !e.isUndo(typ) {
+			return nextToken(a.heavy), false, false
+		}
+		needCredit = true
+	}
+	if !needCredit {
+		return 0, true, false
+	}
+	if a.undoCredits > 0 {
+		a.undoCredits--
+		*spent++
+		return 0, true, false
+	}
+	if size <= e.opts.LargeEventBytes {
+		return nextToken(a.undo), false, false
+	}
+	return min(nextToken(a.undo), nextToken(a.heavy)), false, false
 }
 
 // nextToken is the wait until l allows one event, without taking it.
