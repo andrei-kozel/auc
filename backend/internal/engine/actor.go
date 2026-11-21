@@ -558,6 +558,11 @@ fill:
 		a.publish(eventsFrame(a.id, lives))
 	}
 
+	// Announce an end before answering, so the streamer's other tabs hear about it no later
+	// than the tab that ended the auction (and tests can rely on the order).
+	if ended {
+		a.e.auctionChanged(a.streamerID, a.id, auction.StatusEnded)
+	}
 	for _, env := range envs {
 		if env.dup != nil {
 			env.res = env.dup.res
@@ -571,7 +576,6 @@ fill:
 	}
 
 	if ended {
-		a.e.auctionChanged(a.streamerID, a.id, auction.StatusEnded)
 		a.stop = stopEnded
 		return
 	}
