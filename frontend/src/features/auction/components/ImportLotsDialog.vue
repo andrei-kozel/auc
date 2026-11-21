@@ -200,7 +200,10 @@ async function runImport() {
     try {
       const name = truncate(saveName.value.trim(), MaxSaveNameLength)
       await savesApi.create({ name, lots: lots.value })
-      toast.show({ message: t('importLots.savedAs', { count, name }), tone: 'success' })
+      toast.show({
+        message: t('importLots.savedAs', { lots: fmt.count('lots', count), name }),
+        tone: 'success',
+      })
       open.value = false
     } catch (error) {
       toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
@@ -221,7 +224,10 @@ async function runImport() {
     ...(sourceName ? { sourceName } : {}),
   }
   if (await command.run('lots.replace', payload)) {
-    toast.show({ message: t('importLots.imported', { count }), tone: 'success' })
+    toast.show({
+      message: t('importLots.imported', { lots: fmt.count('lots', count) }),
+      tone: 'success',
+    })
     open.value = false
   }
 }
@@ -317,7 +323,10 @@ async function runImport() {
       >
         <p class="import__summary a-num">
           {{
-            t('importLots.previewSummary', { count: fmt.num(lots.length), total: fmt.num(total) })
+            t('importLots.previewSummary', {
+              lots: fmt.count('lots', lots.length),
+              total: fmt.num(total),
+            })
           }}
         </p>
         <ol v-if="lots.length" class="import__lots">
@@ -334,7 +343,7 @@ async function runImport() {
             {{ issueText(issue) }}
           </li>
           <li v-if="moreIssues" class="import__issue">
-            {{ t('importLots.issuesMore', { count: moreIssues }) }}
+            {{ fmt.count('moreProblems', moreIssues) }}
           </li>
         </ul>
         <p v-if="tooMany" class="import__issue" role="alert">
@@ -368,7 +377,7 @@ async function runImport() {
           data-test="import-submit"
           @click="runImport"
         >
-          {{ t('importLots.import', { count: lots.length }) }}
+          {{ t('importLots.import', { lots: fmt.count('lots', lots.length) }) }}
         </AButton>
       </div>
     </div>

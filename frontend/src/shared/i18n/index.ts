@@ -36,6 +36,21 @@ export function detectLocale(): Locale {
   return 'en'
 }
 
+/**
+ * Russian plural forms for "one | few | many" messages: 1, 21 лот · 2–4, 22 лота · 0, 5–20 лотов.
+ * English uses vue-i18n's default ("one | other").
+ */
+export function russianPlural(choice: number, choicesLength: number): number {
+  const n = Math.abs(choice)
+  if (choicesLength < 3) return n === 1 ? 0 : 1
+  const n100 = n % 100
+  const n10 = n % 10
+  if (n100 > 10 && n100 < 20) return 2
+  if (n10 === 1) return 0
+  if (n10 >= 2 && n10 <= 4) return 1
+  return 2
+}
+
 export function createAppI18n(locale: Locale = detectLocale()) {
   return createI18n<[MessageSchema], Locale, false>({
     legacy: false,
@@ -44,6 +59,7 @@ export function createAppI18n(locale: Locale = detectLocale()) {
     messages: { en, ru },
     missingWarn: import.meta.env.DEV,
     fallbackWarn: false,
+    pluralRules: { ru: russianPlural },
   })
 }
 

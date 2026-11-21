@@ -45,9 +45,11 @@ export function formatTime(value: string | number | Date, locale: string): strin
   return dateFormat(locale, { timeStyle: 'short' }).format(new Date(value))
 }
 
+export type CountKind = 'lots' | 'bids' | 'bidRecords' | 'contributors' | 'moreProblems'
+
 /** Locale-aware formatters bound to the current UI language. */
 export function useFormat() {
-  const { locale } = useI18n({ useScope: 'global' })
+  const { locale, t } = useI18n({ useScope: 'global' })
   const current = computed(() => locale.value)
   return {
     num: (value: number) => formatNumber(value, current.value),
@@ -55,5 +57,8 @@ export function useFormat() {
     date: (value: string | number | Date) => formatDate(value, current.value),
     dateTime: (value: string | number | Date) => formatDateTime(value, current.value),
     time: (value: string | number | Date) => formatTime(value, current.value),
+    /** "1 lot", "3 lots"; "1 лот", "3 лота", "5 лотов" (plural forms in messages.count). */
+    count: (kind: CountKind, n: number) =>
+      t(`count.${kind}`, { n: formatNumber(n, current.value) }, n),
   }
 }

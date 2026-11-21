@@ -125,8 +125,8 @@ onMounted(load)
               <p class="history__counts a-num">
                 {{
                   t('history.counts', {
-                    lots: fmt.num(item.lotCount ?? 0),
-                    bids: fmt.num(item.bidCount ?? 0),
+                    lots: fmt.count('lots', item.lotCount ?? 0),
+                    bids: fmt.count('bids', item.bidCount ?? 0),
                     total: fmt.num(item.total ?? 0),
                   })
                 }}

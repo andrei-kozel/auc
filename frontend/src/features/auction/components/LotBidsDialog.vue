@@ -31,7 +31,7 @@ async function removeBid(bid: Bid) {
   <AModal
     v-model:open="open"
     :title="t('lotBids.title', { name: lot?.name ?? '' })"
-    :description="t('lotBids.description', { count: fmt.num(bids.length) })"
+    :description="t('lotBids.description', { records: fmt.count('bidRecords', bids.length) })"
     :close-label="t('lotBids.close')"
     size="lg"
     icon="users"

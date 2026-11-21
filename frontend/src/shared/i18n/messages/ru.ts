@@ -149,7 +149,7 @@ const ru: MessageSchema = {
   topBar: {
     live: 'Идёт',
     ended: 'Завершён',
-    meta: 'Лотов: {lots} · ставок: {bids}',
+    meta: '{lots} · {bids}',
     rename: 'Переименовать аукцион',
     renameLabel: 'Название аукциона',
     save: 'Сохранить',
@@ -166,7 +166,6 @@ const ru: MessageSchema = {
   lots: {
     dropHereHidden: 'Отпустите, чтобы добавить сюда',
     title: 'Лоты',
-    count: 'Лотов: {count}',
     tableCaption: 'Лоты этого аукциона',
     colNumber: '№',
     colLot: 'Лот',
@@ -214,7 +213,7 @@ const ru: MessageSchema = {
   },
   lotBids: {
     title: 'Ставки в «{name}»',
-    description: 'Записей о ставках: {count}; сумма лота — их сумма.',
+    description: '{records}; сумма лота — их сумма.',
     close: 'Закрыть',
     remove: 'Удалить ставку {nickname}',
     noMessage: 'Без сообщения',
@@ -275,7 +274,6 @@ const ru: MessageSchema = {
     more: '+{count}',
     none: 'Ставок пока нет',
     label: 'Участники лота «{name}»',
-    count: 'Участников: {count}',
     open: 'Участники лота «{name}»: {top} и ещё {more}',
     openOne: 'Участники лота «{name}»: {top}',
   },
@@ -292,7 +290,7 @@ const ru: MessageSchema = {
     tooMany: 'Не больше {max} лотов.',
     none: 'Других лотов нет.',
     cancel: 'Отмена',
-    apply: 'Объединить ({count})',
+    apply: 'Объединить {lots}',
   },
   lock: {
     open: 'Зафиксировать шанс лота «{name}»',
@@ -443,7 +441,7 @@ const ru: MessageSchema = {
       amount: 'В каждой строке нужен хотя бы 1 балл.',
       sum: 'Сумма строк должна быть {total} б.',
     },
-    ready: 'Готово: {total} б. на {count} лотов.',
+    ready: 'Готово: {total} б. на {lots}.',
     cancel: 'Отмена',
     apply: 'Разделить',
   },
@@ -478,7 +476,7 @@ const ru: MessageSchema = {
     endedAt: 'Завершён {date}',
     winner: 'Победитель: {name} · {amount} б.',
     noWinner: 'Без победителя',
-    counts: 'Лотов: {lots} · ставок: {bids} · {total} б.',
+    counts: '{lots} · {bids} · {total} б.',
     open: 'Открыть {name}',
     loadMore: 'Показать ещё',
     back: 'Все аукционы',
@@ -523,7 +521,7 @@ const ru: MessageSchema = {
     cleared: 'Все лоты удалены.',
     undo: 'Отменить',
     undone: 'Лоты вернулись.',
-    exported: 'Экспортировано лотов: {count}.',
+    exported: 'Экспортировано: {lots}.',
   },
   saves: {
     title: 'Сохранения',
@@ -548,7 +546,7 @@ const ru: MessageSchema = {
     autosaveHint:
       'Таблица перед последней очисткой или загрузкой либо в момент завершения аукциона.',
     safetyHint: 'Последнее сохранение, которое вы перезаписали или удалили.',
-    summary: 'Лотов: {lots} · {total} б. · {date}',
+    summary: '{lots} · {total} б. · {date}',
     load: 'Загрузить',
     loadReplace: 'Заменить таблицу',
     loadAppend: 'Добавить к таблице',
@@ -584,7 +582,7 @@ const ru: MessageSchema = {
     column: 'Столбец {n}: {sample}',
     header: 'Первая строка — заголовок',
     preview: 'Предпросмотр',
-    previewSummary: 'Лотов: {count} · {total} б.',
+    previewSummary: '{lots} · {total} б.',
     previewMore: 'и ещё {count}',
     tooMany: 'В аукционе может быть не больше {max} лотов, а в импорте их {count}.',
     issues: {
@@ -599,15 +597,14 @@ const ru: MessageSchema = {
       empty: 'Нечего импортировать.',
       columns: 'Выберите столбец с названием.',
     },
-    issuesMore: 'и ещё проблем: {count}',
     destination: 'Куда',
     toAppend: 'Добавить к таблице',
     toReplace: 'Заменить таблицу',
     toSave: 'Оставить как сохранение',
     saveName: 'Название сохранения',
-    import: 'Импортировать ({count})',
-    imported: 'Импортировано лотов: {count}.',
-    savedAs: 'Сохранено лотов: {count}, как «{name}».',
+    import: 'Импортировать {lots}',
+    imported: 'Импортировано: {lots}.',
+    savedAs: 'Сохранено {lots} как «{name}».',
     readError: 'Не удалось прочитать файл.',
   },
   appearance: {
@@ -654,6 +651,13 @@ const ru: MessageSchema = {
       'Аукцион достиг предела в {max} ставок. Новые ставки и суммы не принимаются; место освободится после очистки лотов или в новом аукционе.',
     lotsReached:
       'Аукцион достиг предела в {max} лотов. Объедините или удалите лоты, чтобы добавить новые.',
+  },
+  count: {
+    lots: '{n} лот | {n} лота | {n} лотов',
+    bids: '{n} ставка | {n} ставки | {n} ставок',
+    bidRecords: '{n} запись о ставке | {n} записи о ставках | {n} записей о ставках',
+    contributors: '{n} участник | {n} участника | {n} участников',
+    moreProblems: 'и ещё {n} проблема | и ещё {n} проблемы | и ещё {n} проблем',
   },
 }
 

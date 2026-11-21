@@ -195,7 +195,12 @@ async function applyType(close: () => void) {
         <ABadge v-else tone="neutral" size="md">{{ t('topBar.ended') }}</ABadge>
       </div>
       <p class="top-bar__meta a-num">
-        {{ t('topBar.meta', { lots: fmt.num(store.lotCount), bids: fmt.num(store.bidCount) }) }}
+        {{
+          t('topBar.meta', {
+            lots: fmt.count('lots', store.lotCount),
+            bids: fmt.count('bids', store.bidCount),
+          })
+        }}
       </p>
     </div>
 

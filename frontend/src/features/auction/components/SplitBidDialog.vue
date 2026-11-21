@@ -103,7 +103,10 @@ const problem = computed(() =>
 const why = computed(() => {
   switch (problem.value) {
     case undefined:
-      return t('split.ready', { total: fmt.num(total.value), count: rows.value.length })
+      return t('split.ready', {
+        total: fmt.num(total.value),
+        lots: fmt.count('lots', rows.value.length),
+      })
     case 'tooMany':
       return t('split.problems.tooMany', { max: MaxSplitParts })
     case 'sum':

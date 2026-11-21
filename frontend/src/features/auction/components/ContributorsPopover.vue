@@ -56,7 +56,7 @@ const triggerLabel = computed(() =>
       </button>
     </template>
     <div class="contrib__panel">
-      <p class="a-text-label">{{ t('contributors.count', { count: contributors.length }) }}</p>
+      <p class="a-text-label">{{ fmt.count('contributors', contributors.length) }}</p>
       <ul class="contrib__list" data-test="contributors-list">
         <li v-for="c in contributors" :key="c.participantId" class="contrib__item">
           <AAvatar :name="c.nickname" size="xs" tone="soft" decorative />

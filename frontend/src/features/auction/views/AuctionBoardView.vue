@@ -232,7 +232,7 @@ onBeforeUnmount(() => {
             <div class="board__lots-head">
               <h2 id="lots-title" class="board__h2">{{ t('lots.title') }}</h2>
               <span class="board__muted a-num">
-                {{ t('lots.count', { count: fmt.num(store.lotCount) }) }} ·
+                {{ fmt.count('lots', store.lotCount) }} ·
                 {{
                   display.lotSort === 'number'
                     ? t('lotsPanel.sortedByNumber')

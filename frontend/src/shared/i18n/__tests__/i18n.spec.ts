@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { createAppI18n, detectLocale, setLocale } from '..'
+import { createAppI18n, detectLocale, russianPlural, setLocale } from '..'
 import LocaleSwitch from '../LocaleSwitch.vue'
 import en from '../messages/en'
 import ru from '../messages/ru'
@@ -71,5 +71,28 @@ describe('i18n', () => {
     expect(i18n.global.locale.value).toBe('ru')
     expect(localStorage.getItem('auc.locale')).toBe('ru')
     expect(wrapper.get('label').text()).toBe('Язык')
+  })
+
+  it('uses one/other in English and one/few/many in Russian', () => {
+    const i18n = createAppI18n('en')
+    const lots = (n: number) => i18n.global.t('count.lots', { n }, n)
+    expect([1, 2, 0].map(lots)).toEqual(['1 lot', '2 lots', '0 lots'])
+    i18n.global.locale.value = 'ru'
+    expect([1, 3, 5, 11, 14, 21, 22, 25, 101, 111].map(lots)).toEqual([
+      '1 лот',
+      '3 лота',
+      '5 лотов',
+      '11 лотов',
+      '14 лотов',
+      '21 лот',
+      '22 лота',
+      '25 лотов',
+      '101 лот',
+      '111 лотов',
+    ])
+    expect(
+      i18n.global.t('split.ready', { total: 300, lots: i18n.global.t('count.lots', { n: 3 }, 3) }),
+    ).toBe('Готово: 300 б. на 3 лота.')
+    expect(russianPlural(1, 2)).toBe(0)
   })
 })

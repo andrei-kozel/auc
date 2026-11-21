@@ -111,8 +111,8 @@ function chanceText(lot: Lot): string {
           <p class="result__meta a-num">
             {{
               t('history.counts', {
-                lots: fmt.num(lots.length),
-                bids: fmt.num(bidCount),
+                lots: fmt.count('lots', lots.length),
+                bids: fmt.count('bids', bidCount),
                 total: fmt.num(total),
               })
             }}

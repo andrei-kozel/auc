@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AModal, useToast } from '@/shared/ui'
 import { useAuctionStore } from '../store'
+import { useFormat } from '@/shared/i18n/format'
 import { useCommand } from '../useCommand'
 import { tableOf } from '../derive'
 import { downloadText, lotsFileName, toLotsFile } from '../lotsFile'
@@ -12,6 +13,7 @@ import ImportLotsDialog from './ImportLotsDialog.vue'
 /** Table tools (M1-10): saves, import, export and clear all with an undo toast. */
 const { t } = useI18n()
 const toast = useToast()
+const fmt = useFormat()
 const store = useAuctionStore()
 const clear = useCommand()
 const undo = useCommand()
@@ -31,7 +33,10 @@ function exportTable() {
     lots,
   })
   downloadText(lotsFileName(live.meta.name), JSON.stringify(file, null, 2))
-  toast.show({ message: t('tableTools.exported', { count: lots.length }), tone: 'success' })
+  toast.show({
+    message: t('tableTools.exported', { lots: fmt.count('lots', lots.length) }),
+    tone: 'success',
+  })
 }
 
 function seqRange(first: number, last: number): number[] {

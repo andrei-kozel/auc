@@ -108,7 +108,7 @@ async function apply() {
           t('merge.cancel')
         }}</AButton>
         <AButton :disabled="!canApply" :loading="busy" data-test="merge-apply" @click="apply">
-          {{ t('merge.apply', { count: chosen.length }) }}
+          {{ t('merge.apply', { lots: fmt.count('lots', chosen.length) }) }}
         </AButton>
       </div>
     </div>

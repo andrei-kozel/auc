@@ -256,7 +256,7 @@ async function exportSave(save: SaveSummary) {
             <p class="saves__muted a-num">
               {{
                 t('saves.summary', {
-                  lots: fmt.num(save.lotCount),
+                  lots: fmt.count('lots', save.lotCount),
                   total: fmt.num(save.total),
                   date: fmt.dateTime(save.updatedAt),
                 })
