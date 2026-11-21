@@ -20,6 +20,9 @@ const (
 	MsgError    = "error"
 	MsgSettings = "settings" // the user's settings changed: refetch them
 	MsgAuction  = "auction"  // one of the user's auctions was created or ended: auctionId, status
+	// MsgWheel: the user's own wheel list changed (version > local → refetch it) and/or a new
+	// own spin was drawn (spin.id ≠ local → play it). Sent to all the user's sockets.
+	MsgWheel = "wheel"
 )
 
 // Error codes in `error` messages.
@@ -63,8 +66,10 @@ type ServerMessage struct {
 	State *dto.AuctionState `json:"state,omitempty"`
 	// events: apply each in order; seq ≤ last seen → skip, a gap → resubscribe without afterSeq
 	Events []dto.LiveEvent `json:"events,omitempty"`
-	// settings
+	// settings; wheel (the own list's version)
 	Version int `json:"version,omitempty"`
+	// wheel: a new own spin
+	Spin *dto.Spin `json:"spin,omitempty"`
 	// auction (with auctionId): "live" when created, "ended" when it ended
 	Status string `json:"status,omitempty"`
 	// error

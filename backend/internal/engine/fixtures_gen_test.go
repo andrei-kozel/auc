@@ -40,6 +40,20 @@ func (m *mem) queue(nick, msg string, amount int64) string {
 	return m.state.Pending[len(m.state.Pending)-1].ID
 }
 
+// wheelTable is lots 100/200/700 (slices of 10/20/70 %), as in the M2-01 QA steps.
+func wheelTable(m *mem) {
+	m.mustRun(auction.CmdLotAdd, auction.AddLot{Name: "Silksong", Amount: 100})
+	m.mustRun(auction.CmdLotAdd, auction.AddLot{Name: "Hades II", Amount: 200})
+	m.mustRun(auction.CmdLotAdd, auction.AddLot{Name: "Celeste", Amount: 700})
+}
+
+// spun is wheelTable and one spin, with the clock past the spin's end.
+func spun(m *mem) {
+	wheelTable(m)
+	m.mustRun(auction.CmdWheelSpin, auction.WheelSpin{})
+	m.now = m.state.Spin.EndsAt()
+}
+
 func seqs(evs ...[]dto.LiveEvent) []dto.LiveEvent {
 	var out []dto.LiveEvent
 	for _, e := range evs {
@@ -181,6 +195,30 @@ var opsScenarios = []opsScenario{
 		func(m *mem) []dto.LiveEvent {
 			top := m.lot("Silksong")
 			return m.mustRun(auction.CmdAuctionEnd, auction.EndAuction{WinnerLotID: &top})
+		}},
+	{"wheel_spin", "spin the auction wheel (spin op; lots unchanged)", wheelTable,
+		func(m *mem) []dto.LiveEvent { return m.mustRun(auction.CmdWheelSpin, auction.WheelSpin{}) }},
+	{"wheel_respin", "spin again after the first spin stopped (prevStopPos/prevTotal set)", spun,
+		func(m *mem) []dto.LiveEvent { return m.mustRun(auction.CmdWheelSpin, auction.WheelSpin{}) }},
+	{"wheel_stale_after_lot_change", "a lot amount changes after a spin (spin.current → false)", spun,
+		func(m *mem) []dto.LiveEvent {
+			return m.mustRun(auction.CmdLotAddCost, auction.AddCost{LotID: m.lot("Silksong"), Amount: 50})
+		}},
+	{"wheel_rename_keeps_current", "a renamed lot keeps the spin current (slot name follows)", spun,
+		func(m *mem) []dto.LiveEvent {
+			return m.mustRun(auction.CmdLotRename, auction.RenameLot{LotID: m.lot("Hades II"), Name: "Hades 2"})
+		}},
+	{"wheel_undo_restores_current", "undo restores the spun weights (spin.current → true)",
+		func(m *mem) {
+			spun(m)
+			m.mustRun(auction.CmdLotAddCost, auction.AddCost{LotID: m.lot("Silksong"), Amount: 50})
+		},
+		func(m *mem) []dto.LiveEvent {
+			return m.mustRun(auction.CmdUndo, auction.Undo{Seqs: []int64{m.state.Seq}})
+		}},
+	{"wheel_confirm", "confirm the spin: the auction ends with method wheel", spun,
+		func(m *mem) []dto.LiveEvent {
+			return m.mustRun(auction.CmdWheelConfirm, auction.WheelConfirm{SpinSeq: m.state.Spin.Seq})
 		}},
 	{"reset_over_500_ops", "an event with more than 500 ops arrives as one reset",
 		func(m *mem) {

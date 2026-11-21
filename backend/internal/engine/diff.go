@@ -12,7 +12,7 @@ import (
 const maxOps = 500
 
 // differ turns each applied event into ops by comparing the state with a cached copy of what
-// every client holds (lot order, lot headers, bid id lists, meta, timer). It has no
+// every client holds (lot order, lot headers, bid id lists, meta, timer, spin). It has no
 // knowledge of event types (rule R4): lot additions, removals and header changes come from
 // the caches; touches only tell it which bid records may have changed in place.
 // Owned by one actor goroutine.
@@ -24,6 +24,7 @@ type differ struct {
 	pending []string                 // pending bid ids, as the client has them
 	meta    dto.AuctionMeta
 	timer   dto.Timer
+	spin    *dto.Spin // the auction wheel's latest spin, as the client has it
 
 	// fallbacks counts events sent as a reset because the generic diff could not express
 	// them (e.g. bids reordered inside a list); exposed for tests.
@@ -50,6 +51,7 @@ func (d *differ) resetTo(s *auction.Auction) {
 	d.pending = bidIDs(s.Pending)
 	d.meta = meta(s)
 	d.timer = timerDTO(s.Timer)
+	d.spin = spinDTO(s, d.spin)
 }
 
 // touchedBids returns the records of the bids an event touches, found in s.
@@ -253,6 +255,13 @@ func (d *differ) ops(s *auction.Auction, touches []auction.EntityRef, before, af
 		ops = append(ops, dto.Op{Op: dto.OpLotOrder, LotIDs: ids})
 	}
 
+	// spin last: its slot names and current follow the lots above. Any event may flip
+	// current (an amount change makes the spin stale; an undo can make it current again).
+	sp := spinDTO(s, d.spin)
+	if spinChanged(d.spin, sp) {
+		ops = append(ops, dto.Op{Op: dto.OpSpin, Spin: sp})
+	}
+
 	// The caches now hold what the client holds after these ops.
 	for _, id := range d.order {
 		if _, ok := afterIdx[id]; !ok {
@@ -267,7 +276,7 @@ func (d *differ) ops(s *auction.Auction, touches []auction.EntityRef, before, af
 			d.lotBids[li.where] = bidIDs(li.after)
 		}
 	}
-	d.order, d.meta, d.timer = ids, m, t
+	d.order, d.meta, d.timer, d.spin = ids, m, t, sp
 	return ops, true
 }
 

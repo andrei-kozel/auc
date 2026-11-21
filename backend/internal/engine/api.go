@@ -55,7 +55,8 @@ func (e *Engine) Create(ctx context.Context, userID string, req dto.CreateAuctio
 	}
 	dctx := auction.DecideContext{
 		Now: e.now(), Actor: streamerActor(userID), Entitlements: e.opts.Entitlements,
-		Rules: settings.TimerRules(sett), NewID: e.opts.NewID,
+		Rules: settings.TimerRules(sett), NewID: e.opts.NewID, Random: e.opts.Random,
+		Wheel: settings.WheelRules(sett),
 	}
 	ev, err := auction.Create(auction.CreateParams{
 		ID: e.opts.NewID(), StreamerID: userID, Name: req.Name, Type: req.Type, TypeLabel: label,
@@ -230,6 +231,7 @@ func (e *Engine) precheck(ctx context.Context, a *actor, userID string, cmd auct
 		_, derr = auction.DecideCommand(a.state, probe, auction.DecideContext{
 			Now: e.now(), Actor: streamerActor(userID), Entitlements: e.opts.Entitlements, Rules: a.rules,
 			ActorParticipantID: placeholderParticipant, NewID: e.opts.NewID,
+			Random: e.opts.Random, Wheel: a.wheel,
 		})
 	})
 	if err != nil {

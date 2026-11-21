@@ -222,3 +222,16 @@ func TestWheelSettingsStored(t *testing.T) {
 		t.Fatalf("pre-M2 row wheel = %+v, %v", got.Wheel, err)
 	}
 }
+
+func TestWheelRulesFollowTheDurationMode(t *testing.T) {
+	s := Defaults()
+	s.Wheel.Duration = dto.WheelDuration{Mode: "fixed", FixedMs: 5000, MinMs: 3000, MaxMs: 10_000}
+	s.Wheel.Dividing = 4
+	if r := WheelRules(s); r.MinMs != 5000 || r.MaxMs != 5000 || r.Dividing != 4 {
+		t.Fatalf("fixed rules = %+v", r)
+	}
+	s.Wheel.Duration.Mode = "random"
+	if r := WheelRules(s); r.MinMs != 3000 || r.MaxMs != 10_000 || r.Dividing != 4 {
+		t.Fatalf("random rules = %+v", r)
+	}
+}

@@ -28,6 +28,8 @@ export const CmdAuctionRename = "auction.rename";
 export const CmdAuctionSetType = "auction.setType";
 export const CmdAuctionEnd = "auction.end";
 export const CmdUndo = "undo";
+export const CmdWheelSpin = "wheel.spin";
+export const CmdWheelConfirm = "wheel.confirm";
 /**
  * LinkKind names an external catalogue a lot can link to.
  */
@@ -229,6 +231,27 @@ export interface SetAuctionType {
  */
 export interface EndAuction {
   winnerLotId: string | null;
+}
+/**
+ * WheelSpin spins the auction wheel: the server draws the ticket and the duration and records
+ * them in WheelSpun (m2-design §2.2). Refused while the timer runs or bids wait in the queue.
+ */
+export interface WheelSpin {
+}
+/**
+ * WheelConfirm ends the auction with the winner of the latest spin, named by the seq of its
+ * WheelSpun. Refused when that spin is not the latest or the lots changed since
+ * (spin_stale), and while bids wait in the queue (queue_not_empty).
+ */
+export interface WheelConfirm {
+  spinSeq: number /* int64 */;
+}
+/**
+ * WheelItem is one row of a streamer's own wheel list (m2-design §5): a name and its weight.
+ */
+export interface WheelItem {
+  name: string;
+  amount: number /* int64 */;
 }
 /**
  * Undo reverses the events with the given seqs (and nothing else; dependents must be listed).

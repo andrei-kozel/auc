@@ -186,7 +186,8 @@ export interface ErrorBody {
    */
   limit?: string;
   /**
-   * Count is the number of pending bids that block ending the auction (queue_not_empty).
+   * Count is the number of pending bids that block ending the auction or spinning the
+   * wheel (queue_not_empty).
    */
   count?: number /* int */;
 }
@@ -281,7 +282,23 @@ export const CodeBusy = "busy"; // 503 + Retry-After: retry with the same client
 /**
  * Error codes shared by REST and WebSocket.
  */
-export const CodeQueueNotEmpty = "queue_not_empty"; // 409, with Count: place or delete pending bids before ending
+export const CodeQueueNotEmpty = "queue_not_empty"; // 409, with Count: place or delete pending bids before ending or spinning
+/**
+ * Wheel (docs/architecture/m2-design.md §2.1, §11).
+ */
+export const CodeWheelEmpty = "wheel_empty"; // 409: no slot with weight > 0
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeSpinInProgress = "spin_in_progress"; // 409: the previous spin has not stopped yet
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeSpinStale = "spin_stale"; // 409: wheel.confirm of a spin that is not the latest, or the lots changed since
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeTimerRunning = "timer_running"; // 409: wheel.spin while the auction timer runs
 /**
  * Saves (§8.2).
  */
@@ -325,6 +342,11 @@ export interface AuctionState {
   lots: Lot[]; // server order
   pending: Bid[]; // queue order (arrival); the display sort is client-side
   limits: Limits;
+  /**
+   * Spin is the latest spin of the auction wheel (kept after the end), or null. A tab that
+   * subscribes mid-spin plays it from the current progress.
+   */
+  spin: Spin | null;
 }
 /**
  * AuctionMeta is the auction's own fields (the `auction` op replaces them).
@@ -341,13 +363,19 @@ export interface AuctionMeta {
 }
 /**
  * Winner is how an ended auction ended. LotID and LotName are empty for method "none".
+ * The chance of winning is effective/poolTotal and the chance of any lot at or below the
+ * winner atOrBelow/poolTotal; poolTotal absent (auctions ended before M2, method none) means
+ * unknown.
  */
 export interface Winner {
   lotId?: string;
   lotName?: string;
   total: number /* int64 */;
   effective: number /* int64 */;
-  method: string; // topBid | none
+  method: string; // topBid | wheel | none
+  poolTotal?: number /* int64 */; // Σ effective of the lots that could win
+  atOrBelow?: number /* int64 */; // Σ effective of the lots with effective ≤ the winner's
+  spinSeq?: number /* int64 */; // method wheel: seq of the confirmed spin
 }
 /**
  * Timer is a deadline, never a ticking counter. Running: remaining = endsAtMs − server now.
@@ -475,6 +503,10 @@ export const OpNames = "names"; // names: set nickname of every bid whose partic
 /**
  * Op kinds (the exact vocabulary of §6.4).
  */
+export const OpSpin = "spin"; // spin: replace spin (a new spin, or current/slot names changed)
+/**
+ * Op kinds (the exact vocabulary of §6.4).
+ */
 export const OpReset = "reset"; // state: replace the whole state
 /**
  * WherePending is the `where` of a bid.add op that targets the pending queue.
@@ -497,6 +529,7 @@ export interface Op {
   bidId?: string; // bid.remove
   names?: { [key: string]: string}; // names
   state?: AuctionState; // reset
+  spin?: Spin; // spin
 }
 
 //////////
@@ -676,4 +709,80 @@ export interface CenterImage {
   kind: string; // none | builtin | url, default builtin
   builtin?: string; // logo | star | crown | gift | trophy | dice, default logo
   url?: string; // kind url: https, ≤ 2048 characters
+}
+
+//////////
+// source: wheel.go
+
+/**
+ * Spin is one drawn spin of the auction wheel or the own wheel list. Animate it with the
+ * formula of m2-design §2.4: from the rest position PrevStopPos/PrevTotal to StopPos/Total,
+ * starting at StartAtMs (server clock) for DurationMs. Slots[WinnerIndex] wins.
+ */
+export interface Spin {
+  id: string;
+  seq?: number /* int64 */; // auction wheel: seq of its WheelSpun (wheel.confirm{spinSeq})
+  slots: WheelSlot[];
+  segments: WheelSegment[]; // drawing order; tiles [0, total)
+  total: number /* int64 */;
+  stopPos: number /* int64 */;
+  winnerIndex: number /* int */;
+  atOrBelow: number /* int64 */; // Σ weights of slots with weight ≤ the winner's
+  prevStopPos: number /* int64 */;
+  prevTotal: number /* int64 */; // 0 = no previous spin (rest angle 0)
+  startAtMs: number /* int64 */; // server clock, Unix ms
+  durationMs: number /* int64 */;
+  dividing: number /* int */;
+  /**
+   * Current: auction wheel — the spin may be confirmed (no lot weight changed since);
+   * own list — the list has not changed since the spin.
+   */
+  current: boolean;
+}
+/**
+ * WheelSlot is one slot of a spin. Auction wheel: Key is the lot id and Name the lot's
+ * current name ("" when the lot was deleted since; show "—"). Own list: Key is "".
+ */
+export interface WheelSlot {
+  key: string;
+  name: string;
+  weight: number /* int64 */;
+}
+/**
+ * WheelSegment is one drawn piece of slot Slot (m2-design §2.3): wheel positions
+ * [From, From+Len), drawn clockwise from From/Total·360°.
+ */
+export interface WheelSegment {
+  slot: number /* int */;
+  piece: number /* int */;
+  from: number /* int64 */;
+  len: number /* int64 */;
+}
+/**
+ * OwnWheel answers GET/PUT /api/v1/wheel: the streamer's own wheel list (one per streamer).
+ * Version 0 with no items means there is none (never saved, or expired). The list is deleted
+ * 30 days after its last change or spin (ExpiresAt).
+ */
+export interface OwnWheel {
+  version: number /* int */;
+  items: commands.WheelItem[];
+  spin: Spin | null; // the latest own spin
+  expiresAt?: string /* RFC 3339 */;
+}
+/**
+ * OwnWheelWrite is the body of PUT /api/v1/wheel: the whole list and the version it was read
+ * at (0 to create). A stale version is 409 conflict with the current version in
+ * ErrorBody.Seq. Items: ≤ 2,000, names 1..200 characters (lot-name rules), amount 1..10⁹.
+ */
+export interface OwnWheelWrite {
+  version: number /* int */;
+  items: commands.WheelItem[];
+}
+/**
+ * OwnSpinRequest is the body of POST /api/v1/wheel/spin. ClientSpinID
+ * ([A-Za-z0-9_-]{1,64}) makes retries safe: the same id returns the same spin.
+ */
+export interface OwnSpinRequest {
+  version: number /* int */;
+  clientSpinId: string;
 }

@@ -229,6 +229,17 @@ func TimerRules(s dto.Settings) auction.TimerRules {
 	}
 }
 
+// WheelRules maps the wheel settings to the rules a spin is drawn with: a fixed duration is
+// MinMs == MaxMs.
+func WheelRules(s dto.Settings) auction.WheelRules {
+	d := s.Wheel.Duration
+	r := auction.WheelRules{MinMs: d.FixedMs, MaxMs: d.FixedMs, Dividing: s.Wheel.Dividing}
+	if d.Mode == dto.WheelDurationRandom {
+		r.MinMs, r.MaxMs = d.MinMs, d.MaxMs
+	}
+	return r
+}
+
 // CustomTypeLabel returns the name of custom type id ("custom:<id>" without the prefix).
 func CustomTypeLabel(s dto.Settings, id string) (string, bool) {
 	for _, t := range s.AuctionTypes {

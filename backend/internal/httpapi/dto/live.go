@@ -15,6 +15,9 @@ type AuctionState struct {
 	Lots    []Lot       `json:"lots"`    // server order
 	Pending []Bid       `json:"pending"` // queue order (arrival); the display sort is client-side
 	Limits  Limits      `json:"limits"`
+	// Spin is the latest spin of the auction wheel (kept after the end), or null. A tab that
+	// subscribes mid-spin plays it from the current progress.
+	Spin *Spin `json:"spin" tstype:"Spin | null,required"`
 }
 
 // AuctionMeta is the auction's own fields (the `auction` op replaces them).
@@ -30,12 +33,18 @@ type AuctionMeta struct {
 }
 
 // Winner is how an ended auction ended. LotID and LotName are empty for method "none".
+// The chance of winning is effective/poolTotal and the chance of any lot at or below the
+// winner atOrBelow/poolTotal; poolTotal absent (auctions ended before M2, method none) means
+// unknown.
 type Winner struct {
 	LotID     string `json:"lotId,omitempty"`
 	LotName   string `json:"lotName,omitempty"`
 	Total     int64  `json:"total"`
 	Effective int64  `json:"effective"`
-	Method    string `json:"method"` // topBid | none
+	Method    string `json:"method"`              // topBid | wheel | none
+	PoolTotal int64  `json:"poolTotal,omitempty"` // Σ effective of the lots that could win
+	AtOrBelow int64  `json:"atOrBelow,omitempty"` // Σ effective of the lots with effective ≤ the winner's
+	SpinSeq   int64  `json:"spinSeq,omitempty"`   // method wheel: seq of the confirmed spin
 }
 
 // Timer is a deadline, never a ticking counter. Running: remaining = endsAtMs − server now.
@@ -127,6 +136,7 @@ const (
 	OpBidAdd    = "bid.add"    // where, index, bid: insert into a lot's bids or the pending list
 	OpBidRemove = "bid.remove" // bidId: remove the bid wherever it is; unknown id → ignore
 	OpNames     = "names"      // names: set nickname of every bid whose participantId is a key
+	OpSpin      = "spin"       // spin: replace spin (a new spin, or current/slot names changed)
 	OpReset     = "reset"      // state: replace the whole state
 )
 
@@ -148,4 +158,5 @@ type Op struct {
 	BidID   string            `json:"bidId,omitempty"`   // bid.remove
 	Names   map[string]string `json:"names,omitempty"`   // names
 	State   *AuctionState     `json:"state,omitempty"`   // reset
+	Spin    *Spin             `json:"spin,omitempty"`    // spin
 }

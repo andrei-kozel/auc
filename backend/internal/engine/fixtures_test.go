@@ -124,6 +124,8 @@ func applyOps(t *testing.T, s dto.AuctionState, events []dto.LiveEvent) dto.Auct
 				for i := range s.Lots {
 					rename(s.Lots[i].Bids)
 				}
+			case dto.OpSpin:
+				s.Spin = op.Spin
 			case dto.OpReset:
 				s = cloneState(*op.State)
 			default:

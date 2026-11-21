@@ -129,15 +129,25 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"Bid":          {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId"},
 		"LotHeader":    {LotHeader{}, "id number name type links pinned lockedBp total effective"},
 		"Lot":          {Lot{}, "LotHeader bids"},
-		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits"},
+		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits spin"},
 		"AuctionMeta":  {AuctionMeta{}, "id name type typeLabel status createdAt endedAt winner"},
-		"Winner":       {Winner{}, "lotId lotName total effective method"},
+		"Winner":       {Winner{}, "lotId lotName total effective method poolTotal atOrBelow spinSeq"},
 		"Timer":        {Timer{}, "state endsAtMs remainingMs runMs runningSinceMs"},
 		"LiveEvent":    {LiveEvent{}, "seq type at actor causation ops"},
 		"EventActor":   {EventActor{}, "kind id"},
-		"Op":           {Op{}, "op auction timer lot header lotId lotIds where index bid bidId names state"},
-		"PublicLot":    {PublicLot{}, "number name type links total contributors"},
-		"SaveSummary":  {SaveSummary{}, "id kind name auctionType typeLabel lotCount total createdAt updatedAt"},
+		"Op":           {Op{}, "op auction timer lot header lotId lotIds where index bid bidId names state spin"},
+		// Spins carry lot names and weights (auction wheel) or the streamer's own list
+		// (own wheel); never bids, participants or messages.
+		"Spin":           {Spin{}, "id seq slots segments total stopPos winnerIndex atOrBelow prevStopPos prevTotal startAtMs durationMs dividing current"},
+		"WheelSlot":      {WheelSlot{}, "key name weight"},
+		"WheelSegment":   {WheelSegment{}, "slot piece from len"},
+		"OwnWheel":       {OwnWheel{}, "version items spin expiresAt"},
+		"OwnWheelWrite":  {OwnWheelWrite{}, "version items"},
+		"OwnSpinRequest": {OwnSpinRequest{}, "version clientSpinId"},
+		"WheelSettings":  {WheelSettings{}, "duration dividing centerImage"},
+		"CenterImage":    {CenterImage{}, "kind builtin url"},
+		"PublicLot":      {PublicLot{}, "number name type links total contributors"},
+		"SaveSummary":    {SaveSummary{}, "id kind name auctionType typeLabel lotCount total createdAt updatedAt"},
 	}
 	for name, c := range cases {
 		typ := reflect.TypeOf(c.v)

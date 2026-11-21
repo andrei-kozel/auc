@@ -34,6 +34,7 @@ func (v *view) state(s *auction.Auction) dto.AuctionState {
 		Lots:    make([]dto.Lot, len(s.Lots)),
 		Pending: make([]dto.Bid, len(s.Pending)),
 		Limits:  v.limits,
+		Spin:    spinDTO(s, nil),
 	}
 	for i, l := range s.Lots {
 		out.Lots[i] = dto.NewLot(l, eff[i], pv)
@@ -45,6 +46,52 @@ func (v *view) state(s *auction.Auction) dto.AuctionState {
 }
 
 func (v *view) bid(b auction.Bid) dto.Bid { return dto.NewBid(b, v.privileged()) }
+
+// spinDTO is the auction wheel's latest spin as clients see it, or nil. Slot names are the
+// current lot names (a deleted lot has ""), and current says whether it may be confirmed
+// (auction.SpinCurrent). prev, the DTO last built (may be nil), is reused when it is of the
+// same spin, so the layout is computed once per spin and not once per event.
+func spinDTO(s *auction.Auction, prev *dto.Spin) *dto.Spin {
+	if s.Spin == nil {
+		return nil
+	}
+	names := make(map[string]string, len(s.Lots))
+	for _, l := range s.Lots {
+		names[l.ID] = l.Name
+	}
+	current := auction.SpinCurrent(*s)
+	if prev == nil || prev.ID != s.Spin.ID || prev.Seq != s.Spin.Seq {
+		out := dto.NewSpin(*s.Spin, names, current)
+		return &out
+	}
+	out := *prev
+	out.Current = current
+	out.Slots = make([]dto.WheelSlot, len(prev.Slots))
+	for i, sl := range prev.Slots {
+		if sl.Key != "" {
+			sl.Name = names[sl.Key]
+		}
+		out.Slots[i] = sl
+	}
+	return &out
+}
+
+// spinChanged reports whether a client holding a must be sent b. Spins are immutable apart
+// from current and the slot names, so the same id and seq compare only those.
+func spinChanged(a, b *dto.Spin) bool {
+	if a == nil || b == nil {
+		return a != b
+	}
+	if a.ID != b.ID || a.Seq != b.Seq || a.Current != b.Current || len(a.Slots) != len(b.Slots) {
+		return true
+	}
+	for i := range a.Slots {
+		if a.Slots[i].Name != b.Slots[i].Name {
+			return true
+		}
+	}
+	return false
+}
 
 func meta(s *auction.Auction) dto.AuctionMeta {
 	m := dto.AuctionMeta{
@@ -62,7 +109,10 @@ func meta(s *auction.Auction) dto.AuctionMeta {
 }
 
 func winnerDTO(w auction.Winner) *dto.Winner {
-	return &dto.Winner{LotID: w.LotID, LotName: w.LotName, Total: w.Total, Effective: w.Effective, Method: string(w.Method)}
+	return &dto.Winner{
+		LotID: w.LotID, LotName: w.LotName, Total: w.Total, Effective: w.Effective, Method: string(w.Method),
+		PoolTotal: w.PoolTotal, AtOrBelow: w.AtOrBelow, SpinSeq: w.SpinSeq,
+	}
 }
 
 func timerDTO(t auction.Timer) dto.Timer {
