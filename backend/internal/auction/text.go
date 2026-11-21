@@ -55,7 +55,9 @@ func dropFormat(r rune) rune {
 }
 
 // cleanMessage cleans a queue entry's message; it may be empty. Line breaks are kept (CRLF
-// and CR become LF, tabs become spaces); every other control character is refused.
+// and CR become LF, tabs become spaces); every other control character and bidi overrides
+// and isolates are refused (m1-design §12), as in names: "New lot" pre-fills a lot name from
+// the message.
 func cleanMessage(m string) (string, error) {
 	if !utf8.ValidString(m) {
 		return "", errorf(CodeInvalid, "message is not valid UTF-8")
@@ -64,6 +66,9 @@ func cleanMessage(m string) (string, error) {
 	m = strings.TrimSpace(m)
 	if strings.ContainsFunc(m, func(r rune) bool { return r != '\n' && unicode.IsControl(r) }) {
 		return "", errorf(CodeInvalid, "message contains control characters")
+	}
+	if strings.ContainsFunc(m, isBidiControl) {
+		return "", errorf(CodeInvalid, "message contains bidi override characters")
 	}
 	if utf8.RuneCountInString(m) > MaxMessageLength {
 		return "", errorf(CodeInvalid, "message is longer than %d characters", MaxMessageLength)
@@ -126,7 +131,7 @@ func validURL(s string) bool {
 		return false
 	}
 	u, err := url.Parse(s)
-	if err != nil || u.Host == "" || u.Opaque != "" {
+	if err != nil || u.Hostname() == "" || u.Opaque != "" {
 		return false
 	}
 	return strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, "http")

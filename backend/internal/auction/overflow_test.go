@@ -94,3 +94,12 @@ func TestSubtractionOverflowIsAConflict(t *testing.T) {
 		t.Error("sumBids below MinInt64 must overflow")
 	}
 }
+
+func TestSummaryTotalSaturates(t *testing.T) {
+	s := New("a", "s", "games")
+	s.Status, s.EndedAt, s.Winner = StatusEnded, t0, &Winner{Method: EndNone}
+	s.Lots = []Lot{{ID: "x", Total: math.MaxInt64 - 1}, {ID: "y", Total: 5}}
+	if got := SummaryOf(s).Stats.Total; got != math.MaxInt64 {
+		t.Fatalf("Stats.Total = %d, want MaxInt64 (saturated)", got)
+	}
+}
