@@ -54,20 +54,24 @@ M2, M3 and M4 can run in parallel once M1 is done. The first target is **M0–M3
 - [x] M0-01 Monorepo scaffold: `backend/` (Go), `frontend/` (Vue 3 + TS + Pinia), `docker-compose.yml`, `Makefile`
 - [x] M0-02 Functional spec in `SPEC.md`, including *Product decisions*
 - [x] M0-03 Architecture docs and ADRs in `docs/architecture/`
-- [ ] M0-04 Apply the scaffold changes recommended in [`docs/architecture/README.md`](docs/architecture/README.md):
-    - [ ] `ROLES`-based startup, ordered drain on shutdown, clear server timeouts on WebSocket upgrade
-    - [ ] Config: `ENV`, `ROLES`, `INSTANCE_ID`, trusted proxies (Cloudflare), allowed origins, secrets, limits
-    - [ ] Pure `internal/auction` domain (commands, events, apply, undo, wheel); public vs privileged response types
-    - [ ] Events reference a participant id; nicknames and bid messages live in separate `participants` and `bid_texts` tables, so GDPR erasure never edits the event log (ADR-0004, ADR-0013)
-    - [ ] Replace `internal/ws` with `internal/realtime` on `coder/websocket`
-    - [ ] Router groups `/api/public`, `/api/v1`, `/ws`, `/webhooks`, `/internal` + middleware
-    - [ ] Dependencies: pgx v5, River, goose, x/oauth2, x/time/rate, Prometheus
-    - [ ] Docker/compose/Makefile changes; frontend WebSocket client and generated API types
-- [ ] M0-05 Private GitHub repository; GitHub Actions CI: `go vet`, `go test`, `npm run lint`, `npm run type-check`, `npm run test:unit`, build both apps
-- [ ] M0-06 Database migrations tool and first migration
-- [ ] M0-07 Twitch OAuth login; streamer picks a unique handle at signup; no email stored
-- [ ] M0-08 `.env.example` and secrets handling; integration tokens encrypted at rest
-- [ ] M0-09 Design system in `frontend/src/shared/ui/` (tokens, base components, `/design-system` preview) from `docs/ui/`; documented in `docs/design-system.md`
+- [x] M0-04 Apply the scaffold changes recommended in [`docs/architecture/README.md`](docs/architecture/README.md) (what is left for later milestones is listed there):
+    - [x] `ROLES`-based startup, ordered drain on shutdown, clear server timeouts on WebSocket upgrade
+    - [x] Config: `ENV`, `ROLES`, `INSTANCE_ID`, trusted proxies (Cloudflare), allowed origins, secrets, limits
+    - [x] Pure `internal/auction` domain (commands, events, apply, undo, wheel); public vs privileged response types
+    - [x] Events reference a participant id; nicknames and bid messages live in separate `participants` and `bid_texts` tables, so GDPR erasure never edits the event log (ADR-0004, ADR-0013)
+    - [x] Replace `internal/ws` with `internal/realtime` on `coder/websocket`
+    - [x] Router groups `/api/public`, `/api/v1`, `/ws`, `/webhooks`, `/internal` + middleware
+    - [x] Dependencies: pgx v5, River, goose, x/oauth2, x/time/rate, Prometheus
+    - [x] Docker/compose/Makefile changes; frontend WebSocket client and generated API types
+- [x] M0-05 Private GitHub repository; GitHub Actions CI: `go vet`, `go test`, `npm run lint`, `npm run type-check`, `npm run test:unit`, build both apps
+    - [x] Private repository `andrei-kozel/auc`; workflow `.github/workflows/ci.yml` (jobs `backend`, `frontend`, `image`) and Dependabot; the same checks run locally with `make ci`
+    - [ ] Require the three checks on `main`: branch protection and rulesets on private repositories need GitHub Pro (or Team), so CI runs on every push and PR but cannot block a merge yet
+- [x] M0-06 Database migrations tool and first migration
+- [x] M0-07 Twitch OAuth login; streamer picks a unique handle at signup; no email stored
+    - [x] Login, handle picker and logout checked in a real browser against the real server, through the Vite proxy, with the fake Twitch login (`make dev-login`)
+    - [ ] Try the login once against real Twitch (needs a Twitch app; whether Twitch accepts PKCE is unverified, `TWITCH_PKCE=false` switches it off)
+- [x] M0-08 `.env.example` and secrets handling; integration tokens encrypted at rest
+- [x] M0-09 Design system in `frontend/src/shared/ui/` (tokens, base components, `/design-system` preview) from `docs/ui/`; documented in `docs/design-system.md`
 
 **Done when:** `make dev-deps backend frontend` gives a running app with Twitch login, and CI is green on every PR.
 
