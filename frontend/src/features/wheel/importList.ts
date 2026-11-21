@@ -89,9 +89,24 @@ class Collector {
 }
 
 /**
+ * Text of an imported file: UTF-8 when it is valid UTF-8, otherwise Windows-1251 (the usual
+ * encoding of Russian spreadsheets saved as CSV), which the view mentions.
+ */
+export function decodeImportFile(buffer: ArrayBuffer): {
+  text: string
+  encoding: 'utf-8' | 'windows-1251'
+} {
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(buffer), encoding: 'utf-8' }
+  } catch {
+    return { text: new TextDecoder('windows-1251').decode(buffer), encoding: 'windows-1251' }
+  }
+}
+
+/**
  * Pasted text or a `.txt` file: `name` or `name,amount` per line (also `;` or a tab). The
- * amount is what follows the last separator when it is a whole number; otherwise the whole
- * line is the name ("Hades, Part II" stays one name with amount 1).
+ * amount is what follows the last separator when it starts with a digit (a bad one is reported);
+ * otherwise the whole line is the name ("Hades, Part II" stays one name with amount 1).
  */
 export function parseWheelText(text: string, room = MaxWheelItems): WheelImportResult {
   const out = new Collector(room)
@@ -102,8 +117,12 @@ export function parseWheelText(text: string, room = MaxWheelItems): WheelImportR
       const line = raw.trim()
       if (!line) return
       const match = /^(.*)[,;\t]\s*([^,;\t]*)$/.exec(line)
-      if (match && parseAmount(match[2] ?? '') !== undefined) out.add(index + 1, match[1], match[2])
-      else if (match && (match[2] ?? '').trim() === '') out.add(index + 1, match[1], '')
+      const tail = (match?.[2] ?? '').trim()
+      if (!match) out.add(index + 1, line, '')
+      else if (tail === '') out.add(index + 1, match[1], '')
+      // A last field that starts like a number is the amount, even when it is not a valid one
+      // ("Bob,5.5", "Bob,1e3", "Bob,5 pts"): reported, never silently glued to the name.
+      else if (/^[+\-−]?\d/.test(tail)) out.add(index + 1, match[1], tail)
       else out.add(index + 1, line, '')
     })
   return out.result()

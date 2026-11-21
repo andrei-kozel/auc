@@ -805,6 +805,18 @@ const en = {
     unsaved: 'Not saved yet',
     saveFailed: 'Couldn’t save your list.',
     conflict: 'Your list was changed in another tab. Showing the latest version.',
+    spinStale: 'A newer spin replaced this one. The wheel shows the latest.',
+    tooBig: 'Your list is too large to save (over 1 MB). Shorten names or remove entries.',
+    lockedSpinning:
+      'The list can’t be changed while it spins: the result belongs to the list as it was spun.',
+    pasteTooBig: 'That’s more than {size} KB of text. Import it as a file in parts.',
+    fileEncoding:
+      'The file isn’t UTF-8, so it was read as Windows-1251 (Cyrillic). Check the names.',
+    copyTruncated:
+      '{n} lot doesn’t fit: the list holds at most {max} entries. | {n} lots don’t fit: the list holds at most {max} entries.',
+    copyClamped:
+      '{n} lot has more than {max} points and is copied with {max}. | {n} lots have more than {max} points and are copied with {max}.',
+    showMore: 'Show more ({shown} of {total} shown)',
     expires: 'Kept until {date}',
     total: '{items} · {total} total',
   },

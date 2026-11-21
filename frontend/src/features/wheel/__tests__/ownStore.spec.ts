@@ -6,7 +6,7 @@ import { emitWheelMessage } from '@/shared/api/ws'
 import { json, lastOf, mockFetch, type RecordedRequest } from '@/__tests__/fetchMock'
 import { retry } from '@/features/auction/commands'
 import { spin as buildSpin } from '@/features/auction/__fixtures__/builders'
-import { saveDelay, useOwnWheelStore } from '../store'
+import { OwnWheelSaveError, saveDelay, useOwnWheelStore } from '../store'
 
 const items = [
   { name: 'Alice', amount: 5 },
@@ -95,17 +95,61 @@ describe('useOwnWheelStore', () => {
     expect(store.dirty).toBe(false)
   })
 
-  it('recreates an expired list (409 with seq 0) from the local edits', async () => {
-    const { state } = server()
+  it('creating over an empty (expired) list retries with its real version', async () => {
+    // The server keeps an expired list's version: GET answers it with no items.
+    const { state, api } = server({ version: 0, items: [], spin: null })
     const store = useOwnWheelStore()
     await store.load()
-    state.version = 0 // expired on the server
+    state.version = 5 // expired elsewhere meanwhile, items stay []
     store.setItems([{ name: 'Kept', amount: 1 }])
     await store.flush()
     await flushPromises()
     expect(store.notice).toBeNull()
-    expect(store.version).toBe(1)
+    expect(store.version).toBe(6)
     expect(state.items).toEqual([{ name: 'Kept', amount: 1 }])
+    const puts = api.requests.filter((r) => r.method === 'PUT').map((r) => r.body)
+    expect(puts).toEqual([
+      { version: 0, items: [{ name: 'Kept', amount: 1 }] },
+      { version: 5, items: [{ name: 'Kept', amount: 1 }] },
+    ])
+  })
+
+  it('creating while another tab made a list first is a conflict', async () => {
+    const { state } = server({ version: 0, items: [], spin: null })
+    const store = useOwnWheelStore()
+    await store.load()
+    state.version = 1
+    state.items = [{ name: 'Theirs', amount: 2 }]
+    store.setItems([{ name: 'Mine', amount: 1 }])
+    await store.flush()
+    await flushPromises()
+    expect(store.notice?.kind).toBe('conflict')
+    expect(store.items).toEqual([{ name: 'Theirs', amount: 2 }])
+  })
+
+  it('refuses to send a list larger than 1 MiB, once, with a notice', async () => {
+    const { api } = server()
+    const store = useOwnWheelStore()
+    await store.load()
+    const long = '€'.repeat(200) // 3 bytes each in UTF-8: ~1.2 MB in all
+    store.setItems(Array.from({ length: 2000 }, () => ({ name: long, amount: 1 })))
+    await expect(store.flush()).rejects.toThrow(OwnWheelSaveError)
+    expect(store.notice?.kind).toBe('tooBig')
+    expect(api.requests.filter((r) => r.method === 'PUT')).toHaveLength(0)
+    await expect(store.spinList()).rejects.toThrow(OwnWheelSaveError)
+    expect(api.requests.filter((r) => r.method === 'POST')).toHaveLength(0)
+  })
+
+  it('keeps item identity across a save and a reload (rows are keyed by it)', async () => {
+    server()
+    const store = useOwnWheelStore()
+    await store.load()
+    const edited = [...store.items, { name: 'Carol', amount: 3 }]
+    store.setItems(edited)
+    await store.flush()
+    expect(store.items).toBe(edited)
+    await store.load()
+    expect(store.items[2]).toBe(edited[2])
   })
 
   it('spins with a client spin id, retried with the same id', async () => {

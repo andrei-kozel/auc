@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { MaxBidAmount, MaxWheelItems } from '@/shared/api/contract'
-import { cleanWheelName, parseWheelCsv, parseWheelFile, parseWheelText } from '../importList'
+import {
+  cleanWheelName,
+  decodeImportFile,
+  parseWheelCsv,
+  parseWheelFile,
+  parseWheelText,
+} from '../importList'
 
 describe('parseWheelText', () => {
   it('reads name,amount lines; the amount defaults to 1', () => {
@@ -51,6 +57,34 @@ describe('parseWheelText', () => {
     expect(result.items).toHaveLength(MaxWheelItems)
     expect(result.overflow).toBe(3)
     expect(parseWheelText('a\nb\nc', 2).overflow).toBe(1)
+  })
+})
+
+describe('parseWheelText — amounts that look like numbers (review)', () => {
+  it.each(['Bob,5.5', 'Bob,1e3', 'Bob,5 pts', 'Item 1,000', 'Bob;-2'])(
+    '%s is an amount problem, not part of the name',
+    (line) => {
+      const result = parseWheelText(line)
+      expect(result.items).toEqual([])
+      expect(result.issues).toEqual([{ line: 1, code: 'amount' }])
+    },
+  )
+
+  it('still keeps words after a comma in the name', () => {
+    expect(parseWheelText('Hades, Part II').items).toEqual([{ name: 'Hades, Part II', amount: 1 }])
+  })
+})
+
+describe('decodeImportFile', () => {
+  it('reads UTF-8, and falls back to Windows-1251 for Cyrillic spreadsheets', () => {
+    const utf8 = new TextEncoder().encode('Алиса,5')
+    expect(decodeImportFile(utf8.buffer as ArrayBuffer)).toEqual({
+      text: 'Алиса,5',
+      encoding: 'utf-8',
+    })
+    // "Алиса,5" in Windows-1251.
+    const cp1251 = new Uint8Array([0xc0, 0xeb, 0xe8, 0xf1, 0xe0, 0x2c, 0x35])
+    expect(decodeImportFile(cp1251.buffer)).toEqual({ text: 'Алиса,5', encoding: 'windows-1251' })
   })
 })
 

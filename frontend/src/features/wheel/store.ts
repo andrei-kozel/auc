@@ -27,15 +27,42 @@ export const saveDelay = { ms: 800 }
 
 export type OwnWheelPhase = 'idle' | 'loading' | 'ready' | 'error'
 
+/** Largest PUT body the server accepts (1 MiB request chain). */
+export const MaxOwnWheelBodyBytes = 1024 * 1024
+
 /** Something the view should tell the user about (shown once as a toast). */
 export interface OwnWheelNotice {
-  kind: 'conflict' | 'saveFailed'
+  kind: 'conflict' | 'saveFailed' | 'tooBig'
   error?: unknown
   /** Distinguishes two notices of the same kind. */
   at: number
 }
 
 const noItems: WheelItem[] = []
+
+/** Pending edits could not be saved before a spin; the store already told the user why. */
+export class OwnWheelSaveError extends Error {
+  override readonly name = 'OwnWheelSaveError'
+}
+
+/**
+ * The server's list, reusing the local item objects that are equal, so rows keyed by item
+ * identity (the editor) are not remounted after a save or reload.
+ */
+export function reconcileItems(local: readonly WheelItem[], server: readonly WheelItem[]) {
+  let same = local.length === server.length
+  const next = server.map((item, i) => {
+    const mine = local[i]
+    if (mine && mine.name === item.name && mine.amount === item.amount) return mine
+    same = false
+    return item
+  })
+  return same ? (local as WheelItem[]) : next
+}
+
+function bodyBytes(body: OwnWheelWrite): number {
+  return new TextEncoder().encode(JSON.stringify(body)).length
+}
 
 export const useOwnWheelStore = defineStore('ownWheel', () => {
   const version = ref(0)
@@ -70,7 +97,7 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
 
   function accept(result: OwnWheel) {
     version.value = result.version
-    items.value = result.items ?? []
+    items.value = reconcileItems(items.value, result.items ?? [])
     expiresAt.value = result.expiresAt
     if (result.spin) acceptSpin(result.spin, result.spin.current ? result.version : -1)
     phase.value = 'ready'
@@ -135,8 +162,13 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
     }
     if (!dirty.value) return
     const sent = items.value
-    let retryCreate = false
     const body: OwnWheelWrite = { version: version.value, items: sent }
+    if (bodyBytes(body) > MaxOwnWheelBodyBytes) {
+      // Never send what the server must refuse (and never retry it).
+      tell('tooBig')
+      throw new OwnWheelSaveError('the list is too large to save')
+    }
+    let retryWith: number | undefined
     saving.value = true
     inFlight = (async () => {
       try {
@@ -144,16 +176,21 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
         version.value = result.version
         expiresAt.value = result.expiresAt
         if (items.value === sent) {
-          // The server's cleaned names replace the local ones.
-          items.value = result.items ?? sent
+          // The server's cleaned names replace the local ones (equal items keep their identity).
+          items.value = reconcileItems(sent, result.items ?? sent)
           dirty.value = false
         }
       } catch (error) {
-        if (isApiError(error, CodeConflict) && error.seq === 0 && body.version !== 0) {
-          // The list expired on the server (30 days): recreate it from the local edits.
-          version.value = 0
-          retryCreate = true
-          return
+        if (isApiError(error, CodeConflict) && body.version === 0 && error.seq !== undefined) {
+          // Creating over a list the server already has: if it is empty (expired, or never
+          // filled), these edits simply become its next version. Otherwise another tab made a
+          // list first: that is a real conflict.
+          const server = await api.get<OwnWheel>(ownWheelPath).catch(() => undefined)
+          if (server && (server.items ?? []).length === 0) {
+            version.value = server.version
+            retryWith = server.version
+            return
+          }
         }
         if (isApiError(error, CodeConflict)) {
           dirty.value = false
@@ -171,7 +208,7 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
       inFlight = null
       saving.value = false
     }
-    if (retryCreate) return save()
+    if (retryWith !== undefined) return save()
     if (announced > version.value && !dirty.value) {
       announced = 0
       await load().catch(() => {})
@@ -196,7 +233,12 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
     if (spinning.value) return spin.value
     spinning.value = true
     try {
-      await flush()
+      try {
+        await flush()
+      } catch (error) {
+        throw error instanceof OwnWheelSaveError ? error : new OwnWheelSaveError(String(error))
+      }
+      if (dirty.value) throw new OwnWheelSaveError('the list could not be saved')
       const body: OwnSpinRequest = { version: version.value, clientSpinId: newClientCmdId() }
       const drawnOn = body.version
       try {

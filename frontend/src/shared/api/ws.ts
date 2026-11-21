@@ -159,6 +159,8 @@ export interface RealtimeClientOptions {
   onWheel?: (message: WheelMessage) => void
   /** A socket opened (first connection or a reconnect): refetch what has no seq to resume. */
   onOpen?: () => void
+  /** `hello` changed the clock offset: anything scheduled on the server clock re-arms. */
+  onClockChange?: () => void
   /** Where exceptions thrown by subscriber callbacks go. Default: `reportError`. */
   reportError?: (error: unknown) => void
 }
@@ -623,7 +625,12 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     const sub = message.auctionId ? subs.get(message.auctionId) : undefined
     switch (message.type) {
       case MsgHello:
-        if (typeof message.serverTime === 'number') offset = message.serverTime - now()
+        if (typeof message.serverTime === 'number') {
+          const next = message.serverTime - now()
+          const changed = next !== offset
+          offset = next
+          if (changed && options.onClockChange) safely(options.onClockChange)
+        }
         if (typeof message.heartbeatMs === 'number' && message.heartbeatMs > 0)
           heartbeatMs = message.heartbeatMs
         return
@@ -805,6 +812,7 @@ const auctionListeners = new Set<(announcement: AuctionAnnouncement) => void>()
 const unauthorizedListeners = new Set<() => void>()
 const wheelListeners = new Set<(message: WheelMessage) => void>()
 const openListeners = new Set<() => void>()
+const clockListeners = new Set<() => void>()
 
 /** The tab's realtime client (created on first use; it connects only when something subscribes). */
 export function getRealtimeClient(): RealtimeClient {
@@ -820,6 +828,7 @@ export function getRealtimeClient(): RealtimeClient {
     onOpen: () => {
       for (const listener of openListeners) listener()
     },
+    onClockChange: emitServerClockChange,
   })
   return shared
 }
@@ -889,4 +898,18 @@ export function onWheelMessage(listener: (message: WheelMessage) => void): () =>
 export function onRealtimeOpen(listener: () => void): () => void {
   openListeners.add(listener)
   return () => openListeners.delete(listener)
+}
+
+/** Tells every listener that the server clock offset changed (the shared client calls this). */
+export function emitServerClockChange(): void {
+  for (const listener of clockListeners) listener()
+}
+
+/**
+ * Calls `listener` when a `hello` changes the server clock offset (the first `hello` of a tab,
+ * or a reconnect to a server whose clock differs). Returns the function that removes it.
+ */
+export function onServerClockChange(listener: () => void): () => void {
+  clockListeners.add(listener)
+  return () => clockListeners.delete(listener)
 }

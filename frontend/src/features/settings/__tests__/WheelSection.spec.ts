@@ -81,11 +81,18 @@ describe('WheelSection', () => {
     expect(wrapper.text()).toContain('Use an https:// address')
     expect(current(wrapper).centerImage.url).toBeUndefined()
 
+    vi.useFakeTimers()
+    await input.setValue('https://exam')
     await input.setValue('https://example.com/a.png')
     await flushPromises()
     expect(current(wrapper).centerImage.url).toBe('https://example.com/a.png')
     expect(lastValid(wrapper)).toBe(true)
+    // The preview waits for a pause in typing: no request for each prefix.
+    expect(wrapper.find('img').exists()).toBe(false)
+    vi.advanceTimersByTime(500)
+    await flushPromises()
     const img = wrapper.find('img')
+    expect(img.attributes('src')).toBe('https://example.com/a.png')
     expect(img.attributes('referrerpolicy')).toBe('no-referrer')
     await img.trigger('error')
     expect(wrapper.find('[data-test="wheel-centre-failed"]').exists()).toBe(true)

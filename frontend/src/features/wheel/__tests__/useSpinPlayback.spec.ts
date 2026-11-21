@@ -112,6 +112,7 @@ describe('useSpinPlayback', () => {
 
   it('reveals at EndsAt even without animation frames (hidden tab)', () => {
     const h = harness(sample())
+    h.setClock(START + 4000)
     vi.advanceTimersByTime(4500)
     expect(h.playback.phase.value).toBe('done')
     expect(h.revealed).toHaveLength(1)
@@ -151,5 +152,72 @@ describe('useSpinPlayback', () => {
     h.scope.stop()
     vi.advanceTimersByTime(10_000)
     expect(h.revealed).toEqual([])
+  })
+
+  it('does not reveal early when the clock offset arrives after play (review M1)', () => {
+    // Before `hello` the tab thinks the server is 3 s ahead of where it is.
+    let local = 1_000_000
+    let offset = 0
+    const listeners: (() => void)[] = []
+    const reveals: number[] = []
+    const spin = shallowRef<Spin | null>(
+      sample({ startAtMs: 1_000_000 - 5000, durationMs: 10_000 }),
+    )
+    const scope = effectScope()
+    scope.run(() =>
+      useSpinPlayback(spin, {
+        now: () => local + offset,
+        onFrame: () => {},
+        onReveal: () => reveals.push(local + offset),
+        requestFrame: () => 0,
+        cancelFrame: () => {},
+        reducedMotion: ref(true),
+        onClockChange: (listener) => {
+          listeners.push(listener)
+          return () => {}
+        },
+      }),
+    )
+    offset = -3000 // hello: server time = local − 3 s
+    local += 5000
+    vi.advanceTimersByTime(5000)
+    expect(reveals).toEqual([]) // server now 1_002_000, EndsAt 1_005_000
+    local += 3000
+    vi.advanceTimersByTime(3000)
+    expect(reveals).toEqual([1_005_000])
+    // A clock change that replays a finished spin does not reveal it again.
+    for (const listener of listeners) listener()
+    expect(reveals).toHaveLength(1)
+    scope.stop()
+  })
+
+  it('replays on a clock change and reveals once the corrected EndsAt passes', () => {
+    const local = 1_000_000
+    let offset = 0
+    let changed: (() => void) | undefined
+    const reveals: string[] = []
+    const frames: PlaybackFrame[] = []
+    const spin = shallowRef<Spin | null>(sample({ startAtMs: 1_000_000, durationMs: 4000 }))
+    const scope = effectScope()
+    const playback = scope.run(() =>
+      useSpinPlayback(spin, {
+        now: () => local + offset,
+        onFrame: (f) => frames.push(f),
+        onReveal: (s) => reveals.push(s.id),
+        requestFrame: () => 0,
+        cancelFrame: () => {},
+        onClockChange: (listener) => {
+          changed = listener
+          return () => {}
+        },
+      }),
+    )!
+    expect(playback.phase.value).toBe('spinning')
+    offset = 10_000 // the server is far ahead: the spin is already over
+    changed?.()
+    expect(playback.phase.value).toBe('done')
+    expect(reveals).toHaveLength(1)
+    expect(frames[frames.length - 1]?.p).toBe(1)
+    scope.stop()
   })
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, toRaw, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AInput, ASegmented, AStepper } from '@/shared/ui'
 import {
@@ -113,17 +113,28 @@ watch([rangeInvalid, urlInvalid], ([range, url]) => emit('valid', !range && !url
   immediate: true,
 })
 
+/**
+ * The preview loads only a complete, valid https address, and only once typing paused, so the
+ * browser does not request every prefix of the URL.
+ */
+const previewDelayMs = 500
+const previewUrl = ref(urlValid.value ? urlText.value.trim() : '')
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+watch(urlText, (text) => {
+  clearTimeout(previewTimer)
+  const url = text.trim()
+  if (!validCentreUrl(url)) {
+    previewUrl.value = ''
+    return
+  }
+  previewTimer = setTimeout(() => (previewUrl.value = url), previewDelayMs)
+})
+onBeforeUnmount(() => clearTimeout(previewTimer))
+
 /** The preview image's load result: only for the URL kind. */
 const previewState = ref<'loading' | 'loaded' | 'failed'>('loading')
-const preview = computed<CenterImageSetting>(() =>
-  kind.value === 'url' && urlValid.value
-    ? { kind: 'url', url: urlText.value.trim() }
-    : model.value.centerImage,
-)
-watch(
-  () => preview.value.url,
-  () => (previewState.value = 'loading'),
-)
+const preview = computed<CenterImageSetting>(() => ({ kind: 'url', url: previewUrl.value }))
+watch(previewUrl, () => (previewState.value = 'loading'))
 </script>
 
 <template>
@@ -238,7 +249,7 @@ watch(
           size="sm"
           data-test="wheel-centre-url"
         />
-        <div v-if="urlValid" class="wheel-settings__preview">
+        <div v-if="urlValid && previewUrl" class="wheel-settings__preview">
           <span class="wheel-settings__hub">
             <CenterImage
               :image="preview"

@@ -13,7 +13,7 @@
  */
 import { getCurrentScope, onScopeDispose, readonly, ref, watch, type Ref } from 'vue'
 import type { Spin } from '@/shared/api/contract'
-import { getRealtimeClient } from '@/shared/api/ws'
+import { getRealtimeClient, onServerClockChange } from '@/shared/api/ws'
 import { cancelFrame, requestFrame } from './frame'
 import { endDegOf, progressAt, rotationAt, spinEndsAt, startDegOf } from './geometry'
 
@@ -38,6 +38,11 @@ export interface SpinPlaybackOptions {
   now?: () => number
   requestFrame?: (callback: () => void) => number
   cancelFrame?: (handle: number) => void
+  /**
+   * Subscribes to server-clock changes (a late `hello`); the playback re-arms on each.
+   * Default: the realtime client's.
+   */
+  onClockChange?: (listener: () => void) => () => void
 }
 
 export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinPlaybackOptions) {
@@ -51,6 +56,8 @@ export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinP
   let revealTimer: ReturnType<typeof setTimeout> | undefined
   let countdownTimer: ReturnType<typeof setInterval> | undefined
   let playing: Spin | null = null
+  /** Spins already revealed in this tab: a replay (clock change) never reveals twice. */
+  const revealed = new Set<string>()
 
   function stop() {
     if (frameHandle !== undefined) cancel(frameHandle)
@@ -67,7 +74,27 @@ export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinP
     phase.value = 'done'
     secondsLeft.value = 0
     options.onFrame({ p: 1, rotation: endDegOf(current), elapsedMs: now() - current.startAtMs })
-    if (wasSpinning) options.onReveal?.(current)
+    if (wasSpinning && !revealed.has(current.id)) {
+      revealed.add(current.id)
+      options.onReveal?.(current)
+    }
+  }
+
+  /**
+   * Fires at EndsAt on the server clock. The timeout was computed with the offset known then;
+   * if the offset moved since (a late `hello`), check again and wait the rest.
+   */
+  function armReveal(current: Spin) {
+    clearTimeout(revealTimer)
+    const wait = spinEndsAt(current) - now()
+    revealTimer = setTimeout(
+      () => {
+        if (playing !== current) return
+        if (now() < spinEndsAt(current)) armReveal(current)
+        else rest(current)
+      },
+      Math.max(0, wait),
+    )
   }
 
   function frame() {
@@ -92,6 +119,8 @@ export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinP
 
   function play(next: Spin | null) {
     stop()
+    // The same spin played again (clock change) keeps its phase, so it can still reveal.
+    const replaying = !!next && playing?.id === next.id && phase.value === 'spinning'
     playing = next
     if (!next) {
       phase.value = 'idle'
@@ -102,13 +131,13 @@ export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinP
     const t = now()
     const endsAt = spinEndsAt(next)
     if (t >= endsAt) {
-      phase.value = 'idle' // joined after the end: no reveal event
+      if (!replaying) phase.value = 'idle' // joined after the end: no reveal event
       rest(next)
       return
     }
     phase.value = 'spinning'
     // The reveal fires at EndsAt even while the tab is hidden (no animation frames then).
-    revealTimer = setTimeout(() => rest(next), endsAt - t)
+    armReveal(next)
     if (options.reducedMotion?.value) {
       options.onFrame({ p: 0, rotation: startDegOf(next), elapsedMs: t - next.startAtMs })
       tick()
@@ -125,7 +154,17 @@ export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinP
     { immediate: true },
   )
 
-  if (getCurrentScope()) onScopeDispose(stop)
+  // A late `hello` changes the clock: replay from the corrected progress.
+  const subscribeClock = options.onClockChange ?? (options.now ? undefined : onServerClockChange)
+  const stopClock = subscribeClock?.(() => {
+    if (playing) play(playing)
+  })
+
+  if (getCurrentScope())
+    onScopeDispose(() => {
+      stop()
+      stopClock?.()
+    })
 
   return {
     phase: readonly(phase),
