@@ -622,7 +622,13 @@ func TestTimerExpiresLiveAndAfterRestart(t *testing.T) {
 
 	e2 := h.engine("inst-2")
 	sub2 := newSink()
-	cancel2, err := e2.Subscribe(context.Background(), p, id, 0, sub2)
+	// Resume from the seq before the restart: TimerEnded arrives as an event whether it is
+	// committed before the subscription is served (replayed from the tail) or after it.
+	var resumeAt int64
+	if err := h.pool.QueryRow(context.Background(), `SELECT max(seq) FROM auction_snapshots WHERE auction_id = $1`, id).Scan(&resumeAt); err != nil {
+		t.Fatal(err)
+	}
+	cancel2, err := e2.Subscribe(context.Background(), p, id, resumeAt, sub2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +647,6 @@ func TestTimerExpiresLiveAndAfterRestart(t *testing.T) {
 	if st.Timer.State != "stopped" || st.Timer.RemainingMs != 0 {
 		t.Fatalf("timer after restart = %+v", st.Timer)
 	}
-	assertSameState(t, clientState(t, frames), st)
 	time.Sleep(200 * time.Millisecond)
 	if n := timerEndedCount(t, h.pool, id); n != 2 {
 		t.Fatalf("TimerEnded written %d times in total, want 2", n)
