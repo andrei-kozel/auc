@@ -14,7 +14,7 @@ This is the delivery plan for **auc** (working name). Each milestone is somethin
 | # | Milestone | Outcome | Depends on | Status |
 | --- | --- | --- | --- | --- |
 | M0 | Foundations | Repo, CI, local dev, architecture, design system, Twitch login | — | ✅ |
-| M1 | Live auction core | One streamer runs an auction with manual bids, timer and top-bid winner | M0 | ⬜ |
+| M1 | Live auction core | One streamer runs an auction with manual bids, timer and top-bid winner | M0 | ✅ |
 | M2 | Wheel | Weighted wheel picks a winner, random drawn on the server | M1 | ⬜ |
 | M3 | First integration | Twitch channel-point bids arrive in the queue with no browser open | M1 | ⬜ |
 | M4 | Moderators | Invite links, permissions, event log, undo and rollback | M1 | ⬜ |
@@ -79,21 +79,25 @@ M2, M3 and M4 can run in parallel once M1 is done. The first target is **M0–M3
 
 **Goal:** a streamer runs a full auction by hand. The state lives on the server and appears live in every open tab.
 
-- [ ] M1-01 Auction aggregate on the server: lots, bid records, pending queue (see *Bid data model*)
-- [ ] M1-02 Commands: add/rename/delete lot, add manual bid, place pending bid into lot, create lot from bid
-- [ ] M1-03 Server-side timer stored as an end time: start, pause, reset, ±step, ×2, set exact time; auto-extend rules
-- [ ] M1-04 WebSocket: snapshot on connect, then ordered deltas; reconnect with resume
-- [ ] M1-05 Auction board UI (desktop): lot table, totals, winning chance, search, pin, bid queue with drag-to-lot
-- [ ] M1-06 Split bid (amounts, %, even, `#lot`) and merge lots, with bid records preserved
-- [ ] M1-07 Locked-percentage lots
-- [ ] M1-08 End auction by top bid; auction moves to history
-- [ ] M1-09 Auction types (Games, Movies, Series, Anime, Videos, Other, custom)
-- [ ] M1-10 Save/load/import/export auctions
-- [ ] M1-11 Hotkeys and basic appearance settings (theme, accent colour)
-- [ ] M1-12 Limits: one live auction per streamer, 10,000 bids per auction
-- [ ] M1-13 English and Russian translations; no hard-coded UI text
+- [x] M1-01 Auction aggregate on the server: lots, bid records, pending queue (see *Bid data model*)
+- [x] M1-02 Commands: add/rename/delete lot, add manual bid, place pending bid into lot, create lot from bid
+- [x] M1-03 Server-side timer stored as an end time: start, pause, reset, ±step, ×2, set exact time; auto-extend rules
+- [x] M1-04 WebSocket: snapshot on connect, then ordered deltas; reconnect with resume
+- [x] M1-05 Auction board UI (desktop): lot table, totals, winning chance, search, pin, bid queue with drag-to-lot
+- [x] M1-06 Split bid (amounts, %, even, `#lot`) and merge lots, with bid records preserved
+- [x] M1-07 Locked-percentage lots
+- [x] M1-08 End auction by top bid; auction moves to history
+- [x] M1-09 Auction types (Games, Movies, Series, Anime, Videos, Other, custom)
+- [x] M1-10 Save/load/import/export auctions
+- [x] M1-11 Hotkeys and basic appearance settings (theme, accent colour)
+- [x] M1-12 Limits: one live auction per streamer, 10,000 bids per auction
+- [x] M1-13 English and Russian translations; no hard-coded UI text
 
 **Done when:** two browser tabs show the same auction live, a server restart loses nothing, and every lot total equals the sum of its bids.
+
+**Status (2026-11-21): done.** Built to [`docs/architecture/m1-design.md`](docs/architecture/m1-design.md) (§11 product decisions, §12 changes after review and QA). Domain, platform and frontend were reviewed independently; the realtime code was re-reviewed after merging the M0 review fixes. Two QA rounds in a real browser against the real stack passed every story and all three *Done when* checks (two tabs in sync within ~40 ms; SIGKILL and SIGTERM restarts lose nothing and the timer keeps its deadline; `/verify` and manual sums agree).
+- Product decisions: lowering a lot adds a negative manual bid; ending without a winner is allowed and stays private; saves keep lot names and totals; one live auction per streamer on every plan; an auction can only end with an empty bid queue (nothing carries over); *Hide amounts* also hides chances.
+- Follow-ups: an app-level WebSocket `ping`/`pong` (the client currently probes with a re-subscribe); a timer field that tells expiry from a manual stop (the client infers "time's up"); per-lot types survive export → import (today lots take the auction's type); Firefox not yet tested; GDPR note for M8 — lot names created from bid messages stay in the event log.
 
 ## M2 — Wheel
 
