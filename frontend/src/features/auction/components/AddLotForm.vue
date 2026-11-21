@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, AInput } from '@/shared/ui'
+import { AButton, AInput, ASpinner } from '@/shared/ui'
 import { MaxLotNameLength } from '@/shared/api/contract'
 import { useCommand } from '../useCommand'
 import { checkAmount } from '../amountInput'
@@ -26,12 +26,18 @@ async function submit() {
   if (nameError.value || amountCheck.value.error) return
   const payload: { name: string; amount?: number } = { name: name.value.trim() }
   if (amountCheck.value.value) payload.amount = amountCheck.value.value
-  const result = await run('lot.add', payload)
-  if (!result) return
+  // Clear at once so the next lot can be typed (and sent) while this one is in flight.
+  const sent = { name: name.value, amount: amount.value }
   name.value = ''
   amount.value = ''
   submitted.value = false
   nameInput.value?.focus()
+  const result = await run('lot.add', payload)
+  // Failed: give the text back, unless the user has started typing the next lot.
+  if (!result && name.value === '' && amount.value === '') {
+    name.value = sent.name
+    amount.value = sent.amount
+  }
 }
 
 defineExpose({ focus: () => nameInput.value?.focus() })
@@ -71,9 +77,11 @@ defineExpose({ focus: () => nameInput.value?.focus() })
         data-test="add-lot-amount"
       />
     </div>
-    <AButton type="submit" size="sm" icon-start="plus" :loading="busy" data-test="add-lot-submit">
+    <!-- Never disabled while busy: Enter must keep working for quick successive adds. -->
+    <AButton type="submit" size="sm" icon-start="plus" data-test="add-lot-submit">
       {{ t('lots.submit') }}
     </AButton>
+    <ASpinner v-if="busy" :size="14" :label="t('lots.adding')" class="add-lot__busy" />
   </form>
 </template>
 
@@ -90,6 +98,10 @@ defineExpose({ focus: () => nameInput.value?.focus() })
 
 .add-lot__name {
   flex: 1 1 240px;
+}
+
+.add-lot__busy {
+  align-self: center;
 }
 
 .add-lot__amount {

@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from '@/shared/ui'
 import type { CommandPayloads, CommandResult, CommandType } from '@/shared/api/contract'
@@ -17,14 +17,16 @@ export function useCommand() {
   const toast = useToast()
   const { t } = useI18n()
   const fmt = useFormat()
-  const busy = ref(false)
+  /** Commands of this control still in flight (several may be: e.g. quick adds). */
+  const pending = ref(0)
+  const busy = computed(() => pending.value > 0)
 
   async function run<T extends CommandType>(
     type: T,
     payload: CommandPayloads[T],
     options: SendOptions & { errors?: Record<string, string> } = {},
   ): Promise<CommandResult | undefined> {
-    busy.value = true
+    pending.value += 1
     try {
       return await store.send(type, payload, options)
     } catch (error) {
@@ -35,7 +37,7 @@ export function useCommand() {
       })
       return undefined
     } finally {
-      busy.value = false
+      pending.value -= 1
     }
   }
 

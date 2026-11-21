@@ -164,6 +164,7 @@ const ru: MessageSchema = {
     connectionLabel: 'Обновления: {status}',
   },
   lots: {
+    adding: 'Отправляем…',
     dropHereHidden: 'Отпустите, чтобы добавить сюда',
     title: 'Лоты',
     tableCaption: 'Лоты этого аукциона',

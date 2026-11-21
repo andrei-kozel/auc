@@ -165,6 +165,7 @@ const en = {
     connectionLabel: 'Live updates: {status}',
   },
   lots: {
+    adding: 'Sending…',
     dropHereHidden: 'Drop to add here',
     title: 'Lots',
     tableCaption: 'Lots of this auction',
