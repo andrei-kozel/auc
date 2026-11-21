@@ -13,7 +13,7 @@ import {
   useToast,
 } from '@/shared/ui'
 import { MaxBidsPerAuction, MaxSaveNameLength } from '@/shared/api/contract'
-import { useFormat } from '@/shared/i18n/format'
+import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
@@ -54,6 +54,16 @@ const fileTitle = ref('')
 const fileName = ref('')
 const list = ref('')
 const csvText = ref('')
+/**
+ * A CSV file read while amounts are hidden: kept here instead of in the visible text box, where
+ * its amounts would be readable on stream (QA BUG-B). Typing into the box replaces it.
+ */
+const csvFile = ref<{ name: string; text: string } | null>(null)
+/** The CSV being imported: the hidden file's text, else what is in the box. */
+const csvSource = computed(() => csvFile.value?.text ?? csvText.value)
+watch(csvText, (text) => {
+  if (text !== '') csvFile.value = null
+})
 const nameColumn = ref<string>('0')
 const costColumn = ref<string>('none')
 const header = ref(false)
@@ -79,6 +89,7 @@ watch(open, (isOpen) => {
   fileName.value = ''
   list.value = ''
   csvText.value = ''
+  csvFile.value = null
   header.value = false
   readError.value = false
   tooBig.value = false
@@ -93,16 +104,24 @@ const tabs = computed(() => [
 ])
 
 const textTooBig = computed(
-  () => list.value.length > MaxImportBytes || csvText.value.length > MaxImportBytes,
+  () => list.value.length > MaxImportBytes || csvSource.value.length > MaxImportBytes,
 )
 const csvRows = computed(() =>
-  csvText.value.trim() && csvText.value.length <= MaxImportBytes ? parseCsv(csvText.value) : [],
+  csvSource.value.trim() && csvSource.value.length <= MaxImportBytes
+    ? parseCsv(csvSource.value)
+    : [],
 )
 const columnCount = computed(() => csvRows.value.reduce((n, row) => Math.max(n, row.length), 0))
+/** A column's first cell as a hint; numbers are masked while amounts are hidden. */
+function columnSample(cell: string): string {
+  if (hideAmounts.value && /\d/.test(cell)) return maskedAmount
+  return cell.slice(0, 24)
+}
+
 const columnOptions = computed(() =>
   Array.from({ length: columnCount.value }, (_, i) => ({
     value: String(i),
-    label: t('importLots.column', { n: i + 1, sample: (csvRows.value[0]?.[i] ?? '').slice(0, 24) }),
+    label: t('importLots.column', { n: i + 1, sample: columnSample(csvRows.value[0]?.[i] ?? '') }),
   })),
 )
 const costOptions = computed(() => [
@@ -202,7 +221,13 @@ async function readFile(event: Event, kind: 'file' | 'csv') {
         saveName.value = truncate(fileTitle.value, MaxSaveNameLength)
     } else {
       columnsTouched.value = false
-      csvText.value = text
+      if (hideAmounts.value) {
+        csvText.value = ''
+        csvFile.value = { name: file.name, text }
+      } else {
+        csvFile.value = null
+        csvText.value = text
+      }
     }
   } catch {
     readError.value = true
@@ -306,6 +331,14 @@ async function runImport() {
               :rows="5"
               data-test="import-csv"
             />
+            <p v-if="csvFile" class="import__muted" role="status" data-test="import-csv-loaded">
+              {{
+                t('importLots.csvFileLoaded', {
+                  name: csvFile.name,
+                  rows: fmt.count('rows', csvRows.length),
+                })
+              }}
+            </p>
             <div v-if="columnCount > 0" class="import__columns">
               <ASelect
                 v-model="nameColumn"

@@ -602,6 +602,7 @@ const ru: MessageSchema = {
     listPlaceholder: 'Elden Ring, 1500\nHades II\nFrieren, 300',
     csvLabel: 'Файл CSV',
     csvPaste: 'или вставьте текст CSV',
+    csvFileLoaded: 'Загружен {name} ({rows}). Пока суммы скрыты, его содержимое не показывается.',
     nameColumn: 'Столбец с названием',
     costColumn: 'Столбец с суммой',
     noCost: 'Без суммы (0)',
@@ -887,6 +888,7 @@ const ru: MessageSchema = {
     bidRecords: '{n} запись о ставке | {n} записи о ставках | {n} записей о ставках',
     contributors: '{n} участник | {n} участника | {n} участников',
     moreProblems: 'и ещё {n} проблема | и ещё {n} проблемы | и ещё {n} проблем',
+    rows: '{n} строка | {n} строки | {n} строк',
   },
 }
 

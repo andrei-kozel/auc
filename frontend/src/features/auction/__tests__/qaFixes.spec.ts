@@ -431,6 +431,32 @@ describe('hide amounts covers every dialog and label (M1 review H9)', () => {
     expect(preview).not.toMatch(/1,500|2,200|700/)
   })
 
+  it('a CSV file read while hidden stays out of the visible text box (QA BUG-B)', async () => {
+    const { wrapper } = await mountBoard({ settings: hidden })
+    await wrapper.get('[data-test="tools-import"]').trigger('click')
+    await flushPromises()
+    ;[...document.querySelectorAll<HTMLElement>('[role="tab"]')]
+      .find((t) => t.textContent?.trim() === 'CSV')
+      ?.click()
+    await flushPromises()
+    const input = document.querySelector<HTMLInputElement>('[data-test="import-csv-file"]')!
+    Object.defineProperty(input, 'files', {
+      value: [new File(['name,cost\nElden Ring,1500\nHades,700'], 'lots.csv')],
+    })
+    input.dispatchEvent(new Event('change'))
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-test="import-csv-loaded"]')).not.toBeNull(),
+    )
+    const box = document.querySelector<HTMLTextAreaElement>('textarea[data-test="import-csv"]')!
+    expect(box.value).toBe('')
+    expect(document.querySelector('[data-test="import-csv-loaded"]')?.textContent).toContain(
+      'lots.csv (3 rows)',
+    )
+    const dialog = document.querySelector('[role="dialog"]')?.textContent ?? ''
+    expect(dialog).not.toMatch(/1500|1,500|700/)
+    expect(document.querySelector('[data-test="import-preview"]')?.textContent).toContain('2 lots')
+  })
+
   it('queued bids keep the amount out of their label, the place menu and drag data', async () => {
     const { wrapper } = await mountBoard({ settings: hidden })
     const card = wrapper.findAll('[data-test="bid-card"]')[0]!

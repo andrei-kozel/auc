@@ -599,6 +599,7 @@ const en = {
     listPlaceholder: 'Elden Ring, 1500\nHades II\nFrieren, 300',
     csvLabel: 'CSV file',
     csvPaste: 'or paste CSV text',
+    csvFileLoaded: 'Loaded {name} ({rows}). Its contents stay hidden while amounts are hidden.',
     nameColumn: 'Name column',
     costColumn: 'Cost column',
     noCost: 'No cost (0)',
@@ -883,6 +884,7 @@ const en = {
     bidRecords: '{n} bid record | {n} bid records',
     contributors: '{n} contributor | {n} contributors',
     moreProblems: 'and {n} more problem | and {n} more problems',
+    rows: '{n} row | {n} rows',
   },
 }
 

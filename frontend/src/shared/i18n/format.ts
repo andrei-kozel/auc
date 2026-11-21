@@ -60,7 +60,8 @@ export function formatTime(value: string | number | Date, locale: string): strin
 /** What a hidden amount shows: always the same width. */
 export const maskedAmount = '•••••'
 
-export type CountKind = 'lots' | 'bids' | 'bidRecords' | 'contributors' | 'moreProblems' | 'items'
+export type CountKind =
+  'lots' | 'bids' | 'bidRecords' | 'contributors' | 'moreProblems' | 'items' | 'rows'
 
 /** Locale-aware formatters bound to the current UI language. */
 export function useFormat() {
