@@ -490,6 +490,7 @@ const ru: MessageSchema = {
     endedAt: 'Завершён {date}',
     winner: 'Победитель: {name} · {amount} б.',
     winnerHidden: 'Победитель: {name}',
+    settingsFailed: 'Не удалось загрузить настройки, поэтому суммы и шансы скрыты.',
     noWinner: 'Без победителя',
     counts: '{lots} · {bids} · {total} б.',
     loadMoreFailed: 'Не удалось загрузить ещё аукционы.',
@@ -782,6 +783,12 @@ const ru: MessageSchema = {
     copyFromAuction: 'Скопировать лоты аукциона',
     copyTitle: 'Заменить список?',
     copyDescription: 'Ваши записи ({items}) заменятся лотами аукциона с очками ({lots}).',
+    copyHidden:
+      'Скрытие сумм включено: скопированные суммы останутся скрытыми здесь и на колесе. Чтобы их править, включите «Показать суммы».',
+    showAmounts: 'Показать суммы',
+    showAmountsHint:
+      'Только в этом списке и только пока вы на этой странице. Зрители трансляции их увидят.',
+    amountHiddenLabel: 'Баллы записи {n} (скрыты)',
     copyConfirm: 'Заменить',
     copied: 'Скопировано из аукциона: {lots}.',
     nothingToCopy: 'Ни у одного лота аукциона пока нет очков.',

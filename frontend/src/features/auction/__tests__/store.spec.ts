@@ -324,4 +324,20 @@ describe('auction store', () => {
     emitAuctionAnnouncement({ auctionId: 'auc-2', status: 'live' })
     expect(requests).toHaveLength(0)
   })
+
+  it('a failed create() does not strand an in-flight load() in loading (review)', async () => {
+    const current = deferred<Response>()
+    mockFetch((request) =>
+      request.method === 'POST'
+        ? json(409, { code: 'live_auction_exists', message: 'x' })
+        : current.promise,
+    )
+    const store = useAuctionStore()
+    const loading = store.load()
+    await expect(store.create({ name: 'x', type: 'games' })).rejects.toBeDefined()
+    current.resolve(json(200, { auction: summary }))
+    await loading
+    expect(store.current?.id).toBe('auc-1')
+    expect(fake.subscriptions.has('auc-1')).toBe(true)
+  })
 })

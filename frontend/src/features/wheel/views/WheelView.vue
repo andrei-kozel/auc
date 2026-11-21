@@ -90,7 +90,9 @@ const sourceOptions = computed(() => [
 const isAuction = computed(() => sourceModel.value === 'auction')
 
 const wheelSettings = computed(() => settingsStore.settings.wheel)
-const hideAmounts = computed(() => isAuction.value && settingsStore.settings.display.hideAmounts)
+// One rule for both wheels: chances reveal the standings (the own list may hold a blind
+// auction's copied totals).
+const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
 
 // ── the spin being played ──
 const activeSpin = computed<Spin | null>(() => (isAuction.value ? auction.spin : own.spin))

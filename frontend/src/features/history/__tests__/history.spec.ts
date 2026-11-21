@@ -382,4 +382,39 @@ describe('history', () => {
       expect(wrapper.get('[data-test="history-item"]').text()).toContain('Winner: Catan · 900 pts')
     })
   })
+
+  it('explains hidden amounts when the settings failed, and retries them (review)', async () => {
+    let fail = true
+    mockApi({
+      'GET /api/v1/settings': () =>
+        fail ? json(503, { code: 'unavailable', message: 'x' }) : json(200, defaultSettings()),
+      'GET /api/v1/auctions?status=ended&limit=20': () =>
+        json(200, { items: [ended('a1', 'Friday')] }),
+    })
+    const { wrapper } = await mountView(HistoryListView, '/history', { me })
+    await flushPromises()
+    expect(wrapper.get('[data-test="history-settings-error"]').text()).toContain(
+      'amounts and chances stay hidden',
+    )
+    expect(wrapper.get('[data-test="history-item"]').text()).not.toContain('900')
+    fail = false
+    await wrapper.get('[data-test="history-settings-error"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="history-settings-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="history-item"]').text()).toContain('Winner: Catan · 900 pts')
+  })
+
+  it('shows the same notice on the result page', async () => {
+    mockApi({
+      'GET /api/v1/settings': () => json(503, { code: 'unavailable', message: 'x' }),
+      'GET /api/v1/auctions/a1': () =>
+        json(200, state({ seq: 2, auction: meta({ id: 'a1', status: 'ended' }) })),
+    })
+    const { wrapper } = await mountView(AuctionResultView, '/history/a1', {
+      me,
+      props: { id: 'a1' },
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="history-settings-error"]').exists()).toBe(true)
+  })
 })

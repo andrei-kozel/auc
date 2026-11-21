@@ -23,7 +23,7 @@ const store = useAuctionStore()
 const { run, busy } = useCommand()
 
 const settings = useSettingsStore()
-const hideAmounts = computed(() => settings.settings.display.hideAmounts)
+const hideAmounts = computed(() => settings.effectiveHideAmounts)
 
 const none = '__none__'
 const choice = ref<string>(none)

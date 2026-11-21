@@ -4,7 +4,7 @@
  * `settings` realtime message), saved with optimistic concurrency on `version`.
  */
 import { defineStore } from 'pinia'
-import { onScopeDispose, ref, shallowRef } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { api, isApiError } from '@/shared/api/http'
 import { CodeConflict } from '@/shared/api/generated/dto'
 import { onSettingsChanged } from '@/shared/api/ws'
@@ -72,6 +72,14 @@ export const useSettingsStore = defineStore('settings', () => {
   const settings = shallowRef<Settings>(defaultSettings())
   const status = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const saving = ref(false)
+  /**
+   * Whether amounts and chances are hidden right now: the setting, and also while the settings are
+   * not known (still loading, or failed to load), so a blind auction never shows its numbers by
+   * accident. Every screen reads this, never `display.hideAmounts` directly.
+   */
+  const effectiveHideAmounts = computed(
+    () => status.value !== 'ready' || settings.value.display.hideAmounts,
+  )
   let pending: Promise<void> | null = null
   /** Saves run one after another, so each starts from the version the previous one produced. */
   let queue: Promise<unknown> = Promise.resolve()
@@ -164,5 +172,5 @@ export const useSettingsStore = defineStore('settings', () => {
   })
   onScopeDispose(stopListening)
 
-  return { settings, status, saving, load, ensureLoaded, update, save }
+  return { settings, status, saving, effectiveHideAmounts, load, ensureLoaded, update, save }
 })

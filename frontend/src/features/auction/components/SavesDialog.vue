@@ -32,7 +32,7 @@ const toast = useToast()
 const store = useAuctionStore()
 const load = useCommand()
 /** Blind auction: totals of saves (the autosave holds the live table) are masked too. */
-const hideAmounts = computed(() => useSettingsStore().settings.display.hideAmounts)
+const hideAmounts = computed(() => useSettingsStore().effectiveHideAmounts)
 
 const saves = shallowRef<SaveSummary[]>([])
 const status = ref<'loading' | 'ready' | 'error'>('loading')

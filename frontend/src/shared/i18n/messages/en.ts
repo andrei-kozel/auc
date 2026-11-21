@@ -489,6 +489,7 @@ const en = {
     endedAt: 'Ended {date}',
     winner: 'Winner: {name} · {amount} pts',
     winnerHidden: 'Winner: {name}',
+    settingsFailed: 'Your settings couldn’t be loaded, so amounts and chances stay hidden.',
     noWinner: 'No winner',
     counts: '{lots} · {bids} · {total} pts',
     loadMoreFailed: 'Couldn’t load more auctions.',
@@ -779,6 +780,12 @@ const en = {
     copyFromAuction: 'Copy lots from the auction',
     copyTitle: 'Replace your list?',
     copyDescription: 'Your {items} are replaced with the {lots} of the auction that have points.',
+    copyHidden:
+      'Hide amounts is on: the copied amounts stay masked here and on the wheel. Use “Show amounts” to edit them.',
+    showAmounts: 'Show amounts',
+    showAmountsHint:
+      'Only in this list and only until you leave the page. Viewers of your stream would see them.',
+    amountHiddenLabel: 'Points of entry {n} (hidden)',
     copyConfirm: 'Replace',
     copied: 'Copied {lots} from the auction.',
     nothingToCopy: 'No lot in the auction has points yet.',

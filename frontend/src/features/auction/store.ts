@@ -74,6 +74,8 @@ export const useAuctionStore = defineStore('auction', () => {
   let retryAttempt = 0
   let lastResubscribeAt = 0
   let loadGeneration = 0
+  /** Bumped by leave(): a create() answering after the user left must not subscribe. */
+  let leaves = 0
   /** Bumped on every follow/leave so late callbacks of an old subscription are ignored. */
   let generation = 0
 
@@ -269,10 +271,11 @@ export const useAuctionStore = defineStore('auction', () => {
 
   /** Creates an auction and follows it. Rejects with ApiError (e.g. live_auction_exists). */
   async function create(request: CreateAuctionRequest): Promise<AuctionSummary> {
-    const mine = ++loadGeneration
+    const left = leaves
     const summary = await api.post<AuctionSummary>('/api/v1/auctions', request)
-    // The user left the board (or something else was followed) meanwhile: do not subscribe.
-    if (mine === loadGeneration) follow(summary)
+    // The user left the board meanwhile: do not subscribe. (follow() itself makes a load() still
+    // in flight drop its answer; a failed POST leaves any such load alone.)
+    if (left === leaves) follow(summary)
     return summary
   }
 
@@ -289,6 +292,7 @@ export const useAuctionStore = defineStore('auction', () => {
 
   /** Stops following (leaving the board). */
   function leave(): void {
+    leaves += 1
     loadGeneration += 1
     retryAttempt = 0
     unsubscribe()

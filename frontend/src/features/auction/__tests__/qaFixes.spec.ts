@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
-import { json, lastOf, stubLocalStorage } from '@/__tests__/fetchMock'
+import { deferred, json, lastOf, stubLocalStorage } from '@/__tests__/fetchMock'
+import { defaultSettings } from '@/features/settings/store'
 import type { AuctionSummary } from '@/shared/api/contract'
 import { cleanup, commands, mountBoard, page } from './boardHarness'
 import { bid, lot, meta, sampleState, state, timer } from '../__fixtures__/builders'
@@ -642,5 +643,31 @@ describe('focus after deleting a lot from its own menu (review follow-up to M27)
     expect(document.activeElement).not.toBe(document.body)
     expect(rows()[1]!.element.contains(document.activeElement)).toBe(true)
     expect(rows()[1]!.attributes('data-lot-id')).toBe('lot-3')
+  })
+})
+
+describe('amounts stay hidden until the settings are known (review)', () => {
+  it('a board whose settings failed to load masks amounts and chances', async () => {
+    const { wrapper } = await mountBoard({
+      routes: { 'GET /api/v1/settings': () => json(503, { code: 'unavailable', message: 'x' }) },
+    })
+    expect(wrapper.findAll('[data-test="lot-total"]').map((n) => n.text())).toEqual([
+      '•••••',
+      '•••••',
+      '•••••',
+      '•••••',
+    ])
+    expect(wrapper.findAll('[data-test="lot-chance"]').every((c) => c.text() === '•••')).toBe(true)
+  })
+
+  it('shows them once the settings say amounts are visible', async () => {
+    const settings = deferred<Response>()
+    const { wrapper } = await mountBoard({
+      routes: { 'GET /api/v1/settings': () => settings.promise },
+    })
+    expect(wrapper.findAll('[data-test="lot-total"]')[0]?.text()).toBe('•••••')
+    settings.resolve(json(200, defaultSettings()))
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="lot-total"]')[0]?.text()).not.toBe('•••••')
   })
 })

@@ -40,7 +40,7 @@ const { t } = useI18n()
 const fmt = useFormat()
 const { run, busy } = useCommand()
 const toast = useToast()
-const hideAmounts = computed(() => useSettingsStore().settings.display.hideAmounts)
+const hideAmounts = computed(() => useSettingsStore().effectiveHideAmounts)
 const uid = useId()
 const whyId = `split-why-${uid}`
 

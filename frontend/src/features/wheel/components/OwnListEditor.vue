@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, AIconButton, AInput, AModal, ATextarea, useToast } from '@/shared/ui'
+import { AButton, AIconButton, AInput, AModal, ASwitch, ATextarea, useToast } from '@/shared/ui'
 import { MaxBidAmount, MaxWheelItems, type WheelItem } from '@/shared/api/contract'
 import { parseAmount } from '@/shared/lib/amount'
-import { useFormat } from '@/shared/i18n/format'
+import { maskedAmount, useFormat } from '@/shared/i18n/format'
+import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '@/features/auction/store'
 import { useCommand } from '@/features/auction/useCommand'
 import { useOwnWheelStore } from '../store'
@@ -32,6 +33,15 @@ const toast = useToast()
 const wheel = useOwnWheelStore()
 const auction = useAuctionStore()
 const addCommand = useCommand()
+const settings = useSettingsStore()
+
+/**
+ * Hide amounts covers the own list too: amounts copied from a blind auction would reveal its
+ * standings. "Show amounts" unmasks them in this editor only, for editing; it is off whenever
+ * the page is opened again.
+ */
+const showAmounts = ref(false)
+const masked = computed(() => settings.effectiveHideAmounts && !showAmounts.value)
 
 const items = computed(() => wheel.items)
 const room = computed(() => Math.max(0, MaxWheelItems - items.value.length))
@@ -226,7 +236,13 @@ function copyFromAuction() {
     toast.show({ message: t('ownList.nothingToCopy') })
     return
   }
-  if (items.value.length > 0 || copyTruncated.value > 0 || copyClamped.value > 0)
+  // With amounts hidden, always ask: the dialog says the copied amounts stay masked.
+  if (
+    items.value.length > 0 ||
+    copyTruncated.value > 0 ||
+    copyClamped.value > 0 ||
+    settings.effectiveHideAmounts
+  )
     asking.value = 'copy'
   else doCopy()
 }
@@ -365,7 +381,15 @@ const status = computed(() => {
               />
             </td>
             <td class="own__num">
+              <span
+                v-if="masked"
+                class="own__cell own__cell--num own__cell--masked a-num a-hidden-amount"
+                :aria-label="t('ownList.amountHiddenLabel', { n: index + 1 })"
+                data-test="own-amount-masked"
+                >{{ maskedAmount }}</span
+              >
               <input
+                v-else
                 class="own__cell own__cell--num a-num"
                 :value="item.amount"
                 inputmode="numeric"
@@ -404,14 +428,21 @@ const status = computed(() => {
         }}
       </AButton>
     </div>
-    <p class="own__total a-num">
+    <p class="own__total a-num" data-test="own-total">
       {{
         t('ownList.total', {
           items: fmt.count('items', items.length),
-          total: fmt.num(wheel.total),
+          total: fmt.amount(wheel.total, masked),
         })
       }}
     </p>
+    <ASwitch
+      v-if="settings.effectiveHideAmounts"
+      v-model="showAmounts"
+      :label="t('ownList.showAmounts')"
+      :description="t('ownList.showAmountsHint')"
+      data-test="own-show-amounts"
+    />
 
     <details class="own__import">
       <summary>{{ t('ownList.pasteTitle') }}</summary>
@@ -529,6 +560,9 @@ const status = computed(() => {
                 lots: fmt.count('lots', auctionItems.length),
               })
             }}
+          </p>
+          <p v-if="settings.effectiveHideAmounts" data-test="own-copy-hidden">
+            {{ t('ownList.copyHidden') }}
           </p>
           <p v-if="copyTruncated" class="own__warning" data-test="own-copy-truncated">
             {{
@@ -748,6 +782,11 @@ const status = computed(() => {
 
 .own__cell--num {
   text-align: right;
+}
+
+.own__cell--masked {
+  display: block;
+  user-select: none;
 }
 
 .own__import summary {

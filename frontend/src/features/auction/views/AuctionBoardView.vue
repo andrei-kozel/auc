@@ -69,6 +69,8 @@ useFitToViewport(side, {
 })
 
 const display = computed(() => settingsStore.settings.display)
+/** Amounts and chances hidden (also while the settings are unknown). */
+const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
 const readonly = computed(() => store.phase !== 'live')
 /** Lots being renamed inline stay visible even if they stop matching the search. */
 const editingIds = ref<ReadonlySet<string>>(new Set())
@@ -138,7 +140,7 @@ async function dropBid(lotId: string, bidId: string) {
   const result = await place.run('queue.place', { bidId, lotId })
   if (result && lot && bid)
     toast.show({
-      message: display.value.hideAmounts
+      message: hideAmounts.value
         ? t('queue.placedToastHidden', { name: lot.name })
         : t('queue.placedToast', { amount: fmt.num(bid.amount ?? 0), name: lot.name }),
       tone: 'success',
@@ -258,7 +260,7 @@ watch(
           <strong>{{ t('ended.title') }}</strong>
           {{
             winner?.lotName
-              ? display.hideAmounts
+              ? hideAmounts
                 ? winner.method === 'wheel'
                   ? t('ended.winnerWheelHidden', { name: winner.lotName })
                   : t('ended.winnerHidden', { name: winner.lotName })
@@ -279,7 +281,7 @@ watch(
           </template>
         </ABanner>
 
-        <BoardSummary :hide-amounts="display.hideAmounts" />
+        <BoardSummary :hide-amounts="hideAmounts" />
 
         <template v-if="store.isLive && store.live.limits">
           <ABanner
@@ -335,7 +337,7 @@ watch(
               v-if="visible.length"
               :lots="visible"
               :show-chances="display.showChances"
-              :hide-amounts="display.hideAmounts"
+              :hide-amounts="hideAmounts"
               :readonly="readonly"
               :static="store.lotCount > 100"
               @drop-bid="dropBid"
@@ -382,7 +384,7 @@ watch(
               :bids="sortedQueue"
               :sort="display.queueSort"
               :readonly="readonly"
-              :hide-amounts="display.hideAmounts"
+              :hide-amounts="hideAmounts"
               @update:sort="setQueueSort"
               @split="(bid) => openSplit(bid.id)"
             />
@@ -392,7 +394,7 @@ watch(
         <LotBidsDialog
           v-model:open="bidsOpen"
           :lot="bidsLotId ? store.live.lots[bidsLotId] : undefined"
-          :hide-amounts="display.hideAmounts"
+          :hide-amounts="hideAmounts"
           :readonly="readonly"
         />
         <EndAuctionDialog v-model:open="endOpen" @go-to-queue="queue?.focusQueue()" />

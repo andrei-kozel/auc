@@ -18,7 +18,7 @@ const open = defineModel<boolean>('open', { default: false })
 const { t } = useI18n()
 const fmt = useFormat()
 const { run, busy } = useCommand()
-const hideAmounts = computed(() => useSettingsStore().settings.display.hideAmounts)
+const hideAmounts = computed(() => useSettingsStore().effectiveHideAmounts)
 
 const query = ref('')
 const selected = ref<Set<string>>(new Set())

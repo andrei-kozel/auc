@@ -21,9 +21,12 @@ const settingsStore = useSettingsStore()
  * Hide amounts covers history too (product owner): amounts and chances are masked while the
  * setting is on, and until the settings are known, so a blind auction never flashes its numbers.
  */
-const hideAmounts = computed(
-  () => settingsStore.status !== 'ready' || settingsStore.settings.display.hideAmounts,
-)
+const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
+
+/** Settings could not be loaded: amounts stay hidden; the banner says why and retries. */
+function retrySettings() {
+  void settingsStore.load().catch(() => {})
+}
 
 const items = shallowRef<AuctionSummary[]>([])
 const cursor = ref<string | undefined>()
@@ -80,6 +83,20 @@ onMounted(() => {
         <h1 class="a-text-h1">{{ t('history.title') }}</h1>
         <p class="history__lead">{{ t('history.lead') }}</p>
       </header>
+
+      <ABanner
+        v-if="settingsStore.status === 'error'"
+        tone="warning"
+        compact
+        data-test="history-settings-error"
+      >
+        {{ t('history.settingsFailed') }}
+        <template #actions>
+          <AButton variant="secondary" size="sm" @click="retrySettings">{{
+            t('common.retry')
+          }}</AButton>
+        </template>
+      </ABanner>
 
       <section
         v-if="status === 'loading'"

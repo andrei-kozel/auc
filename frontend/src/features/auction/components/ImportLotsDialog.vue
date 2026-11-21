@@ -41,7 +41,7 @@ const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
 const command = useCommand()
-const hideAmounts = computed(() => useSettingsStore().settings.display.hideAmounts)
+const hideAmounts = computed(() => useSettingsStore().effectiveHideAmounts)
 
 type Source = 'file' | 'list' | 'csv'
 type Destination = 'append' | 'replace' | 'save'
