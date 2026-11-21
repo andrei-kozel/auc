@@ -1,0 +1,196 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
+import { AAvatar, AIcon, ALogo, type IconName } from '@/shared/ui'
+import { useAuthStore } from '@/features/auth/store'
+
+/**
+ * Page frame for signed-in pages: the navigation rail from the board design and a main area.
+ * `wide` lets the board use the full desktop width.
+ */
+withDefaults(defineProps<{ wide?: boolean }>(), { wide: false })
+
+const { t } = useI18n()
+const auth = useAuthStore()
+const name = computed(() => auth.me?.user.displayName ?? '')
+
+const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
+  { to: '/', icon: 'gavel', key: 'nav.board', exact: true },
+  { to: '/history', icon: 'clock', key: 'nav.history' },
+]
+</script>
+
+<template>
+  <div class="shell">
+    <nav class="shell__rail" :aria-label="t('nav.label')">
+      <RouterLink to="/" class="shell__logo" :aria-label="t('nav.home', { app: t('app.name') })">
+        <ALogo :label="t('app.name')" tone="accent" mark-only />
+      </RouterLink>
+      <ul class="shell__group">
+        <li v-for="item in top" :key="item.to">
+          <RouterLink v-slot="{ href, navigate, isActive, isExactActive }" :to="item.to" custom>
+            <a
+              :href="href"
+              class="shell__link"
+              :class="{ 'shell__link--active': item.exact ? isExactActive : isActive }"
+              :aria-current="(item.exact ? isExactActive : isActive) ? 'page' : undefined"
+              :aria-label="t(item.key)"
+              :title="t(item.key)"
+              @click="navigate"
+            >
+              <AIcon :name="item.icon" :size="20" />
+            </a>
+          </RouterLink>
+        </li>
+      </ul>
+      <div class="shell__spacer" />
+      <ul class="shell__group">
+        <li>
+          <RouterLink v-slot="{ href, navigate, isActive }" to="/settings" custom>
+            <a
+              :href="href"
+              class="shell__link"
+              :class="{ 'shell__link--active': isActive }"
+              :aria-current="isActive ? 'page' : undefined"
+              :aria-label="t('nav.settings')"
+              :title="t('nav.settings')"
+              @click="navigate"
+            >
+              <AIcon name="sliders" :size="20" />
+            </a>
+          </RouterLink>
+        </li>
+        <li>
+          <RouterLink v-slot="{ href, navigate, isActive }" to="/account" custom>
+            <a
+              :href="href"
+              class="shell__avatar"
+              :class="{ 'shell__avatar--active': isActive }"
+              :aria-current="isActive ? 'page' : undefined"
+              :aria-label="t('nav.account', { name })"
+              :title="name"
+              @click="navigate"
+            >
+              <AAvatar :name="name || '?'" size="sm" tone="soft" decorative />
+            </a>
+          </RouterLink>
+        </li>
+      </ul>
+    </nav>
+    <div class="shell__main" :class="{ 'shell__main--wide': wide }">
+      <slot />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.shell {
+  display: flex;
+  gap: var(--space-5);
+  min-height: 100dvh;
+  padding: var(--space-5);
+  background: var(--color-bg);
+}
+
+.shell__rail {
+  position: sticky;
+  top: var(--space-5);
+  flex: 0 0 72px;
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-5);
+  min-height: calc(100dvh - 2 * var(--space-5));
+  padding: var(--space-4) 0;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.shell__logo {
+  display: flex;
+  color: var(--color-accent-fg);
+  border-radius: var(--radius-pill);
+}
+
+.shell__group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shell__spacer {
+  flex: 1 1 auto;
+}
+
+.shell__link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-md);
+  height: var(--control-height-md);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-2);
+  text-decoration: none;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.shell__link:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+.shell__link--active,
+.shell__link--active:hover {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.shell__avatar {
+  display: flex;
+  border-radius: var(--radius-pill);
+  outline-offset: 2px;
+}
+
+.shell__avatar--active {
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+
+.shell__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: var(--layout-max-width);
+  margin: 0 auto;
+}
+
+.shell__main--wide {
+  max-width: none;
+}
+
+@media (max-width: 640px) {
+  .shell {
+    flex-direction: column;
+    padding: var(--space-3);
+  }
+
+  .shell__rail {
+    position: static;
+    flex-direction: row;
+    min-height: 0;
+    padding: var(--space-2) var(--space-3);
+    align-self: stretch;
+  }
+
+  .shell__group {
+    flex-direction: row;
+  }
+}
+</style>

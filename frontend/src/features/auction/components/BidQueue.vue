@@ -1,0 +1,191 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ABadge, AButton, AEmptyState, ASelect, useFocusRecovery } from '@/shared/ui'
+import type { Bid } from '@/shared/api/contract'
+import { useFormat } from '@/shared/i18n/format'
+import BidCard from './BidCard.vue'
+import AddQueueBidForm from './AddQueueBidForm.vue'
+
+/** "Incoming bids" (design 1): the pending queue in the chosen order, plus manual entry. */
+const props = defineProps<{
+  bids: Bid[]
+  sort: string
+  readonly: boolean
+  hideAmounts: boolean
+}>()
+const emit = defineEmits<{ 'update:sort': [value: string]; split: [bid: Bid] }>()
+
+const { t } = useI18n()
+const fmt = useFormat()
+const adding = ref(false)
+/** Cards rendered at once; more on request, so 1,000 queued bids never become 1,000 cards. */
+const pageSize = 50
+const shown = ref(pageSize)
+const visibleBids = computed(() =>
+  props.bids.length > shown.value ? props.bids.slice(0, shown.value) : props.bids,
+)
+const list = ref<HTMLElement>()
+const heading = ref<HTMLElement>()
+// After a placed/deleted card disappears, keep focus on the card now in its place.
+useFocusRecovery(list, 'li', visibleBids, () => heading.value)
+const hidden = computed(() => Math.max(0, props.bids.length - shown.value))
+const form = ref<InstanceType<typeof AddQueueBidForm>>()
+
+const sortOptions = computed(() => [
+  { value: 'oldest', label: t('queue.sortOldest') },
+  { value: 'newest', label: t('queue.sortNewest') },
+  { value: 'lowest', label: t('queue.sortLowest') },
+  { value: 'highest', label: t('queue.sortHighest') },
+])
+
+async function focusAdd() {
+  adding.value = true
+  await new Promise((resolve) => setTimeout(resolve))
+  form.value?.focus()
+}
+
+/** Moves focus to the first queued bid (or the heading when the queue is empty). */
+function focusQueue() {
+  // After a dialog closes it returns focus to its opener first; move on after that.
+  setTimeout(() => {
+    const first = list.value?.querySelector<HTMLElement>('li button:not([disabled])')
+    ;(first ?? heading.value)?.focus()
+    heading.value?.scrollIntoView?.({ block: 'nearest' })
+  })
+}
+
+defineExpose({ focusAdd, focusQueue })
+</script>
+
+<template>
+  <section class="queue" :aria-labelledby="'queue-title'" data-test="bid-queue">
+    <div class="queue__head">
+      <h2 id="queue-title" ref="heading" class="queue__title" tabindex="-1">
+        {{ t('queue.title') }}
+      </h2>
+      <ABadge
+        tone="accent"
+        variant="solid"
+        size="sm"
+        numeric
+        :aria-label="t('queue.count', { count: bids.length })"
+      >
+        {{ fmt.num(bids.length) }}
+      </ABadge>
+      <span class="queue__spacer" />
+      <div class="queue__sort">
+        <ASelect
+          :model-value="props.sort"
+          :options="sortOptions"
+          :label="t('queue.sortLabel')"
+          hide-label
+          size="sm"
+          data-test="queue-sort"
+          @update:model-value="(value) => value && emit('update:sort', value)"
+        />
+      </div>
+    </div>
+
+    <template v-if="!readonly">
+      <AButton
+        v-if="!adding"
+        variant="ghost"
+        size="sm"
+        icon-start="plus"
+        data-test="queue-add-toggle"
+        @click="focusAdd"
+      >
+        {{ t('queue.addToggle') }}
+      </AButton>
+      <AddQueueBidForm v-else ref="form" />
+    </template>
+
+    <!-- Only this part scrolls: the header, sort and manual entry stay in view. -->
+    <div class="queue__scroll" data-test="queue-scroll">
+      <AEmptyState
+        v-if="bids.length === 0"
+        :title="t('queue.emptyTitle')"
+        :description="t('queue.emptyDescription')"
+        icon="coins"
+        :heading-level="3"
+        compact
+      />
+      <ol v-else ref="list" class="queue__list" :aria-label="t('queue.listLabel')">
+        <li v-for="bid in visibleBids" :key="bid.id">
+          <BidCard
+            :bid="bid"
+            :readonly="readonly"
+            :hide-amounts="hideAmounts"
+            @split="(b) => emit('split', b)"
+          />
+        </li>
+      </ol>
+      <AButton
+        v-if="hidden > 0"
+        variant="secondary"
+        size="sm"
+        data-test="queue-more"
+        @click="shown += pageSize"
+      >
+        {{ t('queue.showMore', { count: fmt.num(Math.min(pageSize, hidden)) }) }}
+      </AButton>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.queue {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  min-height: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.queue__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.queue__title {
+  font-family: var(--font-display);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+.queue__spacer {
+  flex: 1 1 auto;
+}
+
+.queue__sort {
+  width: 172px;
+  flex: 0 0 auto;
+}
+
+.queue__scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  min-height: 0;
+  margin: 0 calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.queue__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+</style>

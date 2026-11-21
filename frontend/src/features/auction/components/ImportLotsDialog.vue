@@ -1,0 +1,476 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  AButton,
+  ACheckbox,
+  AInput,
+  AModal,
+  ASegmented,
+  ASelect,
+  ATabs,
+  ATextarea,
+  useToast,
+} from '@/shared/ui'
+import { MaxSaveNameLength } from '@/shared/api/contract'
+import { useFormat } from '@/shared/i18n/format'
+import { useAuctionStore } from '../store'
+import { useCommand } from '../useCommand'
+import { commandErrorMessage } from '../commandErrors'
+import { savesApi } from '../saves'
+import {
+  csvToLots,
+  looksLikeHeader,
+  parseCsv,
+  parseLotList,
+  parseLotsFile,
+  MaxImportBytes,
+  type ImportIssue,
+  type ImportResult,
+} from '../lotsFile'
+
+/**
+ * Import lots (M1-10, not in the UI design): an exported file, a pasted list or CSV with
+ * column pick. The lots go into the table (`lots.replace`, reason import) or into a new save.
+ */
+const open = defineModel<boolean>('open', { default: false })
+
+const { t } = useI18n()
+const fmt = useFormat()
+const toast = useToast()
+const store = useAuctionStore()
+const command = useCommand()
+
+type Source = 'file' | 'list' | 'csv'
+type Destination = 'append' | 'replace' | 'save'
+
+const source = ref<Source>('file')
+const fileResult = shallowRef<ImportResult | null>(null)
+const fileName = ref('')
+const list = ref('')
+const csvText = ref('')
+const nameColumn = ref<string>('0')
+const costColumn = ref<string>('none')
+const header = ref(false)
+const destination = ref<Destination>('append')
+const saveName = ref('')
+const saving = ref(false)
+const readError = ref(false)
+const tooBig = ref(false)
+
+/** Cuts text to `max` characters (code points), as the server counts them. */
+function truncate(text: string, max: number): string {
+  const chars = [...text]
+  return chars.length > max ? chars.slice(0, max).join('') : text
+}
+
+const canTouchTable = computed(() => store.phase === 'live')
+
+watch(open, (isOpen) => {
+  if (!isOpen) return
+  source.value = 'file'
+  fileResult.value = null
+  fileName.value = ''
+  list.value = ''
+  csvText.value = ''
+  header.value = false
+  readError.value = false
+  destination.value = canTouchTable.value ? 'append' : 'save'
+  saveName.value = ''
+})
+
+const tabs = computed(() => [
+  { id: 'file' as const, label: t('importLots.tabFile') },
+  { id: 'list' as const, label: t('importLots.tabList') },
+  { id: 'csv' as const, label: t('importLots.tabCsv') },
+])
+
+const textTooBig = computed(
+  () => list.value.length > MaxImportBytes || csvText.value.length > MaxImportBytes,
+)
+const csvRows = computed(() =>
+  csvText.value.trim() && csvText.value.length <= MaxImportBytes ? parseCsv(csvText.value) : [],
+)
+const columnCount = computed(() => csvRows.value.reduce((n, row) => Math.max(n, row.length), 0))
+const columnOptions = computed(() =>
+  Array.from({ length: columnCount.value }, (_, i) => ({
+    value: String(i),
+    label: t('importLots.column', { n: i + 1, sample: (csvRows.value[0]?.[i] ?? '').slice(0, 24) }),
+  })),
+)
+const costOptions = computed(() => [
+  { value: 'none', label: t('importLots.noCost') },
+  ...columnOptions.value,
+])
+
+/** The user picked columns or the header flag: later edits of the text keep their choice. */
+const columnsTouched = ref(false)
+
+// Sensible defaults when a CSV arrives: name = first text column, cost = last numeric column.
+watch(csvRows, (rows) => {
+  if (!rows.length) {
+    columnsTouched.value = false
+    return
+  }
+  if (columnsTouched.value) return
+  const last = rows[rows.length - 1] ?? []
+  const numeric = last.map((cell) => /^[\d\s.,']+$/.test(cell.trim()) && cell.trim() !== '')
+  const nameIndex = numeric.findIndex((isNumber) => !isNumber)
+  const costIndex = numeric.lastIndexOf(true)
+  nameColumn.value = String(nameIndex === -1 ? 0 : nameIndex)
+  costColumn.value = costIndex === -1 ? 'none' : String(costIndex)
+  header.value = looksLikeHeader(rows, costIndex === -1 ? null : costIndex)
+})
+
+const result = computed<ImportResult | null>(() => {
+  switch (source.value) {
+    case 'file':
+      return fileResult.value
+    case 'list':
+      return list.value.trim() && list.value.length <= MaxImportBytes
+        ? parseLotList(list.value)
+        : null
+    case 'csv':
+      if (!csvRows.value.length) return null
+      return csvToLots(csvRows.value, {
+        nameColumn: Number(nameColumn.value),
+        costColumn: costColumn.value === 'none' ? null : Number(costColumn.value),
+        header: header.value,
+      })
+  }
+  return null
+})
+
+const lots = computed(() => result.value?.lots ?? [])
+const total = computed(() => lots.value.reduce((s, lot) => s + lot.amount, 0))
+const maxLots = computed(() => store.live?.limits.maxLots ?? 2000)
+const tooMany = computed(() => lots.value.length > maxLots.value)
+const shownIssues = computed(() => (result.value?.issues ?? []).slice(0, 5))
+const moreIssues = computed(() => Math.max(0, (result.value?.issues.length ?? 0) - 5))
+const canImport = computed(
+  () =>
+    lots.value.length > 0 &&
+    !tooMany.value &&
+    (destination.value !== 'save' || saveName.value.trim() !== '') &&
+    (destination.value === 'save' || canTouchTable.value),
+)
+
+function issueText(issue: ImportIssue): string {
+  return t(`importLots.issues.${issue.code}`, { line: issue.line ?? 0 })
+}
+
+async function readFile(event: Event, kind: 'file' | 'csv') {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  readError.value = false
+  tooBig.value = false
+  if (!file) return
+  if (file.size > MaxImportBytes) {
+    tooBig.value = true
+    input.value = ''
+    return
+  }
+  try {
+    const text = await file.text()
+    if (kind === 'file') {
+      fileResult.value = parseLotsFile(text)
+      fileName.value = file.name
+      if (fileResult.value.name && !saveName.value)
+        saveName.value = truncate(fileResult.value.name, MaxSaveNameLength)
+    } else {
+      columnsTouched.value = false
+      csvText.value = text
+    }
+  } catch {
+    readError.value = true
+  }
+}
+
+const destinationOptions = computed(() => [
+  { value: 'append' as const, label: t('importLots.toAppend'), disabled: !canTouchTable.value },
+  { value: 'replace' as const, label: t('importLots.toReplace'), disabled: !canTouchTable.value },
+  { value: 'save' as const, label: t('importLots.toSave') },
+])
+
+async function runImport() {
+  if (!canImport.value) return
+  const count = lots.value.length
+  if (destination.value === 'save') {
+    saving.value = true
+    try {
+      const name = truncate(saveName.value.trim(), MaxSaveNameLength)
+      await savesApi.create({ name, lots: lots.value })
+      toast.show({
+        message: t('importLots.savedAs', { lots: fmt.count('lots', count), name }),
+        tone: 'success',
+      })
+      open.value = false
+    } catch (error) {
+      toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
+    } finally {
+      saving.value = false
+    }
+    return
+  }
+  const sourceName =
+    truncate(
+      source.value === 'file' ? fileResult.value?.name || fileName.value : '',
+      MaxSaveNameLength,
+    ) || undefined
+  const payload = {
+    mode: destination.value,
+    reason: 'import' as const,
+    lots: lots.value,
+    ...(sourceName ? { sourceName } : {}),
+  }
+  if (await command.run('lots.replace', payload)) {
+    toast.show({
+      message: t('importLots.imported', { lots: fmt.count('lots', count) }),
+      tone: 'success',
+    })
+    open.value = false
+  }
+}
+</script>
+
+<template>
+  <AModal
+    v-model:open="open"
+    :title="t('importLots.title')"
+    :description="t('importLots.description')"
+    :close-label="t('importLots.close')"
+    size="lg"
+    icon="plus"
+    :persistent="saving || command.busy.value"
+  >
+    <div class="import">
+      <ATabs v-model="source" :tabs="tabs" :label="t('importLots.tabsLabel')">
+        <template #file>
+          <label class="import__file">
+            <span class="import__label">{{ t('importLots.fileLabel') }}</span>
+            <input
+              type="file"
+              accept=".json,application/json"
+              data-test="import-file"
+              @change="readFile($event, 'file')"
+            />
+          </label>
+        </template>
+        <template #list>
+          <ATextarea
+            v-model="list"
+            :label="t('importLots.listLabel')"
+            :placeholder="t('importLots.listPlaceholder')"
+            :rows="8"
+            data-test="import-list"
+          />
+        </template>
+        <template #csv>
+          <div class="import__csv">
+            <label class="import__file">
+              <span class="import__label">{{ t('importLots.csvLabel') }}</span>
+              <input
+                type="file"
+                accept=".csv,text/csv,text/plain"
+                data-test="import-csv-file"
+                @change="readFile($event, 'csv')"
+              />
+            </label>
+            <ATextarea
+              v-model="csvText"
+              :label="t('importLots.csvPaste')"
+              :rows="5"
+              data-test="import-csv"
+            />
+            <div v-if="columnCount > 0" class="import__columns">
+              <ASelect
+                v-model="nameColumn"
+                @update:model-value="columnsTouched = true"
+                :label="t('importLots.nameColumn')"
+                :options="columnOptions"
+                size="sm"
+                data-test="import-name-column"
+              />
+              <ASelect
+                v-model="costColumn"
+                @update:model-value="columnsTouched = true"
+                :label="t('importLots.costColumn')"
+                :options="costOptions"
+                size="sm"
+                data-test="import-cost-column"
+              />
+              <ACheckbox
+                v-model="header"
+                @update:model-value="columnsTouched = true"
+                :label="t('importLots.header')"
+                data-test="import-header"
+              />
+            </div>
+          </div>
+        </template>
+      </ATabs>
+
+      <p v-if="readError" class="import__issue" role="alert">{{ t('importLots.readError') }}</p>
+      <p v-if="tooBig || textTooBig" class="import__issue" role="alert" data-test="import-too-big">
+        {{ t('importLots.issues.tooBig') }}
+      </p>
+
+      <section
+        v-if="result"
+        class="import__preview"
+        :aria-label="t('importLots.preview')"
+        data-test="import-preview"
+      >
+        <p class="import__summary a-num">
+          {{
+            t('importLots.previewSummary', {
+              lots: fmt.count('lots', lots.length),
+              total: fmt.num(total),
+            })
+          }}
+        </p>
+        <ol v-if="lots.length" class="import__lots">
+          <li v-for="(lot, i) in lots.slice(0, 8)" :key="i" class="import__lot">
+            <span>{{ lot.name }}</span>
+            <span class="a-num">{{ fmt.num(lot.amount) }}</span>
+          </li>
+        </ol>
+        <p v-if="lots.length > 8" class="import__muted">
+          {{ t('importLots.previewMore', { count: lots.length - 8 }) }}
+        </p>
+        <ul v-if="shownIssues.length" class="import__issues" data-test="import-issues">
+          <li v-for="(issue, i) in shownIssues" :key="i" class="import__issue">
+            {{ issueText(issue) }}
+          </li>
+          <li v-if="moreIssues" class="import__issue">
+            {{ fmt.count('moreProblems', moreIssues) }}
+          </li>
+        </ul>
+        <p v-if="tooMany" class="import__issue" role="alert">
+          {{ t('importLots.tooMany', { max: fmt.num(maxLots), count: fmt.num(lots.length) }) }}
+        </p>
+      </section>
+
+      <div class="import__destination">
+        <ASegmented
+          v-model="destination"
+          :options="destinationOptions"
+          :label="t('importLots.destination')"
+          size="sm"
+        />
+        <div v-if="destination === 'save'" class="import__save-name">
+          <AInput
+            v-model="saveName"
+            :label="t('importLots.saveName')"
+            :maxlength="MaxSaveNameLength"
+            size="sm"
+            data-test="import-save-name"
+          />
+        </div>
+      </div>
+
+      <div class="import__actions">
+        <AButton variant="ghost" @click="open = false">{{ t('tableTools.cancel') }}</AButton>
+        <AButton
+          :disabled="!canImport"
+          :loading="saving || command.busy.value"
+          data-test="import-submit"
+          @click="runImport"
+        >
+          {{ t('importLots.import', { lots: fmt.count('lots', lots.length) }) }}
+        </AButton>
+      </div>
+    </div>
+  </AModal>
+</template>
+
+<style scoped>
+.import {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.import__file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding-top: var(--space-3);
+}
+
+.import__label {
+  font-weight: var(--font-weight-semibold);
+  font-size: var(--font-size-md);
+}
+
+.import__csv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.import__columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.import__preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
+
+.import__summary {
+  font-weight: var(--font-weight-semibold);
+}
+
+.import__lots,
+.import__issues {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import__lot {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--font-size-md);
+}
+
+.import__muted {
+  color: var(--color-text-2);
+  font-size: var(--font-size-md);
+}
+
+.import__issue {
+  color: var(--color-danger);
+  font-size: var(--font-size-md);
+}
+
+.import__issue--warning {
+  color: var(--color-warning);
+}
+
+.import__destination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.import__save-name {
+  flex: 1 1 220px;
+}
+
+.import__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+</style>

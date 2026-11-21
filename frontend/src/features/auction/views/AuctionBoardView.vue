@@ -1,0 +1,473 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
+import {
+  ABanner,
+  AButton,
+  AEmptyState,
+  AInput,
+  ASkeleton,
+  useFitToViewport,
+  useToast,
+} from '@/shared/ui'
+import { getRealtimeClient } from '@/shared/api/ws'
+import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
+import { CodeAuctionNotFound } from '@/shared/api/contract'
+import { CodeForbidden } from '@/shared/api/generated/dto'
+import AppShell from '@/features/shell/AppShell.vue'
+import { SettingsConflictError, useSettingsStore } from '@/features/settings/store'
+import { useAuctionStore } from '../store'
+import ConnectionBanner from '../components/ConnectionBanner.vue'
+import NewAuctionDialog from '../components/NewAuctionDialog.vue'
+import BoardTopBar from '../components/BoardTopBar.vue'
+import BoardSummary from '../components/BoardSummary.vue'
+import AddLotForm from '../components/AddLotForm.vue'
+import LotTable from '../components/LotTable.vue'
+import BidQueue from '../components/BidQueue.vue'
+import TimerPanel from '../components/TimerPanel.vue'
+import LotBidsDialog from '../components/LotBidsDialog.vue'
+import MergeLotsDialog from '../components/MergeLotsDialog.vue'
+import SplitBidDialog from '../components/SplitBidDialog.vue'
+import EndAuctionDialog from '../components/EndAuctionDialog.vue'
+import LotTools from '../components/LotTools.vue'
+import { useCommand } from '../useCommand'
+import { useFormat } from '@/shared/i18n/format'
+import { commandErrorMessage } from '../commandErrors'
+import { useHotkeys } from '@/features/settings/useHotkeys'
+
+const { t } = useI18n()
+const store = useAuctionStore()
+const settingsStore = useSettingsStore()
+
+const toast = useToast()
+const fmt = useFormat()
+const place = useCommand()
+
+const newAuctionOpen = ref(false)
+const endOpen = ref(false)
+const search = ref('')
+const bidsLotId = ref<string | null>(null)
+const bidsOpen = ref(false)
+const mergeLotId = ref<string | null>(null)
+const mergeOpen = ref(false)
+const splitBidId = ref<string | null>(null)
+const splitOpen = ref(false)
+const addLotForm = ref<InstanceType<typeof AddLotForm>>()
+const searchInput = ref<InstanceType<typeof AInput>>()
+const queue = ref<InstanceType<typeof BidQueue>>()
+const timerPanel = ref<InstanceType<typeof TimerPanel>>()
+const side = ref<HTMLElement>()
+const boardEl = ref<HTMLElement>()
+// 20 px: the shell's padding (--space-5) above and below.
+useFitToViewport(side, {
+  stickyTop: 20,
+  bottomGap: 20,
+  minHeight: 360,
+  watchEl: boardEl,
+})
+
+const display = computed(() => settingsStore.settings.display)
+const readonly = computed(() => store.phase !== 'live')
+/** Lots being renamed inline stay visible even if they stop matching the search. */
+const editingIds = ref<ReadonlySet<string>>(new Set())
+function setEditing(lotId: string, on: boolean) {
+  const next = new Set(editingIds.value)
+  if (on) next.add(lotId)
+  else next.delete(lotId)
+  editingIds.value = next
+}
+
+const visible = computed(() =>
+  store.visibleLots({
+    search: search.value,
+    pinning: display.value.pinning,
+    lotSort: display.value.lotSort,
+    keep: editingIds.value,
+  }),
+)
+const sortedQueue = computed(() => store.sortedPending(display.value.queueSort))
+const winner = computed(() => store.live?.meta.winner)
+
+useHotkeys({
+  timerToggle: () => timerPanel.value?.toggle(),
+  timerReset: () => timerPanel.value?.reset(),
+  timerPlus: () => timerPanel.value?.add(1),
+  timerMinus: () => timerPanel.value?.add(-1),
+  timerDouble: () => timerPanel.value?.add(2),
+  focusAddLot: () => addLotForm.value?.focus(),
+  focusSearch: () => searchInput.value?.focus(),
+  focusQueue: () => void queue.value?.focusAdd(),
+})
+
+function openBids(lotId: string) {
+  bidsLotId.value = lotId
+  bidsOpen.value = true
+}
+
+function openSplit(bidId: string) {
+  splitBidId.value = bidId
+  splitOpen.value = true
+}
+
+function openMerge(lotId: string) {
+  mergeLotId.value = lotId
+  mergeOpen.value = true
+}
+
+async function dropBid(lotId: string, bidId: string) {
+  const lot = store.live?.lots[lotId]
+  const bid = store.pending.find((b) => b.id === bidId)
+  const result = await place.run('queue.place', { bidId, lotId })
+  if (result && lot && bid)
+    toast.show({
+      message: display.value.hideAmounts
+        ? t('queue.placedToastHidden', { name: lot.name })
+        : t('queue.placedToast', { amount: fmt.num(bid.amount ?? 0), name: lot.name }),
+      tone: 'success',
+    })
+}
+
+async function setQueueSort(value: string) {
+  try {
+    await settingsStore.update((draft) => {
+      draft.display.queueSort = value
+    })
+  } catch (error) {
+    toast.show({
+      message:
+        error instanceof SettingsConflictError
+          ? t('settings.conflict')
+          : commandErrorMessage(error, t, undefined, fmt.num),
+      tone: 'danger',
+    })
+  }
+}
+
+const failureText = computed(() => {
+  const failure = store.failure
+  if (!failure) return t('errors.unknown')
+  if (failure.code === CodeAuctionNotFound) return t('board.notFound')
+  if (failure.code === CodeForbidden) return t('board.forbidden')
+  return apiErrorMessage(failure, t)
+})
+
+function retryConnection() {
+  getRealtimeClient().reconnect()
+}
+
+function reload() {
+  void store.load().catch(() => {})
+}
+
+onMounted(() => {
+  if (store.phase === 'idle' || store.phase === 'none' || store.phase === 'error') reload()
+  void settingsStore.ensureLoaded().catch(() => {})
+})
+
+onBeforeUnmount(() => {
+  store.leave()
+})
+</script>
+
+<template>
+  <AppShell wide>
+    <div ref="boardEl" class="board">
+      <ConnectionBanner :status="store.connection" @retry="retryConnection" />
+
+      <section
+        v-if="store.phase === 'loading' || store.phase === 'idle'"
+        class="board__loading"
+        :aria-label="t('board.loading')"
+        aria-busy="true"
+        data-test="board-loading"
+      >
+        <ASkeleton shape="text" width="40%" height="28px" />
+        <ASkeleton v-for="n in 6" :key="n" shape="block" height="46px" />
+      </section>
+
+      <AEmptyState
+        v-else-if="store.phase === 'none'"
+        :title="t('board.noneTitle')"
+        :description="t('board.noneDescription')"
+        icon="gavel"
+        tone="accent"
+        :heading-level="1"
+        data-test="board-none"
+      >
+        <AButton icon-start="plus" data-test="board-new-auction" @click="newAuctionOpen = true">
+          {{ t('board.newAuction') }}
+        </AButton>
+        <RouterLink to="/history" class="board__link">{{ t('board.openHistory') }}</RouterLink>
+      </AEmptyState>
+
+      <div v-else-if="store.phase === 'error'" class="board__error" data-test="board-error">
+        <h1 class="a-text-h1">{{ t('board.errorTitle') }}</h1>
+        <ABanner tone="danger">
+          {{ failureText }}
+          <template #actions>
+            <AButton variant="secondary" size="sm" @click="reload">{{ t('common.retry') }}</AButton>
+          </template>
+        </ABanner>
+      </div>
+
+      <template v-else-if="store.live">
+        <BoardTopBar
+          :custom-types="settingsStore.settings.auctionTypes"
+          @new-auction="newAuctionOpen = true"
+          @end-auction="endOpen = true"
+        />
+
+        <ABanner
+          v-if="store.phase === 'ended'"
+          :tone="winner?.lotName ? 'success' : 'info'"
+          :icon="winner?.lotName ? 'trophy' : 'flag'"
+          data-test="board-ended"
+        >
+          <strong>{{ t('ended.title') }}</strong>
+          {{
+            winner?.lotName
+              ? display.hideAmounts
+                ? t('ended.winnerHidden', { name: winner.lotName })
+                : t('ended.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
+              : t('ended.noWinner')
+          }}
+          {{ t('ended.readonly') }}
+          <template #actions>
+            <RouterLink :to="`/history/${store.live.meta.id}`" class="board__link">
+              {{ t('ended.history') }}
+            </RouterLink>
+          </template>
+        </ABanner>
+
+        <BoardSummary :hide-amounts="display.hideAmounts" />
+
+        <template v-if="store.isLive && store.live.limits">
+          <ABanner
+            v-if="store.bidCount >= store.live.limits.maxBids"
+            tone="warning"
+            data-test="limit-bids"
+          >
+            {{ t('limits.bidsReached', { max: fmt.num(store.live.limits.maxBids) }) }}
+          </ABanner>
+          <ABanner
+            v-if="store.lotCount >= store.live.limits.maxLots"
+            tone="warning"
+            data-test="limit-lots"
+          >
+            {{ t('limits.lotsReached', { max: fmt.num(store.live.limits.maxLots) }) }}
+          </ABanner>
+        </template>
+
+        <div class="board__grid">
+          <section class="board__lots" aria-labelledby="lots-title">
+            <div class="board__lots-head">
+              <h2 id="lots-title" class="board__h2">{{ t('lots.title') }}</h2>
+              <span class="board__muted a-num">
+                {{ fmt.count('lots', store.lotCount) }} ·
+                {{
+                  display.lotSort === 'number'
+                    ? t('lotsPanel.sortedByNumber')
+                    : t('lotsPanel.sortedByAmount')
+                }}
+              </span>
+              <span class="board__spacer" />
+              <div class="board__search">
+                <AInput
+                  ref="searchInput"
+                  v-model="search"
+                  type="search"
+                  variant="search"
+                  icon-start="search"
+                  size="sm"
+                  :label="t('lotsPanel.search')"
+                  hide-label
+                  :placeholder="t('lotsPanel.searchPlaceholder')"
+                  data-test="lot-search"
+                />
+              </div>
+            </div>
+
+            <LotTools />
+
+            <AddLotForm v-if="!readonly" ref="addLotForm" />
+
+            <LotTable
+              v-if="visible.length"
+              :lots="visible"
+              :show-chances="display.showChances"
+              :hide-amounts="display.hideAmounts"
+              :readonly="readonly"
+              :static="store.lotCount > 100"
+              @drop-bid="dropBid"
+              @bids="openBids"
+              @merge="openMerge"
+              @editing="setEditing"
+            />
+            <AEmptyState
+              v-else-if="search.trim()"
+              :title="t('lots.noMatchesTitle', { query: search.trim() })"
+              :description="t('lots.noMatchesDescription')"
+              icon="search"
+              :heading-level="3"
+            />
+            <AEmptyState
+              v-else
+              :title="t('lots.emptyTitle')"
+              :description="t('lots.emptyDescription')"
+              icon="gavel"
+              tone="accent"
+              :heading-level="3"
+            />
+            <p v-if="search.trim() && visible.length" class="board__muted board__shown a-num">
+              {{
+                t('lotsPanel.shown', {
+                  shown: fmt.num(visible.length),
+                  total: fmt.num(store.lotCount),
+                })
+              }}
+            </p>
+          </section>
+
+          <aside ref="side" class="board__side">
+            <TimerPanel
+              ref="timerPanel"
+              :timer="store.live.timer"
+              :step-ms="settingsStore.settings.timer.stepMs"
+              :initial-ms="settingsStore.settings.timer.initialMs"
+              :show-total-time="settingsStore.settings.timer.showTotalTime"
+              :readonly="readonly"
+            />
+            <BidQueue
+              ref="queue"
+              :bids="sortedQueue"
+              :sort="display.queueSort"
+              :readonly="readonly"
+              :hide-amounts="display.hideAmounts"
+              @update:sort="setQueueSort"
+              @split="(bid) => openSplit(bid.id)"
+            />
+          </aside>
+        </div>
+
+        <LotBidsDialog
+          v-model:open="bidsOpen"
+          :lot="bidsLotId ? store.live.lots[bidsLotId] : undefined"
+          :hide-amounts="display.hideAmounts"
+          :readonly="readonly"
+        />
+        <EndAuctionDialog v-model:open="endOpen" @go-to-queue="queue?.focusQueue()" />
+        <SplitBidDialog
+          v-model:open="splitOpen"
+          :bid="store.pending.find((b) => b.id === splitBidId)"
+          :lots="store.orderedLots"
+        />
+        <MergeLotsDialog
+          v-model:open="mergeOpen"
+          :target="mergeLotId ? store.live.lots[mergeLotId] : undefined"
+          :lots="store.orderedLots"
+        />
+      </template>
+    </div>
+
+    <NewAuctionDialog
+      v-model:open="newAuctionOpen"
+      :custom-types="settingsStore.settings.auctionTypes"
+    />
+  </AppShell>
+</template>
+
+<style scoped>
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.board__loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.board__error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 720px;
+}
+
+.board__grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.board__lots {
+  display: flex;
+  flex: 999 1 620px;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4) var(--space-4) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.board__lots-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2-5);
+}
+
+.board__h2 {
+  font-family: var(--font-display);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+.board__muted {
+  color: var(--color-text-2);
+  font-size: var(--font-size-sm);
+}
+
+.board__spacer {
+  flex: 1 1 auto;
+}
+
+.board__search {
+  flex: 0 1 280px;
+  min-width: 220px;
+}
+
+.board__shown {
+  padding: 0 var(--space-2);
+}
+
+.board__side {
+  /* Timer and queue stay in view: no taller than the viewport, sticky while the lots scroll;
+     the queue list scrolls inside its panel (QA round 2). */
+  position: sticky;
+  top: var(--space-5);
+  display: flex;
+  flex: 1 1 360px;
+  flex-direction: column;
+  max-height: var(--fit-max-height, none);
+  gap: var(--space-4);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.board__link {
+  align-self: center;
+  color: var(--color-accent-fg);
+  font-weight: var(--font-weight-semibold);
+}
+</style>

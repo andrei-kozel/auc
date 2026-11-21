@@ -24,4 +24,11 @@ describe('ASwitch', () => {
     await wrapper.get('.a-switch__label').trigger('click')
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
   })
+
+  it('toggles from a click anywhere on its label or description', async () => {
+    const wrapper = mount(ASwitch, { props: { label: 'Pin', description: 'Keep on top' } })
+    await wrapper.get('.a-switch__label').trigger('click')
+    await wrapper.get('.a-switch__description').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[true], [false]])
+  })
 })

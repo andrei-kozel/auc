@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -313,5 +314,26 @@ func TestDecodeErrorMapsBodyLimitTo413(t *testing.T) {
 		if rec.Code != c.want {
 			t.Errorf("WriteDecodeError wrote %d, want %d", rec.Code, c.want)
 		}
+	}
+}
+
+// TestAccessLogNamesNestedRoute: behind middleware that copies the request, the outer mux
+// only knows its prefix; InnerRoute makes the log name the route that really matched.
+func TestAccessLogNamesNestedRoute(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	inner := http.NewServeMux()
+	inner.HandleFunc("POST /api/v1/auctions/{id}/commands", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
+	copyCtx := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey(99), 1)))
+		})
+	}
+	root := http.NewServeMux()
+	root.Handle("/api/v1/", Chain(InnerRoute(inner), copyCtx))
+	h := Chain(root, AccessLog(logger, AccessLogOptions{}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/v1/auctions/abc/commands", nil))
+	if out := buf.String(); !strings.Contains(out, `"route":"POST /api/v1/auctions/{id}/commands"`) {
+		t.Fatalf("nested route not logged:\n%s", out)
 	}
 }

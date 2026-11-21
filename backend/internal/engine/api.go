@@ -1,0 +1,500 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"auc/backend/internal/auction"
+	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/realtime"
+	"auc/backend/internal/settings"
+)
+
+// The engine's public API (m1-design §4.2). Access in M1: the auction's streamer only.
+
+var clientCmdIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// attempts bounds the retries when an actor stops between lookup and use (idle unload,
+// end, fence): the next attempt activates a fresh actor or finds the auction ended.
+const attempts = 3
+
+func streamerActor(userID string) auction.Actor {
+	return auction.Actor{Kind: auction.ActorStreamer, ID: userID, Permissions: auction.AllPermissions}
+}
+
+func endedError() error {
+	return &auction.Error{Code: auction.CodeEnded, Msg: "the auction has ended"}
+}
+
+// Create starts a new live auction for the user (m1-design §5, M1-01/M1-09).
+func (e *Engine) Create(ctx context.Context, userID string, req dto.CreateAuctionRequest) (dto.AuctionSummary, error) {
+	ok, err := e.st.hasHandle(ctx, userID)
+	if err != nil {
+		return dto.AuctionSummary{}, err
+	}
+	if !ok {
+		return dto.AuctionSummary{}, ErrHandleRequired
+	}
+	sett, err := e.settings.Get(ctx, userID)
+	if err != nil {
+		return dto.AuctionSummary{}, err
+	}
+	label := ""
+	if id, custom := strings.CutPrefix(req.Type, auction.CustomTypePrefix); custom {
+		if label, ok = settings.CustomTypeLabel(sett, id); !ok {
+			return dto.AuctionSummary{}, &auction.Error{Code: auction.CodeInvalid, Msg: "unknown custom auction type " + id}
+		}
+	}
+	dctx := auction.DecideContext{
+		Now: e.now(), Actor: streamerActor(userID), Entitlements: e.opts.Entitlements,
+		Rules: settings.TimerRules(sett), NewID: e.opts.NewID,
+	}
+	ev, err := auction.Create(auction.CreateParams{
+		ID: e.opts.NewID(), StreamerID: userID, Name: req.Name, Type: req.Type, TypeLabel: label,
+	}, dctx)
+	if err != nil {
+		return dto.AuctionSummary{}, err
+	}
+	var s auction.Auction
+	if err := s.ApplyInPlace(ev); err != nil {
+		return dto.AuctionSummary{}, fmt.Errorf("engine: apply AuctionCreated: %w", err)
+	}
+	sum := auction.SummaryOf(s)
+	if err := e.st.create(ctx, sum, ev); err != nil {
+		return dto.AuctionSummary{}, err
+	}
+	e.logger.Info("auction created", "auction", sum.ID, "streamer", userID)
+	e.auctionChanged(userID, sum.ID, auction.StatusLive)
+	return summaryFromState(sum), nil
+}
+
+// Current returns the user's live auction, or nil.
+func (e *Engine) Current(ctx context.Context, userID string) (*dto.AuctionSummary, error) {
+	r, err := e.st.liveSummary(ctx, userID)
+	if err != nil || r == nil {
+		return nil, err
+	}
+	out := summaryDTO(*r)
+	return &out, nil
+}
+
+// cursor is the position in the ended-auction list.
+type cursor struct {
+	EndedAt time.Time
+	ID      string
+}
+
+// List returns the user's ended auctions, newest first.
+func (e *Engine) List(ctx context.Context, userID, rawCursor string, limit int) (dto.AuctionList, error) {
+	var after *cursor
+	if rawCursor != "" {
+		c, err := decodeCursor(rawCursor)
+		if err != nil {
+			return dto.AuctionList{}, badRequest("invalid cursor")
+		}
+		after = &c
+	}
+	rows, err := e.st.endedPage(ctx, userID, after, limit+1)
+	if err != nil {
+		return dto.AuctionList{}, err
+	}
+	out := dto.AuctionList{Items: []dto.AuctionSummary{}}
+	for i, r := range rows {
+		if i == limit {
+			last := rows[limit-1]
+			out.NextCursor = encodeCursor(cursor{EndedAt: *last.EndedAt, ID: last.ID})
+			break
+		}
+		out.Items = append(out.Items, summaryDTO(r))
+	}
+	return out, nil
+}
+
+func encodeCursor(c cursor) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(c.EndedAt.UTC().Format(time.RFC3339Nano) + "|" + c.ID))
+}
+
+func decodeCursor(s string) (cursor, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return cursor{}, err
+	}
+	at, id, ok := strings.Cut(string(raw), "|")
+	if !ok || !uuidPattern.MatchString(id) {
+		return cursor{}, errors.New("bad cursor")
+	}
+	t, err := time.Parse(time.RFC3339Nano, at)
+	if err != nil {
+		return cursor{}, err
+	}
+	return cursor{EndedAt: t, ID: id}, nil
+}
+
+// Submit runs one command through the auction's actor and returns after it is committed
+// (m1-design §4.3). A cancelled request may still commit; retry with the same clientCmdId.
+func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.CommandRequest) (dto.CommandResult, error) {
+	if !clientCmdIDPattern.MatchString(req.ClientCmdID) {
+		return dto.CommandResult{}, badRequest("clientCmdId must match [A-Za-z0-9_-]{1,64}")
+	}
+	if req.ExpectSeq < 0 {
+		return dto.CommandResult{}, badRequest("expectSeq must not be negative")
+	}
+	cmd, err := auction.DecodeCommand(req.Type, req.Payload)
+	if err != nil {
+		e.m.command(err)
+		return dto.CommandResult{}, err
+	}
+	prechecked := false
+	for range attempts {
+		if e.drainFlag.Load() {
+			return dto.CommandResult{}, ErrUnavailable
+		}
+		a, _, err := e.getRetry(ctx, auctionID, userID)
+		if errors.Is(err, errEnded) {
+			return dto.CommandResult{}, endedError()
+		}
+		if err != nil {
+			return dto.CommandResult{}, err
+		}
+		// Commands that create participants are validated against the current state first,
+		// so a rejected command leaves no participant row behind (review finding 9).
+		if refs := auction.ParticipantRefs(cmd); len(refs) > 0 && !prechecked {
+			err := e.precheck(ctx, a, userID, cmd, len(refs))
+			if errors.Is(err, errActorGone) {
+				continue
+			}
+			if err != nil {
+				e.m.command(err)
+				return dto.CommandResult{}, err
+			}
+			prechecked = true
+		}
+		env, err := e.prepare(ctx, a, userID, req, cmd)
+		if err != nil {
+			return dto.CommandResult{}, err
+		}
+		select {
+		case <-a.done:
+			continue // stopped between lookup and send: activate again
+		default:
+		}
+		select {
+		case a.mailbox <- env:
+		default:
+			e.m.command(ErrBusy)
+			return dto.CommandResult{}, ErrBusy
+		}
+		select {
+		case r := <-env.reply:
+			return r.res, r.err
+		case <-ctx.Done():
+			return dto.CommandResult{}, ctx.Err()
+		case <-a.done:
+			select {
+			case r := <-env.reply: // replied just before stopping
+				return r.res, r.err
+			default:
+			}
+			// Not processed: every processed envelope is answered before the actor stops,
+			// and leftovers are not (they are retried here, so a command racing an idle
+			// unload or the end of the auction gets a fresh actor or 409 ended).
+		}
+	}
+	return dto.CommandResult{}, ErrUnavailable
+}
+
+// selfParticipant is a user's own manual participant, cached per streamer and user.
+type selfParticipant struct{ id, nickname string }
+
+// placeholderParticipant stands in for participants during a precheck.
+const placeholderParticipant = "00000000-0000-7000-8000-000000000000"
+
+// precheck decides cmd against the current state with placeholder participants and
+// discards the result; it only reports whether the command would be rejected.
+func (e *Engine) precheck(ctx context.Context, a *actor, userID string, cmd auction.Command, refs int) error {
+	ids := make([]string, refs)
+	for i := range ids {
+		ids[i] = placeholderParticipant
+	}
+	probe := auction.BindParticipants(cmd, ids)
+	var derr error
+	err := a.query(ctx, func(a *actor) {
+		_, derr = auction.DecideCommand(a.state, probe, auction.DecideContext{
+			Now: e.now(), Actor: streamerActor(userID), Entitlements: e.opts.Entitlements, Rules: a.rules,
+			ActorParticipantID: placeholderParticipant, NewID: e.opts.NewID,
+		})
+	})
+	if err != nil {
+		return err
+	}
+	return derr
+}
+
+// prepare resolves participants outside the actor (m1-design §4.3 step 5).
+func (e *Engine) prepare(ctx context.Context, a *actor, userID string, req dto.CommandRequest, cmd auction.Command) (*envelope, error) {
+	env := &envelope{
+		userID: userID, clientCmdID: req.ClientCmdID, expectSeq: req.ExpectSeq, typ: req.Type,
+		actor: streamerActor(userID), reply: make(chan reply, 1), names: map[string]string{},
+	}
+	if refs := auction.ParticipantRefs(cmd); len(refs) > 0 {
+		ids := make([]string, len(refs))
+		for i, ref := range refs {
+			id, nick, err := e.st.upsertParticipant(ctx, e.opts.NewID(), a.streamerID, ref)
+			if err != nil {
+				return nil, err
+			}
+			ids[i] = id
+			env.names[id] = nick
+		}
+		cmd = auction.BindParticipants(cmd, ids)
+	}
+	env.cmd = cmd
+	key := a.streamerID + "/" + userID
+	if v, ok := e.selfParticipants.Load(key); ok {
+		// The name goes along every time: this actor (a new auction, a restart) may not
+		// know the participant yet (QA BUG-01).
+		self := v.(selfParticipant)
+		env.actorParticipantID = self.id
+		env.names[self.id] = self.nickname
+		return env, nil
+	}
+	name, err := e.st.displayName(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" {
+		name = dto.Anonymous
+	}
+	if utf8.RuneCountInString(name) > auction.MaxNicknameLength {
+		name = string([]rune(name)[:auction.MaxNicknameLength])
+	}
+	ref := auction.ParticipantRef{Source: auction.SourceManual, Key: auction.UserParticipantKey(userID), Nickname: name}
+	id, nick, err := e.st.upsertParticipant(ctx, e.opts.NewID(), a.streamerID, ref)
+	if err != nil {
+		return nil, err
+	}
+	e.selfParticipants.Store(key, selfParticipant{id: id, nickname: nick})
+	env.actorParticipantID = id
+	env.names[id] = nick
+	return env, nil
+}
+
+// withState runs f on the auction's state: in its actor when live (retrying if the actor
+// stops in between), on the final snapshot when ended. f must not keep s.
+func (e *Engine) withState(ctx context.Context, userID, auctionID string, f func(s *auction.Auction, v *view)) error {
+	for range attempts {
+		a, row, err := e.getRetry(ctx, auctionID, userID)
+		if errors.Is(err, errEnded) {
+			s, v, err := e.ended(ctx, row)
+			if err != nil {
+				return err
+			}
+			f(&s, v)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		err = a.query(ctx, func(a *actor) { f(&a.state, a.view) })
+		if !errors.Is(err, errActorGone) {
+			return err
+		}
+	}
+	return ErrUnavailable
+}
+
+// State returns the auction's privileged state: from the actor when live, from the final
+// snapshot when ended.
+func (e *Engine) State(ctx context.Context, userID, auctionID string) (dto.AuctionState, error) {
+	var out dto.AuctionState
+	err := e.withState(ctx, userID, auctionID, func(s *auction.Auction, v *view) { out = v.state(s) })
+	return out, err
+}
+
+// Table returns the auction's summary and lot table as a save (for POST /saves
+// {fromAuctionId}).
+func (e *Engine) Table(ctx context.Context, userID, auctionID string) (auction.Summary, []auction.SavedLot, error) {
+	var (
+		sum   auction.Summary
+		table []auction.SavedLot
+	)
+	err := e.withState(ctx, userID, auctionID, func(s *auction.Auction, _ *view) {
+		sum, table = auction.SummaryOf(*s), auction.TableOf(*s)
+	})
+	return sum, table, err
+}
+
+// Verify proves the "Done when" totals rule on the live state: invariants hold, every lot
+// total equals its bid sum, and a replay of the whole log equals the live state. The log is
+// streamed from the database, never held in memory at once.
+func (e *Engine) Verify(ctx context.Context, userID, auctionID string) (dto.VerifyResult, error) {
+	var s auction.Auction
+	if err := e.withState(ctx, userID, auctionID, func(st *auction.Auction, _ *view) { s = st.Clone() }); err != nil {
+		return dto.VerifyResult{}, err
+	}
+	out := dto.VerifyResult{Seq: s.Seq, Problems: []string{}}
+	if err := auction.Check(s); err != nil {
+		out.Problems = append(out.Problems, "invariants: "+err.Error())
+	}
+	for _, l := range s.Lots {
+		if sum := l.Sum(); sum != l.Total {
+			out.Problems = append(out.Problems, fmt.Sprintf("lot #%d %s: total %d != sum of bids %d", l.Number, l.ID, l.Total, sum))
+		}
+	}
+	var (
+		replay   auction.Auction
+		replayed int
+	)
+	errStop := errors.New("stop")
+	err := e.st.eachEvent(ctx, auctionID, 0, s.Seq, func(se storedEvent) error {
+		if err := replay.ApplyInPlace(se.Event); err != nil {
+			out.Problems = append(out.Problems, fmt.Sprintf("replay stops at seq %d: %v", se.Event.Seq, err))
+			return errStop
+		}
+		replayed++
+		return nil
+	})
+	if err != nil && !errors.Is(err, errStop) {
+		return dto.VerifyResult{}, err
+	}
+	if replay.Seq != s.Seq {
+		out.Problems = append(out.Problems, fmt.Sprintf("replay reached seq %d, live state is at %d", replay.Seq, s.Seq))
+	} else if !sameState(replay, s) {
+		out.Problems = append(out.Problems, fmt.Sprintf("a replay of %d events differs from the live state", replayed))
+	}
+	out.OK = len(out.Problems) == 0
+	return out, nil
+}
+
+func sameState(a, b auction.Auction) bool {
+	ja, err1 := json.Marshal(a)
+	jb, err2 := json.Marshal(b)
+	return err1 == nil && err2 == nil && bytes.Equal(ja, jb)
+}
+
+// Subscribe implements realtime.Feed (m1-design §6.2).
+func (e *Engine) Subscribe(ctx context.Context, p realtime.Principal, auctionID string, afterSeq int64, s realtime.Subscriber) (func(), error) {
+	for range attempts {
+		a, row, err := e.getRetry(ctx, auctionID, p.UserID)
+		switch {
+		case errors.Is(err, errEnded):
+			st, v, err := e.ended(ctx, row)
+			if err != nil {
+				return nil, err
+			}
+			state := v.state(&st)
+			s.Enqueue(snapshotFrame(auctionID, &state))
+			return func() {}, nil
+		case errors.Is(err, ErrNotFound):
+			return nil, realtime.ErrNotFound
+		case errors.Is(err, ErrForbidden):
+			return nil, realtime.ErrForbidden
+		case errors.Is(err, ErrBusy):
+			return nil, realtime.ErrBusy
+		case err != nil:
+			return nil, err
+		}
+		sub := &subscription{s: s}
+		if err := a.query(ctx, func(a *actor) { a.subscribe(sub, afterSeq) }); err != nil {
+			// The closure may still run later (a timed-out query stays queued): mark the
+			// subscription dead so the actor skips it (review finding 2).
+			sub.cancelled.Store(true)
+			if errors.Is(err, errActorGone) {
+				continue
+			}
+			return nil, err
+		}
+		return func() {
+			if sub.cancelled.Swap(true) {
+				return
+			}
+			select {
+			case a.ctl <- func(a *actor) { delete(a.subs, sub) }:
+			default: // the actor prunes cancelled subscriptions when it publishes or idles
+			}
+		}, nil
+	}
+	return nil, ErrUnavailable
+}
+
+// ended loads an ended auction's final state with names and messages.
+func (e *Engine) ended(ctx context.Context, row auctionRow) (auction.Auction, *view, error) {
+	s, ok, err := e.st.latestSnapshot(ctx, row.ID)
+	if err != nil {
+		return auction.Auction{}, nil, err
+	}
+	if !ok {
+		return auction.Auction{}, nil, errNoSnapshot
+	}
+	v, err := e.newView(ctx, &s)
+	return s, v, err
+}
+
+func (e *Engine) newView(ctx context.Context, s *auction.Auction) (*view, error) {
+	names, err := e.st.names(ctx, onlyUUIDs(participantIDs(s)))
+	if err != nil {
+		return nil, err
+	}
+	texts, err := e.st.texts(ctx, onlyUUIDs(textKeys(s)))
+	if err != nil {
+		return nil, err
+	}
+	return &view{names: names, texts: texts, limits: dto.Limits{
+		MaxBids: e.opts.Entitlements.MaxBids, MaxLots: e.opts.Entitlements.MaxLots,
+	}}, nil
+}
+
+func onlyUUIDs(ids []string) []string {
+	out := ids[:0:0]
+	for _, id := range ids {
+		if uuidPattern.MatchString(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// --- frames -----------------------------------------------------------------------------
+
+func snapshotFrame(auctionID string, st *dto.AuctionState) []byte {
+	b, err := json.Marshal(realtime.ServerMessage{Type: realtime.MsgSnapshot, AuctionID: auctionID, Seq: st.Seq, State: st})
+	if err != nil {
+		panic(err) // our own DTOs always marshal
+	}
+	return b
+}
+
+// eventsFrame builds an `events` message from already serialised LiveEvents, so each event
+// is encoded once however many subscribers receive it. `events` is always present.
+func eventsFrame(auctionID string, events []json.RawMessage) []byte {
+	id, _ := json.Marshal(auctionID)
+	n := 64 + len(id)
+	for _, e := range events {
+		n += len(e) + 1
+	}
+	b := make([]byte, 0, n)
+	b = append(b, `{"type":"`+realtime.MsgEvents+`","auctionId":`...)
+	b = append(b, id...)
+	b = append(b, `,"events":[`...)
+	for i, e := range events {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = append(b, e...)
+	}
+	return append(b, "]}"...)
+}
+
+func errorFrame(auctionID, code, message string) []byte {
+	b, _ := json.Marshal(realtime.ServerMessage{Type: realtime.MsgError, AuctionID: auctionID, Code: code, Message: message})
+	return b
+}

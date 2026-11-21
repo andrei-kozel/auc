@@ -1,0 +1,219 @@
+{
+  "name": "lock with other lots locked (effective of an untouched lot changes)",
+  "before": {
+    "seq": 8,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "A",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "lockedBp": 2500,
+        "total": 100,
+        "effective": 133,
+        "bids": [
+          {
+            "id": "id-0002",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 100,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      },
+      {
+        "id": "id-0003",
+        "number": 2,
+        "name": "B",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 300,
+        "effective": 300,
+        "bids": [
+          {
+            "id": "id-0004",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 300,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      },
+      {
+        "id": "id-0005",
+        "number": 3,
+        "name": "C",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 100,
+        "effective": 100,
+        "bids": [
+          {
+            "id": "id-0006",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 100,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  },
+  "events": [
+    {
+      "seq": 9,
+      "type": "LotLockChanged",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": [
+        {
+          "op": "lot.update",
+          "header": {
+            "id": "id-0001",
+            "number": 1,
+            "name": "A",
+            "type": "games",
+            "links": [],
+            "pinned": false,
+            "lockedBp": 2500,
+            "total": 100,
+            "effective": 150
+          }
+        },
+        {
+          "op": "lot.update",
+          "header": {
+            "id": "id-0005",
+            "number": 3,
+            "name": "C",
+            "type": "games",
+            "links": [],
+            "pinned": false,
+            "lockedBp": 2500,
+            "total": 100,
+            "effective": 150
+          }
+        }
+      ]
+    }
+  ],
+  "after": {
+    "seq": 9,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "A",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "lockedBp": 2500,
+        "total": 100,
+        "effective": 150,
+        "bids": [
+          {
+            "id": "id-0002",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 100,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      },
+      {
+        "id": "id-0003",
+        "number": 2,
+        "name": "B",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 300,
+        "effective": 300,
+        "bids": [
+          {
+            "id": "id-0004",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 300,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      },
+      {
+        "id": "id-0005",
+        "number": 3,
+        "name": "C",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "lockedBp": 2500,
+        "total": 100,
+        "effective": 150,
+        "bids": [
+          {
+            "id": "id-0006",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 100,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  }
+}

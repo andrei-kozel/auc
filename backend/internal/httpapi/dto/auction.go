@@ -1,45 +1,71 @@
 package dto
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Anonymous replaces a missing or erased nickname (ADR-0013).
 const Anonymous = "Anonymous"
 
-// --- privileged (streamer, moderators) --------------------------------------------------
+// --- privileged: auctions and commands (docs/architecture/m1-design.md §5) ---------------
 
-// Lot is a lot as the streamer and moderators see it.
-type Lot struct {
-	ID            string   `json:"id"`
-	Number        int      `json:"number"`
-	Name          string   `json:"name"`
-	Type          string   `json:"type,omitempty"`
-	Links         []Link   `json:"links"`
-	Pinned        bool     `json:"pinned"`
-	LockedPercent *float64 `json:"lockedPercent,omitempty"`
-	Total         int64    `json:"total"`
-	Bids          []Bid    `json:"bids"`
+// CreateAuctionRequest is the body of POST /api/v1/auctions. The label of a custom type
+// ("custom:<id>") is taken from the streamer's settings.
+type CreateAuctionRequest struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
 }
 
-// Link points a lot at a catalogue page.
-type Link struct {
-	Kind string `json:"kind"`
-	URL  string `json:"url"`
+// CurrentAuction answers GET /api/v1/auctions/current: the streamer's live auction, if any.
+type CurrentAuction struct {
+	Auction *AuctionSummary `json:"auction" tstype:"AuctionSummary | null,required"`
 }
 
-// Bid is a bid record as the streamer and moderators see it. Amount fields are present only
-// for users with the View amounts permission. Message (the viewer's text) is joined in from
-// bid_texts by the caller and may be empty after the 12-month retention.
-type Bid struct {
-	ID             string    `json:"id"`
-	Nickname       string    `json:"nickname"`
-	Message        string    `json:"message,omitempty"`
-	Amount         *int64    `json:"amount,omitempty"`
-	OriginalAmount *int64    `json:"originalAmount,omitempty"`
-	Currency       string    `json:"currency,omitempty"`
-	Source         string    `json:"source"`
-	CreatedAt      time.Time `json:"createdAt"`
-	PlacedBy       string    `json:"placedBy"`
-	SplitGroupID   string    `json:"splitGroupId,omitempty"`
+// AuctionSummary is an auction row. The counts and total are set for ended auctions only.
+type AuctionSummary struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Type      string     `json:"type"`
+	TypeLabel string     `json:"typeLabel"`
+	Status    string     `json:"status"` // live | ended
+	CreatedAt time.Time  `json:"createdAt"`
+	EndedAt   *time.Time `json:"endedAt,omitempty"`
+	Winner    *Winner    `json:"winner,omitempty"`
+	LotCount  *int       `json:"lotCount,omitempty"`
+	BidCount  *int       `json:"bidCount,omitempty"`
+	Total     *int64     `json:"total,omitempty"`
+}
+
+// AuctionList answers GET /api/v1/auctions?status=ended, newest first. Pass NextCursor as
+// `cursor` to get the next page; it is absent on the last page.
+type AuctionList struct {
+	Items      []AuctionSummary `json:"items"`
+	NextCursor string           `json:"nextCursor,omitempty"`
+}
+
+// CommandRequest is the body of POST /api/v1/auctions/{id}/commands. Retry with the same
+// ClientCmdID after a network error or a 503: the original result comes back.
+type CommandRequest struct {
+	ClientCmdID string          `json:"clientCmdId"` // ^[A-Za-z0-9_-]{1,64}$
+	Type        string          `json:"type"`        // a wire type, e.g. "lot.add" (generated/commands.ts)
+	Payload     json.RawMessage `json:"payload"`     // typed in generated/commands.ts
+	ExpectSeq   int64           `json:"expectSeq,omitempty"`
+}
+
+// CommandResult is the reply to a committed command. FirstSeq..Seq are the events it
+// produced; FirstSeq is 0 when nothing changed (Seq is then the current seq).
+type CommandResult struct {
+	Seq      int64 `json:"seq"`
+	FirstSeq int64 `json:"firstSeq"`
+}
+
+// VerifyResult answers GET /api/v1/auctions/{id}/verify: the live state passes every
+// invariant and equals a full replay of the log.
+type VerifyResult struct {
+	OK       bool     `json:"ok"`
+	Seq      int64    `json:"seq"`
+	Problems []string `json:"problems"`
 }
 
 // --- public (anonymous viewers) ---------------------------------------------------------

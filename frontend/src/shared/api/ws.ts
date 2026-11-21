@@ -1,14 +1,19 @@
 /**
- * Privileged realtime client (ADR-0005): one WebSocket per tab, shared by every auction the tab
- * follows. Connects lazily on the first subscription, reconnects with exponential backoff and
- * full jitter, resumes each auction with `afterSeq`, and delivers events strictly in seq order.
+ * Privileged realtime client (ADR-0005, M1 design §6–§7.1): one WebSocket per tab, shared by
+ * every auction the tab follows. Connects lazily on the first subscription, reconnects with
+ * exponential backoff and full jitter, and resumes each auction with `afterSeq`.
+ *
+ * Per auction the server sends a `snapshot` (the baseline) or an `events` frame (a replay
+ * after `afterSeq`), then one `events` frame per commit batch. The client delivers events
+ * strictly in seq order; on a gap it resyncs by re-subscribing without `afterSeq`, which makes
+ * the server send a fresh snapshot (no REST call).
  *
  * Usage (one consumer per auction, normally the auction store):
  *
  *   const stop = getRealtimeClient().subscribe(auctionId, {
- *     onEvent: (event, seq) => apply(event),
- *     onResync: async () => (await reloadSnapshot()).seq,
- *   }, { afterSeq: snapshot.seq })
+ *     onSnapshot: (state, seq) => replace(state),
+ *     onEvents: (events) => apply(events),
+ *   })
  */
 import { readonly, shallowRef, type Ref } from 'vue'
 import {
@@ -16,16 +21,15 @@ import {
   CloseResync,
   CloseServiceRestart,
   CloseUnauthorized,
+  MsgAuction,
   MsgError,
-  MsgEvent,
   MsgHello,
   MsgSubscribe,
-  MsgSubscribed,
   MsgUnsubscribe,
   type ClientMessage,
   type CloseReason,
-  type ServerMessage,
 } from './generated/realtime'
+import { MsgEvents, MsgSettings, MsgSnapshot, type AuctionState, type LiveEvent } from './contract'
 import { api, isUnauthorized } from './http'
 
 export type ConnectionStatus =
@@ -47,24 +51,45 @@ export interface RealtimeError {
 }
 
 export interface AuctionSubscriber {
-  /** The next event of the auction: always `seq = previous + 1` once a baseline seq is known. */
-  onEvent(event: unknown, seq: number): void
   /**
-   * Events were lost (a seq gap, or the server closed with 4008). Reload the auction snapshot
-   * and resolve with its seq; delivery resumes after it. No events are delivered until this
-   * settles. A rejection is retried with backoff.
+   * A full state (on first subscribe, after a resync, or when the resume point is too old).
+   * Replaces whatever the consumer had; events continue after `seq`.
    */
-  onResync(): Promise<number>
-  /** The server accepted the subscription. `seq` is its current seq when it sends one. */
-  onSubscribed?(seq: number | undefined): void
-  /** An `error` message for this auction (e.g. `forbidden`, `not_found`, `rate_limited`). */
+  onSnapshot(state: AuctionState, seq: number): void
+  /** Consecutive events after the last delivered seq (one call per server frame). */
+  onEvents(events: LiveEvent[]): void
+  /** An `error` message for this auction (e.g. `forbidden`, `auction_not_found`, `busy`). */
   onError?(error: RealtimeError): void
   /** The socket was closed with 4403. The subscription is already removed. */
   onForbidden?(): void
 }
 
+/** An `auction` user message: one of the user's auctions went live or ended. */
+export interface AuctionAnnouncement {
+  auctionId: string
+  status: 'live' | 'ended' | string
+}
+
+/** Any message the server sends (M1 protocol, §6.1). */
+export interface LiveServerMessage {
+  type: string
+  serverTime?: number
+  heartbeatMs?: number
+  auctionId?: string
+  seq?: number
+  state?: AuctionState
+  events?: LiveEvent[]
+  version?: number
+  status?: string
+  code?: string
+  message?: string
+}
+
 export interface SubscribeOptions {
-  /** Seq of the snapshot the consumer already has; the server sends events after it. */
+  /**
+   * Seq of the state the consumer already has; the server replays events after it (or sends a
+   * snapshot when it cannot). Omit to get a snapshot.
+   */
   afterSeq?: number
 }
 
@@ -94,6 +119,8 @@ export interface RealtimeClientOptions {
   backoff?: Partial<BackoffOptions>
   /** Close the socket this long after the last subscription goes (ms). */
   idleCloseMs?: number
+  /** Dead-connection detection; see `LivenessOptions`. */
+  liveness?: Partial<LivenessOptions>
   random?: () => number
   now?: () => number
   /**
@@ -108,6 +135,10 @@ export interface RealtimeClientOptions {
   onForbidden?: () => void
   /** An `error` message that is not about a subscribed auction. */
   onError?: (error: RealtimeError) => void
+  /** The user's server settings changed (`settings` message): refetch them. */
+  onSettingsChanged?: (version: number) => void
+  /** One of the user's auctions was created or ended (`auction` message, from any tab). */
+  onAuctionAnnounced?: (announcement: AuctionAnnouncement) => void
   /** Where exceptions thrown by subscriber callbacks go. Default: `reportError`. */
   reportError?: (error: unknown) => void
 }
@@ -131,6 +162,33 @@ export interface RealtimeClient {
   reconnect(): void
   /** Close the socket and drop every subscription. */
   close(): void
+}
+
+/**
+ * Dead-connection detection (M1 review). The server's pings are WebSocket protocol pings, which
+ * page JS never sees, so silence alone proves nothing. Instead, after `heartbeatMs` (from
+ * `hello`) without any message the client probes: it re-subscribes one followed auction with
+ * its `afterSeq`, which the server must answer with an `events` frame (possibly empty; replayed
+ * events are skipped as duplicates). No message within `probeTimeoutMs` → the socket is dead:
+ * close it and resume with `afterSeq`. A tab hidden longer than `hiddenResumeMs` (laptop sleep,
+ * mobile background) resumes the same way when it becomes visible again.
+ */
+export interface LivenessOptions {
+  /** Silence before a probe, until `hello` says otherwise (ms). */
+  heartbeatMs: number
+  /** How long a probe may go unanswered (ms). */
+  probeTimeoutMs: number
+  /** How often the watchdog looks (ms). */
+  checkEveryMs: number
+  /** A tab hidden at least this long reconnects when shown again (ms). */
+  hiddenResumeMs: number
+}
+
+export const defaultLiveness: LivenessOptions = {
+  heartbeatMs: 30_000,
+  probeTimeoutMs: 10_000,
+  checkEveryMs: 5_000,
+  hiddenResumeMs: 60_000,
 }
 
 export const defaultBackoff: BackoffOptions = { baseMs: 500, maxMs: 30_000, stableMs: 10_000 }
@@ -177,16 +235,16 @@ function parseReconnectIn(reason: string): number | undefined {
   }
 }
 
-function parseMessage(data: unknown): ServerMessage | undefined {
+function parseMessage(data: unknown): LiveServerMessage | undefined {
   if (typeof data !== 'string') return undefined
   try {
     const parsed = JSON.parse(data) as unknown
     if (
       typeof parsed === 'object' &&
       parsed !== null &&
-      typeof (parsed as ServerMessage).type === 'string'
+      typeof (parsed as LiveServerMessage).type === 'string'
     )
-      return parsed as ServerMessage
+      return parsed as LiveServerMessage
   } catch {
     /* ignore malformed frames */
   }
@@ -196,18 +254,8 @@ function parseMessage(data: unknown): ServerMessage | undefined {
 interface Subscription {
   auctionId: string
   subscriber: AuctionSubscriber
+  /** Seq of the last delivered snapshot or event; undefined while waiting for a snapshot. */
   lastSeq: number | undefined
-  resyncing: boolean
-  resyncAttempt: number
-  resyncTimer: ReturnType<typeof setTimeout> | undefined
-  /** A resync still to do, put off while unauthorized; `reconnect()` restarts it. */
-  resyncPaused: boolean
-  /**
-   * The subscription was restarted on the open socket after a resync and the new `subscribed`
-   * has not arrived yet: events of the old subscription may still be in flight, so a gap
-   * means nothing until then.
-   */
-  awaitingSubscribed: boolean
   /** The socket the subscribe message went out on, if any. */
   sentOn: WebSocketLike | undefined
 }
@@ -215,6 +263,7 @@ interface Subscription {
 export function createRealtimeClient(options: RealtimeClientOptions = {}): RealtimeClient {
   const backoff = { ...defaultBackoff, ...options.backoff }
   const idleCloseMs = options.idleCloseMs ?? 5_000
+  const liveness = { ...defaultLiveness, ...options.liveness }
   const random = options.random ?? Math.random
   const now = options.now ?? (() => Date.now())
   const createSocket = options.createSocket ?? ((url: string) => new WebSocket(url))
@@ -232,8 +281,14 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   let attempt = 0
   let offset = 0
   let unauthorized = false
-  /** The browser went offline while the socket existed: it may be dead without a close event. */
-  let suspect = false
+  /** Silence before a liveness probe (ms); `hello` sets it from the server's ping interval. */
+  let heartbeatMs = liveness.heartbeatMs
+  let lastMessageAt = 0
+  /** When the pending probe times out (0 = no probe out). */
+  let probeDeadline = 0
+  let watchdogTimer: ReturnType<typeof setInterval> | undefined
+  /** When the tab was hidden (0 = visible). */
+  let hiddenAt = 0
   /** Bumped whenever pending async work (session checks) must be ignored. */
   let generation = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
@@ -261,10 +316,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 
   /** The socket is gone: nothing is subscribed on it any more. */
   function forgetSocketSubscriptions(): void {
-    for (const sub of subs.values()) {
-      sub.sentOn = undefined
-      sub.awaitingSubscribed = false
-    }
+    for (const sub of subs.values()) sub.sentOn = undefined
   }
 
   function clearReconnect(): void {
@@ -272,16 +324,68 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     reconnectTimer = undefined
   }
 
-  /** Listens for `online`/`offline` while the client has (or is getting) a connection. */
+  /**
+   * Listens for `online`/`offline` and tab visibility while the client has (or is getting) a
+   * connection.
+   */
   function watchNetwork(): void {
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
+    document.addEventListener('visibilitychange', onVisibility)
   }
 
   function unwatchNetwork(): void {
     window.removeEventListener('online', onOnline)
     window.removeEventListener('offline', onOffline)
-    suspect = false
+    document.removeEventListener('visibilitychange', onVisibility)
+    hiddenAt = 0
+  }
+
+  function startWatchdog(): void {
+    stopWatchdog()
+    lastMessageAt = now()
+    watchdogTimer = setInterval(checkLiveness, liveness.checkEveryMs)
+  }
+
+  function stopWatchdog(): void {
+    if (watchdogTimer !== undefined) clearInterval(watchdogTimer)
+    watchdogTimer = undefined
+    probeDeadline = 0
+  }
+
+  /** Re-subscribes one followed auction with a baseline; its answer proves the socket alive. */
+  function probe(): boolean {
+    for (const sub of subs.values()) {
+      if (sub.lastSeq === undefined || sub.sentOn !== socket) continue
+      sendSubscribe(sub)
+      return true
+    }
+    return false
+  }
+
+  function checkLiveness(): void {
+    if (!socket || !socketOpen) return
+    const t = now()
+    if (probeDeadline > 0) {
+      if (t >= probeDeadline) dropDeadSocket()
+      return
+    }
+    if (t - lastMessageAt >= heartbeatMs && probe()) probeDeadline = t + liveness.probeTimeoutMs
+  }
+
+  /**
+   * The socket is (probably) dead without a close event: replace it and resume every
+   * subscription with afterSeq.
+   */
+  function dropDeadSocket(): void {
+    closeSocket()
+    if (subs.size === 0) {
+      clearIdle()
+      unwatchNetwork()
+      status.value = 'idle'
+      return
+    }
+    scheduleBackoff()
   }
 
   function clearIdle(): void {
@@ -300,6 +404,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     const ws = socket
     socket = undefined
     socketOpen = false
+    stopWatchdog()
     forgetSocketSubscriptions()
     if (!ws) return
     detach(ws)
@@ -310,23 +415,36 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     }
   }
 
+  /**
+   * Offline: a socket that lives through it may be half-open and never fire `close` (M20), so
+   * drop it now; the reconnect waits for `online` or the backoff, and resumes with afterSeq.
+   */
   function onOffline(): void {
-    if (socket) suspect = true
+    if (socket) dropDeadSocket()
   }
 
-  /**
-   * Back online: skip a pending backoff wait, or replace a socket that lived through the
-   * offline spell (a half-open connection never fires `close`, so it would sit in 'open').
-   */
+  /** Back online: skip a pending backoff wait. */
   function onOnline(): void {
-    if (unauthorized) return
+    if (unauthorized || reconnectTimer === undefined) return
+    clearReconnect()
+    connect()
+  }
+
+  /** Shown again after a long time hidden (sleep, background): reconnect and resume. */
+  function onVisibility(): void {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = now()
+      return
+    }
+    const hiddenFor = hiddenAt > 0 ? now() - hiddenAt : 0
+    hiddenAt = 0
+    if (unauthorized || hiddenFor < liveness.hiddenResumeMs) return
     if (reconnectTimer !== undefined) {
       clearReconnect()
       connect()
       return
     }
-    if (!socket || !suspect) return
-    suspect = false
+    if (!socket) return
     closeSocket()
     if (subs.size === 0) {
       clearIdle()
@@ -363,7 +481,6 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     generation += 1
     if (status.value !== 'reconnecting') status.value = 'connecting'
     watchNetwork()
-    suspect = false
     const ws = createSocket(resolveUrl())
     socket = ws
     socketOpen = false
@@ -372,7 +489,8 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
       socketOpen = true
       openedAt = now()
       status.value = 'open'
-      for (const sub of subs.values()) if (!sub.resyncing) sendSubscribe(sub)
+      startWatchdog()
+      for (const sub of subs.values()) sendSubscribe(sub)
     }
     ws.onmessage = (event) => {
       if (socket === ws) handleMessage(event.data)
@@ -395,13 +513,6 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     clearReconnect()
     unwatchNetwork()
     unauthorized = true
-    // Snapshot reloads would only fail with 401 now; `reconnect()` restarts them.
-    for (const sub of subs.values()) {
-      if (sub.resyncTimer === undefined) continue
-      clearTimeout(sub.resyncTimer)
-      sub.resyncTimer = undefined
-      sub.resyncPaused = true
-    }
     status.value = 'unauthorized'
     if (options.onUnauthorized) safely(options.onUnauthorized)
   }
@@ -411,9 +522,6 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     unwatchNetwork()
     const dropped = [...subs.values()]
     subs.clear()
-    for (const sub of dropped) {
-      if (sub.resyncTimer !== undefined) clearTimeout(sub.resyncTimer)
-    }
     status.value = 'forbidden'
     for (const sub of dropped)
       if (sub.subscriber.onForbidden) safely(() => sub.subscriber.onForbidden?.())
@@ -428,6 +536,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     const ws = socket
     socket = undefined
     socketOpen = false
+    stopWatchdog()
     if (ws) detach(ws)
     forgetSocketSubscriptions()
     if (wasOpen && now() - openedAt >= backoff.stableMs) attempt = 0
@@ -448,7 +557,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
         return
       }
       case CloseResync:
-        for (const sub of subs.values()) startResync(sub)
+        // Too slow: reconnect and resume with afterSeq; the server picks replay or snapshot.
         scheduleBackoff()
         return
       default:
@@ -478,30 +587,41 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   function handleMessage(data: unknown): void {
     const message = parseMessage(data)
     if (!message) return
+    // Any frame proves the socket alive.
+    lastMessageAt = now()
+    probeDeadline = 0
+    const sub = message.auctionId ? subs.get(message.auctionId) : undefined
     switch (message.type) {
       case MsgHello:
-        // `heartbeatMs` is deliberately unused: the server's pings are WebSocket protocol
-        // pings, which page JS never sees, so it cannot detect a dead socket from them.
-        // Client-side liveness needs an app-level heartbeat message from the backend first.
         if (typeof message.serverTime === 'number') offset = message.serverTime - now()
+        if (typeof message.heartbeatMs === 'number' && message.heartbeatMs > 0)
+          heartbeatMs = message.heartbeatMs
         return
-      case MsgSubscribed: {
-        const sub = message.auctionId ? subs.get(message.auctionId) : undefined
-        if (!sub) return
-        sub.awaitingSubscribed = false
-        const seq = typeof message.seq === 'number' ? message.seq : undefined
-        if (sub.lastSeq === undefined && seq !== undefined) sub.lastSeq = seq
-        if (sub.subscriber.onSubscribed) safely(() => sub.subscriber.onSubscribed?.(seq))
-        return
-      }
-      case MsgEvent: {
-        const sub = message.auctionId ? subs.get(message.auctionId) : undefined
-        if (sub && typeof message.seq === 'number') deliver(sub, message.seq, message.event)
+      case MsgSnapshot: {
+        const state = message.state
+        if (!sub || !state || typeof state !== 'object') return
+        const seq = typeof message.seq === 'number' ? message.seq : state.seq
+        sub.lastSeq = seq
+        safely(() => sub.subscriber.onSnapshot(state, seq))
         return
       }
+      case MsgEvents:
+        if (sub && Array.isArray(message.events)) deliver(sub, message.events)
+        return
+      case MsgAuction:
+        if (message.auctionId && message.status && options.onAuctionAnnounced) {
+          const announcement = { auctionId: message.auctionId, status: message.status }
+          safely(() => options.onAuctionAnnounced?.(announcement))
+        }
+        return
+      case MsgSettings:
+        if (typeof message.version === 'number' && options.onSettingsChanged) {
+          const version = message.version
+          safely(() => options.onSettingsChanged?.(version))
+        }
+        return
       case MsgError: {
         const error = { code: message.code ?? 'unknown', message: message.message ?? '' }
-        const sub = message.auctionId ? subs.get(message.auctionId) : undefined
         if (sub) {
           if (sub.subscriber.onError) safely(() => sub.subscriber.onError?.(error))
         } else if (options.onError) {
@@ -512,57 +632,34 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     }
   }
 
-  function deliver(sub: Subscription, seq: number, event: unknown): void {
-    if (sub.resyncing) return
-    if (sub.lastSeq !== undefined) {
-      if (seq <= sub.lastSeq) return
-      if (seq !== sub.lastSeq + 1) {
-        // Still the old subscription's events: the restarted one replays from lastSeq.
-        if (sub.awaitingSubscribed) return
-        return startResync(sub)
+  function deliver(sub: Subscription, events: LiveEvent[]): void {
+    // No baseline yet (a snapshot is on its way): nothing can be applied.
+    if (sub.lastSeq === undefined) return
+    const batch: LiveEvent[] = []
+    let last = sub.lastSeq
+    let gap = false
+    for (const event of events) {
+      if (typeof event?.seq !== 'number') continue
+      if (event.seq <= last) continue
+      if (event.seq !== last + 1) {
+        gap = true
+        break
       }
+      batch.push(event)
+      last = event.seq
     }
-    sub.awaitingSubscribed = false
-    sub.lastSeq = seq
-    safely(() => sub.subscriber.onEvent(event, seq))
+    sub.lastSeq = last
+    if (batch.length > 0) safely(() => sub.subscriber.onEvents(batch))
+    if (gap) resync(sub)
   }
 
-  function startResync(sub: Subscription): void {
-    if (sub.resyncing) return
-    sub.resyncing = true
-    sub.resyncAttempt = 0
-    sub.resyncPaused = false
-    void runResync(sub)
-  }
-
-  async function runResync(sub: Subscription): Promise<void> {
-    sub.resyncTimer = undefined
-    let seq: number
-    try {
-      seq = await sub.subscriber.onResync()
-      if (typeof seq !== 'number' || !Number.isFinite(seq))
-        throw new TypeError('onResync must resolve with a seq')
-    } catch (error) {
-      if (subs.get(sub.auctionId) !== sub) return
-      report(error)
-      if (unauthorized) {
-        sub.resyncPaused = true
-        return
-      }
-      const delay = backoffDelay(sub.resyncAttempt, random, backoff)
-      sub.resyncAttempt += 1
-      sub.resyncTimer = setTimeout(() => void runResync(sub), delay)
-      return
-    }
+  /** Lost events: re-subscribe without afterSeq so the server sends a snapshot. */
+  function resync(sub: Subscription): void {
     if (subs.get(sub.auctionId) !== sub) return
-    sub.lastSeq = seq
-    sub.resyncing = false
+    sub.lastSeq = undefined
     if (!socket || !socketOpen) return
-    // Restart the server subscription so it replays from the snapshot's seq.
-    const restart = sub.sentOn === socket
-    if (restart) send({ type: MsgUnsubscribe, auctionId: sub.auctionId })
+    if (sub.sentOn === socket) send({ type: MsgUnsubscribe, auctionId: sub.auctionId })
     sendSubscribe(sub)
-    sub.awaitingSubscribed = restart
   }
 
   function subscribe(
@@ -574,12 +671,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     const sub: Subscription = {
       auctionId,
       subscriber,
-      lastSeq: subscribeOptions.afterSeq,
-      resyncing: false,
-      resyncAttempt: 0,
-      resyncTimer: undefined,
-      resyncPaused: false,
-      awaitingSubscribed: false,
+      lastSeq: subscribeOptions.afterSeq || undefined,
       sentOn: undefined,
     }
     subs.set(auctionId, sub)
@@ -593,7 +685,6 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     return () => {
       if (subs.get(auctionId) !== sub) return
       subs.delete(auctionId)
-      if (sub.resyncTimer !== undefined) clearTimeout(sub.resyncTimer)
       if (socket && sub.sentOn === socket) send({ type: MsgUnsubscribe, auctionId })
       if (subs.size > 0) return
       clearReconnect()
@@ -619,12 +710,6 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     generation += 1
     unauthorized = false
     attempt = 0
-    for (const sub of subs.values()) {
-      if (!sub.resyncPaused) continue
-      sub.resyncPaused = false
-      sub.resyncAttempt = 0
-      void runResync(sub)
-    }
     if (socket) return
     clearReconnect()
     if (subs.size === 0) {
@@ -639,9 +724,6 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     generation += 1
     clearReconnect()
     clearIdle()
-    for (const sub of subs.values()) {
-      if (sub.resyncTimer !== undefined) clearTimeout(sub.resyncTimer)
-    }
     subs.clear()
     closeSocket()
     unwatchNetwork()
@@ -661,6 +743,8 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 }
 
 let shared: RealtimeClient | undefined
+const settingsListeners = new Set<(version: number) => void>()
+const auctionListeners = new Set<(announcement: AuctionAnnouncement) => void>()
 const unauthorizedListeners = new Set<() => void>()
 
 /** The tab's realtime client (created on first use; it connects only when something subscribes). */
@@ -669,6 +753,10 @@ export function getRealtimeClient(): RealtimeClient {
     onUnauthorized: () => {
       for (const listener of unauthorizedListeners) listener()
     },
+    onSettingsChanged: (version) => {
+      for (const listener of settingsListeners) listener(version)
+    },
+    onAuctionAnnounced: emitAuctionAnnouncement,
   })
   return shared
 }
@@ -685,4 +773,34 @@ export function peekRealtimeClient(): RealtimeClient | undefined {
 export function onRealtimeUnauthorized(listener: () => void): () => void {
   unauthorizedListeners.add(listener)
   return () => unauthorizedListeners.delete(listener)
+}
+
+/** Replaces the tab's client (tests, the dev fake). Pass undefined to go back to the default. */
+export function setRealtimeClient(client: RealtimeClient | undefined): void {
+  shared = client
+}
+
+/**
+ * Calls `listener` when the server says the user's settings changed (any subscribed tab).
+ * Returns the function that removes it.
+ */
+export function onSettingsChanged(listener: (version: number) => void): () => void {
+  settingsListeners.add(listener)
+  return () => settingsListeners.delete(listener)
+}
+
+/** Passes an `auction` user message to every listener (the shared client calls this). */
+export function emitAuctionAnnouncement(announcement: AuctionAnnouncement): void {
+  for (const listener of auctionListeners) listener(announcement)
+}
+
+/**
+ * Calls `listener` when one of the user's auctions is created or ended (any tab or browser).
+ * Returns the function that removes it.
+ */
+export function onAuctionAnnounced(
+  listener: (announcement: AuctionAnnouncement) => void,
+): () => void {
+  auctionListeners.add(listener)
+  return () => auctionListeners.delete(listener)
 }

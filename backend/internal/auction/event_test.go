@@ -9,7 +9,7 @@ import (
 
 func TestEventJSONRoundTrip(t *testing.T) {
 	h := newHarness(t)
-	h.do(streamer, AddLot{Name: "A", Amount: 10, ParticipantID: "p"})
+	h.do(streamer, AddLot{Name: "A", Amount: 10})
 	lot := h.state.Lots[0]
 	h.do(streamer, RenameLot{LotID: lot.ID, Name: "B"})
 	h.do(streamer, RemoveBid{LotID: lot.ID, BidID: lot.Bids[0].ID})
@@ -34,12 +34,24 @@ func TestEventJSONRoundTrip(t *testing.T) {
 }
 
 func TestEventJSONHasNoPersonalData(t *testing.T) {
-	h := newHarness(t)
-	h.do(streamer, AddLot{Name: "A", Amount: 10, ParticipantID: "p-123"})
-	data, _ := json.Marshal(h.log)
-	for _, banned := range []string{"nickname", "message", "permissions"} {
-		if strings.Contains(strings.ToLower(string(data)), banned) {
-			t.Errorf("event JSON contains %q: %s", banned, data)
+	for seed := range uint64(20) {
+		g := newGenerator(t, seed)
+		g.withEnd = true
+		for range 150 {
+			_, cmd := g.command()
+			_, _ = g.h.try(streamer, cmd)
+		}
+		data, _ := json.Marshal(g.h.log)
+		snap, _ := json.Marshal(g.h.state)
+		for _, blob := range []string{string(data), string(snap)} {
+			// Typed nicknames ("Viewer 3") and messages ("msg 1") must not leak into events or
+			// snapshots; only participant ids ("p-name:viewer 3") may.
+			lower := strings.ToLower(blob)
+			for _, banned := range []string{"nickname", "message", "permissions", "\"viewer ", "msg "} {
+				if strings.Contains(lower, banned) {
+					t.Fatalf("seed %d: JSON contains %q", seed, banned)
+				}
+			}
 		}
 	}
 }
@@ -73,7 +85,7 @@ func TestEventJSONRejectsUnknownAndNewerVersions(t *testing.T) {
 // empty: returned and discarded ids, Position 0, OriginalAmount and Enrichment.
 func TestEventJSONRoundTripPopulated(t *testing.T) {
 	orig := int64(500)
-	locked := 25.5
+	locked := 2550
 	paid := Bid{
 		ID: "b-paid", ParticipantID: "v1", InboxID: "inbox-1", Amount: 700, OriginalAmount: &orig,
 		Currency: "RUB", Source: SourceDonationAlerts, ExternalID: "ext-1", CreatedAt: t0, PlacedBy: "auto",
@@ -81,7 +93,7 @@ func TestEventJSONRoundTripPopulated(t *testing.T) {
 			Links: []Link{{Kind: "steam", URL: "https://store.steampowered.com/app/1145360"}}, Score: 9, Confidence: 0.85},
 	}
 	manual := Bid{ID: "b-manual", ParticipantID: "p", Amount: 10, Source: SourceManual, CreatedAt: t0, PlacedBy: "streamer-1"}
-	lot := Lot{ID: "l1", Number: 3, Name: "Hades", Type: "games", Pinned: true, LockedPercent: &locked,
+	lot := Lot{ID: "l1", Number: 3, Name: "Hades", Type: "games", Pinned: true, LockedBP: &locked,
 		Links: []Link{{Kind: "steam", URL: "u"}}, Bids: []Bid{manual, paid}, Total: 710}
 	zero := 0
 	actor := Actor{Kind: ActorStreamer, ID: "streamer-1"}

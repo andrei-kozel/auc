@@ -1,0 +1,166 @@
+package auction
+
+// Lot and pending-queue commands of M1-02 that are not in decide.go.
+
+func decideSetLotAmount(s *Auction, c SetLotAmount, ctx DecideContext) ([]Payload, error) {
+	if err := checkAmount(c.Amount, 0); err != nil {
+		return nil, err
+	}
+	lot, ok := s.Lot(c.LotID)
+	if !ok {
+		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
+	}
+	delta := c.Amount - lot.Total
+	if delta == 0 {
+		return nil, nil
+	}
+	// R1: the total changes only through a bid record, here a manual correction that may be
+	// negative (m1-design OP-1). The new total is c.Amount ≥ 0.
+	if err := checkManualBid(s, ctx); err != nil {
+		return nil, err
+	}
+	return withUnlock(lot, BidPlaced{LotID: lot.ID, Bid: newManualBid(ctx, delta)}), nil
+}
+
+func decidePinLot(s *Auction, c PinLot) ([]Payload, error) {
+	lot, ok := s.Lot(c.LotID)
+	if !ok {
+		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
+	}
+	if lot.Pinned == c.Pinned {
+		return nil, nil
+	}
+	return []Payload{LotPinned{LotID: lot.ID, From: lot.Pinned, To: c.Pinned}}, nil
+}
+
+func decideAddPendingBid(s *Auction, c AddPendingBid, ctx DecideContext) ([]Payload, error) {
+	if _, _, err := NormalizeNickname(c.Nickname); err != nil {
+		return nil, err
+	}
+	if _, err := cleanMessage(c.Message); err != nil {
+		return nil, err
+	}
+	if err := checkAmount(c.Amount, 1); err != nil {
+		return nil, err
+	}
+	if c.ParticipantID == "" {
+		return nil, errorf(CodeInvalid, "the nickname was not resolved to a participant")
+	}
+	if err := checkBidCap(s, ctx, 1); err != nil {
+		return nil, err
+	}
+	bid := Bid{
+		ID: ctx.NewID(), ParticipantID: c.ParticipantID, Amount: c.Amount, Source: SourceManual,
+		CreatedAt: ctx.Now, FromQueue: true,
+	}
+	return []Payload{BidQueued{Bid: bid, Index: len(s.Pending)}}, nil
+}
+
+func decidePlacePendingBid(s *Auction, c PlacePendingBid, ctx DecideContext) ([]Payload, error) {
+	j := s.PendingIndex(c.BidID)
+	if j < 0 {
+		return nil, errorf(CodeNotFound, "pending bid %s", c.BidID)
+	}
+	lot, ok := s.Lot(c.LotID)
+	if !ok {
+		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
+	}
+	return []Payload{placeFromPending(s, j, lot.ID, len(lot.Bids), ctx)}, nil
+}
+
+func placeFromPending(s *Auction, j int, lotID string, index int, ctx DecideContext) BidMoved {
+	b := s.Pending[j]
+	return BidMoved{
+		BidID: b.ID, From: BidLocation{Index: j}, To: BidLocation{LotID: lotID, Index: index},
+		PlacedByFrom: b.PlacedBy, PlacedByTo: placedBy(ctx),
+	}
+}
+
+func decideCreateLotFromBid(s *Auction, c CreateLotFromBid, ctx DecideContext) ([]Payload, error) {
+	j := s.PendingIndex(c.BidID)
+	if j < 0 {
+		return nil, errorf(CodeNotFound, "pending bid %s", c.BidID)
+	}
+	name, err := cleanText("name", c.Name, MaxLotNameLength)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkLotCap(s, ctx, 1); err != nil {
+		return nil, err
+	}
+	lot := Lot{ID: ctx.NewID(), Number: s.NextLotNumber, Name: name, Type: s.Type, Bids: []Bid{}}
+	return []Payload{
+		LotAdded{Lot: lot, Index: len(s.Lots)},
+		placeFromPending(s, j, lot.ID, 0, ctx),
+	}, nil
+}
+
+func decideDeletePendingBid(s *Auction, c DeletePendingBid) ([]Payload, error) {
+	j := s.PendingIndex(c.BidID)
+	if j < 0 {
+		return nil, errorf(CodeNotFound, "pending bid %s", c.BidID)
+	}
+	return []Payload{BidRemoved{Bid: cloneBid(s.Pending[j]), Index: j}}, nil
+}
+
+// --- inverses ---------------------------------------------------------------------------
+
+func decideRequeueBid(s *Auction, c requeueBid, ctx DecideContext) ([]Payload, error) {
+	if _, where := s.findBid(c.Bid.ID); where != "" {
+		return nil, errorf(CodeConflict, "bid %s exists again", c.Bid.ID)
+	}
+	return []Payload{BidQueued{Bid: cloneBid(c.Bid), Index: c.Index}}, nil
+}
+
+func decideRemoveQueued(s *Auction, c removeQueued) ([]Payload, error) {
+	j := s.PendingIndex(c.BidID)
+	if j < 0 {
+		return nil, errorf(CodeConflict, "bid %s is no longer pending", c.BidID)
+	}
+	return []Payload{BidRemoved{Bid: cloneBid(s.Pending[j]), Index: j}}, nil
+}
+
+func decideMoveBid(s *Auction, c moveBid) ([]Payload, error) {
+	b, where := s.findBid(c.BidID)
+	if where == "" {
+		return nil, errorf(CodeConflict, "bid %s no longer exists", c.BidID)
+	}
+	from := BidLocation{}
+	if where == pendingWhere {
+		from.Index = s.PendingIndex(b.ID)
+	} else {
+		lot, _ := s.Lot(where)
+		from = BidLocation{LotID: where, Index: bidIndex(lot.Bids, b.ID)}
+	}
+	if c.To.LotID != "" && s.LotIndex(c.To.LotID) < 0 {
+		return nil, errorf(CodeConflict, "lot %s no longer exists", c.To.LotID)
+	}
+	if from.LotID != "" {
+		lot, _ := s.Lot(from.LotID)
+		if lot.Total-b.Amount < 0 {
+			return nil, errorf(CodeConflict, "moving bid %s would make lot %s negative", b.ID, from.LotID)
+		}
+	}
+	if c.To.LotID == "" && (b.Amount <= 0 || !b.returnsToQueue()) {
+		return nil, errorf(CodeConflict, "bid %s cannot go to the queue", b.ID)
+	}
+	return []Payload{BidMoved{BidID: b.ID, From: from, To: c.To, PlacedByFrom: b.PlacedBy, PlacedByTo: c.PlacedBy}}, nil
+}
+
+// textsOf returns the viewer messages cmd brings in (only queue.add in M1).
+func textsOf(cmd Command, events []Event, ctx DecideContext) []BidText {
+	c, ok := cmd.(AddPendingBid)
+	if !ok {
+		return nil
+	}
+	msg, err := cleanMessage(c.Message)
+	if err != nil || msg == "" {
+		return nil
+	}
+	for _, e := range events {
+		if q, ok := e.Payload.(BidQueued); ok {
+			return []BidText{{BidID: q.Bid.TextKey(), ParticipantID: q.Bid.ParticipantID, Message: msg, ReceivedAt: ctx.Now}}
+		}
+	}
+	return nil
+}

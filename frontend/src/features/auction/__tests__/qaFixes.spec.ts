@@ -1,0 +1,357 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { useToast } from '@/shared/ui'
+import { json, lastOf, stubLocalStorage } from '@/__tests__/fetchMock'
+import type { AuctionSummary } from '@/shared/api/contract'
+import { cleanup, commands, mountBoard, page } from './boardHarness'
+import { bid, lot, meta, sampleState, state, timer } from '../__fixtures__/builders'
+import { checkAmount } from '../amountInput'
+import { resetLocalSettingsCache, useLocalSettings } from '@/features/settings/local'
+import { useAuctionStore } from '../store'
+import { emitAuctionAnnouncement } from '@/shared/api/ws'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  useToast().clearAll()
+})
+
+const hidden = {
+  display: {
+    showChances: true,
+    hideAmounts: true,
+    pinning: true,
+    queueSort: 'oldest',
+    lotSort: 'amount',
+  },
+}
+
+function ended(winner = true) {
+  const s = sampleState()
+  s.auction = {
+    ...s.auction,
+    status: 'ended',
+    endedAt: '2026-11-21T20:00:00Z',
+    winner: winner
+      ? { lotId: 'lot-1', lotName: 'Elden Ring', total: 7000, effective: 7000, method: 'topBid' }
+      : { total: 0, effective: 0, method: 'none' },
+  }
+  return s
+}
+
+describe('timer (BUG-05)', () => {
+  it('shows time’s up when the timer stopped at 0 after running (TimerEnded)', async () => {
+    const s = sampleState()
+    s.timer = timer({ state: 'stopped', remainingMs: 0, runMs: 600_000 })
+    const { wrapper } = await mountBoard({ state: s })
+    expect(wrapper.get('[data-test="timer-status"]').text()).toBe('Time’s up')
+  })
+
+  it('a reset (initial time) or a fresh timer is just stopped', async () => {
+    const s = sampleState()
+    s.timer = timer({ state: 'stopped', remainingMs: 600_000, runMs: 600_000 })
+    const { wrapper } = await mountBoard({ state: s })
+    expect(wrapper.get('[data-test="timer-status"]').text()).toBe('Stopped')
+  })
+})
+
+describe('custom type labels (BUG-06)', () => {
+  it('lot chips show the auction’s custom label, not the id', async () => {
+    const s = state({
+      seq: 3,
+      auction: meta({ type: 'custom:board-games', typeLabel: 'Board games' }),
+      lots: [lot('l1', 1, 'Catan', [bid('b1', 10)], { type: 'custom:board-games' })],
+    })
+    const { wrapper } = await mountBoard({ state: s })
+    expect(wrapper.get('[data-test="lot-row"]').text()).toContain('Board games')
+    expect(wrapper.get('[data-test="lot-row"]').text()).not.toContain('board-games')
+  })
+})
+
+describe('another tab created an auction (BUG-07)', () => {
+  const next: AuctionSummary = {
+    id: 'auc-2',
+    name: 'Saturday',
+    type: 'games',
+    typeLabel: '',
+    status: 'live',
+    createdAt: '2026-11-21T21:00:00Z',
+  }
+
+  it('follows the new live auction when the server announces it', async () => {
+    const first = ended()
+    let calls = 0
+    const { fake } = await mountBoard({
+      state: first,
+      routes: {
+        'GET /api/v1/auctions/current': () => {
+          calls += 1
+          return calls === 1
+            ? json(200, {
+                auction: { ...next, id: 'auc-1', name: first.auction.name, status: 'live' },
+              })
+            : json(200, { auction: next })
+        },
+      },
+    })
+    expect(useAuctionStore().phase).toBe('ended')
+    emitAuctionAnnouncement({ auctionId: 'auc-2', status: 'live' })
+    await flushPromises()
+    expect(fake.subscriptions.has('auc-2')).toBe(true)
+    expect(useAuctionStore().current?.id).toBe('auc-2')
+  })
+
+  it('ignores announcements about the auction it already shows', async () => {
+    const { fake } = await mountBoard()
+    emitAuctionAnnouncement({ auctionId: 'auc-1', status: 'live' })
+    emitAuctionAnnouncement({ auctionId: 'auc-9', status: 'ended' })
+    await flushPromises()
+    expect([...fake.subscriptions.keys()]).toEqual(['auc-1'])
+  })
+})
+
+describe('long names (BUG-08)', () => {
+  it('the name cell carries the full name as a title', async () => {
+    const long = 'x'.repeat(200)
+    const { wrapper } = await mountBoard({
+      state: state({ seq: 2, lots: [lot('l1', 1, long, [bid('b1', 1)])] }),
+    })
+    expect(wrapper.get('[data-test="lot-name"]').attributes('title')).toBe(long)
+  })
+})
+
+describe('bids dialog focus (BUG-10)', () => {
+  it('keeps focus in the dialog after a bid is removed', async () => {
+    const { wrapper, fake } = await mountBoard()
+    const row = wrapper.findAll('[data-test="lot-row"]')[1]!
+    await row.get('[data-test="lot-actions"]').trigger('click')
+    await page()
+      .findAll('button')
+      .find((b) => b.text() === 'Bids…')!
+      .trigger('click')
+    await flushPromises()
+    const remove = document.querySelectorAll<HTMLButtonElement>('[data-test="lot-bid-remove"]')[0]!
+    remove.focus()
+    fake.events('auc-1', [
+      {
+        seq: 13,
+        type: 'BidRemoved',
+        at: '',
+        actor: { kind: 'streamer' },
+        ops: [{ op: 'bid.remove', bidId: 'b-1' }],
+      },
+    ])
+    await flushPromises()
+    const dialog = document.querySelector('[role="dialog"][aria-modal="true"]')!
+    expect(dialog.contains(document.activeElement)).toBe(true)
+  })
+})
+
+describe('split target deleted elsewhere (BUG-11)', () => {
+  it('marks the row and disables Apply', async () => {
+    const s = state({
+      seq: 5,
+      lots: [lot('a', 1, 'Game A', [bid('b1', 10)]), lot('b', 2, 'Game B')],
+      pending: [bid('q1', 100, { message: '30 Game A, 70 Game B', fromQueue: true })],
+    })
+    const { wrapper, fake } = await mountBoard({ state: s })
+    await wrapper.get('[data-test="bid-split"]').trigger('click')
+    await flushPromises()
+    const apply = document.querySelector<HTMLButtonElement>('[data-test="split-apply"]')!
+    expect(apply.disabled).toBe(false)
+    fake.events('auc-1', [
+      {
+        seq: 6,
+        type: 'LotDeleted',
+        at: '',
+        actor: { kind: 'streamer' },
+        ops: [{ op: 'lot.remove', lotId: 'b' }],
+      },
+    ])
+    await flushPromises()
+    expect(apply.disabled).toBe(true)
+    expect(document.body.textContent).toContain('This lot was deleted. Pick another one.')
+  })
+})
+
+describe('hide amounts hides standings (BUG-12)', () => {
+  it('masks chances, bars and the leader’s amount and percent', async () => {
+    const { wrapper } = await mountBoard({ settings: hidden })
+    expect(wrapper.findAll('[data-test="lot-chance"]').map((c) => c.text())).toEqual([
+      '•••',
+      '•••',
+      '•••',
+      '•••',
+    ])
+    expect(wrapper.find('.lot-row__bar').exists()).toBe(false)
+    expect(wrapper.get('[data-test="summary-leader"]').text()).not.toMatch(/\d/)
+  })
+})
+
+describe('ended board (BUG-13)', () => {
+  it('no leader card, no live pill, no import or saves; export stays', async () => {
+    const { wrapper } = await mountBoard({ state: ended() })
+    expect(wrapper.get('[data-test="board-ended"]').text()).toContain(
+      'This auction has ended. Winner: Elden Ring with 7,000 pts.',
+    )
+    expect(wrapper.find('[data-test="summary-leader"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="connection-pill"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="tools-import"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="tools-saves"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="tools-export"]').exists()).toBe(true)
+  })
+
+  it('“no winner” is not styled as a success', async () => {
+    const { wrapper } = await mountBoard({ state: ended(false) })
+    const banner = wrapper.get('[data-test="board-ended"]')
+    expect(banner.classes()).not.toContain('a-banner--success')
+    expect(banner.text()).toContain('Ended without a winner.')
+  })
+})
+
+describe('end auction needs an empty queue (product rule)', () => {
+  it('blocks ending while bids wait and offers to go to the queue', async () => {
+    const { wrapper, api } = await mountBoard()
+    await wrapper.get('[data-test="top-end-auction"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-test="end-queue"]')?.textContent).toContain(
+      '3 bids are still waiting in the queue: place or delete them first.',
+    )
+    expect(document.querySelector<HTMLButtonElement>('[data-test="end-confirm"]')?.disabled).toBe(
+      true,
+    )
+    document.querySelector<HTMLButtonElement>('[data-test="end-go-queue"]')?.click()
+    await flushPromises()
+    expect(document.querySelector('[data-test="end-queue"]')).toBeNull()
+    expect(commands(api.requests)).toEqual([])
+  })
+
+  it('maps a server queue_not_empty refusal (a bid arrived meanwhile)', async () => {
+    const empty = state({ seq: 4, lots: [lot('a', 1, 'A', [bid('b1', 100)])] })
+    const { wrapper } = await mountBoard({
+      state: empty,
+      routes: {
+        'POST /api/v1/auctions/auc-1/commands': () =>
+          json(409, { code: 'queue_not_empty', message: 'x', count: 1 }),
+      },
+    })
+    await wrapper.get('[data-test="top-end-auction"]').trigger('click')
+    await flushPromises()
+    document
+      .querySelector('[data-test="end-auction-form"]')
+      ?.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushPromises()
+    expect(lastOf(useToast().toasts)?.message).toBe(
+      'Bids are still waiting in the queue: place or delete them first.',
+    )
+    expect(document.querySelector('[data-test="end-queue"]')?.textContent).toContain(
+      '1 bid is still waiting in the queue',
+    )
+  })
+})
+
+describe('small things (BUG-14 and open questions)', () => {
+  const t = (key: string, named?: Record<string, unknown>) =>
+    `${key}${named ? JSON.stringify(named) : ''}`
+
+  it('negative amounts say so; the maximum is formatted', () => {
+    expect(checkAmount('-5', t, { min: 1 }).error).toBe('lots.amountPositive')
+    expect(checkAmount('-5', t, { min: 0 }).error).toBe('lots.amountNotNegative')
+    const big = checkAmount('2000000000', t, { min: 1, num: (n) => n.toLocaleString('en') })
+    expect(big.error).toBe('lots.amountTooLarge{"max":"1,000,000,000"}')
+  })
+
+  it('hotkey changes made in another tab are picked up (storage event)', () => {
+    stubLocalStorage()
+    resetLocalSettingsCache()
+    const { hotkeys } = useLocalSettings()
+    localStorage.setItem('auc.hotkeys', JSON.stringify({ timerToggle: 'Alt+P' }))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'auc.hotkeys' }))
+    expect(hotkeys.value.timerToggle).toBe('Alt+P')
+  })
+
+  it('a lot being renamed stays visible when it stops matching the search', async () => {
+    const { wrapper } = await mountBoard()
+    await wrapper.get('input[data-test="lot-search"]').setValue('elden')
+    const row = wrapper.get('[data-test="lot-row"]')
+    await row.get('[data-test="lot-rename"]').trigger('click')
+    await wrapper.get('input[data-test="lot-search"]').setValue('hades')
+    await flushPromises()
+    const rows = wrapper.findAll('[data-test="lot-row"]')
+    expect(rows.some((r) => r.find('form').exists())).toBe(true)
+  })
+})
+
+describe('QA round 2', () => {
+  it('N1: the queue message agrees in number (it/them)', async () => {
+    const one = state({
+      seq: 4,
+      lots: [lot('a', 1, 'A', [bid('b1', 100)])],
+      pending: [bid('q1', 5, { fromQueue: true })],
+    })
+    const { wrapper } = await mountBoard({ state: one })
+    await wrapper.get('[data-test="top-end-auction"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-test="end-queue"]')?.textContent).toContain(
+      '1 bid is still waiting in the queue: place or delete it first.',
+    )
+  })
+
+  it('N2: a refused bid removal keeps focus on its button in the dialog', async () => {
+    const { wrapper } = await mountBoard({
+      routes: {
+        'POST /api/v1/auctions/auc-1/commands': () => json(409, { code: 'conflict', message: 'x' }),
+      },
+    })
+    document.body.append(wrapper.element)
+    const row = wrapper.findAll('[data-test="lot-row"]')[1]!
+    await row.get('[data-test="lot-actions"]').trigger('click')
+    await page()
+      .findAll('button')
+      .find((b) => b.text() === 'Bids…')!
+      .trigger('click')
+    await flushPromises()
+    const remove = document.querySelectorAll<HTMLButtonElement>('[data-test="lot-bid-remove"]')[2]!
+    remove.focus()
+    remove.click()
+    await flushPromises()
+    expect(document.activeElement).toBe(remove)
+    expect(remove.disabled).toBe(false)
+    expect(lastOf(useToast().toasts)?.message).toBe(
+      'Removing this bid would make the lot’s total negative.',
+    )
+  })
+
+  it('BUG-12: fixed-width masks; end dialog hides chances; New total not prefilled', async () => {
+    const { wrapper } = await mountBoard({ settings: hidden })
+    expect(wrapper.findAll('[data-test="lot-total"]').map((n) => n.text())).toEqual([
+      '•••••',
+      '•••••',
+      '•••••',
+      '•••••',
+    ])
+    const row = wrapper.findAll('[data-test="lot-row"]')[1]!
+    await row.get('[data-test="lot-actions"]').trigger('click')
+    await flushPromises()
+    expect(
+      (page().get('[data-test="lot-set-amount"] input').element as HTMLInputElement).value,
+    ).toBe('')
+  })
+
+  it('BUG-12: the end dialog masks amounts and chances', async () => {
+    const s = state({ seq: 4, lots: [lot('a', 1, 'A', [bid('b1', 100)])] })
+    const { wrapper } = await mountBoard({ state: s, settings: hidden })
+    await wrapper.get('[data-test="top-end-auction"]').trigger('click')
+    await flushPromises()
+    const option = document.querySelector('[data-test="end-option"]')?.textContent ?? ''
+    expect(option).not.toMatch(/\d/)
+    expect(option).toContain('•••••')
+  })
+
+  it('the queue list scrolls inside its panel (header and sort stay outside)', async () => {
+    const { wrapper } = await mountBoard()
+    const scroller = wrapper.get('[data-test="queue-scroll"]')
+    expect(scroller.find('[data-test="bid-card"]').exists()).toBe(true)
+    expect(scroller.find('select[data-test="queue-sort"]').exists()).toBe(false)
+  })
+})

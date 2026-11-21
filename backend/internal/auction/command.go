@@ -1,81 +1,243 @@
 package auction
 
-// Command is a request to change an auction. Decide validates it against the current state
-// and turns it into events. M1-02 adds the remaining commands (pending queue, split, merge,
-// timer); each needs an event type, Apply, Invert and a property test (ADR-0004).
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"slices"
+)
+
+// Command is a request to change an auction. DecideCommand validates it against the current
+// state and turns it into events. Wire commands live in wire.go; the unexported ones below
+// exist only as inverses (undo) or are built by the actor (expireTimer) and are never
+// decodable.
 type Command interface {
 	permission() Permission
 }
 
-// AddLot adds a lot at the end of the table. A positive Amount also places a manual bid
-// attributed to ParticipantID (SPEC: "Manual Add Cost creates a bid with source manual").
-type AddLot struct {
-	Name          string `json:"name"`
-	LotType       string `json:"lotType,omitempty"`
-	Amount        int64  `json:"amount,omitempty"`
-	ParticipantID string `json:"participantId,omitempty"`
-}
-
-// RenameLot changes a lot's name.
-type RenameLot struct {
-	LotID string `json:"lotId"`
-	Name  string `json:"name"`
-}
-
-// DeleteLot removes a lot; its paid bids go back to the pending queue.
-type DeleteLot struct {
-	LotID string `json:"lotId"`
-}
-
-// AddCost places a manual bid on a lot ("Add Cost").
-type AddCost struct {
-	LotID         string `json:"lotId"`
-	Amount        int64  `json:"amount"`
-	ParticipantID string `json:"participantId"`
-}
-
-// RemoveBid deletes one bid record from a lot.
-type RemoveBid struct {
-	LotID string `json:"lotId"`
-	BidID string `json:"bidId"`
-}
-
-// restoreLot and placeBidAt exist only as inverses; clients cannot send them.
-type restoreLot struct {
-	Lot   Lot
-	Index int
-}
-
-type placeBidAt struct {
-	LotID string
-	Bid   Bid
-	Index int
-}
-
-// AddLot with an amount also places a manual bid, so it needs Change amounts as well
-// (m1-design §2.5 lot.add). Any non-zero amount asks for it: a negative one is rejected as
-// invalid afterwards, but only for actors who could have sent a valid one.
+// AddLot with an amount also places a manual bid, so it needs Change amounts as well (M0
+// review H7). Any non-zero amount asks for it: a negative one is rejected as invalid
+// afterwards, but only for actors who could have sent a valid one.
 func (c AddLot) permission() Permission {
 	if c.Amount != 0 {
 		return PermEditLots | PermChangeAmounts
 	}
 	return PermEditLots
 }
+func (RenameLot) permission() Permission        { return PermEditLots }
+func (DeleteLot) permission() Permission        { return PermDelete }
+func (AddCost) permission() Permission          { return PermChangeAmounts }
+func (SetLotAmount) permission() Permission     { return PermChangeAmounts }
+func (PinLot) permission() Permission           { return PermEditLots }
+func (LockLot) permission() Permission          { return PermChangeAmounts }
+func (MergeLots) permission() Permission        { return PermGroupLots }
+func (ClearLots) permission() Permission        { return PermDelete }
+func (RemoveBid) permission() Permission        { return PermDelete }
+func (AddPendingBid) permission() Permission    { return PermChangeAmounts }
+func (PlacePendingBid) permission() Permission  { return PermPlaceBids }
+func (CreateLotFromBid) permission() Permission { return PermPlaceBids }
+func (SplitBid) permission() Permission         { return PermSplit }
+func (DeletePendingBid) permission() Permission { return PermDelete }
+func (StartTimer) permission() Permission       { return PermTimer }
+func (PauseTimer) permission() Permission       { return PermTimer }
+func (ResetTimer) permission() Permission       { return PermTimer }
+func (AddTime) permission() Permission          { return PermTimer }
+func (SetTime) permission() Permission          { return PermTimer }
+func (RenameAuction) permission() Permission    { return PermEditSettings }
+func (SetAuctionType) permission() Permission   { return PermEditSettings }
+func (EndAuction) permission() Permission       { return PermPickWinner }
+func (Undo) permission() Permission             { return 0 } // checked per target by DecideUndo
 
-func (RenameLot) permission() Permission  { return PermEditLots }
-func (DeleteLot) permission() Permission  { return PermDelete }
-func (AddCost) permission() Permission    { return PermChangeAmounts }
-func (RemoveBid) permission() Permission  { return PermDelete }
-func (restoreLot) permission() Permission { return PermDelete }
-func (placeBidAt) permission() Permission { return PermChangeAmounts }
+func (c ReplaceLots) permission() Permission {
+	if c.Mode == ReplaceModeAppend {
+		return PermEditLots | PermChangeAmounts
+	}
+	return PermEditLots | PermChangeAmounts | PermDelete
+}
+
+// --- internal commands ------------------------------------------------------------------
+
+// restoreLot is the inverse of LotDeleted.
+type restoreLot struct {
+	Lot      Lot
+	Index    int
+	Returned []string // bids that went to the queue and must be taken back from it
+}
+
+// placeBidAt is the inverse of a lot BidRemoved.
+type placeBidAt struct {
+	LotID string
+	Bid   Bid
+	Index int
+}
+
+// requeueBid is the inverse of a pending BidRemoved (queue.delete).
+type requeueBid struct {
+	Bid   Bid
+	Index int
+}
+
+// removeQueued is the inverse of BidQueued.
+type removeQueued struct {
+	BidID string
+}
+
+// moveBid is the inverse of BidMoved: it moves the bid back to To and restores PlacedBy.
+type moveBid struct {
+	BidID    string
+	To       BidLocation
+	PlacedBy string
+}
+
+// restoreLock is the inverse of LotLockChanged: lot.lock re-validated, but a lock that no
+// longer fits is a conflict (the state moved on), not an invalid request.
+type restoreLock struct {
+	LotID    string
+	LockedBP *int
+}
+
+// unsplit is the inverse of BidSplit.
+type unsplit struct{ Split BidSplit }
+
+// unmerge is the inverse of LotsMerged.
+type unmerge struct{ Merge LotsMerged }
+
+// replaceLots is the inverse of LotsReplaced.
+type replaceLots struct {
+	RemoveIDs []string
+	Add       []Lot
+}
+
+// restoreTimer is the inverse of TimerChanged.
+type restoreTimer struct{ To Timer }
+
+// expireTimer is built by the actor when its time.Timer fires (ExpireTimerCommand).
+type expireTimer struct{}
+
+func (restoreLot) permission() Permission   { return PermDelete }
+func (placeBidAt) permission() Permission   { return PermChangeAmounts }
+func (requeueBid) permission() Permission   { return PermDelete }
+func (removeQueued) permission() Permission { return PermChangeAmounts }
+func (moveBid) permission() Permission      { return PermPlaceBids }
+func (unsplit) permission() Permission      { return PermSplit }
+func (restoreLock) permission() Permission  { return PermChangeAmounts }
+func (unmerge) permission() Permission      { return PermGroupLots }
+func (replaceLots) permission() Permission  { return PermDelete }
+func (restoreTimer) permission() Permission { return PermTimer }
+func (expireTimer) permission() Permission  { return 0 } // system; nothing to check
+
+// ExpireTimerCommand is the internal command the actor submits, as the system actor, when
+// its deadline timer fires. It yields TimerEnded only if the timer is running and its
+// EndsAt has passed; otherwise no events.
+func ExpireTimerCommand() Command { return expireTimer{} }
 
 // eventPermission is the permission needed to undo your own event of that type
 // (ADR-0004: "Undoing your own events needs the permission of the original action").
 var eventPermission = map[EventType]Permission{
-	EventLotAdded:    PermEditLots,
-	EventLotRenamed:  PermEditLots,
-	EventLotDeleted:  PermDelete,
-	EventLotRestored: PermDelete,
-	EventBidPlaced:   PermChangeAmounts,
-	EventBidRemoved:  PermDelete,
+	EventLotAdded:           PermEditLots,
+	EventLotRenamed:         PermEditLots,
+	EventLotDeleted:         PermDelete,
+	EventLotRestored:        PermDelete,
+	EventLotPinned:          PermEditLots,
+	EventLotLockChanged:     PermChangeAmounts,
+	EventBidPlaced:          PermChangeAmounts,
+	EventBidRemoved:         PermDelete,
+	EventBidQueued:          PermChangeAmounts,
+	EventBidMoved:           PermPlaceBids,
+	EventBidSplit:           PermSplit,
+	EventLotsMerged:         PermGroupLots,
+	EventLotsReplaced:       PermDelete,
+	EventTimerChanged:       PermTimer,
+	EventAuctionRenamed:     PermEditSettings,
+	EventAuctionTypeChanged: PermEditSettings,
+}
+
+// --- decoding ---------------------------------------------------------------------------
+
+var decoders = map[string]func(json.RawMessage) (Command, error){
+	CmdLotAdd:         decodeAs[AddLot],
+	CmdLotRename:      decodeAs[RenameLot],
+	CmdLotDelete:      decodeAs[DeleteLot],
+	CmdLotAddCost:     decodeAs[AddCost],
+	CmdLotSetAmount:   decodeAs[SetLotAmount],
+	CmdLotPin:         decodeAs[PinLot],
+	CmdLotLock:        decodeAs[LockLot],
+	CmdLotMerge:       decodeAs[MergeLots],
+	CmdLotsClear:      decodeAs[ClearLots],
+	CmdLotsReplace:    decodeAs[ReplaceLots],
+	CmdBidRemove:      decodeAs[RemoveBid],
+	CmdQueueAdd:       decodeAs[AddPendingBid],
+	CmdQueuePlace:     decodeAs[PlacePendingBid],
+	CmdQueueCreateLot: decodeAs[CreateLotFromBid],
+	CmdQueueSplit:     decodeAs[SplitBid],
+	CmdQueueDelete:    decodeAs[DeletePendingBid],
+	CmdTimerStart:     decodeAs[StartTimer],
+	CmdTimerPause:     decodeAs[PauseTimer],
+	CmdTimerReset:     decodeAs[ResetTimer],
+	CmdTimerAdd:       decodeAs[AddTime],
+	CmdTimerSet:       decodeAs[SetTime],
+	CmdAuctionRename:  decodeAs[RenameAuction],
+	CmdAuctionSetType: decodeAs[SetAuctionType],
+	CmdAuctionEnd:     decodeAs[EndAuction],
+	CmdUndo:           decodeAs[Undo],
+}
+
+// ClientCommandTypes lists every wire type DecodeCommand accepts, sorted.
+var ClientCommandTypes = func() []string {
+	out := make([]string, 0, len(decoders))
+	for t := range decoders {
+		out = append(out, t)
+	}
+	slices.Sort(out)
+	return out
+}()
+
+// DecodeCommand decodes a client command. Decoding is strict: an unknown type is
+// CodeUnknownCommand, unknown fields, trailing data or wrong JSON types are CodeInvalid.
+// An empty or null payload decodes as {}. Values are validated later, by DecideCommand.
+func DecodeCommand(typ string, payload json.RawMessage) (Command, error) {
+	dec, ok := decoders[typ]
+	if !ok {
+		return nil, &Error{Code: CodeUnknownCommand, Msg: "unknown command type " + quote(typ)}
+	}
+	return dec(payload)
+}
+
+// requiredKeys is implemented by wire commands whose payload must name some keys
+// explicitly, even when their value may be null.
+type requiredKeys interface{ requiredKeys() []string }
+
+// auction.end must say {"winnerLotId": null} to end without a winner; {} is a mistake.
+func (EndAuction) requiredKeys() []string { return []string{"winnerLotId"} }
+
+func decodeAs[T Command](payload json.RawMessage) (Command, error) {
+	var v T
+	trimmed := bytes.TrimSpace(payload)
+	if rk, ok := any(v).(requiredKeys); ok {
+		var keys map[string]json.RawMessage
+		_ = json.Unmarshal(trimmed, &keys) // a malformed payload fails below
+		for _, k := range rk.requiredKeys() {
+			if _, present := keys[k]; !present {
+				return nil, errorf(CodeInvalid, "payload: %q is required", k)
+			}
+		}
+	}
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return v, nil
+	}
+	d := json.NewDecoder(bytes.NewReader(trimmed))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&v); err != nil {
+		return nil, errorf(CodeInvalid, "payload: %v", err)
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return nil, errorf(CodeInvalid, "payload: trailing data")
+	}
+	return v, nil
+}
+
+func quote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

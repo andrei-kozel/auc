@@ -47,5 +47,7 @@ export { useToast, type ToastOptions, type ToastTone } from './components/AToast
 export { default as ATooltip } from './components/ATooltip/ATooltip.vue'
 export { icons, iconNames, type IconName } from './icons/icons'
 export { initTheme, useTheme, type ThemePreference } from './composables/useTheme'
+export { useFocusRecovery } from './composables/useFocusRecovery'
+export { useFitToViewport } from './composables/useFitToViewport'
 export * from './tokens'
 export type { Tone, StatusTone as BannerTone, ControlSize } from './components/types'

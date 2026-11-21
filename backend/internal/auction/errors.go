@@ -18,18 +18,33 @@ const (
 	CodeEnded         Code = "ended"          // the auction is no longer live
 	CodeNotInvertible Code = "not_invertible" // undo across a final event
 	CodeDependents    Code = "dependents"     // undo needs later events undone together
+
+	CodeUnknownCommand Code = "unknown_command" // DecodeCommand: no such wire type
+	CodeQueueNotEmpty  Code = "queue_not_empty" // auction.end while bids are pending; Error.Count = how many
+)
+
+// Limit names, set in Error.Limit when Code is CodeLimit.
+const (
+	LimitBids = "bids"
+	LimitLots = "lots"
 )
 
 // Error is a rejected command. Msg is for logs and developers; clients translate Code.
 type Error struct {
-	Code Code
-	Msg  string
+	Code  Code
+	Msg   string
+	Limit string // which limit was hit (LimitBids, LimitLots) when Code is CodeLimit
+	Count int    // CodeQueueNotEmpty: number of pending bids
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("auction: %s: %s", e.Code, e.Msg) }
 
 func errorf(code Code, format string, args ...any) error {
 	return &Error{Code: code, Msg: fmt.Sprintf(format, args...)}
+}
+
+func limitError(limit string, format string, args ...any) error {
+	return &Error{Code: CodeLimit, Limit: limit, Msg: fmt.Sprintf(format, args...)}
 }
 
 // CodeOf returns the Code of a domain error, or "" for any other error.

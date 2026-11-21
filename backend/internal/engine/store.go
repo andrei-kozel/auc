@@ -1,0 +1,544 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"auc/backend/internal/auction"
+	"auc/backend/internal/platform/db"
+)
+
+// store holds every SQL statement of the engine (m1-design §3, §4).
+type store struct {
+	pool *pgxpool.Pool
+}
+
+// auctionRow is the part of an auctions row the engine needs before loading.
+type auctionRow struct {
+	ID, StreamerID string
+	Status         auction.Status
+	FinalSeq       int64
+}
+
+// storedEvent is an event with the columns that are not part of the domain event.
+type storedEvent struct {
+	Event       auction.Event
+	ClientCmdID string
+	Data        []byte // the event as JSON when already encoded (the actor encodes once)
+	size        int    // bytes of the stored JSON, for the tail's memory budget
+}
+
+func (s *store) auction(ctx context.Context, id string) (auctionRow, error) {
+	var (
+		r        auctionRow
+		finalSeq *int64
+	)
+	err := s.pool.QueryRow(ctx, `SELECT id::text, streamer_id::text, status, final_seq FROM auctions WHERE id = $1`, id).
+		Scan(&r.ID, &r.StreamerID, &r.Status, &finalSeq)
+	if db.IsNoRows(err) {
+		return auctionRow{}, ErrNotFound
+	}
+	if err != nil {
+		return auctionRow{}, fmt.Errorf("engine: load auction row: %w", err)
+	}
+	if finalSeq != nil {
+		r.FinalSeq = *finalSeq
+	}
+	return r, nil
+}
+
+// --- leases (ADR-0003) ------------------------------------------------------------------
+
+func (s *store) acquireLease(ctx context.Context, id, instance, addr string, ttl time.Duration) (int64, error) {
+	var epoch int64
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO auction_leases (auction_id, owner_instance, owner_addr, epoch, acquired_at, expires_at)
+		VALUES ($1, $2, $3, 1, now(), now() + $4::interval)
+		ON CONFLICT (auction_id) DO UPDATE
+		   SET owner_instance = EXCLUDED.owner_instance, owner_addr = EXCLUDED.owner_addr,
+		       epoch = auction_leases.epoch + 1, acquired_at = now(), expires_at = EXCLUDED.expires_at
+		 WHERE auction_leases.expires_at < now() OR auction_leases.owner_instance = EXCLUDED.owner_instance
+		RETURNING epoch`, id, instance, addr, ttl).Scan(&epoch)
+	if db.IsNoRows(err) {
+		return 0, errNotOwner
+	}
+	if err != nil {
+		return 0, fmt.Errorf("engine: acquire lease: %w", err)
+	}
+	return epoch, nil
+}
+
+// renewLeases extends the leases this instance holds at exactly the given epochs and
+// returns the ones it still holds. A released or expired lease is never revived: once
+// expires_at has passed, another owner may already be acquiring it (review finding 11).
+func (s *store) renewLeases(ctx context.Context, instance string, ids []string, epochs []int64, ttl time.Duration) (map[string]int64, error) {
+	rows, err := s.pool.Query(ctx, `
+		UPDATE auction_leases l SET expires_at = now() + $4::interval
+		  FROM unnest($2::uuid[], $3::bigint[]) AS held (auction_id, epoch)
+		 WHERE l.auction_id = held.auction_id AND l.epoch = held.epoch
+		   AND l.owner_instance = $1 AND l.expires_at > now()
+		RETURNING l.auction_id::text, l.epoch`, instance, ids, epochs, ttl)
+	if err != nil {
+		return nil, fmt.Errorf("engine: renew leases: %w", err)
+	}
+	out := map[string]int64{}
+	var (
+		id    string
+		epoch int64
+	)
+	_, err = pgx.ForEachRow(rows, []any{&id, &epoch}, func() error { out[id] = epoch; return nil })
+	if err != nil {
+		return nil, fmt.Errorf("engine: renew leases: %w", err)
+	}
+	return out, nil
+}
+
+// releaseLease lets the next owner acquire at once; the epoch is kept (ADR-0010).
+func (s *store) releaseLease(ctx context.Context, id, instance string, epoch int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE auction_leases SET expires_at = now()
+		WHERE auction_id = $1 AND owner_instance = $2 AND epoch = $3`, id, instance, epoch)
+	if err != nil {
+		return fmt.Errorf("engine: release lease: %w", err)
+	}
+	return nil
+}
+
+// --- events and snapshots ---------------------------------------------------------------
+
+func (s *store) latestSnapshot(ctx context.Context, id string) (auction.Auction, bool, error) {
+	var raw []byte
+	err := s.pool.QueryRow(ctx, `SELECT state FROM auction_snapshots WHERE auction_id = $1 ORDER BY seq DESC LIMIT 1`, id).Scan(&raw)
+	if db.IsNoRows(err) {
+		return auction.Auction{}, false, nil
+	}
+	if err != nil {
+		return auction.Auction{}, false, fmt.Errorf("engine: load snapshot: %w", err)
+	}
+	var st auction.Auction
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return auction.Auction{}, false, fmt.Errorf("engine: decode snapshot: %w", err)
+	}
+	return st, true, nil
+}
+
+// events returns the events with afterSeq < seq ≤ upTo (upTo 0 = no upper bound), in order.
+func (s *store) events(ctx context.Context, id string, afterSeq, upTo int64) ([]storedEvent, error) {
+	var out []storedEvent
+	err := s.eachEvent(ctx, id, afterSeq, upTo, func(se storedEvent) error {
+		out = append(out, se)
+		return nil
+	})
+	return out, err
+}
+
+// eachEvent streams the events with afterSeq < seq ≤ upTo (upTo 0 = no upper bound) in
+// order, without holding them all in memory (Verify replays whole logs this way).
+func (s *store) eachEvent(ctx context.Context, id string, afterSeq, upTo int64, fn func(storedEvent) error) error {
+	if upTo <= 0 {
+		upTo = 1<<63 - 1
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT data, COALESCE(client_cmd_id, '') FROM auction_events
+		 WHERE auction_id = $1 AND seq > $2 AND seq <= $3 ORDER BY seq`, id, afterSeq, upTo)
+	if err != nil {
+		return fmt.Errorf("engine: load events: %w", err)
+	}
+	var (
+		raw   []byte
+		cmdID string
+	)
+	_, err = pgx.ForEachRow(rows, []any{&raw, &cmdID}, func() error {
+		var e auction.Event
+		if err := json.Unmarshal(raw, &e); err != nil {
+			return fmt.Errorf("decode event: %w", err)
+		}
+		return fn(storedEvent{Event: e, ClientCmdID: cmdID, size: len(raw)})
+	})
+	if err != nil {
+		return fmt.Errorf("engine: load events: %w", err)
+	}
+	return nil
+}
+
+// writeSnapshot stores a snapshot only while this instance holds the lease at epoch, then
+// keeps the newest three (m1-design §4.7).
+func (s *store) writeSnapshot(ctx context.Context, id, instance string, epoch int64, st auction.Auction) error {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return fmt.Errorf("engine: encode snapshot: %w", err)
+	}
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO auction_snapshots (auction_id, seq, v, state)
+			SELECT $1, $2, 1, $3 WHERE EXISTS (
+			    SELECT 1 FROM auction_leases WHERE auction_id = $1 AND owner_instance = $4 AND epoch = $5)
+			ON CONFLICT (auction_id, seq) DO NOTHING`, id, st.Seq, raw, instance, epoch)
+		if err != nil {
+			return fmt.Errorf("engine: write snapshot: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auction_snapshots WHERE auction_id = $1 AND seq = $2)`, id, st.Seq).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				return errFenced
+			}
+		}
+		_, err = tx.Exec(ctx, `
+			DELETE FROM auction_snapshots WHERE auction_id = $1 AND seq < (
+			    SELECT seq FROM auction_snapshots WHERE auction_id = $1 ORDER BY seq DESC OFFSET 2 LIMIT 1)`, id)
+		return err
+	})
+}
+
+// --- names and texts --------------------------------------------------------------------
+
+func (s *store) names(ctx context.Context, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id::text, nickname FROM participants WHERE id = ANY($1::uuid[])`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("engine: load names: %w", err)
+	}
+	var id, nick string
+	_, err = pgx.ForEachRow(rows, []any{&id, &nick}, func() error { out[id] = nick; return nil })
+	if err != nil {
+		return nil, fmt.Errorf("engine: load names: %w", err)
+	}
+	return out, nil
+}
+
+func (s *store) texts(ctx context.Context, keys []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT bid_id::text, message FROM bid_texts WHERE bid_id = ANY($1::uuid[])`, keys)
+	if err != nil {
+		return nil, fmt.Errorf("engine: load texts: %w", err)
+	}
+	var key, msg string
+	_, err = pgx.ForEachRow(rows, []any{&key, &msg}, func() error { out[key] = msg; return nil })
+	if err != nil {
+		return nil, fmt.Errorf("engine: load texts: %w", err)
+	}
+	return out, nil
+}
+
+// upsertParticipant resolves a participant (m1-design §4.3). An existing participant keeps
+// its nickname: a later spelling ("Viewer_One" for "viewer_one") does not overwrite it, and
+// an erased participant stays "Anonymous" (review finding 9).
+func (s *store) upsertParticipant(ctx context.Context, newID, streamerID string, ref auction.ParticipantRef) (id, nickname string, err error) {
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO participants (id, streamer_id, source, source_user_key, nickname)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (streamer_id, source, source_user_key) DO UPDATE
+		   SET nickname = participants.nickname -- no change; DO UPDATE only so RETURNING sees the row
+		RETURNING id::text, nickname`, newID, streamerID, string(ref.Source), ref.Key, ref.Nickname).Scan(&id, &nickname)
+	if err != nil {
+		return "", "", fmt.Errorf("engine: upsert participant: %w", err)
+	}
+	return id, nickname, nil
+}
+
+// displayName is the user's latest login display name, for their own manual participant.
+func (s *store) displayName(ctx context.Context, userID string) (string, error) {
+	var name string
+	err := s.pool.QueryRow(ctx, `SELECT display_name FROM user_logins WHERE user_id = $1 ORDER BY last_login_at DESC LIMIT 1`, userID).Scan(&name)
+	if db.IsNoRows(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("engine: load display name: %w", err)
+	}
+	return name, nil
+}
+
+// --- create -----------------------------------------------------------------------------
+
+// hasHandle reports whether the user is a streamer (picked a handle).
+func (s *store) hasHandle(ctx context.Context, userID string) (bool, error) {
+	var ok bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM streamers WHERE user_id = $1)`, userID).Scan(&ok); err != nil {
+		return false, fmt.Errorf("engine: check handle: %w", err)
+	}
+	return ok, nil
+}
+
+// create inserts the auctions row and its AuctionCreated event in one transaction.
+func (s *store) create(ctx context.Context, sum auction.Summary, ev auction.Event) error {
+	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO auctions (id, streamer_id, name, type, type_label, status, created_at)
+			VALUES ($1, $2, $3, $4, $5, 'live', $6)`,
+			sum.ID, sum.StreamerID, sum.Name, sum.Type, sum.TypeLabel, sum.CreatedAt)
+		if err != nil {
+			return err
+		}
+		return insertEvents(ctx, tx, sum.ID, []storedEvent{{Event: ev}})
+	})
+	if db.IsUniqueViolation(err, "auctions_one_live_per_streamer") {
+		id, cerr := s.liveAuctionID(ctx, sum.StreamerID)
+		if cerr != nil {
+			return cerr
+		}
+		return &LiveAuctionExistsError{AuctionID: id}
+	}
+	if err != nil {
+		return fmt.Errorf("engine: create auction: %w", err)
+	}
+	return nil
+}
+
+func (s *store) liveAuctionID(ctx context.Context, streamerID string) (string, error) {
+	var id string
+	err := s.pool.QueryRow(ctx, `SELECT id::text FROM auctions WHERE streamer_id = $1 AND status = 'live'`, streamerID).Scan(&id)
+	if db.IsNoRows(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("engine: find live auction: %w", err)
+	}
+	return id, nil
+}
+
+func insertEvents(ctx context.Context, tx pgx.Tx, auctionID string, events []storedEvent) error {
+	rows := make([][]any, len(events))
+	for i, se := range events {
+		e := se.Event
+		data := se.Data
+		if data == nil {
+			var err error
+			if data, err = json.Marshal(e); err != nil {
+				return fmt.Errorf("encode event %d: %w", e.Seq, err)
+			}
+		}
+		touches := e.Touches()
+		refs := make([]string, len(touches))
+		for j, r := range touches {
+			refs[j] = r.String()
+		}
+		rows[i] = []any{auctionID, e.Seq, string(e.Type), e.At, string(e.Actor.Kind),
+			nullIfEmpty(e.Actor.ID), nullIfZero(e.Causation), nullIfEmpty(se.ClientCmdID), refs, data}
+	}
+	_, err := tx.CopyFrom(ctx, pgx.Identifier{"auction_events"},
+		[]string{"auction_id", "seq", "type", "at", "actor_kind", "actor_id", "causation", "client_cmd_id", "touches", "data"},
+		pgx.CopyFromRows(rows))
+	if err != nil {
+		return fmt.Errorf("insert events: %w", err)
+	}
+	return nil
+}
+
+func nullIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func nullIfZero(v int64) *int64 {
+	if v == 0 {
+		return nil
+	}
+	return &v
+}
+
+// --- commit (m1-design §4.6) ------------------------------------------------------------
+
+// commitBatch is everything one batch writes, in one transaction.
+type commitBatch struct {
+	AuctionID, StreamerID, Instance string
+	Epoch                           int64
+	Events                          []storedEvent
+	Texts                           []auction.BidText
+	Summary                         *auction.Summary // set when the row changed
+	Autosave                        *autosave        // set when a Decision asked for it
+	Final                           *auction.Auction // set when the batch ended the auction
+}
+
+type autosave struct {
+	ID, Name, Type, TypeLabel string
+	Lots                      []auction.SavedLot
+}
+
+// textRetention is how long a bid message is kept (ADR-0013 §3).
+const textRetention = "12 months"
+
+func (s *store) commit(ctx context.Context, b commitBatch) error {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var one int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM auction_leases
+			WHERE auction_id = $1 AND owner_instance = $2 AND epoch = $3 FOR SHARE`, b.AuctionID, b.Instance, b.Epoch).Scan(&one)
+		if db.IsNoRows(err) {
+			return errFenced
+		}
+		if err != nil {
+			return err
+		}
+		if err := insertEvents(ctx, tx, b.AuctionID, b.Events); err != nil {
+			if db.IsUniqueViolation(err, "") {
+				return errFenced // the (auction_id, seq) key: someone else wrote this seq
+			}
+			return err
+		}
+		for _, t := range b.Texts {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO bid_texts (bid_id, streamer_id, auction_id, participant_id, message, received_at, expires_at)
+				VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $6::timestamptz + $7::interval)
+				ON CONFLICT (bid_id) DO NOTHING`,
+				t.BidID, b.StreamerID, b.AuctionID, t.ParticipantID, t.Message, t.ReceivedAt, textRetention); err != nil {
+				return fmt.Errorf("insert bid text: %w", err)
+			}
+		}
+		if b.Summary != nil {
+			if err := updateSummary(ctx, tx, *b.Summary); err != nil {
+				return err
+			}
+		}
+		if a := b.Autosave; a != nil {
+			var total int64
+			for _, l := range a.Lots {
+				total += l.Amount
+			}
+			lots, err := json.Marshal(a.Lots)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO saves (id, streamer_id, kind, name, auction_type, type_label, lots, lot_count, total)
+				VALUES ($1, $2, 'autosave', $3, $4, $5, $6, $7, $8)
+				ON CONFLICT (streamer_id, kind) WHERE kind <> 'named' DO UPDATE
+				   SET name = EXCLUDED.name, auction_type = EXCLUDED.auction_type, type_label = EXCLUDED.type_label,
+				       lots = EXCLUDED.lots, lot_count = EXCLUDED.lot_count, total = EXCLUDED.total, updated_at = now()`,
+				a.ID, b.StreamerID, a.Name, a.Type, a.TypeLabel, lots, len(a.Lots), total); err != nil {
+				return fmt.Errorf("write autosave: %w", err)
+			}
+		}
+		if f := b.Final; f != nil {
+			raw, err := json.Marshal(f)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO auction_snapshots (auction_id, seq, v, state) VALUES ($1, $2, 1, $3)
+				ON CONFLICT (auction_id, seq) DO UPDATE SET state = EXCLUDED.state`, b.AuctionID, f.Seq, raw); err != nil {
+				return fmt.Errorf("write final snapshot: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM auction_snapshots WHERE auction_id = $1 AND seq < $2`, b.AuctionID, f.Seq); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE auction_leases SET expires_at = now() WHERE auction_id = $1 AND epoch = $2`, b.AuctionID, b.Epoch); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func updateSummary(ctx context.Context, tx pgx.Tx, s auction.Summary) error {
+	var (
+		endedAt                       *time.Time
+		method, winnerLot, winnerName *string
+		winnerTotal, total, finalSeq  *int64
+		lotCount, bidCount            *int
+	)
+	if s.Ended() {
+		endedAt = &s.EndedAt
+		m := string(s.Winner.Method)
+		method = &m
+		winnerLot = nullIfEmpty(s.Winner.LotID)
+		winnerName = nullIfEmpty(s.Winner.LotName)
+		if s.Winner.LotID != "" {
+			winnerTotal = &s.Winner.Total
+		}
+		lotCount, bidCount = &s.Stats.LotCount, &s.Stats.BidCount
+		total, finalSeq = &s.Stats.Total, &s.Stats.FinalSeq
+	}
+	_, err := tx.Exec(ctx, `
+		UPDATE auctions SET name = $2, type = $3, type_label = $4, status = $5, ended_at = $6, end_method = $7,
+		       winner_lot_id = $8, winner_name = $9, winner_total = $10, lot_count = $11, bid_count = $12,
+		       total = $13, final_seq = $14
+		 WHERE id = $1`,
+		s.ID, s.Name, s.Type, s.TypeLabel, string(s.Status), endedAt, method,
+		winnerLot, winnerName, winnerTotal, lotCount, bidCount, total, finalSeq)
+	if err != nil {
+		return fmt.Errorf("update auction row: %w", err)
+	}
+	return nil
+}
+
+// --- reads for the HTTP API ------------------------------------------------------------
+
+const summaryColumns = `id::text, name, type, type_label, status, created_at, ended_at, end_method,
+	COALESCE(winner_lot_id::text, ''), COALESCE(winner_name, ''), winner_total, lot_count, bid_count, total`
+
+type summaryRow struct {
+	ID, Name, Type, TypeLabel, Status string
+	CreatedAt                         time.Time
+	EndedAt                           *time.Time
+	EndMethod                         *string
+	WinnerLotID, WinnerName           string
+	WinnerTotal                       *int64
+	LotCount, BidCount                *int
+	Total                             *int64
+}
+
+func (r *summaryRow) scanArgs() []any {
+	return []any{&r.ID, &r.Name, &r.Type, &r.TypeLabel, &r.Status, &r.CreatedAt, &r.EndedAt, &r.EndMethod,
+		&r.WinnerLotID, &r.WinnerName, &r.WinnerTotal, &r.LotCount, &r.BidCount, &r.Total}
+}
+
+func (s *store) liveSummary(ctx context.Context, streamerID string) (*summaryRow, error) {
+	var r summaryRow
+	err := s.pool.QueryRow(ctx, `SELECT `+summaryColumns+` FROM auctions WHERE streamer_id = $1 AND status = 'live'`, streamerID).Scan(r.scanArgs()...)
+	if db.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("engine: load live auction: %w", err)
+	}
+	return &r, nil
+}
+
+// endedPage lists ended auctions newest first, after the (endedAt, id) cursor if set.
+func (s *store) endedPage(ctx context.Context, streamerID string, after *cursor, limit int) ([]summaryRow, error) {
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if after == nil {
+		rows, err = s.pool.Query(ctx, `SELECT `+summaryColumns+` FROM auctions
+			WHERE streamer_id = $1 AND status = 'ended' ORDER BY ended_at DESC, id DESC LIMIT $2`, streamerID, limit)
+	} else {
+		rows, err = s.pool.Query(ctx, `SELECT `+summaryColumns+` FROM auctions
+			WHERE streamer_id = $1 AND status = 'ended' AND (ended_at, id) < ($2, $3::uuid)
+			ORDER BY ended_at DESC, id DESC LIMIT $4`, streamerID, after.EndedAt, after.ID, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("engine: list ended auctions: %w", err)
+	}
+	defer rows.Close()
+	var out []summaryRow
+	for rows.Next() {
+		var r summaryRow
+		if err := rows.Scan(r.scanArgs()...); err != nil {
+			return nil, fmt.Errorf("engine: list ended auctions: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("engine: list ended auctions: %w", err)
+	}
+	return out, nil
+}
+
+var errNoSnapshot = errors.New("engine: ended auction has no final snapshot")

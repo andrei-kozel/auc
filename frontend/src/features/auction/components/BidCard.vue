@@ -1,0 +1,238 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { AButton, AIcon, AIconButton, ASourceBadge, useToast } from '@/shared/ui'
+import type { Bid } from '@/shared/api/contract'
+import { maskedAmount, useFormat } from '@/shared/i18n/format'
+import { nameKey } from '../derive'
+import { useAuctionStore } from '../store'
+import { useCommand } from '../useCommand'
+import { sourceLabel } from '../sources'
+import { BidDragType } from '../amountInput'
+import { draggingBid } from '../dragState'
+import PlaceInLotPopover from './PlaceInLotPopover.vue'
+import NewLotFromBidPopover from './NewLotFromBidPopover.vue'
+
+/** A queued bid (design 1): drag onto a lot, or use the buttons (keyboard). */
+const props = defineProps<{ bid: Bid; readonly: boolean; hideAmounts: boolean }>()
+const emit = defineEmits<{ split: [bid: Bid] }>()
+
+const { t } = useI18n()
+const fmt = useFormat()
+const toast = useToast()
+const { run, busy } = useCommand()
+
+const amount = computed(() => fmt.num(props.bid.amount ?? 0))
+const store = useAuctionStore()
+// O(1): the store keeps one name → lot map; this card re-renders only if its match changes.
+const match = computed(() => {
+  const key = nameKey(props.bid.message)
+  return key ? store.lotByName.get(key) : undefined
+})
+const lotCount = computed(() => store.lotCount)
+const label = computed(() =>
+  t('queue.cardLabel', { amount: amount.value, nickname: props.bid.nickname }),
+)
+const sourceText = computed(() => sourceLabel(props.bid.source, t))
+
+async function place(lotId: string) {
+  const lot = store.lotById(lotId)
+  const result = await run('queue.place', { bidId: props.bid.id, lotId })
+  if (result && lot)
+    toast.show({
+      message: props.hideAmounts
+        ? t('queue.placedToastHidden', { name: lot.name })
+        : t('queue.placedToast', { amount: amount.value, name: lot.name }),
+      tone: 'success',
+    })
+}
+
+function placeRandom() {
+  const lots = store.orderedLots
+  if (lots.length === 0) return
+  // Not fairness-critical (OP-13): a plain client-side pick.
+  const lot = lots[Math.floor(Math.random() * lots.length)]
+  if (lot) void place(lot.id)
+}
+
+function createLot(name: string) {
+  void run('queue.createLot', { bidId: props.bid.id, name })
+}
+
+function remove() {
+  void run('queue.delete', { bidId: props.bid.id })
+}
+
+function onDragStart(event: DragEvent) {
+  if (props.readonly || !event.dataTransfer) return
+  event.dataTransfer.setData(BidDragType, props.bid.id)
+  event.dataTransfer.setData('text/plain', `${props.bid.nickname}: ${amount.value}`)
+  event.dataTransfer.effectAllowed = 'move'
+  draggingBid.value = props.bid
+}
+
+function onDragEnd() {
+  draggingBid.value = null
+}
+</script>
+
+<template>
+  <article
+    class="bid-card"
+    :class="{ 'bid-card--busy': busy }"
+    :aria-label="label"
+    :aria-busy="busy || undefined"
+    :draggable="!readonly"
+    data-test="bid-card"
+    @dragstart="onDragStart"
+    @dragend="onDragEnd"
+  >
+    <div class="bid-card__head">
+      <span
+        v-if="!readonly"
+        class="bid-card__grip"
+        :title="t('queue.dragHandle')"
+        aria-hidden="true"
+      >
+        <AIcon name="grip" :size="16" />
+      </span>
+      <span class="bid-card__amount a-num" :class="{ 'a-hidden-amount': hideAmounts }">{{
+        hideAmounts ? maskedAmount : amount
+      }}</span>
+      <span class="bid-card__unit">{{ t('queue.pts') }}</span>
+      <span class="bid-card__spacer" />
+      <ASourceBadge :source="bid.source" :label="sourceText" />
+    </div>
+    <p class="bid-card__who">
+      <strong>{{ bid.nickname }}</strong>
+      <span class="bid-card__time a-num">{{ fmt.time(bid.createdAt) }}</span>
+    </p>
+    <p v-if="bid.message" class="bid-card__message">{{ bid.message }}</p>
+    <p v-else class="bid-card__message bid-card__message--empty">{{ t('queue.noMessage') }}</p>
+    <div v-if="!readonly" class="bid-card__actions">
+      <AButton
+        v-if="match"
+        size="sm"
+        icon-start="arrow-right"
+        :soft-disabled="busy"
+        data-test="bid-to-lot"
+        @click="place(match.id)"
+      >
+        {{ t('queue.toLot', { name: match.name }) }}
+      </AButton>
+      <NewLotFromBidPopover :bid="bid" :busy="busy" @create="createLot" />
+      <PlaceInLotPopover :bid="bid" :busy="busy" @place="place" />
+      <AButton
+        variant="secondary"
+        size="sm"
+        icon-start="shuffle"
+        :disabled="lotCount === 0"
+        :soft-disabled="busy"
+        data-test="bid-random"
+        @click="placeRandom"
+      >
+        {{ t('queue.randomLot') }}
+      </AButton>
+      <AButton
+        variant="secondary"
+        size="sm"
+        icon-start="split"
+        :disabled="lotCount < 2"
+        :soft-disabled="busy"
+        data-test="bid-split"
+        @click="emit('split', bid)"
+      >
+        {{ t('queue.split') }}
+      </AButton>
+      <AIconButton
+        class="bid-card__delete"
+        icon="trash"
+        variant="ghost"
+        size="sm"
+        :label="t('queue.delete', { nickname: bid.nickname })"
+        :soft-disabled="busy"
+        data-test="bid-delete"
+        @click="remove"
+      />
+    </div>
+  </article>
+</template>
+
+<style scoped>
+.bid-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-inner);
+  background: var(--color-surface-2);
+}
+
+.bid-card[draggable='true'] {
+  cursor: grab;
+}
+
+.bid-card--busy {
+  opacity: 0.6;
+}
+
+.bid-card__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.bid-card__grip {
+  display: flex;
+  color: var(--color-text-3);
+}
+
+.bid-card__amount {
+  font-family: var(--font-display);
+  font-size: var(--font-size-4xl);
+  font-weight: var(--font-weight-bold);
+  line-height: 1;
+}
+
+.bid-card__unit {
+  color: var(--color-text-2);
+  font-size: var(--font-size-sm);
+}
+
+.bid-card__spacer {
+  flex: 1 1 auto;
+}
+
+.bid-card__who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  font-size: var(--font-size-md);
+  overflow-wrap: anywhere;
+}
+
+.bid-card__time {
+  color: var(--color-text-2);
+}
+
+.bid-card__message {
+  color: var(--color-text-2);
+  font-size: var(--font-size-md);
+  overflow-wrap: anywhere;
+}
+
+.bid-card__message--empty {
+  font-style: italic;
+}
+
+.bid-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.bid-card__delete {
+  margin-left: auto;
+}
+</style>

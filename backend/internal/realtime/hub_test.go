@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/httpx"
 )
 
@@ -35,17 +36,60 @@ func testAuth(r *http.Request) (Principal, error) {
 	}
 }
 
-func testAuthz(_ context.Context, p Principal, auctionID string) error {
+// testFeed authorises like an engine would and sends a snapshot on subscribe.
+type testFeed struct {
+	mu   sync.Mutex
+	subs map[string]map[*testSub]struct{}
+}
+
+type testSub struct{ s Subscriber }
+
+func newTestFeed() *testFeed { return &testFeed{subs: map[string]map[*testSub]struct{}{}} }
+
+func (f *testFeed) Subscribe(_ context.Context, p Principal, auctionID string, afterSeq int64, s Subscriber) (func(), error) {
 	switch {
 	case auctionID == "secret" && p.UserID != "owner":
-		return ErrForbidden
-	case auctionID == "auction-1" || auctionID == "secret":
-		return nil
+		return nil, ErrForbidden
+	case auctionID == "busy":
+		return nil, ErrBusy
+	case auctionID != "auction-1" && auctionID != "secret":
+		return nil, ErrNotFound
 	}
-	return ErrNotFound
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sub := &testSub{s: s}
+	if f.subs[auctionID] == nil {
+		f.subs[auctionID] = map[*testSub]struct{}{}
+	}
+	f.subs[auctionID][sub] = struct{}{}
+	s.Enqueue(mustJSON(ServerMessage{Type: MsgSnapshot, AuctionID: auctionID, Seq: max(afterSeq, 1), State: &dto.AuctionState{Seq: 1}}))
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		delete(f.subs[auctionID], sub)
+	}, nil
+}
+
+func (f *testFeed) publish(auctionID string, msg []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for sub := range f.subs[auctionID] {
+		sub.s.Enqueue(msg)
+	}
+}
+
+func (f *testFeed) count(auctionID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.subs[auctionID])
+}
+
+func eventsFrame(seq int64) []byte {
+	return mustJSON(ServerMessage{Type: MsgEvents, AuctionID: "auction-1", Events: []dto.LiveEvent{{Seq: seq, Type: "LotAdded", Ops: []dto.Op{}}}})
 }
 
 type fixture struct {
+	feed   *testFeed
 	hub    *Hub
 	srv    *httptest.Server
 	url    string
@@ -57,7 +101,8 @@ func newFixture(t *testing.T, opts Options, configure func(*http.Server)) *fixtu
 	srv := httptest.NewUnstartedServer(nil) // the listener exists already, so its origin is known
 	origin := "http://" + srv.Listener.Addr().String()
 	opts.AllowedOrigins = append(opts.AllowedOrigins, origin)
-	hub := NewHub(quiet, testAuth, testAuthz, opts)
+	feed := newTestFeed()
+	hub := NewHub(quiet, testAuth, feed, opts)
 	srv.Config.Handler = httpx.Chain(hub, httpx.RealIP(nil, nil, ""))
 	if configure != nil {
 		configure(srv.Config)
@@ -69,7 +114,7 @@ func newFixture(t *testing.T, opts Options, configure func(*http.Server)) *fixtu
 		_ = hub.Drain(ctx)
 		srv.Close()
 	})
-	return &fixture{hub: hub, srv: srv, url: "ws" + strings.TrimPrefix(srv.URL, "http"), origin: origin}
+	return &fixture{feed: feed, hub: hub, srv: srv, url: "ws" + strings.TrimPrefix(srv.URL, "http"), origin: origin}
 }
 
 // dial opens a socket as user from the fixture's own (allowed) origin.
@@ -251,53 +296,58 @@ func TestEscapeGlob(t *testing.T) {
 	}
 }
 
-func TestSubscribePublishAndAuthorization(t *testing.T) {
+func TestSubscribeDeliversAndAuthorizes(t *testing.T) {
 	f := newFixture(t, Options{}, nil)
 	c := f.mustDial(t, "u1")
 
 	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
-	if m := read(t, c); m.Type != MsgSubscribed || m.AuctionID != "auction-1" {
-		t.Fatalf("got %+v, want subscribed", m)
+	if m := read(t, c); m.Type != MsgSnapshot || m.AuctionID != "auction-1" || m.State == nil {
+		t.Fatalf("got %+v, want snapshot", m)
 	}
-	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "secret"})
-	if m := read(t, c); m.Type != MsgError || m.Code != "forbidden" {
-		t.Fatalf("got %+v, want forbidden", m)
-	}
-	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "missing"})
-	if m := read(t, c); m.Type != MsgError || m.Code != "not_found" {
-		t.Fatalf("got %+v, want not_found", m)
+	for id, code := range map[string]string{"secret": ErrCodeForbidden, "missing": ErrCodeAuctionNotFound, "busy": ErrCodeBusy, "": ErrCodeBadRequest} {
+		send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: id})
+		if m := read(t, c); m.Type != MsgError || m.Code != code {
+			t.Fatalf("subscribe %q: got %+v, want error %s", id, m, code)
+		}
 	}
 
-	_ = f.hub.Publish("other", 1, json.RawMessage(`{"x":0}`)) // not subscribed: must not arrive
-	if err := f.hub.Publish("auction-1", 7, json.RawMessage(`{"type":"LotAdded"}`)); err != nil {
-		t.Fatal(err)
-	}
+	f.feed.publish("other", eventsFrame(1)) // not subscribed: must not arrive
+	f.feed.publish("auction-1", eventsFrame(7))
 	m := read(t, c)
-	if m.Type != MsgEvent || m.Seq != 7 || string(m.Event) != `{"type":"LotAdded"}` {
-		t.Fatalf("got %+v, want event seq 7", m)
+	if m.Type != MsgEvents || len(m.Events) != 1 || m.Events[0].Seq != 7 {
+		t.Fatalf("got %+v, want events seq 7", m)
+	}
+
+	// A repeated subscribe replaces the subscription (resync), it does not add one.
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	if m := read(t, c); m.Type != MsgSnapshot {
+		t.Fatalf("resubscribe: got %+v", m)
+	}
+	if n := f.feed.count("auction-1"); n != 1 {
+		t.Fatalf("%d subscriptions after resubscribe, want 1", n)
 	}
 
 	send(t, c, ClientMessage{Type: MsgUnsubscribe, AuctionID: "auction-1"})
-	eventually(t, "unsubscribe", func() bool {
-		f.hub.mu.RLock()
-		defer f.hub.mu.RUnlock()
-		return len(f.hub.byAuction["auction-1"]) == 0
-	})
-}
+	eventually(t, "unsubscribe", func() bool { return f.feed.count("auction-1") == 0 })
 
-func TestPublishRejectsMalformedEvent(t *testing.T) {
-	f := newFixture(t, Options{}, nil)
-	c := f.mustDial(t, "u1")
+	// Closing the socket cancels its subscriptions.
 	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
 	read(t, c)
-	if err := f.hub.Publish("auction-1", 1, json.RawMessage(`{"broken"`)); err == nil {
-		t.Fatal("Publish accepted invalid JSON")
+	_ = c.Close(websocket.StatusNormalClosure, "")
+	eventually(t, "cancel on close", func() bool { return f.feed.count("auction-1") == 0 })
+}
+
+func TestPublishUser(t *testing.T) {
+	f := newFixture(t, Options{}, nil)
+	a := f.mustDial(t, "u1")
+	b := f.mustDial(t, "u2")
+	f.hub.PublishUser("u1", ServerMessage{Type: MsgSettings, Version: 3})
+	if m := read(t, a); m.Type != MsgSettings || m.Version != 3 {
+		t.Fatalf("u1 got %+v", m)
 	}
-	if err := f.hub.Publish("auction-1", 2, json.RawMessage(`{}`)); err != nil {
-		t.Fatal(err)
-	}
-	if m := read(t, c); m.Seq != 2 {
-		t.Fatalf("got %+v, want only the valid event (seq 2)", m)
+	f.hub.PublishUser("u2", ServerMessage{Type: MsgSettings, Version: 9})
+	if m := read(t, b); m.Version != 9 {
+		t.Fatalf("u2 got %+v (u1's message leaked?)", m)
 	}
 }
 
@@ -335,8 +385,8 @@ func TestSurvivesServerTimeouts(t *testing.T) {
 		close(got)
 	}()
 	time.Sleep(700 * time.Millisecond) // > 3 × the server timeouts
-	_ = f.hub.Publish("auction-1", 1, json.RawMessage(`{}`))
-	if m, ok := <-got; !ok || m.Type != MsgEvent {
+	f.feed.publish("auction-1", eventsFrame(1))
+	if m, ok := <-got; !ok || m.Type != MsgEvents {
 		t.Fatalf("socket did not survive idle time past the server timeouts (got %+v, ok=%v)", m, ok)
 	}
 }
@@ -347,9 +397,9 @@ func TestSlowConsumerIsClosedWithResync(t *testing.T) {
 	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
 	read(t, c)
 
-	big := json.RawMessage(`"` + strings.Repeat("x", 256<<10) + `"`)
-	for i := range 200 { // ~50 MB: far more than the socket buffers hold
-		_ = f.hub.Publish("auction-1", int64(i+1), big)
+	big := []byte(`{"type":"events","events":[],"pad":"` + strings.Repeat("x", 256<<10) + `"}`)
+	for range 200 { // ~50 MB: far more than the socket buffers hold
+		f.feed.publish("auction-1", big)
 	}
 	if code, _ := readUntilClosed(t, c); code != CloseResync {
 		t.Fatalf("close code = %d, want %d (resync)", code, CloseResync)
@@ -432,12 +482,12 @@ func TestMaxConnsIs503Unavailable(t *testing.T) {
 // TestReserveCountsPendingUpgrades: reservations not yet registered count towards
 // MaxConns, so concurrent upgrades cannot overshoot it.
 func TestReserveCountsPendingUpgrades(t *testing.T) {
-	h := NewHub(quiet, testAuth, testAuthz, Options{MaxConns: 3, MaxPerIP: 100})
+	h := NewHub(quiet, testAuth, nil, Options{MaxConns: 3, MaxPerIP: 100})
 	var ok atomic.Int32
 	var wg sync.WaitGroup
 	for i := range 50 {
 		wg.Go(func() {
-			if h.reserve(ipKey(netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}))) == 0 {
+			if h.reserve(ipKey(netip.AddrFrom4([4]byte{198, 51, 100, byte(i)})), "") == 0 {
 				ok.Add(1)
 			}
 		})
@@ -446,8 +496,8 @@ func TestReserveCountsPendingUpgrades(t *testing.T) {
 	if n := ok.Load(); n != 3 {
 		t.Fatalf("%d concurrent reservations succeeded, want MaxConns = 3", n)
 	}
-	h.release(ipKey(netip.MustParseAddr("198.51.100.0")))
-	if h.reserve(ipKey(netip.MustParseAddr("203.0.113.1"))) != 0 {
+	h.release(ipKey(netip.MustParseAddr("198.51.100.0")), "")
+	if h.reserve(ipKey(netip.MustParseAddr("203.0.113.1")), "") != 0 {
 		t.Error("a released reservation did not free its slot")
 	}
 }
@@ -455,10 +505,10 @@ func TestReserveCountsPendingUpgrades(t *testing.T) {
 // TestPerIPGroupsIPv6By64: one subscriber usually holds a whole /64, so per-address
 // counting would let it take every slot.
 func TestPerIPGroupsIPv6By64(t *testing.T) {
-	h := NewHub(quiet, testAuth, testAuthz, Options{MaxPerIP: 1})
+	h := NewHub(quiet, testAuth, nil, Options{MaxPerIP: 1})
 	mustReserve := func(addr string, want int) {
 		t.Helper()
-		if got := h.reserve(ipKey(netip.MustParseAddr(addr))); got != want {
+		if got := h.reserve(ipKey(netip.MustParseAddr(addr)), ""); got != want {
 			t.Errorf("reserve(%s) = %d, want %d", addr, got, want)
 		}
 	}
@@ -526,7 +576,7 @@ func TestCloseSessionClosesOnlyThatSession(t *testing.T) {
 		t.Fatalf("s1 close code = %d, want 4401", code)
 	}
 	send(t, b, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
-	if m := read(t, b); m.Type != MsgSubscribed {
+	if m := read(t, b); m.Type != MsgSnapshot {
 		t.Fatalf("same user's other session affected by CloseSession(s1): %+v", m)
 	}
 }
@@ -540,7 +590,135 @@ func TestCloseUser(t *testing.T) {
 		t.Fatalf("u1 close code = %d, want 4403", code)
 	}
 	send(t, b, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
-	if m := read(t, b); m.Type != MsgSubscribed {
+	if m := read(t, b); m.Type != MsgSnapshot {
 		t.Fatalf("u2 affected by CloseUser(u1): %+v", m)
+	}
+}
+
+// TestSendQueueIsBoundedByBytes: a client that does not read is closed with 4008 once the
+// bytes waiting for it pass SendQueueBytes, long before the count bound.
+func TestSendQueueIsBoundedByBytes(t *testing.T) {
+	f := newFixture(t, Options{SendQueue: 10_000, SendQueueBytes: 1 << 20}, nil)
+	c := f.mustDial(t, "u1")
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	read(t, c)
+	frame := []byte(`{"type":"events","events":[],"pad":"` + strings.Repeat("x", 256<<10) + `"}`)
+	for range 200 { // 50 MB offered, 1 MiB allowed to wait
+		f.feed.publish("auction-1", frame)
+	}
+	if code, _ := readUntilClosed(t, c); code != CloseResync {
+		t.Fatalf("close code = %d, want %d", code, CloseResync)
+	}
+}
+
+// TestOversizedFrameIntoEmptyQueue: one frame larger than the byte bound still goes out.
+func TestOversizedFrameIntoEmptyQueue(t *testing.T) {
+	f := newFixture(t, Options{SendQueueBytes: 1 << 10}, nil)
+	c := f.mustDial(t, "u1")
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	read(t, c)
+	f.feed.publish("auction-1", []byte(`{"type":"events","events":[],"pad":"`+strings.Repeat("x", 4<<10)+`"}`))
+	if m := read(t, c); m.Type != MsgEvents {
+		t.Fatalf("got %+v", m)
+	}
+}
+
+// TestSubscribesAreRateLimited: each subscribe may build a snapshot, so a socket gets a
+// small budget; refused subscribes count too.
+func TestSubscribesAreRateLimited(t *testing.T) {
+	f := newFixture(t, Options{SubscribeRate: 0.001, SubscribeBurst: 3}, nil)
+	c := f.mustDial(t, "u1")
+	for i := range 3 {
+		id := "auction-1"
+		if i == 1 {
+			id = "missing" // a failed subscribe uses the budget as well
+		}
+		send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: id})
+		read(t, c)
+	}
+	send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: "auction-1"})
+	if m := read(t, c); m.Type != MsgError || m.Code != ErrCodeRateLimited {
+		t.Fatalf("fourth subscribe: %+v", m)
+	}
+	if n := f.feed.count("auction-1"); n != 1 {
+		t.Fatalf("%d subscriptions", n)
+	}
+}
+
+// TestPerUserSocketCap: one account cannot take every slot from many addresses.
+func TestPerUserSocketCap(t *testing.T) {
+	h := NewHub(quiet, testAuth, nil, Options{MaxPerUser: 2, MaxPerIP: 100})
+	for i, want := range []int{0, 0, http.StatusTooManyRequests} {
+		ip := ipKey(netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}))
+		if got := h.reserve(ip, "u1"); got != want {
+			t.Fatalf("socket %d of u1: %d, want %d", i, got, want)
+		}
+	}
+	if got := h.reserve(ipKey(netip.MustParseAddr("203.0.113.9")), "u2"); got != 0 {
+		t.Fatalf("another user is affected: %d", got)
+	}
+	h.release(ipKey(netip.AddrFrom4([4]byte{198, 51, 100, 0})), "u1")
+	if got := h.reserve(ipKey(netip.MustParseAddr("203.0.113.10")), "u1"); got != 0 {
+		t.Fatalf("a released slot was not given back: %d", got)
+	}
+
+	f := newFixture(t, Options{MaxPerUser: 1}, nil)
+	f.mustDial(t, "u1")
+	if _, resp, err := f.dial(t, "u1"); err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("second socket of u1: err=%v resp=%v, want 429 with Retry-After", err, resp)
+	}
+}
+
+// TestSocketClosesWhenItsSessionEnds: the session is re-checked on every ping; an ended
+// session closes the socket with 4401, a store outage does not.
+func TestSocketClosesWhenItsSessionEnds(t *testing.T) {
+	var state atomic.Int32 // 0 valid, 1 store down, 2 ended
+	auth := func(r *http.Request) (Principal, error) {
+		p, err := testAuth(r)
+		p.Valid = func(context.Context) error {
+			switch state.Load() {
+			case 1:
+				return errors.New("connection refused")
+			case 2:
+				return ErrUnauthenticated
+			}
+			return nil
+		}
+		return p, err
+	}
+	srv := httptest.NewUnstartedServer(nil)
+	origin := "http://" + srv.Listener.Addr().String()
+	hub := NewHub(quiet, auth, newTestFeed(), Options{AllowedOrigins: []string{origin}, PingInterval: 50 * time.Millisecond})
+	srv.Config.Handler = httpx.Chain(hub, httpx.RealIP(nil, nil, ""))
+	srv.Start()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = hub.Drain(ctx)
+		srv.Close()
+	})
+	f := &fixture{hub: hub, srv: srv, url: "ws" + strings.TrimPrefix(srv.URL, "http"), origin: origin}
+	c := f.mustDial(t, "u1")
+
+	// Keep a read pending (pongs need it) and record how the socket ends.
+	closed := make(chan websocket.StatusCode, 1)
+	go func() {
+		code, _ := readUntilClosed(t, c)
+		closed <- code
+	}()
+	state.Store(1)
+	select {
+	case code := <-closed:
+		t.Fatalf("socket closed (%d) while the session store was down", code)
+	case <-time.After(300 * time.Millisecond):
+	}
+	state.Store(2)
+	select {
+	case code := <-closed:
+		if code != CloseUnauthorized {
+			t.Fatalf("close code = %d, want 4401", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("socket outlived its session")
 	}
 }

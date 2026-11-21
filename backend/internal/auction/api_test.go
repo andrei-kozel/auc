@@ -1,0 +1,157 @@
+package auction
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDecodeCommandKnowsEveryWireType(t *testing.T) {
+	want := []string{
+		CmdLotAdd, CmdLotRename, CmdLotDelete, CmdLotAddCost, CmdLotSetAmount, CmdLotPin, CmdLotLock,
+		CmdLotMerge, CmdLotsClear, CmdLotsReplace, CmdBidRemove, CmdQueueAdd, CmdQueuePlace,
+		CmdQueueCreateLot, CmdQueueSplit, CmdQueueDelete, CmdTimerStart, CmdTimerPause, CmdTimerReset,
+		CmdTimerAdd, CmdTimerSet, CmdAuctionRename, CmdAuctionSetType, CmdAuctionEnd, CmdUndo,
+	}
+	slices.Sort(want)
+	if !slices.Equal(ClientCommandTypes, want) {
+		t.Fatalf("ClientCommandTypes = %v\nwant %v", ClientCommandTypes, want)
+	}
+	for _, typ := range ClientCommandTypes {
+		if typ == CmdAuctionEnd {
+			continue // winnerLotId is a required key
+		}
+		if _, err := DecodeCommand(typ, json.RawMessage(`{}`)); err != nil {
+			t.Errorf("%s: decode {}: %v", typ, err)
+		}
+	}
+}
+
+func TestDecodeCommand(t *testing.T) {
+	cases := []struct {
+		typ     string
+		payload string
+		want    Command
+		code    Code
+	}{
+		{CmdLotAdd, `{"name":"Silksong","amount":100}`, AddLot{Name: "Silksong", Amount: 100}, ""},
+		{CmdLotAdd, `{"name":"x"} `, AddLot{Name: "x"}, ""},
+		{CmdLotsClear, ``, ClearLots{}, ""},
+		{CmdTimerStart, `null`, StartTimer{}, ""},
+		{CmdLotLock, `{"lotId":"l","lockedBp":2550}`, LockLot{LotID: "l", LockedBP: ptr(2550)}, ""},
+		{CmdLotLock, `{"lotId":"l","lockedBp":null}`, LockLot{LotID: "l"}, ""},
+		{CmdAuctionEnd, `{"winnerLotId":null}`, EndAuction{}, ""},
+		{CmdAuctionEnd, `{"winnerLotId":"l1"}`, EndAuction{WinnerLotID: ptr("l1")}, ""},
+		{CmdAuctionEnd, `{}`, nil, CodeInvalid},
+		{CmdAuctionEnd, `null`, nil, CodeInvalid},
+		{CmdAuctionEnd, ``, nil, CodeInvalid},
+		{CmdAuctionEnd, `{"winnerLotID":null}`, nil, CodeInvalid},
+		{CmdQueueSplit, `{"bidId":"b","parts":[{"lotId":"a","amount":1}]}`, SplitBid{BidID: "b", Parts: []SplitPart{{"a", 1}}}, ""},
+		{CmdUndo, `{"seqs":[3,4]}`, Undo{Seqs: []int64{3, 4}}, ""},
+		{CmdLotsReplace, `{"mode":"append","reason":"import","lots":[{"name":"A","amount":5,"lockedBp":100}]}`,
+			ReplaceLots{Mode: ReplaceModeAppend, Reason: ReplaceReasonImport, Lots: []SavedLot{{Name: "A", Amount: 5, LockedBP: ptr(100)}}}, ""},
+
+		{"lot.nope", `{}`, nil, CodeUnknownCommand},
+		{"restoreLot", `{}`, nil, CodeUnknownCommand},
+		{"expireTimer", `{}`, nil, CodeUnknownCommand},
+		{"placeBidAt", `{}`, nil, CodeUnknownCommand},
+		{"AddLot", `{}`, nil, CodeUnknownCommand},
+		{CmdLotAdd, `{"name":"x","lotType":"games"}`, nil, CodeInvalid},                   // removed from the wire
+		{CmdLotAddCost, `{"lotId":"l","amount":1,"participantId":"p"}`, nil, CodeInvalid}, // removed
+		{CmdQueueAdd, `{"nickname":"n","message":"","amount":1,"ParticipantID":"p"}`, nil, CodeInvalid},
+		{CmdLotAdd, `{"name":1}`, nil, CodeInvalid},
+		{CmdLotAdd, `{"name":"x"}{"name":"y"}`, nil, CodeInvalid},
+		{CmdLotAdd, `[1]`, nil, CodeInvalid},
+		{CmdLotAdd, `{"name":`, nil, CodeInvalid},
+	}
+	for _, c := range cases {
+		t.Run(c.typ+" "+c.payload, func(t *testing.T) {
+			got, err := DecodeCommand(c.typ, json.RawMessage(c.payload))
+			if CodeOf(err) != c.code {
+				t.Fatalf("code = %q (err %v), want %q", CodeOf(err), err, c.code)
+			}
+			if c.code == "" && !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("got %#v, want %#v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestCreate(t *testing.T) {
+	ctx := DecideContext{Now: t0.Add(1500 * time.Nanosecond), Actor: streamer, Rules: TimerRules{InitialMs: 90_000}}
+	ev, err := Create(CreateParams{ID: "a", StreamerID: "s", Name: "  Friday  ", Type: "custom:board-games", TypeLabel: " Board games "}, ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Apply(Auction{}, ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(s); err != nil {
+		t.Fatal(err)
+	}
+	want := Auction{
+		ID: "a", StreamerID: "s", Name: "Friday", Type: "custom:board-games", TypeLabel: "Board games",
+		Status: StatusLive, Seq: 1, CreatedAt: t0.Add(time.Microsecond), NextLotNumber: 1,
+		Timer: Timer{State: TimerStopped, RemainingMs: 90_000}, Lots: []Lot{}, Pending: []Bid{},
+	}
+	if !reflect.DeepEqual(s, want) {
+		t.Fatalf("state = %+v\nwant %+v", s, want)
+	}
+	if ev.Seq != 1 || ev.Actor != streamer.recorded() || IsFinal(ev.Type) {
+		t.Fatalf("event envelope = %+v", ev)
+	}
+	if got := refStrings(ev.Touches()); !slices.Equal(got, []string{"auction:", "timer:"}) {
+		t.Fatalf("touches = %v", got)
+	}
+}
+
+func TestCreateRejects(t *testing.T) {
+	ctx := DecideContext{Now: t0, Actor: streamer}
+	cases := map[string]CreateParams{
+		"no id":                 {StreamerID: "s", Name: "n", Type: "games"},
+		"no name":               {ID: "a", StreamerID: "s", Name: "  ", Type: "games"},
+		"long name":             {ID: "a", StreamerID: "s", Name: strings.Repeat("я", 101), Type: "games"},
+		"unknown type":          {ID: "a", StreamerID: "s", Name: "n", Type: "music"},
+		"label on built-in":     {ID: "a", StreamerID: "s", Name: "n", Type: "games", TypeLabel: "G"},
+		"custom without label":  {ID: "a", StreamerID: "s", Name: "n", Type: "custom:x"},
+		"custom bad id":         {ID: "a", StreamerID: "s", Name: "n", Type: "custom:Board", TypeLabel: "B"},
+		"custom id too long":    {ID: "a", StreamerID: "s", Name: "n", Type: "custom:" + strings.Repeat("a", 41), TypeLabel: "B"},
+		"custom label too long": {ID: "a", StreamerID: "s", Name: "n", Type: "custom:x", TypeLabel: strings.Repeat("b", 41)},
+	}
+	for name, p := range cases {
+		if _, err := Create(p, ctx); CodeOf(err) != CodeInvalid {
+			t.Errorf("%s: err = %v, want invalid", name, err)
+		}
+	}
+}
+
+func TestEntityRefString(t *testing.T) {
+	for ref, want := range map[EntityRef]string{
+		lotRef("l1"): "lot:l1", bidRef("b1"): "bid:b1", timerRef: "timer:", auctionRef: "auction:",
+	} {
+		if ref.String() != want {
+			t.Errorf("%#v.String() = %q, want %q", ref, ref.String(), want)
+		}
+	}
+}
+
+func TestLimitErrorCarriesLimit(t *testing.T) {
+	err := limitError(LimitLots, "x")
+	var de *Error
+	if !errors.As(err, &de) || de.Code != CodeLimit || de.Limit != LimitLots {
+		t.Fatalf("err = %#v", err)
+	}
+}
+
+func refStrings(refs []EntityRef) []string {
+	out := make([]string, len(refs))
+	for i, r := range refs {
+		out[i] = r.String()
+	}
+	return out
+}

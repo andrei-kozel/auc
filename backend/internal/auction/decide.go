@@ -1,31 +1,102 @@
 package auction
 
-import (
-	"slices"
-	"strings"
-	"time"
-	"unicode/utf8"
-)
+import "time"
 
 // DecideContext carries everything Decide needs from outside the domain: the clock, the
-// actor, the plan and an id generator (UUIDv7 in production, a counter in tests).
+// actor, the plan, the streamer's timer rules, the event tail (for undo) and an id generator
+// (UUIDv7 in production, a counter in tests).
 type DecideContext struct {
-	Now          time.Time
-	Actor        Actor
-	Entitlements Entitlements
-	NewID        func() string
+	Now                time.Time
+	Actor              Actor
+	Entitlements       Entitlements
+	Rules              TimerRules // the streamer's timer settings
+	ActorParticipantID string     // manual participant of Actor ("user:<id>"), for manual bids
+	Log                []Event    // in-memory tail in seq order (read-only), used by undo
+	NewID              func() string
 }
 
-// Decide validates cmd against s and returns the events it produces, numbered from
-// s.Seq+1. It never changes s. An empty result with a nil error means "nothing to do"
-// (for example renaming a lot to its current name).
+// normalized strips the monotonic clock reading and the location from Now and truncates it
+// to microseconds (Postgres precision), so a state rebuilt from stored events is identical
+// to the live one.
+func (c DecideContext) normalized() DecideContext {
+	c.Now = c.Now.UTC().Truncate(time.Microsecond)
+	return c
+}
+
+// TimerRules are the streamer's timer settings (m1-design §8.1); a disabled rule is 0.
+type TimerRules struct {
+	InitialMs              int64
+	ExtendOnNewLotMs       int64 // 0 = off
+	ExtendOnLeaderChangeMs int64 // 0 = off
+	ExtendOnBidMs          int64 // 0 = off
+	SkipAboveMs            int64 // 0 = never skip
+}
+
+func (r TimerRules) initialMs() int64 {
+	if r.InitialMs <= 0 || r.InitialMs > MaxTimerMs {
+		return DefaultInitialTimerMs
+	}
+	return r.InitialMs
+}
+
+// Decision is everything one command produces. The engine persists all of it in one
+// transaction.
+type Decision struct {
+	Events   []Event
+	Texts    []BidText  // to bid_texts in the same transaction
+	Autosave []SavedLot // non-nil: overwrite the streamer's autosave slot in the same tx
+}
+
+// DecideCommand validates cmd against s and returns what it produces, with events numbered
+// from s.Seq+1. It never changes s. An empty Decision with a nil error means "nothing to do"
+// (for example renaming a lot to its current name). Undo is handled here (via DecideUndo
+// over ctx.Log), and auto-extend events are appended here (m1-design §2.7).
+func DecideCommand(s Auction, cmd Command, ctx DecideContext) (Decision, error) {
+	ctx = ctx.normalized()
+	if cmd == nil {
+		return Decision{}, errorf(CodeInvalid, "no command")
+	}
+	if u, ok := cmd.(Undo); ok {
+		return decideUndoCommand(s, u, ctx)
+	}
+	events, err := decide(s, cmd, ctx, true)
+	if err != nil || len(events) == 0 {
+		return Decision{}, err
+	}
+	d := Decision{Events: events, Texts: textsOf(cmd, events, ctx), Autosave: autosaveOf(s, cmd)}
+	if ext, ok := autoExtend(s, cmd, events, ctx); ok {
+		d.Events = append(d.Events, ext)
+	}
+	return d, nil
+}
+
+// Decide is DecideCommand without texts and autosave, kept for tests and callers that only
+// need the events.
 func Decide(s Auction, cmd Command, ctx DecideContext) ([]Event, error) {
-	return decide(s, cmd, ctx, true)
+	d, err := DecideCommand(s, cmd, ctx)
+	return d.Events, err
+}
+
+func decideUndoCommand(s Auction, u Undo, ctx DecideContext) (Decision, error) {
+	if len(u.Seqs) == 0 || len(u.Seqs) > MaxUndoTargets {
+		return Decision{}, errorf(CodeInvalid, "undo needs 1..%d seqs", MaxUndoTargets)
+	}
+	events, err := DecideUndo(s, ctx.Log, u.Seqs, ctx)
+	if err != nil {
+		return Decision{}, err
+	}
+	return Decision{Events: events}, nil
 }
 
 func decide(s Auction, cmd Command, ctx DecideContext, checkPermission bool) ([]Event, error) {
 	if cmd == nil {
 		return nil, errorf(CodeInvalid, "no command")
+	}
+	if _, ok := cmd.(expireTimer); ok {
+		ctx.Actor = Actor{Kind: ActorSystem}
+		if s.Status != StatusLive {
+			return nil, nil // a late timer fire after the end is not an error
+		}
 	}
 	if s.Status != StatusLive {
 		return nil, errorf(CodeEnded, "auction %s is %s", s.ID, s.Status)
@@ -39,168 +110,359 @@ func decide(s Auction, cmd Command, ctx DecideContext, checkPermission bool) ([]
 	}
 	events := make([]Event, len(payloads))
 	for i, p := range payloads {
-		events[i] = Event{
-			Seq:     s.Seq + int64(i) + 1,
-			Type:    p.EventType(),
-			V:       payloadVersion[p.EventType()],
-			At:      ctx.Now,
-			Actor:   ctx.Actor.recorded(),
-			Payload: p,
+		ectx := ctx
+		if p.EventType() == EventTimerEnded {
+			ectx.Actor = Actor{Kind: ActorSystem} // the deadline ended it, whoever was acting
 		}
+		events[i] = newEvent(s.Seq+int64(i)+1, p, ectx)
 	}
 	return events, nil
 }
 
+func newEvent(seq int64, p Payload, ctx DecideContext) Event {
+	return Event{
+		Seq: seq, Type: p.EventType(), V: payloadVersion(p.EventType()),
+		At: ctx.Now, Actor: ctx.Actor.recorded(), Payload: p,
+	}
+}
+
+// decidePayloads validates cmd against s (read-only) and returns the payloads in order.
 func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, error) {
 	switch c := cmd.(type) {
+	// lots (M1-02)
 	case AddLot:
-		name, err := cleanName(c.Name)
-		if err != nil {
-			return nil, err
-		}
-		if c.Amount < 0 || c.Amount > MaxBidAmount {
-			return nil, errorf(CodeInvalid, "amount must be between 0 and %d", MaxBidAmount)
-		}
-		if c.Amount > 0 {
-			if err := checkManualBid(s, ctx, c.ParticipantID); err != nil {
-				return nil, err
-			}
-		}
-		// Ids are drawn only after every check has passed.
-		lot := Lot{ID: ctx.NewID(), Number: s.NextLotNumber, Name: name, Type: c.LotType, Bids: []Bid{}}
-		out := []Payload{LotAdded{Lot: lot, Index: len(s.Lots)}}
-		if c.Amount > 0 {
-			out = append(out, BidPlaced{LotID: lot.ID, Bid: manualBid(ctx, c.Amount, c.ParticipantID)})
-		}
-		return out, nil
-
+		return decideAddLot(s, c, ctx)
 	case RenameLot:
-		lot, ok := s.Lot(c.LotID)
-		if !ok {
-			return nil, errorf(CodeNotFound, "lot %s", c.LotID)
-		}
-		name, err := cleanName(c.Name)
-		if err != nil {
-			return nil, err
-		}
-		if name == lot.Name {
-			return nil, nil
-		}
-		return []Payload{LotRenamed{LotID: lot.ID, From: lot.Name, To: name}}, nil
-
+		return decideRenameLot(s, c)
 	case DeleteLot:
-		i := s.LotIndex(c.LotID)
-		if i < 0 {
-			return nil, errorf(CodeNotFound, "lot %s", c.LotID)
-		}
-		lot := s.Lots[i].clone()
-		p := LotDeleted{Lot: lot, Index: i}
-		for _, b := range lot.Bids {
-			if b.Source == SourceManual {
-				p.DiscardedBidIDs = append(p.DiscardedBidIDs, b.ID)
-			} else {
-				p.ReturnedBidIDs = append(p.ReturnedBidIDs, b.ID)
-			}
-		}
-		return []Payload{p}, nil
-
+		return decideDeleteLot(s, c)
 	case AddCost:
-		if c.Amount <= 0 || c.Amount > MaxBidAmount {
-			return nil, errorf(CodeInvalid, "amount must be between 1 and %d", MaxBidAmount)
-		}
-		lot, ok := s.Lot(c.LotID)
-		if !ok {
-			return nil, errorf(CodeNotFound, "lot %s", c.LotID)
-		}
-		if _, ok := addAmount(lot.Total, c.Amount); !ok {
-			return nil, errorf(CodeInvalid, "lot %s total would overflow", c.LotID)
-		}
-		if err := checkManualBid(s, ctx, c.ParticipantID); err != nil {
-			return nil, err
-		}
-		return []Payload{BidPlaced{LotID: c.LotID, Bid: manualBid(ctx, c.Amount, c.ParticipantID)}}, nil
-
+		return decideAddCost(s, c, ctx)
+	case SetLotAmount:
+		return decideSetLotAmount(s, c, ctx)
+	case PinLot:
+		return decidePinLot(s, c)
 	case RemoveBid:
-		lot, ok := s.Lot(c.LotID)
-		if !ok {
-			return nil, errorf(CodeNotFound, "lot %s", c.LotID)
-		}
-		j := slices.IndexFunc(lot.Bids, func(b Bid) bool { return b.ID == c.BidID })
-		if j < 0 {
-			return nil, errorf(CodeNotFound, "bid %s in lot %s", c.BidID, c.LotID)
-		}
-		return []Payload{BidRemoved{LotID: lot.ID, Bid: cloneBid(lot.Bids[j]), Index: j}}, nil
+		return decideRemoveBid(s, c)
+	// pending queue (M1-02)
+	case AddPendingBid:
+		return decideAddPendingBid(s, c, ctx)
+	case PlacePendingBid:
+		return decidePlacePendingBid(s, c, ctx)
+	case CreateLotFromBid:
+		return decideCreateLotFromBid(s, c, ctx)
+	case DeletePendingBid:
+		return decideDeletePendingBid(s, c)
+	// timer (M1-03)
+	case StartTimer, PauseTimer, ResetTimer, AddTime, SetTime, expireTimer, restoreTimer:
+		return decideTimer(s, c, ctx)
+	// split and merge (M1-06)
+	case SplitBid:
+		return decideSplitBid(s, c, ctx)
+	case MergeLots:
+		return decideMergeLots(s, c, ctx)
+	// lock (M1-07)
+	case LockLot:
+		return decideLockLot(s, c, CodeInvalid)
+	// end (M1-08)
+	case EndAuction:
+		return decideEndAuction(s, c, ctx)
+	// auction settings (M1-09)
+	case RenameAuction:
+		return decideRenameAuction(s, c)
+	case SetAuctionType:
+		return decideSetAuctionType(s, c)
+	// clear, load, import (M1-10)
+	case ClearLots:
+		return decideClearLots(s)
+	case ReplaceLots:
+		return decideReplaceLots(s, c, ctx)
 
-	// restoreLot and placeBidAt are decided only by DecideUndo, which checks the bid limit
-	// once on the result of the whole undo (an undo whose net effect fits must not fail).
+	// inverses (undo only)
 	case restoreLot:
-		if s.LotIndex(c.Lot.ID) >= 0 {
-			return nil, errorf(CodeConflict, "lot %s already exists", c.Lot.ID)
-		}
-		for _, b := range c.Lot.Bids {
-			if b.Source == SourceManual {
-				continue
-			}
-			if !slices.ContainsFunc(s.Pending, func(p Bid) bool { return p.ID == b.ID }) {
-				return nil, errorf(CodeConflict, "bid %s is no longer pending", b.ID)
-			}
-		}
-		return []Payload{LotRestored{Lot: c.Lot.clone(), Index: c.Index}}, nil
-
+		return decideRestoreLot(s, c, ctx)
 	case placeBidAt:
-		lot, ok := s.Lot(c.LotID)
-		if !ok {
-			return nil, errorf(CodeNotFound, "lot %s", c.LotID)
+		return decidePlaceBidAt(s, c, ctx)
+	case requeueBid:
+		return decideRequeueBid(s, c, ctx)
+	case removeQueued:
+		return decideRemoveQueued(s, c)
+	case moveBid:
+		return decideMoveBid(s, c)
+	case restoreLock:
+		if s.LotIndex(c.LotID) < 0 {
+			return nil, errorf(CodeConflict, "lot %s no longer exists", c.LotID)
 		}
-		if s.hasBid(c.Bid.ID) {
-			return nil, errorf(CodeConflict, "bid %s already exists", c.Bid.ID)
-		}
-		if _, ok := addAmount(lot.Total, c.Bid.Amount); !ok {
-			return nil, errorf(CodeInvalid, "lot %s total would overflow", c.LotID)
-		}
-		pos := c.Index
-		return []Payload{BidPlaced{LotID: c.LotID, Bid: cloneBid(c.Bid), Position: &pos}}, nil
+		return decideLockLot(s, LockLot{LotID: c.LotID, LockedBP: c.LockedBP}, CodeConflict)
+	case unsplit:
+		return decideUnsplit(s, c)
+	case unmerge:
+		return decideUnmerge(s, c, ctx)
+	case replaceLots:
+		return decideReplaceLotsInverse(s, c, ctx)
 	}
 	return nil, errorf(CodeInvalid, "unknown command %T", cmd)
 }
 
-// checkManualBid validates a new manual bid before any id is drawn for it.
-func checkManualBid(s *Auction, ctx DecideContext, participantID string) error {
-	if participantID == "" {
-		return errorf(CodeInvalid, "a manual bid needs a participant")
+// --- lots ---------------------------------------------------------------------------------
+
+func decideAddLot(s *Auction, c AddLot, ctx DecideContext) ([]Payload, error) {
+	name, err := cleanText("name", c.Name, MaxLotNameLength)
+	if err != nil {
+		return nil, err
 	}
-	if s.BidCount >= ctx.Entitlements.maxBids() {
-		return errorf(CodeLimit, "auction is at its bid limit of %d", ctx.Entitlements.maxBids())
+	if err := checkAmount(c.Amount, 0); err != nil {
+		return nil, err
+	}
+	if err := checkLotCap(s, ctx, 1); err != nil {
+		return nil, err
+	}
+	if c.Amount > 0 {
+		if err := checkManualBid(s, ctx); err != nil {
+			return nil, err
+		}
+	}
+	// Ids are drawn only after every check has passed (M0 review).
+	lot := Lot{ID: ctx.NewID(), Number: s.NextLotNumber, Name: name, Type: s.Type, Bids: []Bid{}}
+	out := []Payload{LotAdded{Lot: lot, Index: len(s.Lots)}}
+	if c.Amount > 0 {
+		out = append(out, BidPlaced{LotID: lot.ID, Bid: newManualBid(ctx, c.Amount)})
+	}
+	return out, nil
+}
+
+func decideRenameLot(s *Auction, c RenameLot) ([]Payload, error) {
+	lot, ok := s.Lot(c.LotID)
+	if !ok {
+		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
+	}
+	name, err := cleanText("name", c.Name, MaxLotNameLength)
+	if err != nil {
+		return nil, err
+	}
+	if name == lot.Name {
+		return nil, nil
+	}
+	return []Payload{LotRenamed{LotID: lot.ID, From: lot.Name, To: name}}, nil
+}
+
+func decideDeleteLot(s *Auction, c DeleteLot) ([]Payload, error) {
+	i := s.LotIndex(c.LotID)
+	if i < 0 {
+		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
+	}
+	lot := s.Lots[i].clone()
+	p := LotDeleted{Lot: lot, Index: i}
+	p.ReturnedBidIDs, p.DiscardedBidIDs = splitReturned(lot.Bids, nil, nil)
+	return []Payload{p}, nil
+}
+
+// splitReturned appends the ids of bids that return to the queue and of bids that are
+// discarded when their lot goes away.
+func splitReturned(bids []Bid, returned, discarded []string) ([]string, []string) {
+	for _, b := range bids {
+		if b.returnsToQueue() {
+			returned = append(returned, b.ID)
+		} else {
+			discarded = append(discarded, b.ID)
+		}
+	}
+	return returned, discarded
+}
+
+func decideAddCost(s *Auction, c AddCost, ctx DecideContext) ([]Payload, error) {
+	if err := checkAmount(c.Amount, 1); err != nil {
+		return nil, err
+	}
+	lot, ok := s.Lot(c.LotID)
+	if !ok {
+		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
+	}
+	if _, ok := addAmount(lot.Total, c.Amount); !ok {
+		return nil, errorf(CodeInvalid, "lot %s total would overflow", c.LotID)
+	}
+	if err := checkManualBid(s, ctx); err != nil {
+		return nil, err
+	}
+	return withUnlock(lot, BidPlaced{LotID: lot.ID, Bid: newManualBid(ctx, c.Amount)}), nil
+}
+
+// withUnlock appends the unlock that a manual amount edit of a locked lot implies (SPEC).
+func withUnlock(lot Lot, p Payload) []Payload {
+	out := []Payload{p}
+	if lot.LockedBP != nil {
+		out = append(out, LotLockChanged{LotID: lot.ID, FromBP: cloneBP(lot.LockedBP)})
+	}
+	return out
+}
+
+func decideRemoveBid(s *Auction, c RemoveBid) ([]Payload, error) {
+	lot, ok := s.Lot(c.LotID)
+	if !ok {
+		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
+	}
+	j := bidIndex(lot.Bids, c.BidID)
+	if j < 0 {
+		return nil, errorf(CodeNotFound, "bid %s in lot %s", c.BidID, c.LotID)
+	}
+	if lot.Total-lot.Bids[j].Amount < 0 {
+		return nil, errorf(CodeConflict, "removing bid %s would make lot %s negative", c.BidID, c.LotID)
+	}
+	return []Payload{BidRemoved{LotID: lot.ID, Bid: cloneBid(lot.Bids[j]), Index: j}}, nil
+}
+
+func decideRestoreLot(s *Auction, c restoreLot, ctx DecideContext) ([]Payload, error) {
+	if s.LotIndex(c.Lot.ID) >= 0 {
+		return nil, errorf(CodeConflict, "lot %s already exists", c.Lot.ID)
+	}
+	where := s.bidLocations()
+	returned := toSet(c.Returned)
+	for _, b := range c.Lot.Bids {
+		if returned[b.ID] {
+			if where[b.ID] != pendingWhere {
+				return nil, errorf(CodeConflict, "bid %s is no longer pending", b.ID)
+			}
+		} else if where[b.ID] != "" {
+			return nil, errorf(CodeConflict, "bid %s exists again", b.ID)
+		}
+	}
+	if err := checkLockSum(CodeConflict, lockSum(s, nil, c.Lot.LockedBP)); err != nil {
+		return nil, err
+	}
+	return []Payload{LotRestored{Lot: c.Lot.clone(), Index: c.Index}}, nil
+}
+
+func decidePlaceBidAt(s *Auction, c placeBidAt, ctx DecideContext) ([]Payload, error) {
+	if s.LotIndex(c.LotID) < 0 {
+		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
+	}
+	if _, where := s.findBid(c.Bid.ID); where != "" {
+		return nil, errorf(CodeConflict, "bid %s already placed", c.Bid.ID)
+	}
+	lot, _ := s.Lot(c.LotID)
+	if _, ok := addAmount(lot.Total, c.Bid.Amount); !ok {
+		return nil, errorf(CodeInvalid, "lot %s total would overflow", c.LotID)
+	}
+	pos := c.Index
+	return []Payload{BidPlaced{LotID: c.LotID, Bid: cloneBid(c.Bid), Position: &pos}}, nil
+}
+
+// --- helpers --------------------------------------------------------------------------------
+
+// findBid returns the bid with the given id and where it is: a lot id, "pending", or "" when
+// absent.
+func (a *Auction) findBid(id string) (Bid, string) {
+	if j := a.PendingIndex(id); j >= 0 {
+		return a.Pending[j], pendingWhere
+	}
+	for _, l := range a.Lots {
+		if j := bidIndex(l.Bids, id); j >= 0 {
+			return l.Bids[j], l.ID
+		}
+	}
+	return Bid{}, ""
+}
+
+const pendingWhere = "pending"
+
+// hasBid reports whether a bid with the given id is in any lot or in the pending queue.
+func (a *Auction) hasBid(id string) bool {
+	_, where := a.findBid(id)
+	return where != ""
+}
+
+// bidLocations maps every bid id to where it is (a lot id or "pending"), for checks over
+// many bids at once.
+func (a *Auction) bidLocations() map[string]string {
+	out := make(map[string]string, a.BidCount)
+	for _, l := range a.Lots {
+		for _, b := range l.Bids {
+			out[b.ID] = l.ID
+		}
+	}
+	for _, b := range a.Pending {
+		out[b.ID] = pendingWhere
+	}
+	return out
+}
+
+func checkAmount(amount, min int64) error {
+	if amount < min || amount > MaxBidAmount {
+		return errorf(CodeInvalid, "amount must be %d..%d", min, MaxBidAmount)
 	}
 	return nil
 }
 
-// manualBid builds a manual bid that checkManualBid has accepted.
-func manualBid(ctx DecideContext, amount int64, participantID string) Bid {
-	placedBy := ctx.Actor.ID
-	if placedBy == "" {
-		placedBy = "auto"
+func checkBidCap(s *Auction, ctx DecideContext, added int) error {
+	if limit := ctx.Entitlements.maxBids(); added > 0 && s.BidCount+added > limit {
+		return limitError(LimitBids, "auction is at its limit of %d bids", limit)
 	}
+	return nil
+}
+
+func checkLotCap(s *Auction, ctx DecideContext, added int) error {
+	if limit := ctx.Entitlements.maxLots(); added > 0 && len(s.Lots)+added > limit {
+		return limitError(LimitLots, "auction is at its limit of %d lots", limit)
+	}
+	return nil
+}
+
+// lockSum is the sum of all locks of s, with the locks in override replacing theirs (nil
+// value = unlocked), plus extra locks (lots about to be added).
+func lockSum(s *Auction, override map[string]*int, extra ...*int) int {
+	var sum int
+	for _, l := range s.Lots {
+		bp := l.LockedBP
+		if v, ok := override[l.ID]; ok {
+			bp = v
+		}
+		if bp != nil {
+			sum += *bp
+		}
+	}
+	for _, bp := range extra {
+		if bp != nil {
+			sum += *bp
+		}
+	}
+	return sum
+}
+
+// checkLockSum enforces the lock rule (m1-design §2.2): all locks together stay below 100 %.
+// code is CodeInvalid for a command and CodeConflict for an inverse that no longer fits.
+func checkLockSum(code Code, sum int) error {
+	if sum >= MaxBP {
+		return errorf(code, "locked lots would hold %d.%02d%% (must stay below 100%%)", sum/100, sum%100)
+	}
+	return nil
+}
+
+func validBP(bp *int) bool { return bp == nil || (*bp >= 1 && *bp < MaxBP) }
+
+func placedBy(ctx DecideContext) string {
+	if ctx.Actor.ID == "" {
+		return "auto"
+	}
+	return ctx.Actor.ID
+}
+
+// checkManualBid validates a new manual bid before any id is drawn for it.
+func checkManualBid(s *Auction, ctx DecideContext) error {
+	if ctx.ActorParticipantID == "" {
+		return errorf(CodeInvalid, "a manual bid needs the actor's participant")
+	}
+	return checkBidCap(s, ctx, 1)
+}
+
+// newManualBid is a bid typed by the acting user, attributed to the user's own participant.
+// checkManualBid must have accepted it.
+func newManualBid(ctx DecideContext, amount int64) Bid {
 	return Bid{
 		ID:            ctx.NewID(),
-		ParticipantID: participantID,
+		ParticipantID: ctx.ActorParticipantID,
 		Amount:        amount,
 		Source:        SourceManual,
 		CreatedAt:     ctx.Now,
-		PlacedBy:      placedBy,
+		PlacedBy:      placedBy(ctx),
 	}
-}
-
-func cleanName(name string) (string, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return "", errorf(CodeInvalid, "name is empty")
-	}
-	if !utf8.ValidString(name) {
-		return "", errorf(CodeInvalid, "name is not valid UTF-8")
-	}
-	if utf8.RuneCountInString(name) > MaxLotNameLength {
-		return "", errorf(CodeInvalid, "name is longer than %d characters", MaxLotNameLength)
-	}
-	return name, nil
 }

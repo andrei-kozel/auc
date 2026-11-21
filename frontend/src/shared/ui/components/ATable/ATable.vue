@@ -9,13 +9,15 @@ withDefaults(
     stickyHeader?: boolean
     /** Below this width the table scrolls sideways instead of squashing (e.g. "840px"). */
     minWidth?: string
+    /** Scroll vertically inside this height (keeps the sticky header; used for long lists). */
+    maxHeight?: string
   }>(),
-  { caption: undefined, density: 'comfortable', minWidth: undefined },
+  { caption: undefined, density: 'comfortable', minWidth: undefined, maxHeight: undefined },
 )
 </script>
 
 <template>
-  <div class="a-table-scroll">
+  <div class="a-table-scroll" :style="maxHeight ? { maxHeight, overflowY: 'auto' } : undefined">
     <table
       class="a-table"
       :class="[`a-table--${density}`, { 'a-table--sticky': stickyHeader }]"
@@ -35,6 +37,8 @@ withDefaults(
 .a-table-scroll {
   width: 100%;
   overflow-x: auto;
+  /* Only maxHeight tables scroll vertically; nothing in a row may add an inner scrollbar. */
+  overflow-y: hidden;
 }
 
 .a-table {

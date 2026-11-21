@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import {
   backoffDelay,
   createRealtimeClient,
+  type LiveServerMessage,
   type RealtimeError,
   type RealtimeClientOptions,
   type WebSocketLike,
 } from '../ws'
-import type { ClientMessage, ServerMessage } from '../generated/realtime'
+import type { ClientMessage } from '../generated/realtime'
+import type { AuctionState, LiveEvent } from '../contract'
 import { deferred, json, lastOf, mockFetch } from '@/__tests__/fetchMock'
 
 class FakeSocket implements WebSocketLike {
@@ -32,7 +34,7 @@ class FakeSocket implements WebSocketLike {
     this.onopen?.(new Event('open'))
   }
 
-  receive(message: ServerMessage): void {
+  receive(message: LiveServerMessage): void {
     this.onmessage?.(new MessageEvent('message', { data: JSON.stringify(message) }))
   }
 
@@ -57,6 +59,7 @@ function setup(options: Partial<RealtimeClientOptions> = {}) {
   const onUnauthorized = vi.fn<() => void>()
   const onForbidden = vi.fn<() => void>()
   const onError = vi.fn<(error: RealtimeError) => void>()
+  const onSettingsChanged = vi.fn<(version: number) => void>()
   const reportError = vi.fn<(error: unknown) => void>()
   const client = createRealtimeClient({
     url: 'ws://app.test/ws',
@@ -70,6 +73,7 @@ function setup(options: Partial<RealtimeClientOptions> = {}) {
     onUnauthorized,
     onForbidden,
     onError,
+    onSettingsChanged,
     reportError,
     ...options,
   })
@@ -78,35 +82,75 @@ function setup(options: Partial<RealtimeClientOptions> = {}) {
     if (!socket) throw new Error('no socket yet')
     return socket
   }
-  return { client, sockets, last, checkSession, onUnauthorized, onForbidden, onError, reportError }
+  return {
+    client,
+    sockets,
+    last,
+    checkSession,
+    onUnauthorized,
+    onForbidden,
+    onError,
+    onSettingsChanged,
+    reportError,
+  }
 }
 
 interface MockSubscriber {
-  onEvent: Mock<(event: unknown, seq: number) => void>
-  onResync: Mock<() => Promise<number>>
-  onSubscribed: Mock<(seq: number | undefined) => void>
+  onSnapshot: Mock<(state: AuctionState, seq: number) => void>
+  onEvents: Mock<(events: LiveEvent[]) => void>
   onError: Mock<(error: RealtimeError) => void>
   onForbidden: Mock<() => void>
 }
 
 function subscriber(overrides: Partial<MockSubscriber> = {}): MockSubscriber {
   return {
-    onEvent: vi.fn<MockSubscriber['onEvent']>(),
-    onResync: vi.fn<() => Promise<number>>(async () => 0),
-    onSubscribed: vi.fn<(seq: number | undefined) => void>(),
+    onSnapshot: vi.fn<MockSubscriber['onSnapshot']>(),
+    onEvents: vi.fn<MockSubscriber['onEvents']>(),
     onError: vi.fn<(error: RealtimeError) => void>(),
     onForbidden: vi.fn<() => void>(),
     ...overrides,
   }
 }
 
-const seqs = (sub: MockSubscriber) => sub.onEvent.mock.calls.map(([, seq]) => seq)
+/** Every delivered event seq, in order. */
+const seqs = (sub: MockSubscriber) =>
+  sub.onEvents.mock.calls.flatMap(([events]) => events.map((e) => e.seq))
 
-const event = (auctionId: string, seq: number): ServerMessage => ({
-  type: 'event',
+const liveEvent = (seq: number): LiveEvent => ({
+  seq,
+  type: 'Test',
+  at: '2026-11-21T12:00:00Z',
+  actor: { kind: 'system' },
+  ops: [],
+})
+
+const events = (auctionId: string, ...seqList: number[]): LiveServerMessage => ({
+  type: 'events',
+  auctionId,
+  events: seqList.map(liveEvent),
+})
+
+const state = (seq: number): AuctionState => ({
+  seq,
+  auction: {
+    id: 'a1',
+    name: 'Test',
+    type: 'games',
+    typeLabel: '',
+    status: 'live',
+    createdAt: '2026-11-21T12:00:00Z',
+  },
+  timer: { state: 'stopped', remainingMs: 600000, runMs: 0 },
+  lots: [],
+  pending: [],
+  limits: { maxBids: 10000, maxLots: 2000 },
+})
+
+const snapshot = (auctionId: string, seq: number): LiveServerMessage => ({
+  type: 'snapshot',
   auctionId,
   seq,
-  event: { kind: 'test', seq },
+  state: state(seq),
 })
 
 const subscribes = (socket: FakeSocket) =>
@@ -155,8 +199,9 @@ describe('realtime client', () => {
       { type: 'subscribe', auctionId: 'a2', afterSeq: 7 },
     ])
 
+    // afterSeq 0 means "no baseline": the server sends a snapshot.
     client.subscribe('a3', subscriber(), { afterSeq: 0 })
-    expect(lastOf(last().sent)).toEqual({ type: 'subscribe', auctionId: 'a3', afterSeq: 0 })
+    expect(lastOf(last().sent)).toEqual({ type: 'subscribe', auctionId: 'a3' })
     expect(sockets).toHaveLength(1)
   })
 
@@ -177,152 +222,76 @@ describe('realtime client', () => {
     expect(client.clockOffset()).toBe(-250)
   })
 
-  it('delivers events in seq order and drops duplicates and old events', () => {
+  it('takes a snapshot as the baseline, then delivers events in seq order', () => {
+    const { client, last } = setup()
+    const sub = subscriber()
+    client.subscribe('a1', sub)
+    last().open()
+
+    last().receive(events('a1', 1, 2)) // no baseline yet: ignored
+    last().receive(snapshot('a1', 3))
+    expect(sub.onSnapshot).toHaveBeenCalledTimes(1)
+    expect(sub.onSnapshot.mock.calls[0]?.[1]).toBe(3)
+    expect(sub.onSnapshot.mock.calls[0]?.[0].seq).toBe(3)
+
+    last().receive(events('a1', 3, 4)) // 3 is old
+    last().receive(events('a1', 4)) // duplicate
+    last().receive(events('a1', 2)) // old
+    last().receive(events('a1', 5, 6))
+    last().receive(events('other', 7))
+    expect(seqs(sub)).toEqual([4, 5, 6])
+    // One call per frame with only the new events; nothing for frames without any.
+    expect(sub.onEvents).toHaveBeenCalledTimes(2)
+  })
+
+  it('accepts a replay frame when subscribed with afterSeq (no snapshot needed)', () => {
     const { client, last } = setup()
     const sub = subscriber()
     client.subscribe('a1', sub, { afterSeq: 3 })
     last().open()
-
-    last().receive(event('a1', 3))
-    last().receive(event('a1', 4))
-    last().receive(event('a1', 4))
-    last().receive(event('a1', 2))
-    last().receive(event('a1', 5))
-    last().receive(event('other', 6))
-
+    last().receive(events('a1')) // empty: confirms the subscription
+    last().receive(events('a1', 4, 5))
+    expect(sub.onSnapshot).not.toHaveBeenCalled()
     expect(seqs(sub)).toEqual([4, 5])
-    expect(sub.onEvent).toHaveBeenCalledWith({ kind: 'test', seq: 4 }, 4)
-    expect(sub.onResync).not.toHaveBeenCalled()
   })
 
-  it('takes the first event as the baseline when nothing else is known', () => {
+  it('resyncs on a gap: delivers up to the gap, re-subscribes without afterSeq', () => {
     const { client, last } = setup()
     const sub = subscriber()
-    client.subscribe('a1', sub)
-    last().open()
-    last().receive(event('a1', 40))
-    last().receive(event('a1', 41))
-    expect(seqs(sub)).toEqual([40, 41])
-  })
-
-  it('uses the seq from subscribed as the baseline when it has none', () => {
-    const { client, last } = setup()
-    const sub = subscriber()
-    client.subscribe('a1', sub)
-    last().open()
-    last().receive({ type: 'subscribed', auctionId: 'a1', seq: 10 })
-    expect(sub.onSubscribed).toHaveBeenCalledWith(10)
-    last().receive(event('a1', 10))
-    last().receive(event('a1', 11))
-    expect(seqs(sub)).toEqual([11])
-  })
-
-  it('resyncs on a gap: holds events, then restarts the subscription after the snapshot', async () => {
-    const { client, last } = setup()
-    const snapshot = deferred<number>()
-    const sub = subscriber({ onResync: vi.fn<() => Promise<number>>(() => snapshot.promise) })
     client.subscribe('a1', sub, { afterSeq: 1 })
     last().open()
 
-    last().receive(event('a1', 2))
-    last().receive(event('a1', 4)) // 3 is missing
-    expect(sub.onResync).toHaveBeenCalledTimes(1)
-
-    last().receive(event('a1', 5))
-    last().receive(event('a1', 7)) // another gap while resyncing: no second resync
-    expect(sub.onResync).toHaveBeenCalledTimes(1)
+    last().receive(events('a1', 2, 4)) // 3 is missing
     expect(seqs(sub)).toEqual([2])
-
-    snapshot.resolve(5)
-    await vi.advanceTimersByTimeAsync(0)
     expect(last().sent.slice(-2)).toEqual([
       { type: 'unsubscribe', auctionId: 'a1' },
-      { type: 'subscribe', auctionId: 'a1', afterSeq: 5 },
+      { type: 'subscribe', auctionId: 'a1' },
     ])
 
-    last().receive(event('a1', 5))
-    last().receive(event('a1', 6))
-    last().receive(event('a1', 7))
-    expect(seqs(sub)).toEqual([2, 6, 7])
+    last().receive(events('a1', 5)) // in flight before the snapshot: ignored
+    expect(seqs(sub)).toEqual([2])
+    last().receive(snapshot('a1', 6))
+    expect(sub.onSnapshot).toHaveBeenCalledTimes(1)
+    last().receive(events('a1', 6, 7))
+    expect(seqs(sub)).toEqual([2, 7])
   })
 
-  it('drops in-flight events of the old subscription after a resync instead of resyncing again', async () => {
+  it('a snapshot replaces the baseline at any time', () => {
     const { client, last } = setup()
-    const sub = subscriber({ onResync: vi.fn<() => Promise<number>>(async () => 5) })
-    client.subscribe('a1', sub, { afterSeq: 1 })
+    const sub = subscriber()
+    client.subscribe('a1', sub, { afterSeq: 10 })
     last().open()
-    last().receive(event('a1', 2))
-    last().receive(event('a1', 4)) // 3 is missing
-    await vi.advanceTimersByTimeAsync(0)
-    expect(sub.onResync).toHaveBeenCalledTimes(1)
-    expect(last().sent.slice(-2)).toEqual([
-      { type: 'unsubscribe', auctionId: 'a1' },
-      { type: 'subscribe', auctionId: 'a1', afterSeq: 5 },
-    ])
-
-    // Still on the wire from the old subscription: past the snapshot, but not a real gap.
-    last().receive(event('a1', 8))
-    last().receive(event('a1', 9))
-    await vi.advanceTimersByTimeAsync(0)
-    expect(sub.onResync).toHaveBeenCalledTimes(1)
-
-    last().receive({ type: 'subscribed', auctionId: 'a1', seq: 9 })
-    for (const seq of [6, 7, 8, 9]) last().receive(event('a1', seq))
-    expect(seqs(sub)).toEqual([2, 6, 7, 8, 9])
-
-    // Once the new subscription answered, a gap is a gap again.
-    last().receive(event('a1', 11))
-    expect(sub.onResync).toHaveBeenCalledTimes(2)
+    last().receive(snapshot('a1', 4)) // e.g. the server restarted from an older snapshot
+    last().receive(events('a1', 5))
+    expect(seqs(sub)).toEqual([5])
   })
 
-  it('stops dropping gaps after a resync once a contiguous event arrives', async () => {
-    const { client, last } = setup()
-    const sub = subscriber({ onResync: vi.fn<() => Promise<number>>(async () => 5) })
-    client.subscribe('a1', sub, { afterSeq: 1 })
+  it('passes settings changes to onSettingsChanged', () => {
+    const { client, last, onSettingsChanged } = setup()
+    client.subscribe('a1', subscriber())
     last().open()
-    last().receive(event('a1', 3))
-    await vi.advanceTimersByTimeAsync(0)
-    last().receive(event('a1', 6))
-    last().receive(event('a1', 8))
-    expect(seqs(sub)).toEqual([6])
-    expect(sub.onResync).toHaveBeenCalledTimes(2)
-  })
-
-  it('stops dropping gaps after a resync when the socket closes', async () => {
-    const { client, last } = setup()
-    const sub = subscriber({ onResync: vi.fn<() => Promise<number>>(async () => 5) })
-    client.subscribe('a1', sub, { afterSeq: 1 })
-    last().open()
-    last().receive(event('a1', 3))
-    await vi.advanceTimersByTimeAsync(0)
-    last().serverClose(1006)
-    await vi.advanceTimersByTimeAsync(250)
-    last().open()
-    expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a1', afterSeq: 5 }])
-    last().receive(event('a1', 7))
-    expect(sub.onResync).toHaveBeenCalledTimes(2)
-  })
-
-  it('retries a failed snapshot reload with backoff', async () => {
-    const { client, last, reportError } = setup()
-    const onResync = vi
-      .fn<() => Promise<number>>()
-      .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce(9)
-    const sub = subscriber({ onResync })
-    client.subscribe('a1', sub, { afterSeq: 1 })
-    last().open()
-    last().receive(event('a1', 3))
-
-    await vi.advanceTimersByTimeAsync(0)
-    expect(onResync).toHaveBeenCalledTimes(1)
-    expect(reportError).toHaveBeenCalledTimes(1)
-
-    await vi.advanceTimersByTimeAsync(249)
-    expect(onResync).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(onResync).toHaveBeenCalledTimes(2)
-    expect(lastOf(last().sent)).toEqual({ type: 'subscribe', auctionId: 'a1', afterSeq: 9 })
+    last().receive({ type: 'settings', version: 7 })
+    expect(onSettingsChanged).toHaveBeenCalledWith(7)
   })
 
   it('reconnects with exponential backoff and full jitter', async () => {
@@ -400,9 +369,8 @@ describe('realtime client', () => {
     client.subscribe('a1', subscriber(), { afterSeq: 3 })
     client.subscribe('a2', subscriber())
     last().open()
-    last().receive(event('a1', 4))
-    last().receive(event('a1', 5))
-    last().receive(event('a2', 20))
+    last().receive(events('a1', 4, 5))
+    last().receive(snapshot('a2', 20))
 
     last().serverClose(1006)
     await vi.advanceTimersByTimeAsync(250)
@@ -417,7 +385,7 @@ describe('realtime client', () => {
     const { client, sockets, last } = setup()
     client.subscribe('a1', subscriber(), { afterSeq: 1 })
     last().open()
-    last().receive(event('a1', 2))
+    last().receive(events('a1', 2))
 
     last().serverClose(1012, JSON.stringify({ reconnectInMs: 2000 }))
     expect(client.status.value).toBe('reconnecting')
@@ -438,35 +406,25 @@ describe('realtime client', () => {
     expect(sockets).toHaveLength(2)
   })
 
-  it('4008: asks every auction to reload, reconnects, and resubscribes after each reload', async () => {
+  it('4008: reconnects and resumes every auction with afterSeq', async () => {
     const { client, sockets, last } = setup()
-    const slow = deferred<number>()
-    const a1 = subscriber({ onResync: vi.fn<() => Promise<number>>(async () => 50) })
-    const a2 = subscriber({ onResync: vi.fn<() => Promise<number>>(() => slow.promise) })
+    const a1 = subscriber()
     client.subscribe('a1', a1, { afterSeq: 10 })
-    client.subscribe('a2', a2, { afterSeq: 20 })
+    client.subscribe('a2', subscriber(), { afterSeq: 20 })
     last().open()
+    last().receive(events('a1', 11))
 
     last().serverClose(4008, 'slow consumer')
-    expect(a1.onResync).toHaveBeenCalledTimes(1)
-    expect(a2.onResync).toHaveBeenCalledTimes(1)
-
+    expect(client.status.value).toBe('reconnecting')
     await vi.advanceTimersByTimeAsync(250)
     expect(sockets).toHaveLength(2)
     last().open()
-    // a1 reloaded before the reconnect; a2 has not finished yet.
-    expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a1', afterSeq: 50 }])
-
-    last().receive(event('a2', 30)) // ignored until a2's reload settles
-    slow.resolve(31)
-    await vi.advanceTimersByTimeAsync(0)
     expect(subscribes(last())).toEqual([
-      { type: 'subscribe', auctionId: 'a1', afterSeq: 50 },
-      { type: 'subscribe', auctionId: 'a2', afterSeq: 31 },
+      { type: 'subscribe', auctionId: 'a1', afterSeq: 11 },
+      { type: 'subscribe', auctionId: 'a2', afterSeq: 20 },
     ])
-    expect(last().sent).not.toContainEqual({ type: 'unsubscribe', auctionId: 'a2' })
-    last().receive(event('a2', 32))
-    expect(seqs(a2)).toEqual([32])
+    last().receive(events('a1', 12))
+    expect(seqs(a1)).toEqual([11, 12])
   })
 
   it('4401: stops reconnecting and signals re-login; reconnect() resumes', async () => {
@@ -491,68 +449,6 @@ describe('realtime client', () => {
       { type: 'subscribe', auctionId: 'a1', afterSeq: 4 },
       { type: 'subscribe', auctionId: 'a2' },
     ])
-  })
-
-  it('4401 during the idle grace period stays unauthorized', async () => {
-    const { client, sockets, last } = setup({ idleCloseMs: 5000 })
-    const stop = client.subscribe('a1', subscriber())
-    last().open()
-    stop()
-    last().serverClose(4401, 'session ended')
-    expect(client.status.value).toBe('unauthorized')
-    await vi.advanceTimersByTimeAsync(5000)
-    expect(client.status.value).toBe('unauthorized')
-
-    // Still waiting for reconnect(), not silently idle.
-    client.subscribe('a2', subscriber())
-    expect(sockets).toHaveLength(1)
-    expect(client.status.value).toBe('unauthorized')
-    client.reconnect()
-    expect(sockets).toHaveLength(2)
-  })
-
-  it('4401 pauses snapshot retries; reconnect() restarts them', async () => {
-    const { client, last } = setup()
-    const onResync = vi
-      .fn<() => Promise<number>>()
-      .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValue(9)
-    const sub = subscriber({ onResync })
-    client.subscribe('a1', sub, { afterSeq: 1 })
-    last().open()
-    last().receive(event('a1', 3))
-    await vi.advanceTimersByTimeAsync(0)
-    expect(onResync).toHaveBeenCalledTimes(1) // retry scheduled in 250 ms
-
-    last().serverClose(4401, 'session ended')
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(onResync).toHaveBeenCalledTimes(1)
-
-    client.reconnect()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(onResync).toHaveBeenCalledTimes(2)
-    last().open()
-    expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a1', afterSeq: 9 }])
-  })
-
-  it('does not reschedule a snapshot reload that fails while unauthorized', async () => {
-    const { client, last } = setup()
-    const reload = deferred<number>()
-    const onResync = vi
-      .fn<() => Promise<number>>()
-      .mockReturnValueOnce(reload.promise)
-      .mockResolvedValue(4)
-    client.subscribe('a1', subscriber({ onResync }), { afterSeq: 1 })
-    last().open()
-    last().receive(event('a1', 3))
-    last().serverClose(4401, 'session ended')
-    reload.reject(new Error('401'))
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(onResync).toHaveBeenCalledTimes(1)
-
-    client.reconnect()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(onResync).toHaveBeenCalledTimes(2)
   })
 
   it('4403: drops the subscriptions, signals, and stops reconnecting', async () => {
@@ -597,67 +493,6 @@ describe('realtime client', () => {
     expect(sockets).toHaveLength(1)
   })
 
-  it('treats a failed upgrade as retryable when /me answers 503 (default session check)', async () => {
-    mockFetch(() => json(503, { code: 'unavailable', message: 'db down' }, { 'Retry-After': '1' }))
-    const { client, sockets, last, onUnauthorized } = setup({ checkSession: undefined })
-    client.subscribe('a1', subscriber())
-    last().fail()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(client.status.value).toBe('reconnecting')
-    expect(onUnauthorized).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(250)
-    expect(sockets).toHaveLength(2)
-    vi.unstubAllGlobals()
-  })
-
-  it('treats a failed upgrade as logged out when /me answers 401 (default session check)', async () => {
-    mockFetch(() => json(401, { code: 'unauthorized', message: 'no session' }))
-    const { client, last, onUnauthorized } = setup({ checkSession: undefined })
-    client.subscribe('a1', subscriber())
-    last().fail()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(client.status.value).toBe('unauthorized')
-    expect(onUnauthorized).toHaveBeenCalledTimes(1)
-    vi.unstubAllGlobals()
-  })
-
-  it('goes idle when the last subscription goes during a session check', async () => {
-    const { client, sockets, last, checkSession, onUnauthorized } = setup()
-    const probe = deferred<boolean>()
-    checkSession.mockReturnValueOnce(probe.promise)
-    const stop = client.subscribe('a1', subscriber())
-    last().fail()
-    expect(client.status.value).toBe('reconnecting')
-    stop()
-    expect(client.status.value).toBe('idle')
-
-    probe.resolve(false)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(client.status.value).toBe('idle')
-    expect(onUnauthorized).not.toHaveBeenCalled()
-    expect(sockets).toHaveLength(1)
-  })
-
-  it('ignores a stale session check once a new socket was started', async () => {
-    const { client, sockets, last, checkSession, onUnauthorized } = setup()
-    const probe = deferred<boolean>()
-    checkSession.mockReturnValueOnce(probe.promise)
-    client.subscribe('a1', subscriber())
-    last().fail() // probe 1 in flight
-    client.subscribe('a2', subscriber()) // connects again right away
-    expect(sockets).toHaveLength(2)
-    last().open()
-    last().serverClose(1006) // backoff reconnect scheduled
-    expect(client.status.value).toBe('reconnecting')
-
-    probe.resolve(false) // answers for the first socket, long gone
-    await vi.advanceTimersByTimeAsync(0)
-    expect(onUnauthorized).not.toHaveBeenCalled()
-    expect(client.status.value).toBe('reconnecting')
-    await vi.advanceTimersByTimeAsync(250)
-    expect(sockets).toHaveLength(3)
-  })
-
   it('does not check the session when an open connection drops', async () => {
     const { client, last, checkSession } = setup()
     client.subscribe('a1', subscriber())
@@ -679,37 +514,6 @@ describe('realtime client', () => {
     const before = sockets.length
     window.dispatchEvent(new Event('online'))
     expect(sockets).toHaveLength(before + 1)
-  })
-
-  it('replaces a socket that lived through an offline spell when the browser is back online', () => {
-    const { client, sockets, last } = setup()
-    client.subscribe('a1', subscriber(), { afterSeq: 3 })
-    const first = last()
-    first.open()
-    first.receive(event('a1', 4))
-
-    window.dispatchEvent(new Event('offline'))
-    expect(client.status.value).toBe('open') // nothing to do until we are back
-    window.dispatchEvent(new Event('online'))
-    expect(first.closedWith).toEqual({ code: 1000, reason: undefined })
-    expect(sockets).toHaveLength(2)
-    expect(client.status.value).toBe('reconnecting')
-
-    last().open()
-    expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a1', afterSeq: 4 }])
-    first.serverClose(1006) // the old socket's late close is ignored
-    expect(client.status.value).toBe('open')
-    client.close()
-  })
-
-  it('keeps an open socket on an online event without a preceding offline', () => {
-    const { client, sockets, last } = setup()
-    client.subscribe('a1', subscriber())
-    last().open()
-    window.dispatchEvent(new Event('online'))
-    expect(sockets).toHaveLength(1)
-    expect(last().closedWith).toBeUndefined()
-    client.close()
   })
 
   it('unsubscribes, and closes the socket a while after the last subscription goes', () => {
@@ -768,24 +572,29 @@ describe('realtime client', () => {
     last().receiveRaw('not json')
     last().receiveRaw('{"no":"type"}')
     last().receive({ type: 'future-thing', auctionId: 'a1', seq: 1 })
-    last().receive(event('a1', 1))
-    expect(sub.onEvent).toHaveBeenCalledTimes(1)
+    last().receive({ type: 'snapshot', auctionId: 'a1', seq: 1 }) // no state
+    last().receive({ type: 'events', auctionId: 'a1' }) // no events
+    expect(sub.onSnapshot).not.toHaveBeenCalled()
+    last().receive(snapshot('a1', 1))
+    last().receive(events('a1', 2))
+    expect(sub.onEvents).toHaveBeenCalledTimes(1)
   })
 
   it('reports subscriber exceptions without breaking delivery', () => {
     const { client, last, reportError } = setup()
     const boom = new Error('boom')
     const sub = subscriber({
-      onEvent: vi.fn<(event: unknown, seq: number) => void>((_event, seq) => {
-        if (seq === 1) throw boom
+      onEvents: vi.fn<(events: LiveEvent[]) => void>((list) => {
+        if (list[0]?.seq === 1) throw boom
       }),
     })
     client.subscribe('a1', sub)
     last().open()
-    last().receive(event('a1', 1))
-    last().receive(event('a1', 2))
+    last().receive(snapshot('a1', 0))
+    last().receive(events('a1', 1))
+    last().receive(events('a1', 2))
     expect(reportError).toHaveBeenCalledWith(boom)
-    expect(sub.onEvent).toHaveBeenCalledTimes(2)
+    expect(seqs(sub)).toEqual([1, 2])
   })
 
   it('refuses a second subscriber for the same auction', () => {
@@ -803,10 +612,251 @@ describe('realtime client', () => {
     client.close()
     expect(socket.closedWith).toEqual({ code: 1000, reason: undefined })
     expect(client.status.value).toBe('idle')
-    socket.receive(event('a1', 1))
+    socket.receive(snapshot('a1', 1))
     socket.serverClose(1006)
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(sub.onEvent).not.toHaveBeenCalled()
+    expect(sub.onSnapshot).not.toHaveBeenCalled()
     expect(sockets).toHaveLength(1)
+  })
+
+  // ── ported from main's M0 review fixes (H10–H12, M20) ──
+
+  it('4401 during the idle grace period stays unauthorized', async () => {
+    const { client, sockets, last } = setup({ idleCloseMs: 5000 })
+    const stop = client.subscribe('a1', subscriber())
+    last().open()
+    stop()
+    last().serverClose(4401, 'session ended')
+    expect(client.status.value).toBe('unauthorized')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(client.status.value).toBe('unauthorized')
+
+    // Still waiting for reconnect(), not silently idle.
+    client.subscribe('a2', subscriber())
+    expect(sockets).toHaveLength(1)
+    expect(client.status.value).toBe('unauthorized')
+    client.reconnect()
+    expect(sockets).toHaveLength(2)
+  })
+
+  it('treats a failed upgrade as retryable when /me answers 503 (default session check)', async () => {
+    mockFetch(() => json(503, { code: 'unavailable', message: 'db down' }, { 'Retry-After': '1' }))
+    const { client, sockets, last, onUnauthorized } = setup({ checkSession: undefined })
+    client.subscribe('a1', subscriber())
+    last().fail()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(client.status.value).toBe('reconnecting')
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(sockets).toHaveLength(2)
+    vi.unstubAllGlobals()
+  })
+
+  it('treats a failed upgrade as logged out when /me answers 401 (default session check)', async () => {
+    mockFetch(() => json(401, { code: 'unauthorized', message: 'no session' }))
+    const { client, last, onUnauthorized } = setup({ checkSession: undefined })
+    client.subscribe('a1', subscriber())
+    last().fail()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(client.status.value).toBe('unauthorized')
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    vi.unstubAllGlobals()
+  })
+
+  it('treats a refused upgrade (e.g. 429, too many sockets) as a reconnect with backoff', async () => {
+    const { client, sockets, last, onUnauthorized } = setup()
+    client.subscribe('a1', subscriber())
+    last().fail() // the browser sees only a failed upgrade; /me still answers 200
+    await vi.advanceTimersByTimeAsync(0)
+    expect(client.status.value).toBe('reconnecting')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(sockets).toHaveLength(2)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+
+  it('goes idle when the last subscription goes during a session check', async () => {
+    const { client, sockets, last, checkSession, onUnauthorized } = setup()
+    const probe = deferred<boolean>()
+    checkSession.mockReturnValueOnce(probe.promise)
+    const stop = client.subscribe('a1', subscriber())
+    last().fail()
+    expect(client.status.value).toBe('reconnecting')
+    stop()
+    expect(client.status.value).toBe('idle')
+
+    probe.resolve(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(client.status.value).toBe('idle')
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(sockets).toHaveLength(1)
+  })
+
+  it('ignores a stale session check once a new socket was started', async () => {
+    const { client, sockets, last, checkSession, onUnauthorized } = setup()
+    const probe = deferred<boolean>()
+    checkSession.mockReturnValueOnce(probe.promise)
+    client.subscribe('a1', subscriber())
+    last().fail() // probe 1 in flight
+    client.subscribe('a2', subscriber()) // connects again right away
+    expect(sockets).toHaveLength(2)
+    last().open()
+    last().serverClose(1006) // backoff reconnect scheduled
+    expect(client.status.value).toBe('reconnecting')
+
+    probe.resolve(false) // answers for the first socket, long gone
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(client.status.value).toBe('reconnecting')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(sockets).toHaveLength(3)
+  })
+
+  it('drops the socket when the browser goes offline and resumes when it is back', () => {
+    const { client, sockets, last } = setup()
+    client.subscribe('a1', subscriber(), { afterSeq: 3 })
+    const first = last()
+    first.open()
+    first.receive(events('a1', 4))
+
+    // A socket that lives through an offline spell may be half-open and never fire close.
+    window.dispatchEvent(new Event('offline'))
+    expect(first.closedWith).toEqual({ code: 1000, reason: undefined })
+    expect(client.status.value).toBe('reconnecting')
+    window.dispatchEvent(new Event('online')) // skips the backoff wait
+    expect(sockets).toHaveLength(2)
+
+    last().open()
+    expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a1', afterSeq: 4 }])
+    first.serverClose(1006) // the old socket's late close is ignored
+    expect(client.status.value).toBe('open')
+    client.close()
+  })
+
+  it('keeps an open socket on an online event without a preceding offline', () => {
+    const { client, sockets, last } = setup()
+    client.subscribe('a1', subscriber())
+    last().open()
+    window.dispatchEvent(new Event('online'))
+    expect(sockets).toHaveLength(1)
+    expect(last().closedWith).toBeUndefined()
+    client.close()
+  })
+
+  // ── dead-connection detection (M1 review) ──
+
+  const liveness = {
+    heartbeatMs: 1000,
+    probeTimeoutMs: 500,
+    checkEveryMs: 100,
+    hiddenResumeMs: 10_000,
+  }
+
+  it('probes a silent socket by re-subscribing with afterSeq; an answer keeps it', async () => {
+    const { client, sockets, last } = setup({ liveness })
+    client.subscribe('a1', subscriber(), { afterSeq: 3 })
+    last().open()
+    last().receive(events('a1')) // subscription confirmed
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(subscribes(last())).toEqual([
+      { type: 'subscribe', auctionId: 'a1', afterSeq: 3 },
+      { type: 'subscribe', auctionId: 'a1', afterSeq: 3 },
+    ])
+    last().receive(events('a1')) // the probe's answer
+    await vi.advanceTimersByTimeAsync(600)
+    expect(sockets).toHaveLength(1)
+    expect(client.status.value).toBe('open')
+  })
+
+  it('replaces a socket whose probe goes unanswered and resumes with afterSeq', async () => {
+    const { client, sockets, last } = setup({ liveness })
+    client.subscribe('a1', subscriber(), { afterSeq: 3 })
+    const first = last()
+    first.open()
+    first.receive(events('a1', 4))
+    await vi.advanceTimersByTimeAsync(1100) // probe out
+    await vi.advanceTimersByTimeAsync(500) // no answer
+    expect(first.closedWith).toEqual({ code: 1000, reason: undefined })
+    expect(client.status.value).toBe('reconnecting')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(sockets).toHaveLength(2)
+    last().open()
+    expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a1', afterSeq: 4 }])
+  })
+
+  it('uses heartbeatMs from hello and never probes while frames keep arriving', async () => {
+    const { client, sockets, last } = setup({ liveness })
+    client.subscribe('a1', subscriber(), { afterSeq: 3 })
+    last().open()
+    last().receive({ type: 'hello', serverTime: Date.now(), heartbeatMs: 5000 })
+    for (let seq = 4; seq < 12; seq++) {
+      await vi.advanceTimersByTimeAsync(900)
+      last().receive(events('a1', seq))
+    }
+    expect(subscribes(last())).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(4000) // < 5 s of silence since the last frame
+    expect(subscribes(last())).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(subscribes(last())).toHaveLength(2)
+    expect(sockets).toHaveLength(1)
+  })
+
+  it('does not probe while it has no baseline (waiting for a snapshot)', async () => {
+    const { client, last } = setup({ liveness })
+    client.subscribe('a1', subscriber())
+    last().open()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(subscribes(last())).toHaveLength(1)
+  })
+
+  describe('tab visibility', () => {
+    let visibility: DocumentVisibilityState = 'visible'
+    beforeEach(() => {
+      visibility = 'visible'
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => visibility,
+      })
+    })
+    const setVisibility = (next: DocumentVisibilityState) => {
+      visibility = next
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+
+    it('reconnects and resumes after a long time hidden', async () => {
+      const { client, sockets, last } = setup({ liveness })
+      client.subscribe('a1', subscriber(), { afterSeq: 3 })
+      const first = last()
+      first.open()
+      first.receive(events('a1', 4))
+      setVisibility('hidden')
+      vi.setSystemTime(Date.now() + 20_000) // the tab slept; timers did not run
+      setVisibility('visible')
+      expect(first.closedWith).toEqual({ code: 1000, reason: undefined })
+      expect(sockets).toHaveLength(2)
+      last().open()
+      expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a1', afterSeq: 4 }])
+    })
+
+    it('keeps the socket after a short time hidden', () => {
+      const { client, sockets, last } = setup({ liveness })
+      client.subscribe('a1', subscriber(), { afterSeq: 3 })
+      last().open()
+      setVisibility('hidden')
+      vi.setSystemTime(Date.now() + 2_000)
+      setVisibility('visible')
+      expect(sockets).toHaveLength(1)
+      expect(last().closedWith).toBeUndefined()
+    })
+  })
+
+  it('passes auction announcements (created or ended in any tab) to onAuctionAnnounced', () => {
+    const onAuctionAnnounced = vi.fn<(a: { auctionId: string; status: string }) => void>()
+    const { client, last } = setup({ onAuctionAnnounced })
+    client.subscribe('a1', subscriber())
+    last().open()
+    last().receive({ type: 'auction', auctionId: 'a2', status: 'live' })
+    last().receive({ type: 'auction', auctionId: 'a2' }) // no status: ignored
+    expect(onAuctionAnnounced).toHaveBeenCalledTimes(1)
+    expect(onAuctionAnnounced).toHaveBeenCalledWith({ auctionId: 'a2', status: 'live' })
   })
 })

@@ -1,0 +1,216 @@
+package auction
+
+// Wire types of the client commands (m1-design §2.5). JSON tags are the wire names; fields
+// filled by the server are `json:"-"`. tygo turns this file into
+// frontend/src/shared/api/generated/commands.ts, so it holds only types and constants.
+
+// Wire command types: the `type` of a CommandRequest.
+
+const (
+	CmdLotAdd         = "lot.add"
+	CmdLotRename      = "lot.rename"
+	CmdLotDelete      = "lot.delete"
+	CmdLotAddCost     = "lot.addCost"
+	CmdLotSetAmount   = "lot.setAmount"
+	CmdLotPin         = "lot.pin"
+	CmdLotLock        = "lot.lock"
+	CmdLotMerge       = "lot.merge"
+	CmdLotsClear      = "lots.clear"
+	CmdLotsReplace    = "lots.replace"
+	CmdBidRemove      = "bid.remove"
+	CmdQueueAdd       = "queue.add"
+	CmdQueuePlace     = "queue.place"
+	CmdQueueCreateLot = "queue.createLot"
+	CmdQueueSplit     = "queue.split"
+	CmdQueueDelete    = "queue.delete"
+	CmdTimerStart     = "timer.start"
+	CmdTimerPause     = "timer.pause"
+	CmdTimerReset     = "timer.reset"
+	CmdTimerAdd       = "timer.add"
+	CmdTimerSet       = "timer.set"
+	CmdAuctionRename  = "auction.rename"
+	CmdAuctionSetType = "auction.setType"
+	CmdAuctionEnd     = "auction.end"
+	CmdUndo           = "undo"
+)
+
+// LinkKind names an external catalogue a lot can link to.
+type LinkKind string
+
+// Link points a lot at a store or database page (Steam, TMDB, MyAnimeList, ...).
+type Link struct {
+	Kind LinkKind `json:"kind"`
+	URL  string   `json:"url"`
+}
+
+// SavedLot is one row of a lot table as saved, exported or imported: the lot total only,
+// no bid records and no nicknames (m1-design §8.2).
+type SavedLot struct {
+	Name     string `json:"name"`
+	Amount   int64  `json:"amount"`
+	Type     string `json:"type,omitempty"`
+	Links    []Link `json:"links,omitempty"`
+	Pinned   bool   `json:"pinned,omitempty"`
+	LockedBP *int   `json:"lockedBp,omitempty"`
+}
+
+// SplitPart is one part of a split pending bid.
+type SplitPart struct {
+	LotID  string `json:"lotId"`
+	Amount int64  `json:"amount"`
+}
+
+// ReplaceMode says whether lots.replace replaces the table or appends to it.
+type ReplaceMode string
+
+const (
+	ReplaceModeReplace ReplaceMode = "replace"
+	ReplaceModeAppend  ReplaceMode = "append"
+)
+
+// ReplaceReason says why lots were replaced; it is recorded in LotsReplaced.
+type ReplaceReason string
+
+const (
+	ReplaceReasonClear  ReplaceReason = "clear"
+	ReplaceReasonLoad   ReplaceReason = "load"
+	ReplaceReasonImport ReplaceReason = "import"
+	ReplaceReasonUndo   ReplaceReason = "undo"
+)
+
+// AddLot adds a lot at the end of the table. A positive Amount also places a manual bid by
+// the acting user's own participant.
+type AddLot struct {
+	Name   string `json:"name"`
+	Amount int64  `json:"amount,omitempty"`
+}
+
+// RenameLot changes a lot's name.
+type RenameLot struct {
+	LotID string `json:"lotId"`
+	Name  string `json:"name"`
+}
+
+// DeleteLot removes a lot; its paid bids and queue entries go back to the pending queue.
+type DeleteLot struct {
+	LotID string `json:"lotId"`
+}
+
+// AddCost places a manual bid on a lot ("Add Cost").
+type AddCost struct {
+	LotID  string `json:"lotId"`
+	Amount int64  `json:"amount"`
+}
+
+// SetLotAmount sets a lot's total by placing a manual correction bid (may be negative).
+type SetLotAmount struct {
+	LotID  string `json:"lotId"`
+	Amount int64  `json:"amount"`
+}
+
+// PinLot pins or unpins a lot.
+type PinLot struct {
+	LotID  string `json:"lotId"`
+	Pinned bool   `json:"pinned"`
+}
+
+// LockLot locks a lot at a share of the pool in basis points, or unlocks it (null).
+type LockLot struct {
+	LotID    string `json:"lotId"`
+	LockedBP *int   `json:"lockedBp" tstype:"number | null,required"`
+}
+
+// MergeLots moves every bid of the source lots into the target and removes the sources.
+type MergeLots struct {
+	TargetLotID  string   `json:"targetLotId"`
+	SourceLotIDs []string `json:"sourceLotIds"`
+}
+
+// ClearLots removes every lot ("clear all"); queue bids go back to the queue.
+type ClearLots struct{}
+
+// ReplaceLots loads a saved or imported lot table, replacing the current one or appending.
+type ReplaceLots struct {
+	Mode       ReplaceMode   `json:"mode"`
+	Reason     ReplaceReason `json:"reason" tstype:"'load' | 'import'"`
+	SourceName string        `json:"sourceName,omitempty"`
+	Lots       []SavedLot    `json:"lots"`
+}
+
+// RemoveBid deletes one bid record from a lot.
+type RemoveBid struct {
+	LotID string `json:"lotId"`
+	BidID string `json:"bidId"`
+}
+
+// AddPendingBid adds a manual entry to the pending queue.
+type AddPendingBid struct {
+	Nickname string `json:"nickname"`
+	Message  string `json:"message"`
+	Amount   int64  `json:"amount"`
+
+	ParticipantID string `json:"-"` // bound by the engine (BindParticipants)
+}
+
+// PlacePendingBid moves a pending bid into a lot.
+type PlacePendingBid struct {
+	BidID string `json:"bidId"`
+	LotID string `json:"lotId"`
+}
+
+// CreateLotFromBid creates a lot and moves a pending bid into it.
+type CreateLotFromBid struct {
+	BidID string `json:"bidId"`
+	Name  string `json:"name"`
+}
+
+// SplitBid splits a pending bid into parts placed in different lots.
+type SplitBid struct {
+	BidID string      `json:"bidId"`
+	Parts []SplitPart `json:"parts"`
+}
+
+// DeletePendingBid removes a bid from the pending queue.
+type DeletePendingBid struct {
+	BidID string `json:"bidId"`
+}
+
+// StartTimer starts or resumes the timer.
+type StartTimer struct{}
+
+// PauseTimer pauses a running timer.
+type PauseTimer struct{}
+
+// ResetTimer stops the timer and sets it to the initial time.
+type ResetTimer struct{}
+
+// AddTime adds (or with a negative delta removes) time.
+type AddTime struct {
+	DeltaMs int64 `json:"deltaMs"`
+}
+
+// SetTime sets the remaining time.
+type SetTime struct {
+	RemainingMs int64 `json:"remainingMs"`
+}
+
+// RenameAuction changes the auction's name.
+type RenameAuction struct {
+	Name string `json:"name"`
+}
+
+// SetAuctionType changes the auction's type; a custom type carries its display label.
+type SetAuctionType struct {
+	Type      string `json:"type"`
+	TypeLabel string `json:"typeLabel,omitempty"`
+}
+
+// EndAuction ends the auction with the given top lot as winner, or without a winner (null).
+type EndAuction struct {
+	WinnerLotID *string `json:"winnerLotId" tstype:"string | null,required"`
+}
+
+// Undo reverses the events with the given seqs (and nothing else; dependents must be listed).
+type Undo struct {
+	Seqs []int64 `json:"seqs"`
+}

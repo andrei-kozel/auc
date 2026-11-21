@@ -1,0 +1,409 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ABadge, ABanner, AButton, AInput, AModal, ASkeleton, useToast } from '@/shared/ui'
+import { isApiError } from '@/shared/api/http'
+import {
+  CodeSaveNameTaken,
+  MaxSaveNameLength,
+  SaveKindAutosave,
+  SaveKindNamed,
+  SaveKindSafety,
+  type SaveSummary,
+} from '@/shared/api/contract'
+import { useFormat } from '@/shared/i18n/format'
+import { useAuctionStore } from '../store'
+import { useCommand } from '../useCommand'
+import { commandErrorMessage } from '../commandErrors'
+import { savesApi } from '../saves'
+import { downloadText, lotsFileName, toLotsFile } from '../lotsFile'
+
+/**
+ * Saves (M1-10, not in the UI design): named saves, the autosave and the safety copy. Save the
+ * current table, overwrite, load (replace or append, as one undoable `lots.replace`), delete
+ * and export.
+ */
+const open = defineModel<boolean>('open', { default: false })
+
+const { t } = useI18n()
+const fmt = useFormat()
+const toast = useToast()
+const store = useAuctionStore()
+const load = useCommand()
+
+const saves = shallowRef<SaveSummary[]>([])
+const status = ref<'loading' | 'ready' | 'error'>('loading')
+const name = ref('')
+const tried = ref(false)
+const busy = ref<string | null>(null)
+const taken = shallowRef<SaveSummary | null>(null)
+const expanded = ref<string | null>(null)
+const confirmDelete = ref<string | null>(null)
+
+const auctionId = computed(() => store.current?.id)
+const canWrite = computed(() => store.phase === 'live' && store.lotCount > 0)
+const canLoad = computed(() => store.phase === 'live')
+const nameError = computed(() => {
+  if (!tried.value) return undefined
+  if (!name.value.trim()) return t('saves.nameRequired')
+  if (taken.value) return t('saves.nameTaken')
+  return undefined
+})
+
+function fail(error: unknown) {
+  toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
+}
+
+async function refresh() {
+  status.value = 'loading'
+  try {
+    saves.value = await savesApi.list()
+    status.value = 'ready'
+  } catch {
+    status.value = 'error'
+  }
+}
+
+watch(open, (isOpen) => {
+  if (!isOpen) return
+  name.value = store.live?.meta.name ?? ''
+  tried.value = false
+  taken.value = null
+  expanded.value = null
+  confirmDelete.value = null
+  void refresh()
+})
+
+function kindLabel(kind: string) {
+  if (kind === SaveKindAutosave) return t('saves.kindAutosave')
+  if (kind === SaveKindSafety) return t('saves.kindSafety')
+  return t('saves.kindNamed')
+}
+
+function kindHint(kind: string) {
+  if (kind === SaveKindAutosave) return t('saves.autosaveHint')
+  if (kind === SaveKindSafety) return t('saves.safetyHint')
+  return undefined
+}
+
+async function saveCurrent() {
+  tried.value = true
+  taken.value = null
+  const trimmed = name.value.trim()
+  if (!trimmed || !auctionId.value) return
+  busy.value = 'create'
+  try {
+    await savesApi.create({ name: trimmed, fromAuctionId: auctionId.value })
+    toast.show({ message: t('saves.saved', { name: trimmed }), tone: 'success' })
+    tried.value = false
+    await refresh()
+  } catch (error) {
+    if (isApiError(error, CodeSaveNameTaken))
+      taken.value =
+        saves.value.find(
+          (s) =>
+            s.kind === SaveKindNamed && s.name.toLocaleLowerCase() === trimmed.toLocaleLowerCase(),
+        ) ?? null
+    else fail(error)
+  } finally {
+    busy.value = null
+  }
+}
+
+async function overwrite(save: SaveSummary) {
+  if (!auctionId.value) return
+  busy.value = save.id
+  try {
+    await savesApi.overwrite(save.id, { name: save.name, fromAuctionId: auctionId.value })
+    toast.show({ message: t('saves.overwritten', { name: save.name }), tone: 'success' })
+    taken.value = null
+    tried.value = false
+    await refresh()
+  } catch (error) {
+    fail(error)
+  } finally {
+    busy.value = null
+  }
+}
+
+async function remove(save: SaveSummary) {
+  if (confirmDelete.value !== save.id) {
+    confirmDelete.value = save.id
+    return
+  }
+  busy.value = save.id
+  try {
+    await savesApi.remove(save.id)
+    toast.show({ message: t('saves.deleted', { name: save.name }), tone: 'success' })
+    confirmDelete.value = null
+    await refresh()
+  } catch (error) {
+    fail(error)
+  } finally {
+    busy.value = null
+  }
+}
+
+async function loadSave(save: SaveSummary, mode: 'replace' | 'append') {
+  busy.value = save.id
+  try {
+    const full = await savesApi.get(save.id)
+    const result = await load.run('lots.replace', {
+      mode,
+      reason: 'load',
+      sourceName: save.name,
+      lots: full.lots ?? [],
+    })
+    if (result) {
+      toast.show({ message: t('saves.loaded', { name: save.name }), tone: 'success' })
+      open.value = false
+    }
+  } catch (error) {
+    fail(error)
+  } finally {
+    busy.value = null
+  }
+}
+
+async function exportSave(save: SaveSummary) {
+  busy.value = save.id
+  try {
+    const full = await savesApi.get(save.id)
+    const file = toLotsFile({
+      name: full.name,
+      auctionType: full.auctionType,
+      typeLabel: full.typeLabel,
+      lots: full.lots ?? [],
+    })
+    downloadText(lotsFileName(full.name), JSON.stringify(file, null, 2))
+  } catch (error) {
+    fail(error)
+  } finally {
+    busy.value = null
+  }
+}
+</script>
+
+<template>
+  <AModal
+    v-model:open="open"
+    :title="t('saves.title')"
+    :description="t('saves.description')"
+    :close-label="t('saves.close')"
+    size="lg"
+    icon="book"
+  >
+    <div class="saves">
+      <form class="saves__create" novalidate data-test="save-create" @submit.prevent="saveCurrent">
+        <div class="saves__name">
+          <AInput
+            v-model="name"
+            :label="t('saves.saveCurrent')"
+            :error="nameError"
+            :hint="canWrite ? undefined : t('saves.emptyTable')"
+            :maxlength="MaxSaveNameLength"
+            :disabled="!canWrite"
+            size="sm"
+          />
+        </div>
+        <AButton
+          type="submit"
+          size="sm"
+          icon-start="check"
+          :disabled="!canWrite"
+          :loading="busy === 'create'"
+        >
+          {{ t('saves.save') }}
+        </AButton>
+        <AButton
+          v-if="taken"
+          size="sm"
+          variant="secondary"
+          :loading="busy === taken.id"
+          data-test="save-overwrite-taken"
+          @click="overwrite(taken)"
+        >
+          {{ t('saves.overwriteExisting', { name: taken.name }) }}
+        </AButton>
+      </form>
+
+      <ABanner v-if="!canLoad" tone="info" compact>{{ t('saves.loadEnded') }}</ABanner>
+
+      <div
+        v-if="status === 'loading'"
+        aria-busy="true"
+        :aria-label="t('saves.loading')"
+        class="saves__list"
+      >
+        <ASkeleton v-for="n in 3" :key="n" shape="block" height="56px" />
+      </div>
+      <ABanner v-else-if="status === 'error'" tone="danger" compact>
+        {{ t('saves.loadFailed') }}
+        <template #actions>
+          <AButton variant="secondary" size="sm" @click="refresh">{{ t('common.retry') }}</AButton>
+        </template>
+      </ABanner>
+      <p v-else-if="saves.length === 0" class="saves__muted">{{ t('saves.none') }}</p>
+      <ul v-else class="saves__list" :aria-label="t('saves.listLabel')">
+        <li v-for="save in saves" :key="save.id" class="saves__item" data-test="save-item">
+          <div class="saves__info">
+            <p class="saves__title">
+              <strong>{{ save.name }}</strong>
+              <ABadge :tone="save.kind === SaveKindNamed ? 'neutral' : 'info'" size="sm">{{
+                kindLabel(save.kind)
+              }}</ABadge>
+            </p>
+            <p class="saves__muted a-num">
+              {{
+                t('saves.summary', {
+                  lots: fmt.count('lots', save.lotCount),
+                  total: fmt.num(save.total),
+                  date: fmt.dateTime(save.updatedAt),
+                })
+              }}
+            </p>
+            <p v-if="kindHint(save.kind)" class="saves__muted">{{ kindHint(save.kind) }}</p>
+          </div>
+          <div
+            class="saves__actions"
+            role="group"
+            :aria-label="t('saves.actionsFor', { name: save.name })"
+          >
+            <template v-if="expanded === save.id">
+              <AButton
+                size="sm"
+                :loading="busy === save.id"
+                data-test="save-load-replace"
+                @click="loadSave(save, 'replace')"
+              >
+                {{ t('saves.loadReplace') }}
+              </AButton>
+              <AButton
+                size="sm"
+                variant="secondary"
+                :soft-disabled="busy === save.id"
+                data-test="save-load-append"
+                @click="loadSave(save, 'append')"
+              >
+                {{ t('saves.loadAppend') }}
+              </AButton>
+            </template>
+            <AButton
+              v-else
+              size="sm"
+              :disabled="!canLoad"
+              :soft-disabled="busy !== null"
+              data-test="save-load"
+              @click="expanded = save.id"
+            >
+              {{ t('saves.load') }}
+            </AButton>
+            <AButton
+              size="sm"
+              variant="ghost"
+              icon-start="external-link"
+              :soft-disabled="busy !== null"
+              @click="exportSave(save)"
+            >
+              {{ t('saves.exportOne') }}
+            </AButton>
+            <template v-if="save.kind === SaveKindNamed">
+              <AButton
+                size="sm"
+                variant="ghost"
+                :disabled="!canWrite"
+                :soft-disabled="busy !== null"
+                data-test="save-overwrite"
+                @click="overwrite(save)"
+              >
+                {{ t('saves.overwrite') }}
+              </AButton>
+              <AButton
+                size="sm"
+                :variant="confirmDelete === save.id ? 'danger-solid' : 'danger'"
+                icon-start="trash"
+                :soft-disabled="busy !== null && busy !== save.id"
+                :loading="busy === save.id && confirmDelete === save.id"
+                data-test="save-delete"
+                @click="remove(save)"
+              >
+                {{ confirmDelete === save.id ? t('saves.confirmDelete') : t('saves.delete') }}
+              </AButton>
+            </template>
+          </div>
+          <p v-if="expanded === save.id" class="saves__hint">{{ t('saves.loadHint') }}</p>
+        </li>
+      </ul>
+    </div>
+  </AModal>
+</template>
+
+<style scoped>
+.saves {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.saves__create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.saves__name {
+  flex: 1 1 260px;
+}
+
+.saves__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.saves__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.saves__info {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.saves__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.saves__muted,
+.saves__hint {
+  color: var(--color-text-2);
+  font-size: var(--font-size-md);
+}
+
+.saves__hint {
+  flex: 1 1 100%;
+}
+
+.saves__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+</style>

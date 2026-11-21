@@ -3,6 +3,7 @@ package dto
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -95,13 +96,13 @@ func TestPublicLotSettings(t *testing.T) {
 }
 
 func TestPrivilegedAmountsNeedPermission(t *testing.T) {
-	without := marshal(t, NewLot(sampleLot(), PrivilegedView{Names: names}))
+	without := marshal(t, NewLot(sampleLot(), 1500, PrivilegedView{Names: names}))
 	for _, banned := range []string{`"amount"`, "originalAmount", "EUR", "inbox-secret", "ext-secret", "redemption-secret"} {
 		if strings.Contains(without, banned) {
 			t.Errorf("privileged lot without View amounts contains %q: %s", banned, without)
 		}
 	}
-	with := NewLot(sampleLot(), PrivilegedView{ViewAmounts: true, Names: names})
+	with := NewLot(sampleLot(), 1500, PrivilegedView{ViewAmounts: true, Names: names})
 	if with.Bids[0].Amount == nil || *with.Bids[0].Amount != 1000 || with.Bids[0].Currency != "EUR" {
 		t.Errorf("amounts missing with View amounts: %+v", with.Bids[0])
 	}
@@ -111,14 +112,68 @@ func TestPrivilegedAmountsNeedPermission(t *testing.T) {
 }
 
 func TestErasedParticipantIsAnonymous(t *testing.T) {
-	lot := NewLot(sampleLot(), PrivilegedView{Names: NameMap{"p1": "viewer_one"}})
+	lot := NewLot(sampleLot(), 1500, PrivilegedView{Names: NameMap{"p1": "viewer_one"}})
 	if lot.Bids[1].Nickname != Anonymous {
 		t.Errorf("unknown participant nickname = %q, want %q", lot.Bids[1].Nickname, Anonymous)
 	}
 }
 
+// TestDTOFieldAllowlists pins every JSON field of the client-facing auction DTOs. A new
+// field fails this test until someone adds it here, which is the moment to check that it
+// carries no viewer data the audience must not see (ADR-0011, ADR-0013).
+func TestDTOFieldAllowlists(t *testing.T) {
+	cases := map[string]struct {
+		v    any
+		want string
+	}{
+		"Bid":          {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId"},
+		"LotHeader":    {LotHeader{}, "id number name type links pinned lockedBp total effective"},
+		"Lot":          {Lot{}, "LotHeader bids"},
+		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits"},
+		"AuctionMeta":  {AuctionMeta{}, "id name type typeLabel status createdAt endedAt winner"},
+		"Winner":       {Winner{}, "lotId lotName total effective method"},
+		"Timer":        {Timer{}, "state endsAtMs remainingMs runMs runningSinceMs"},
+		"LiveEvent":    {LiveEvent{}, "seq type at actor causation ops"},
+		"EventActor":   {EventActor{}, "kind id"},
+		"Op":           {Op{}, "op auction timer lot header lotId lotIds where index bid bidId names state"},
+		"PublicLot":    {PublicLot{}, "number name type links total contributors"},
+		"SaveSummary":  {SaveSummary{}, "id kind name auctionType typeLabel lotCount total createdAt updatedAt"},
+	}
+	for name, c := range cases {
+		typ := reflect.TypeOf(c.v)
+		var got []string
+		for f := range typ.Fields() {
+			tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if tag == "" {
+				tag = f.Name
+			}
+			got = append(got, tag)
+		}
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("%s fields = %q, want %q", name, strings.Join(got, " "), c.want)
+		}
+	}
+}
+
+// TestLiveDTOsCarryNoSourceSecrets: inbox ids, external ids and enrichment never reach a
+// privileged lot or bid, with or without View amounts.
+func TestLiveDTOsCarryNoSourceSecrets(t *testing.T) {
+	lot := sampleLot()
+	lot.Bids[0].Enrichment = &auction.Enrichment{Title: "enrichment-secret"}
+	for _, v := range []PrivilegedView{{Names: names}, {ViewAmounts: true, Names: names}} {
+		out := marshal(t, LiveEvent{Ops: []Op{{Op: OpLotAdd, Lot: ptr(NewLot(lot, 1500, v))}}})
+		for _, banned := range []string{"inbox-secret", "ext-secret", "redemption-secret", "enrichment-secret", "inboxId", "externalId"} {
+			if strings.Contains(out, banned) {
+				t.Errorf("live event (%+v) contains %q: %s", v.ViewAmounts, banned, out)
+			}
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
 func TestNilNamesAreAnonymous(t *testing.T) {
-	lot := NewLot(sampleLot(), PrivilegedView{})
+	lot := NewLot(sampleLot(), 1500, PrivilegedView{})
 	for _, b := range lot.Bids {
 		if b.Nickname != Anonymous {
 			t.Errorf("nickname with nil Names = %q, want %q", b.Nickname, Anonymous)
@@ -132,13 +187,13 @@ func TestNilNamesAreAnonymous(t *testing.T) {
 
 func TestBuildersDoNotAliasDomainState(t *testing.T) {
 	src := sampleLot()
-	pct := 25.0
-	src.LockedPercent = &pct
-	lot := NewLot(src, PrivilegedView{ViewAmounts: true, Names: names})
-	*src.LockedPercent = 99
+	bp := 2500
+	src.LockedBP = &bp
+	lot := NewLot(src, 1500, PrivilegedView{ViewAmounts: true, Names: names})
+	*src.LockedBP = 9999
 	*src.Bids[0].OriginalAmount = 99
-	if lot.LockedPercent == nil || *lot.LockedPercent != 25 {
-		t.Errorf("LockedPercent follows the domain value: %v", lot.LockedPercent)
+	if lot.LockedBP == nil || *lot.LockedBP != 2500 {
+		t.Errorf("LockedBP follows the domain value: %v", lot.LockedBP)
 	}
 	if lot.Bids[0].OriginalAmount == nil || *lot.Bids[0].OriginalAmount != 5 {
 		t.Errorf("OriginalAmount follows the domain value: %v", lot.Bids[0].OriginalAmount)

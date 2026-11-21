@@ -12,7 +12,7 @@ const Stub = { template: '<div />' }
 export async function mountView(
   component: Component,
   path: string,
-  options: { me?: Me | null; locale?: Locale } = {},
+  options: { me?: Me | null; locale?: Locale; props?: Record<string, unknown> } = {},
 ) {
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -32,6 +32,9 @@ export async function mountView(
   })
   await router.push(path)
   await router.isReady()
-  const wrapper = mount(component, { global: { plugins: [pinia, i18n, router] } })
+  const wrapper = mount(component, {
+    props: options.props,
+    global: { plugins: [pinia, i18n, router] },
+  })
   return { wrapper, router, auth, i18n }
 }

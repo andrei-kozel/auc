@@ -91,6 +91,71 @@ func TestSchemaConstraints(t *testing.T) {
 	}
 }
 
+func TestAuctionSchemaConstraints(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	user := uuid.Must(uuid.NewV7())
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id) VALUES ($1)`, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO streamers (user_id, handle) VALUES ($1, 'streamer_one')`, user); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(name, typ string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO auctions (id, streamer_id, name, type, created_at) VALUES ($1, $2, $3, $4, now())`,
+			uuid.Must(uuid.NewV7()), user, name, typ)
+		return err
+	}
+	for _, bad := range [][2]string{{"", "games"}, {"x", "boardgames"}, {"x", "custom:Upper"}, {"x", "custom:"}} {
+		if err := insert(bad[0], bad[1]); err == nil {
+			t.Errorf("auction name=%q type=%q accepted", bad[0], bad[1])
+		}
+	}
+	if err := insert("Friday", "custom:board-games"); err != nil {
+		t.Fatalf("valid auction rejected: %v", err)
+	}
+	// One live auction per streamer (M1-12).
+	if err := insert("Second", "games"); !db.IsUniqueViolation(err, "auctions_one_live_per_streamer") {
+		t.Fatalf("second live auction: err = %v, want unique violation", err)
+	}
+	// Ending needs ended_at, end_method and final_seq together.
+	if _, err := pool.Exec(ctx, `UPDATE auctions SET status = 'ended' WHERE streamer_id = $1`, user); err == nil {
+		t.Error("ended auction without ended_at accepted")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE auctions SET status = 'ended', ended_at = now(), end_method = 'none', final_seq = 1 WHERE streamer_id = $1`, user); err != nil {
+		t.Fatalf("end auction: %v", err)
+	}
+	if err := insert("Next", "games"); err != nil {
+		t.Fatalf("live auction after the first ended: %v", err)
+	}
+
+	// Saves: named names unique per streamer, case-insensitive; one autosave slot.
+	save := func(kind, name string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO saves (id, streamer_id, kind, name, lots, lot_count, total) VALUES ($1, $2, $3, $4, '[]', 0, 0)`,
+			uuid.Must(uuid.NewV7()), user, kind, name)
+		return err
+	}
+	if err := save("named", "Friday"); err != nil {
+		t.Fatal(err)
+	}
+	if err := save("named", "FRIDAY"); !db.IsUniqueViolation(err, "saves_named_name_key") {
+		t.Errorf("duplicate save name: err = %v", err)
+	}
+	if err := save("autosave", "Autosave"); err != nil {
+		t.Fatal(err)
+	}
+	if err := save("autosave", "Autosave 2"); !db.IsUniqueViolation(err, "saves_slot_key") {
+		t.Errorf("second autosave slot: err = %v", err)
+	}
+	if err := save("other", "x"); err == nil {
+		t.Error("unknown save kind accepted")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO auction_leases (auction_id, owner_instance, epoch, acquired_at, expires_at)
+		SELECT id, 'i', 0, now(), now() FROM auctions LIMIT 1`); err == nil {
+		t.Error("lease epoch 0 accepted")
+	}
+}
+
 // Concurrent starts (several api instances with MIGRATE_ON_START) apply goose and River
 // migrations one at a time under the advisory lock, and all succeed.
 func TestConcurrentUp(t *testing.T) {
@@ -128,7 +193,8 @@ func TestConcurrentUp(t *testing.T) {
 		t.Fatalf("river_job tables = %d (err %v), want 1", riverTables, err)
 	}
 	var locks int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'`).Scan(&locks); err != nil || locks != 0 {
+	// pg_locks is cluster-wide: count only this test database, other packages run in parallel.
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&locks); err != nil || locks != 0 {
 		t.Errorf("%d advisory locks still held (err %v)", locks, err)
 	}
 }
@@ -163,5 +229,34 @@ func TestIntegrityConstraints(t *testing.T) {
 	}
 	if err := exec(bid, uuid.Must(uuid.NewV7()), userB, partA); err == nil {
 		t.Error("a bid text of streamer B referencing streamer A's participant was accepted")
+	}
+}
+
+// TestAuctionsMigrationRunsAfterIntegrity: a database migrated on main has 00004 but not
+// 00003; Up must still apply 00003, and 00004's participant FK must not block it.
+func TestAuctionsMigrationRunsAfterIntegrity(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	if err := migrations.DownTo(ctx, pool, quiet, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.ApplyVersionForTest(ctx, pool, 4, true); err != nil {
+		t.Fatalf("apply 00004 alone: %v", err)
+	}
+	if err := migrations.Up(ctx, pool, quiet); err != nil {
+		t.Fatalf("Up with 00003 missing below 00004: %v", err)
+	}
+	st, err := migrations.List(ctx, pool, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range st {
+		if !s.Applied {
+			t.Errorf("migration %d not applied", s.Version)
+		}
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'bid_texts' AND column_name = 'auction_id'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("bid_texts.auction_id missing after the out-of-order Up (%v)", err)
 	}
 }

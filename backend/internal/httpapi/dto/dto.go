@@ -15,6 +15,16 @@ type ErrorBody struct {
 	// Code is stable and machine-readable; the client translates it.
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Seq is the current auction seq (conflict) or settings version (settings conflict).
+	Seq *int64 `json:"seq,omitempty"`
+	// Seqs lists the later events an undo must include (dependents).
+	Seqs []int64 `json:"seqs,omitempty"`
+	// AuctionID is the streamer's live auction (live_auction_exists).
+	AuctionID string `json:"auctionId,omitempty"`
+	// Limit names the limit that was reached: bids, lots or saves (limit).
+	Limit string `json:"limit,omitempty"`
+	// Count is the number of pending bids that block ending the auction (queue_not_empty).
+	Count *int `json:"count,omitempty"`
 }
 
 // Error codes shared by REST and WebSocket.
@@ -31,6 +41,30 @@ const (
 	CodeHandleInvalid  = "handle_invalid"
 	CodeHandleReserved = "handle_reserved"
 	CodeHasHandle      = "has_handle"
+
+	// Auctions and commands (docs/architecture/m1-design.md §4.9).
+	CodeInvalid           = "invalid"             // 400: the command or body breaks a rule
+	CodeUnknownCommand    = "unknown_command"     // 400
+	CodeAuctionNotFound   = "auction_not_found"   // 404
+	CodeLimit             = "limit"               // 409, with Limit
+	CodeEnded             = "ended"               // 409: the auction has ended
+	CodeNotInvertible     = "not_invertible"      // 409
+	CodeDependents        = "dependents"          // 409, with Seqs
+	CodeLiveAuctionExists = "live_auction_exists" // 409, with AuctionID
+	CodeHandleRequired    = "handle_required"     // 403: pick a handle before creating an auction
+	CodeBusy              = "busy"                // 503 + Retry-After: retry with the same clientCmdId
+	CodeQueueNotEmpty     = "queue_not_empty"     // 409, with Count: place or delete pending bids before ending
+
+	// Saves (§8.2).
+	CodeSaveNameTaken = "save_name_taken" // 409
+	CodeSaveReadonly  = "save_readonly"   // 403: autosave and safety slots
+)
+
+// Limit names in ErrorBody.Limit.
+const (
+	LimitBids  = "bids"
+	LimitLots  = "lots"
+	LimitSaves = "saves"
 )
 
 // Health is returned by /healthz and /readyz.

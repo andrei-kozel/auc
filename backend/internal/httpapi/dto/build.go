@@ -42,36 +42,44 @@ func clone[T any](p *T) *T {
 // PrivilegedView says what a streamer or moderator may see.
 type PrivilegedView struct {
 	ViewAmounts bool
-	Names       Names                     // nil = every participant is Anonymous
-	Messages    func(bidID string) string // nil = no messages loaded
+	Names       Names                   // nil = every participant is Anonymous
+	Messages    func(key string) string // by MessageKey; nil = no messages loaded
 }
 
-// NewLot builds the privileged lot DTO. Lot totals are always visible to privileged users
-// (they run the board); per-bid amounts follow View amounts.
-func NewLot(l auction.Lot, v PrivilegedView) Lot {
-	out := Lot{
-		ID: l.ID, Number: l.Number, Name: l.Name, Type: l.Type,
-		Links: links(l.Links), Pinned: l.Pinned, LockedPercent: clone(l.LockedPercent),
-		Total: l.Total, Bids: make([]Bid, len(l.Bids)),
-	}
+// NewLot builds the privileged lot DTO. effective is the lot's effective amount
+// (auction.Effective). Lot totals are always visible to privileged users (they run the
+// board); per-bid amounts follow View amounts.
+func NewLot(l auction.Lot, effective int64, v PrivilegedView) Lot {
+	out := Lot{LotHeader: NewLotHeader(l, effective), Bids: make([]Bid, len(l.Bids))}
 	for i, b := range l.Bids {
 		out.Bids[i] = NewBid(b, v)
 	}
 	return out
 }
 
+// NewLotHeader builds a lot DTO without bids.
+func NewLotHeader(l auction.Lot, effective int64) LotHeader {
+	return LotHeader{
+		ID: l.ID, Number: l.Number, Name: l.Name, Type: l.Type,
+		Links: links(l.Links), Pinned: l.Pinned, LockedBP: clone(l.LockedBP),
+		Total: l.Total, Effective: effective,
+	}
+}
+
 // NewBid builds the privileged bid DTO.
 func NewBid(b auction.Bid, v PrivilegedView) Bid {
 	out := Bid{
-		ID:           b.ID,
-		Nickname:     nickname(v.Names, b.ParticipantID),
-		Source:       string(b.Source),
-		CreatedAt:    b.CreatedAt,
-		PlacedBy:     b.PlacedBy,
-		SplitGroupID: b.SplitGroupID,
+		ID:            b.ID,
+		ParticipantID: b.ParticipantID,
+		Nickname:      nickname(v.Names, b.ParticipantID),
+		Source:        string(b.Source),
+		FromQueue:     b.FromQueue,
+		CreatedAt:     b.CreatedAt,
+		PlacedBy:      b.PlacedBy,
+		SplitGroupID:  b.SplitGroupID,
 	}
 	if v.Messages != nil {
-		out.Message = v.Messages(b.ID)
+		out.Message = v.Messages(MessageKey(b))
 	}
 	if v.ViewAmounts {
 		amount := b.Amount
@@ -81,6 +89,10 @@ func NewBid(b auction.Bid, v PrivilegedView) Bid {
 	}
 	return out
 }
+
+// MessageKey is the bid_texts key of a bid's message: split parts share the original's text
+// (docs/architecture/m1-design.md §2.3).
+func MessageKey(b auction.Bid) string { return b.TextKey() }
 
 // PublicView holds the streamer's visibility settings for public pages (ADR-0013 §6).
 type PublicView struct {

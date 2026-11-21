@@ -1,0 +1,227 @@
+{
+  "name": "split a queue bid into two lots",
+  "before": {
+    "seq": 5,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "Game A",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 0,
+        "effective": 0,
+        "bids": []
+      },
+      {
+        "id": "id-0002",
+        "number": 2,
+        "name": "Game B",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 10,
+        "effective": 10,
+        "bids": [
+          {
+            "id": "id-0003",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 10,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [
+      {
+        "id": "id-0004",
+        "participantId": "p-viewer_one",
+        "nickname": "viewer_one",
+        "message": "30 Game A, 70 Game B",
+        "amount": 100,
+        "source": "manual",
+        "fromQueue": true,
+        "createdAt": "2026-11-21T12:00:00Z",
+        "placedBy": ""
+      }
+    ],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  },
+  "events": [
+    {
+      "seq": 6,
+      "type": "BidSplit",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": [
+        {
+          "op": "bid.remove",
+          "bidId": "id-0004"
+        },
+        {
+          "op": "bid.add",
+          "where": "id-0001",
+          "index": 0,
+          "bid": {
+            "id": "id-0005",
+            "participantId": "p-viewer_one",
+            "nickname": "viewer_one",
+            "message": "30 Game A, 70 Game B",
+            "amount": 30,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001",
+            "splitGroupId": "id-0004"
+          }
+        },
+        {
+          "op": "bid.add",
+          "where": "id-0002",
+          "index": 1,
+          "bid": {
+            "id": "id-0006",
+            "participantId": "p-viewer_one",
+            "nickname": "viewer_one",
+            "message": "30 Game A, 70 Game B",
+            "amount": 70,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001",
+            "splitGroupId": "id-0004"
+          }
+        },
+        {
+          "op": "lot.update",
+          "header": {
+            "id": "id-0001",
+            "number": 1,
+            "name": "Game A",
+            "type": "games",
+            "links": [],
+            "pinned": false,
+            "total": 30,
+            "effective": 30
+          }
+        },
+        {
+          "op": "lot.update",
+          "header": {
+            "id": "id-0002",
+            "number": 2,
+            "name": "Game B",
+            "type": "games",
+            "links": [],
+            "pinned": false,
+            "total": 80,
+            "effective": 80
+          }
+        }
+      ]
+    }
+  ],
+  "after": {
+    "seq": 6,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "Game A",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 30,
+        "effective": 30,
+        "bids": [
+          {
+            "id": "id-0005",
+            "participantId": "p-viewer_one",
+            "nickname": "viewer_one",
+            "message": "30 Game A, 70 Game B",
+            "amount": 30,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001",
+            "splitGroupId": "id-0004"
+          }
+        ]
+      },
+      {
+        "id": "id-0002",
+        "number": 2,
+        "name": "Game B",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 80,
+        "effective": 80,
+        "bids": [
+          {
+            "id": "id-0003",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 10,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          },
+          {
+            "id": "id-0006",
+            "participantId": "p-viewer_one",
+            "nickname": "viewer_one",
+            "message": "30 Game A, 70 Game B",
+            "amount": 70,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001",
+            "splitGroupId": "id-0004"
+          }
+        ]
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  }
+}

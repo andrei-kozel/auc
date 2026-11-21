@@ -162,7 +162,7 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | Component | Key props | Emits / model | Notes |
 | --- | --- | --- | --- |
 | `AButton` | `variant` primary·secondary·ghost·danger·danger-solid, `size` sm 32·md 44·lg 52, `loading`, `disabled`, `softDisabled`, `iconStart`, `iconEnd`, `block`, `href`, `type` | `click` | `softDisabled` keeps focus (aria-disabled) so a tooltip can say why: use it for permission-denied actions |
-| `AIconButton` | `icon` **req**, `label` **req**, `variant` secondary·ghost·subtle·primary·inverse, `size` sm 32·md 40·lg 44·xl 52, `pressed` | `click` | `pressed` renders aria-pressed |
+| `AIconButton` | `icon` **req**, `label` **req**, `variant` secondary·ghost·subtle·primary·inverse, `size` sm 32·md 40·lg 44·xl 52, `pressed`, `softDisabled` | `click` | `pressed` renders aria-pressed |
 | `AInput` | `label` **req**, `hideLabel`, `type`, `variant` default·search, `size`, `hint`, `error`, `iconStart`, `numeric`, `disabled`, `readonly` | `v-model` | Extra attributes go to the `<input>`; slots `start`, `end`; `focus()` exposed |
 | `ATextarea` | `label` **req**, `rows`, `maxlength`, `showCount`, `resize`, `hint`, `error` | `v-model` | |
 | `ASelect` | `label` **req**, `options` **req** `{value,label,disabled}[]`, `placeholder`, `hint`, `error`, `size` | `v-model` | Native `<select>` (best keyboard and mobile support) |
@@ -182,19 +182,19 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | `AAvatar` | `name` **req**, `src`, `text`, `size` xs 22·sm 28·md 36·lg 56, `tone` accent·soft·info·neutral, `ring`, `decorative` | | Initials fallback when `src` fails; `initials()` exported |
 | `AAvatarGroup` | `items` **req**, `label` **req**, `max`, `size` | | Overlapping stack with "+N" |
 | `ASkeleton` | `shape` text·pill·circle·block, `width`, `height` | | aria-hidden; mark the container `aria-busy` |
-| `AEmptyState` | `title` **req**, `description`, `icon`, `tone` accent·neutral, `headingLevel` | | Default slot = actions |
+| `AEmptyState` | `title` **req**, `description`, `icon`, `tone` accent·neutral, `headingLevel`, `compact` | | Default slot = actions |
 | `ABanner` | `tone` success·warning·danger·info, `icon`, `compact` | | Slots default, `meta`, `actions`; danger is `role="alert"`, others `role="status"` |
 | `AToast` | `message` **req**, `tone` neutral·danger·success, `actionLabel`, `dismissLabel` | `action`, `dismiss` | Presentational |
 | `AToastRegion` + `useToast()` | `dismissLabel`, `label` | `show({message, tone, actionLabel, onAction, duration})` | Mounted once in `App.vue`; max 3, pause on hover/focus, errors in an assertive region |
 | `ATimer` | `seconds` **req**, `size` sm 30·md 44·lg 92, `paused`, `urgent`, `editable`, `label` | `edit` | `formatDuration()` exported (m:ss / h:mm:ss) |
 | `AProgress` | `value` **req**, `label` **req**, `max`, `valueText`, `tone`, `size` xs 4·sm 6, `segments` | | `role="progressbar"`; `segments` = step indicator |
-| `ATable`, `ATh`, `ATr`, `ATd` | ATable: `caption`, `hideCaption`, `density`, `stickyHeader`, `minWidth` · ATh: `align`, `sort`, `width` · ATr: `highlighted`, `flash`, `selected` · ATd: `align`, `numeric`, `muted` | ATh `sort` | Native table semantics; scrolls sideways below `minWidth` |
+| `ATable`, `ATh`, `ATr`, `ATd` | ATable: `caption`, `hideCaption`, `density`, `stickyHeader`, `minWidth`, `maxHeight` · ATh: `align`, `sort`, `width` · ATr: `highlighted`, `flash`, `selected` · ATd: `align`, `numeric`, `muted` | ATh `sort` | Native table semantics; scrolls sideways below `minWidth` |
 | `AModal` | `title` **req**, `description`, `closeLabel`, `size` sm 440·md 640·lg 800, `placement` center·end, `icon`, `iconTone`, `persistent`, `initialFocus`, `to` | `v-model:open`, `close` | Focus moves in, Tab is trapped, Esc closes, focus returns, body scroll locked; bottom sheet under 640 px |
-| `APopover` | `label` **req**, `placement`, `width` | `v-model:open` | Trigger slot gets `toggle` and `triggerProps` (aria-expanded/controls); Esc and outside click close |
+| `APopover` | `label` **req**, `placement`, `width`, `to` | `v-model:open` | Panel teleported to `to` (body) with fixed position: never clipped by scrolling or overflow-hidden ancestors; flips above / shifts to stay in the viewport, follows scroll and resize, closes when the trigger scrolls out of view. Trigger slot gets `toggle` and `triggerProps`; Esc, outside click (panel included) and Tab past either end close it and return focus |
 | `ATooltip` | `text` or `content` slot, `placement`, `delay`, `open`, `width` | | Default slot gets `describedBy` — bind it to the trigger's `aria-describedby`; shows on hover (delayed) and focus, Esc hides |
 | `AIcon` | `name` **req**, `size`, `label`, `strokeWidth` | | 51 icons; decorative unless `label` is given |
 | `ASpinner` | `size`, `label` | | Used by `AButton loading` |
-| `ALogo` | `label` **req** (wordmark, from i18n), `size` md·lg, `tone` accent·inherit | | Star mark from the Login/Onboarding boards; the mark is aria-hidden |
+| `ALogo` | `label` **req** (wordmark, from i18n), `size` md·lg, `tone` accent·inherit, `markOnly` | | Star mark from the Login/Onboarding boards; the mark is aria-hidden |
 
 Tests (Vitest, `__tests__/` next to each component) cover AButton, AInput, ACheckbox, ASwitch,
 ASlider, AStepper, ASegmented, ATabs, AModal, APopover, ATooltip, toasts, AScore, ATimer,

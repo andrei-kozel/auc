@@ -3,6 +3,7 @@ package auction
 import (
 	"fmt"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,29 +12,52 @@ import (
 
 var t0 = time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 
-// harness drives an auction through Decide/Apply the way the actor will, keeping the log.
+// harness drives an auction through DecideCommand/Apply the way the actor does, keeping the
+// log. It starts from AuctionCreated (seq 1), like production.
 type harness struct {
 	t     testing.TB
 	state Auction
 	log   []Event
 	ids   int
 	now   time.Time
+	rules TimerRules
+	ent   Entitlements
+	texts []BidText
+	saves [][]SavedLot
+	// step is how far the clock moves after each applied command (default 1 s).
+	step time.Duration
 }
 
 func newHarness(t testing.TB) *harness {
-	return &harness{t: t, state: New("auc-1", "streamer-1", "games"), now: t0}
+	h := &harness{t: t, now: t0, step: time.Second, rules: TimerRules{InitialMs: 60_000}}
+	ev, err := Create(CreateParams{ID: "auc-1", StreamerID: "streamer-1", Name: "Test", Type: "games"}, h.ctx(streamer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.applyAll([]Event{ev})
+	h.tick()
+	return h
 }
 
 func (h *harness) ctx(actor Actor) DecideContext {
+	pid := "p-auto"
+	if actor.ID != "" {
+		pid = "p-" + actor.ID
+	}
 	return DecideContext{
-		Now:   h.now,
-		Actor: actor,
-		NewID: func() string { h.ids++; return fmt.Sprintf("id-%03d", h.ids) },
+		Now:                h.now,
+		Actor:              actor,
+		Entitlements:       h.ent,
+		Rules:              h.rules,
+		ActorParticipantID: pid,
+		Log:                h.log,
+		NewID:              func() string { h.ids++; return fmt.Sprintf("id-%03d", h.ids) },
 	}
 }
 
 var (
 	streamer = Actor{Kind: ActorStreamer, ID: "streamer-1", Permissions: AllPermissions}
+	system   = Actor{Kind: ActorSystem, Permissions: AllPermissions}
 	modA     = Actor{Kind: ActorModerator, ID: "mod-a", Permissions: PermEditLots | PermChangeAmounts}
 	modB     = Actor{Kind: ActorModerator, ID: "mod-b", Permissions: PermEditLots | PermChangeAmounts | PermDelete | PermUndoOthers}
 )
@@ -50,23 +74,37 @@ func (h *harness) do(actor Actor, cmd Command) []Event {
 
 func (h *harness) try(actor Actor, cmd Command) ([]Event, error) {
 	h.t.Helper()
-	events, err := Decide(h.state, cmd, h.ctx(actor))
+	// Like the engine: resolve the participants the command names, then bind their ids.
+	if refs := ParticipantRefs(cmd); refs != nil {
+		ids := make([]string, len(refs))
+		for i, r := range refs {
+			ids[i] = "p-" + r.Key
+		}
+		cmd = BindParticipants(cmd, ids)
+	}
+	given := h.state.Clone()
+	d, err := DecideCommand(h.state, cmd, h.ctx(actor))
+	if !reflect.DeepEqual(given, h.state) {
+		h.t.Fatalf("%T: DecideCommand changed the state it was given", cmd)
+	}
 	if err != nil {
 		return nil, err
 	}
-	h.applyAll(events)
-	return events, nil
+	h.texts = append(h.texts, d.Texts...)
+	if d.Autosave != nil {
+		h.saves = append(h.saves, d.Autosave)
+	}
+	h.applyAll(d.Events)
+	h.tick()
+	return d.Events, nil
 }
 
 func (h *harness) undo(actor Actor, targets ...int64) ([]Event, error) {
 	h.t.Helper()
-	events, err := DecideUndo(h.state, h.log, targets, h.ctx(actor))
-	if err != nil {
-		return nil, err
-	}
-	h.applyAll(events)
-	return events, nil
+	return h.try(actor, Undo{Seqs: targets})
 }
+
+func (h *harness) tick() { h.now = h.now.Add(h.step) }
 
 func (h *harness) applyAll(events []Event) {
 	h.t.Helper()
@@ -78,14 +116,24 @@ func (h *harness) applyAll(events []Event) {
 		if err := Check(next); err != nil {
 			h.t.Fatalf("invariant broken after %s (seq %d): %v", e.Type, e.Seq, err)
 		}
+		if err := checkTouches(h.state, next, e); err != nil {
+			h.t.Fatalf("touches incomplete (seq %d): %v", e.Seq, err)
+		}
+		if limit := h.ent.maxBids(); next.BidCount > limit {
+			h.t.Fatalf("bid cap broken after %s: %d > %d", e.Type, next.BidCount, limit)
+		}
+		if limit := h.ent.maxLots(); len(next.Lots) > limit {
+			h.t.Fatalf("lot cap broken after %s: %d > %d", e.Type, len(next.Lots), limit)
+		}
 		h.state = next
 		h.log = append(h.log, e)
-		h.now = h.now.Add(time.Second)
 	}
 }
 
-// placePaid places a paid (Twitch) bid on a lot the way an integration will in M3: as a
-// BidPlaced event that no command produced. It returns the event.
+// inject applies a hand-built event (e.g. a paid bid as an integration would place it in
+// M3) with the next seq.
+// placePaid places a paid (Twitch) bid on a lot the way an integration may from M3: as a
+// BidPlaced event that no command produced. It returns the event. (From main, M0 review H9.)
 func (h *harness) placePaid(rng *rand.Rand, lotID string) Event {
 	h.t.Helper()
 	h.ids++
@@ -102,6 +150,16 @@ func (h *harness) placePaid(rng *rand.Rand, lotID string) Event {
 	return e
 }
 
+func isPaidPlacement(e Event) bool {
+	p, ok := e.Payload.(BidPlaced)
+	return ok && e.Causation == 0 && p.Bid.Source != SourceManual
+}
+
+func (h *harness) inject(p Payload) {
+	h.t.Helper()
+	h.applyAll([]Event{{Seq: h.state.Seq + 1, Type: p.EventType(), V: 1, At: h.now, Actor: Actor{Kind: ActorIntegration}, Payload: p}})
+}
+
 func (h *harness) lotByName(name string) Lot {
 	h.t.Helper()
 	for _, l := range h.state.Lots {
@@ -111,6 +169,13 @@ func (h *harness) lotByName(name string) Lot {
 	}
 	h.t.Fatalf("no lot named %q in %v", name, lotNames(h.state))
 	return Lot{}
+}
+
+func (h *harness) addLot(name string, amount int64) Lot {
+	h.t.Helper()
+	ev := h.do(streamer, AddLot{Name: name, Amount: amount})
+	l, _ := h.state.Lot(ev[0].Payload.(LotAdded).Lot.ID)
+	return l
 }
 
 func lotNames(s Auction) string {
@@ -130,6 +195,9 @@ func normalize(s Auction) Auction {
 	if s.Pending == nil {
 		s.Pending = []Bid{}
 	}
+	if s.Lots == nil {
+		s.Lots = []Lot{}
+	}
 	for i := range s.Lots {
 		if s.Lots[i].Bids == nil {
 			s.Lots[i].Bids = []Bid{}
@@ -144,3 +212,5 @@ func sortedByNumber(s Auction) Auction {
 	slices.SortFunc(s.Lots, func(a, b Lot) int { return a.Number - b.Number })
 	return s
 }
+
+func ptr[T any](v T) *T { return &v }

@@ -1,0 +1,197 @@
+{
+  "name": "queue add, place and delete",
+  "before": {
+    "seq": 2,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "Silksong",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 0,
+        "effective": 0,
+        "bids": []
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  },
+  "events": [
+    {
+      "seq": 3,
+      "type": "BidQueued",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": [
+        {
+          "op": "bid.add",
+          "where": "pending",
+          "index": 0,
+          "bid": {
+            "id": "id-0002",
+            "participantId": "p-viewer_one",
+            "nickname": "viewer_one",
+            "message": "silksong pls",
+            "amount": 300,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": ""
+          }
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "type": "BidQueued",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": [
+        {
+          "op": "bid.add",
+          "where": "pending",
+          "index": 1,
+          "bid": {
+            "id": "id-0003",
+            "participantId": "p-viewer_two",
+            "nickname": "viewer_two",
+            "amount": 20,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": ""
+          }
+        }
+      ]
+    },
+    {
+      "seq": 5,
+      "type": "BidMoved",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": [
+        {
+          "op": "bid.remove",
+          "bidId": "id-0002"
+        },
+        {
+          "op": "bid.add",
+          "where": "id-0001",
+          "index": 0,
+          "bid": {
+            "id": "id-0002",
+            "participantId": "p-viewer_one",
+            "nickname": "viewer_one",
+            "message": "silksong pls",
+            "amount": 300,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        },
+        {
+          "op": "lot.update",
+          "header": {
+            "id": "id-0001",
+            "number": 1,
+            "name": "Silksong",
+            "type": "games",
+            "links": [],
+            "pinned": false,
+            "total": 300,
+            "effective": 300
+          }
+        }
+      ]
+    },
+    {
+      "seq": 6,
+      "type": "BidRemoved",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": [
+        {
+          "op": "bid.remove",
+          "bidId": "id-0003"
+        }
+      ]
+    }
+  ],
+  "after": {
+    "seq": 6,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "Silksong",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 300,
+        "effective": 300,
+        "bids": [
+          {
+            "id": "id-0002",
+            "participantId": "p-viewer_one",
+            "nickname": "viewer_one",
+            "message": "silksong pls",
+            "amount": 300,
+            "source": "manual",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    }
+  }
+}

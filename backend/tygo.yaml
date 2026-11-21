@@ -4,11 +4,23 @@ packages:
   - path: "auc/backend/internal/httpapi/dto"
     output_path: "../frontend/src/shared/api/generated/dto.ts"
     exclude_files: ["build.go"]
+    frontmatter: |
+      import type * as commands from "./commands"
     type_mappings:
       time.Time: "string /* RFC 3339 */"
+      auction.SavedLot: "commands.SavedLot"
+      encoding/json.RawMessage: "unknown"
+      json.RawMessage: "unknown"
   - path: "auc/backend/internal/realtime"
     output_path: "../frontend/src/shared/api/generated/realtime.ts"
     include_files: ["protocol.go"]
+    frontmatter: |
+      import type * as dto from "./dto"
     type_mappings:
       encoding/json.RawMessage: "unknown"
       json.RawMessage: "unknown"
+      dto.AuctionState: "dto.AuctionState"
+      dto.LiveEvent: "dto.LiveEvent"
+  - path: "auc/backend/internal/auction"
+    output_path: "../frontend/src/shared/api/generated/commands.ts"
+    include_files: ["wire.go"]

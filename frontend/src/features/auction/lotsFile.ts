@@ -1,0 +1,302 @@
+/**
+ * Lot tables as files (M1 design §8.3): the exported .json (`LotsFile`), a pasted list (one lot
+ * per line, `name` or `name,amount`) and CSV (RFC 4180, optional header, chosen name and cost
+ * columns). Pure functions; the server validates again when the lots are saved or loaded.
+ */
+import {
+  LotsFileFormat,
+  LotsFileVersion,
+  MaxBidAmount,
+  MaxLotNameLength,
+  type Link,
+  type LotsFile,
+  type SavedLot,
+} from '@/shared/api/contract'
+import { parseAmount } from '@/shared/lib/amount'
+
+// ── export ──
+
+export function toLotsFile(
+  table: { name: string; auctionType: string; typeLabel?: string; lots: SavedLot[] },
+  now: Date = new Date(),
+): LotsFile {
+  const file: LotsFile = {
+    format: LotsFileFormat,
+    version: LotsFileVersion,
+    exportedAt: now.toISOString(),
+    name: table.name,
+    auctionType: table.auctionType,
+    lots: table.lots,
+  }
+  if (table.typeLabel) file.typeLabel = table.typeLabel
+  return file
+}
+
+/** `auc-lots-{slug}-{yyyy-mm-dd}.json` */
+export function lotsFileName(name: string, now: Date = new Date()): string {
+  const slug =
+    name
+      .normalize('NFKD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || 'auction'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+  return `auc-lots-${slug}-${date}.json`
+}
+
+/** Saves a text file through the browser's download. */
+export function downloadText(fileName: string, text: string, type = 'application/json'): void {
+  const url = URL.createObjectURL(new Blob([text], { type }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  link.rel = 'noopener'
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+// ── import ──
+
+/** A problem with one line/row (1-based) or with the whole input. */
+export interface ImportIssue {
+  line?: number
+  code:
+    | 'json'
+    | 'format'
+    | 'version'
+    | 'shape'
+    | 'name'
+    | 'amount'
+    | 'empty'
+    | 'columns'
+    | 'link'
+    | 'tooBig'
+  /** A warning: the lot was kept (e.g. a non-http link dropped). */
+  warning?: boolean
+}
+
+/** Largest file or pasted text the importer reads (bytes / UTF-16 units). */
+export const MaxImportBytes = 2 * 1024 * 1024
+
+/** Only http(s) links are kept from imported files. */
+export function isWebLink(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
+export interface ImportResult {
+  lots: SavedLot[]
+  issues: ImportIssue[]
+  /** From a LotsFile: its name and type. */
+  name?: string
+  auctionType?: string
+  typeLabel?: string
+}
+
+function cleanName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const name = value.trim().replace(/\s+/g, ' ')
+  if (!name || [...name].length > MaxLotNameLength) return undefined
+  return name
+}
+
+function validAmount(value: number | undefined): value is number {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0 && value <= MaxBidAmount
+}
+
+function savedLot(value: unknown): { lot: SavedLot; droppedLinks: number } | ImportIssue['code'] {
+  if (typeof value !== 'object' || value === null) return 'shape'
+  const raw = value as Record<string, unknown>
+  const name = cleanName(raw.name)
+  if (!name) return 'name'
+  const amount = raw.amount === undefined ? 0 : raw.amount
+  if (typeof amount !== 'number' || !validAmount(amount)) return 'amount'
+  const lot: SavedLot = { name, amount }
+  let droppedLinks = 0
+  if (typeof raw.type === 'string' && raw.type) lot.type = raw.type
+  if (Array.isArray(raw.links)) {
+    const links = raw.links.filter(
+      (l): l is Link =>
+        typeof l === 'object' &&
+        l !== null &&
+        typeof l.kind === 'string' &&
+        typeof l.url === 'string' &&
+        isWebLink(l.url),
+    )
+    droppedLinks = raw.links.length - links.length
+    if (links.length) lot.links = links
+  }
+  if (raw.pinned === true) lot.pinned = true
+  if (
+    typeof raw.lockedBp === 'number' &&
+    Number.isInteger(raw.lockedBp) &&
+    raw.lockedBp >= 1 &&
+    raw.lockedBp <= 9999
+  )
+    lot.lockedBp = raw.lockedBp
+  return { lot, droppedLinks }
+}
+
+/** Parses an exported `auc.lots` file. Unknown format or version → an issue, no lots. */
+export function parseLotsFile(text: string): ImportResult {
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return { lots: [], issues: [{ code: 'json' }] }
+  }
+  if (typeof data !== 'object' || data === null) return { lots: [], issues: [{ code: 'format' }] }
+  const file = data as Partial<LotsFile>
+  if (file.format !== LotsFileFormat) return { lots: [], issues: [{ code: 'format' }] }
+  if (file.version !== LotsFileVersion) return { lots: [], issues: [{ code: 'version' }] }
+  if (!Array.isArray(file.lots)) return { lots: [], issues: [{ code: 'shape' }] }
+  const lots: SavedLot[] = []
+  const issues: ImportIssue[] = []
+  file.lots.forEach((value, index) => {
+    const parsed = savedLot(value)
+    if (typeof parsed === 'string') {
+      issues.push({ line: index + 1, code: parsed })
+      return
+    }
+    lots.push(parsed.lot)
+    if (parsed.droppedLinks > 0) issues.push({ line: index + 1, code: 'link', warning: true })
+  })
+  if (lots.length === 0 && issues.length === 0) issues.push({ code: 'empty' })
+  const result: ImportResult = { lots, issues }
+  if (typeof file.name === 'string') result.name = file.name
+  if (typeof file.auctionType === 'string') result.auctionType = file.auctionType
+  if (typeof file.typeLabel === 'string' && file.typeLabel) result.typeLabel = file.typeLabel
+  return result
+}
+
+/**
+ * A pasted list: one lot per line, `name` or `name,amount` (also `name;amount` or a tab).
+ * The amount is whatever follows the last separator when it is a whole number; otherwise the
+ * whole line is the name ("Hades, Part II" stays one name).
+ */
+export function parseLotList(text: string): ImportResult {
+  const lots: SavedLot[] = []
+  const issues: ImportIssue[] = []
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const line = raw.trim()
+    if (!line) return
+    const match = /^(.*)[,;\t]\s*([^,;\t]*)$/.exec(line)
+    let name: string | undefined = line
+    let amount = 0
+    if (match) {
+      const parsed = parseAmount(match[2] ?? '')
+      if (parsed !== undefined) {
+        name = match[1]
+        amount = parsed
+      }
+    }
+    const clean = cleanName(name)
+    if (!clean) issues.push({ line: index + 1, code: 'name' })
+    else if (!validAmount(amount)) issues.push({ line: index + 1, code: 'amount' })
+    else lots.push({ name: clean, amount })
+  })
+  if (lots.length === 0 && issues.length === 0) issues.push({ code: 'empty' })
+  return { lots, issues }
+}
+
+/** The likely CSV delimiter of the first line: comma, semicolon (spreadsheets in many locales) or tab. */
+export function detectDelimiter(text: string): string {
+  const first = text.split(/\r?\n/, 1)[0] ?? ''
+  let inQuotes = false
+  const counts: Record<string, number> = { ',': 0, ';': 0, '\t': 0 }
+  for (const ch of first) {
+    if (ch === '"') inQuotes = !inQuotes
+    else if (!inQuotes && ch in counts) counts[ch] = (counts[ch] ?? 0) + 1
+  }
+  const [best, count] = Object.entries(counts).sort((a, b) => b[1] - a[1])[0] ?? [',', 0]
+  return count > 0 ? best : ','
+}
+
+/** RFC 4180 CSV → rows of fields (quoted fields, "" escapes, CRLF or LF, a trailing newline). */
+export function parseCsv(text: string, delimiter = detectDelimiter(text)): string[][] {
+  const rows: string[][] = []
+  let row: string[] = []
+  let field = ''
+  let quoted = false
+  let i = 0
+  const input = text.replace(/^﻿/, '')
+  while (i < input.length) {
+    const ch = input[i]
+    if (quoted) {
+      if (ch === '"') {
+        if (input[i + 1] === '"') {
+          field += '"'
+          i += 2
+          continue
+        }
+        quoted = false
+      } else {
+        field += ch
+      }
+      i += 1
+      continue
+    }
+    if (ch === '"' && field === '') {
+      quoted = true
+    } else if (ch === delimiter) {
+      row.push(field)
+      field = ''
+    } else if (ch === '\n' || ch === '\r') {
+      row.push(field)
+      rows.push(row)
+      row = []
+      field = ''
+      if (ch === '\r' && input[i + 1] === '\n') i += 1
+    } else {
+      field += ch
+    }
+    i += 1
+  }
+  if (field !== '' || row.length > 0) {
+    row.push(field)
+    rows.push(row)
+  }
+  return rows.filter((r) => r.some((cell) => cell.trim() !== ''))
+}
+
+/** Guesses whether the first CSV row is a header: its cost cell is not a number but later ones are. */
+export function looksLikeHeader(rows: string[][], costColumn: number | null): boolean {
+  if (rows.length < 2) return false
+  if (costColumn === null) return false
+  const first = rows[0]?.[costColumn] ?? ''
+  const second = rows[1]?.[costColumn] ?? ''
+  return parseAmount(first) === undefined && parseAmount(second) !== undefined
+}
+
+/**
+ * Lots from CSV rows: the name column and an optional cost column (null = amount 0).
+ * Costs accept spaces and thousands separators; an empty cost is 0.
+ */
+export function csvToLots(
+  rows: string[][],
+  options: { nameColumn: number; costColumn: number | null; header: boolean },
+): ImportResult {
+  const lots: SavedLot[] = []
+  const issues: ImportIssue[] = []
+  const start = options.header ? 1 : 0
+  for (let index = start; index < rows.length; index++) {
+    const row = rows[index] ?? []
+    const name = cleanName(row[options.nameColumn])
+    const rawCost = options.costColumn === null ? '' : (row[options.costColumn] ?? '').trim()
+    const amount = rawCost === '' ? 0 : parseAmount(rawCost)
+    if (!name) issues.push({ line: index + 1, code: 'name' })
+    else if (!validAmount(amount)) issues.push({ line: index + 1, code: 'amount' })
+    else lots.push({ name, amount })
+  }
+  if (lots.length === 0 && issues.length === 0) issues.push({ code: 'empty' })
+  return { lots, issues }
+}

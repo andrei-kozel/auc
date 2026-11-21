@@ -1,58 +1,154 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
 import APopover from '../APopover.vue'
 
 const Host = defineComponent({
   components: { APopover },
+  props: { placement: { type: String, default: 'bottom-start' } },
   setup: () => ({ open: ref(false) }),
   template: `
     <div>
-      <APopover v-model:open="open" label="Contributors">
-        <template #trigger="{ toggle, triggerProps }">
-          <button id="trigger" v-bind="triggerProps" @click="toggle">by kira +4</button>
-        </template>
-        <p>5 contributors</p>
-      </APopover>
+      <div id="scroller" style="overflow: auto; max-height: 40px">
+        <APopover v-model:open="open" label="Contributors" :placement="placement" :width="200">
+          <template #trigger="{ toggle, triggerProps }">
+            <button id="trigger" v-bind="triggerProps" @click="toggle">by kira +4</button>
+          </template>
+          <p>5 contributors</p>
+          <button id="inner">inside</button>
+        </APopover>
+      </div>
       <button id="outside">outside</button>
     </div>`,
 })
 
+function panel(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('[role="dialog"]')
+}
+
+/** jsdom has no layout: give the trigger's wrapper and the panel a size. */
+function layout(trigger: DOMRect, panelHeight = 120) {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('a-popover') ? trigger : new DOMRect(0, 0, 0, 0)
+  })
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('a-popover__panel') ? panelHeight : 0
+  })
+}
+
+async function openPopover(placement = 'bottom-start') {
+  const wrapper = mount(Host, { attachTo: document.body, props: { placement } })
+  await wrapper.get('#trigger').trigger('click')
+  await flushPromises()
+  return wrapper
+}
+
 afterEach(() => {
+  vi.restoreAllMocks()
   document.body.innerHTML = ''
 })
 
 describe('APopover', () => {
   it('toggles with aria-expanded and focuses the panel', async () => {
-    const wrapper = mount(Host, { attachTo: document.body })
+    const wrapper = await openPopover()
     const trigger = wrapper.get('#trigger')
-    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    expect(panel()?.id).toBe(trigger.attributes('aria-controls'))
+    expect(document.activeElement).toBe(panel())
     await trigger.trigger('click')
     await flushPromises()
-    expect(trigger.attributes('aria-expanded')).toBe('true')
-    const panel = wrapper.get('[role="dialog"]')
-    expect(panel.attributes('id')).toBe(trigger.attributes('aria-controls'))
-    expect(document.activeElement).toBe(panel.element)
+    expect(trigger.attributes('aria-expanded')).toBe('false')
     wrapper.unmount()
   })
 
-  it('closes on Escape and returns focus to the trigger', async () => {
-    const wrapper = mount(Host, { attachTo: document.body })
-    await wrapper.get('#trigger').trigger('click')
+  it('renders the panel outside any scroll container (teleported to body, fixed)', async () => {
+    const wrapper = await openPopover()
+    const scroller = document.getElementById('scroller')!
+    expect(panel()).not.toBeNull()
+    expect(scroller.contains(panel())).toBe(false)
+    expect(wrapper.element.contains(panel())).toBe(false)
+    expect(document.body.contains(panel())).toBe(true)
+    expect(getComputedStyle(panel()!).position).toBe('fixed')
+    wrapper.unmount()
+  })
+
+  it('opens below the trigger, aligned to its start edge', async () => {
+    layout(new DOMRect(100, 200, 80, 30))
+    const wrapper = await openPopover()
+    expect(panel()?.style.top).toBe('238px') // 230 + 8 gap
+    expect(panel()?.style.left).toBe('100px')
+    expect(panel()?.style.visibility).toBe('')
+    wrapper.unmount()
+  })
+
+  it('flips above when there is no room below, and stays inside the viewport', async () => {
+    const vh = window.innerHeight
+    const vw = window.innerWidth
+    layout(new DOMRect(vw - 40, vh - 50, 30, 30))
+    const wrapper = await openPopover('bottom-start')
+    expect(panel()?.classList).toContain('a-popover__panel--top')
+    expect(panel()?.style.top).toBe(`${vh - 50 - 8 - 120}px`)
+    // 200 px wide from the trigger's left would overflow: shifted back in.
+    expect(panel()?.style.left).toBe(`${vw - 200 - 8}px`)
+    wrapper.unmount()
+  })
+
+  it('aligns to the trigger end for *-end placements', async () => {
+    layout(new DOMRect(400, 100, 40, 30))
+    const wrapper = await openPopover('bottom-end')
+    expect(panel()?.style.left).toBe('240px') // 440 − 200
+    wrapper.unmount()
+  })
+
+  it('closes when the trigger scrolls out of view', async () => {
+    let top = 100
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains('a-popover') ? new DOMRect(10, top, 40, 30) : new DOMRect()
+    })
+    const wrapper = await openPopover()
+    expect(panel()).not.toBeNull()
+    top = -200
+    document.getElementById('scroller')!.dispatchEvent(new Event('scroll'))
+    await vi.waitFor(() => expect(panel()).toBeNull())
+    wrapper.unmount()
+  })
+
+  it('closes on Escape inside the panel and returns focus to the trigger', async () => {
+    const wrapper = await openPopover()
+    panel()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await flushPromises()
-    await wrapper.get('[role="dialog"]').trigger('keydown', { key: 'Escape' })
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(panel()).toBeNull()
     expect(document.activeElement).toBe(wrapper.get('#trigger').element)
     wrapper.unmount()
   })
 
-  it('closes on outside pointerdown', async () => {
-    const wrapper = mount(Host, { attachTo: document.body })
-    await wrapper.get('#trigger').trigger('click')
+  it('stays open on pointerdown inside the teleported panel; closes outside', async () => {
+    const wrapper = await openPopover()
+    document.getElementById('inner')!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     await flushPromises()
+    expect(panel()).not.toBeNull()
     document.getElementById('outside')!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     await flushPromises()
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(panel()).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('Tab past the last control closes and returns to the trigger', async () => {
+    const wrapper = await openPopover()
+    const inner = document.getElementById('inner')!
+    inner.focus()
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    inner.dispatchEvent(tab)
+    await flushPromises()
+    expect(tab.defaultPrevented).toBe(true)
+    expect(panel()).toBeNull()
+    expect(document.activeElement).toBe(wrapper.get('#trigger').element)
     wrapper.unmount()
   })
 })

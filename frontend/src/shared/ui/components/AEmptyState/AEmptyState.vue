@@ -9,14 +9,16 @@ withDefaults(
     icon?: IconName
     /** accent: an action is expected (no lots yet) · neutral: nothing to do (queue clear) */
     tone?: 'accent' | 'neutral'
-    headingLevel?: 2 | 3 | 4
+    headingLevel?: 1 | 2 | 3 | 4
+    /** Less padding, for small panels (e.g. an empty bid queue). */
+    compact?: boolean
   }>(),
   { description: undefined, icon: undefined, tone: 'neutral', headingLevel: 2 },
 )
 </script>
 
 <template>
-  <div class="a-empty" :class="`a-empty--${tone}`">
+  <div class="a-empty" :class="[`a-empty--${tone}`, { 'a-empty--compact': compact }]">
     <span v-if="icon || $slots['icon']" class="a-empty__icon">
       <slot name="icon"><AIcon v-if="icon" :name="icon" :size="28" /></slot>
     </span>
@@ -34,6 +36,11 @@ withDefaults(
   gap: var(--space-3);
   padding: var(--space-8) var(--space-6);
   text-align: center;
+}
+
+.a-empty--compact {
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-3);
 }
 
 .a-empty__icon {

@@ -1,0 +1,325 @@
+/**
+ * The live auction of this tab (M1 design §7.2). State only changes from WebSocket frames
+ * (snapshot / events); commands go over REST and never touch the state directly (R5).
+ * The state lives in a shallowRef: a 10,000-bid auction must not become deep reactive proxies.
+ */
+import { defineStore } from 'pinia'
+import { computed, ref, shallowRef } from 'vue'
+import { api, ApiError } from '@/shared/api/http'
+import {
+  backoffDelay,
+  getRealtimeClient,
+  onAuctionAnnounced,
+  type ConnectionStatus,
+  type RealtimeError,
+} from '@/shared/api/ws'
+import type {
+  AuctionState,
+  AuctionSummary,
+  Bid,
+  CommandPayloads,
+  CommandResult,
+  CommandType,
+  CreateAuctionRequest,
+  CurrentAuction,
+  LiveEvent,
+  Lot,
+} from '@/shared/api/contract'
+import { OpsGapError, applyOps, fromState, type LiveAuction } from './ops'
+import { sendCommand, type SendOptions } from './commands'
+import * as derive from './derive'
+
+const noIds: string[] = []
+const noBids: Bid[] = []
+
+export type AuctionPhase = 'idle' | 'loading' | 'none' | 'live' | 'ended' | 'error'
+
+/** Subscription errors worth retrying (the server was draining or busy). */
+const transientCodes = new Set(['unavailable', 'busy', 'rate_limited'])
+/** Minimum wait before re-subscribing after a transient error (backoff with jitter is added). */
+export const resubscribeDelayMs = { value: 1000 }
+
+const minResubscribeMs = 1000
+
+function reportError(error: unknown): void {
+  if (typeof globalThis.reportError === 'function') globalThis.reportError(error)
+  else console.error(error)
+}
+
+function summaryOf(state: LiveAuction): AuctionSummary {
+  const { meta } = state
+  const summary: AuctionSummary = {
+    id: meta.id,
+    name: meta.name,
+    type: meta.type,
+    typeLabel: meta.typeLabel,
+    status: meta.status,
+    createdAt: meta.createdAt,
+  }
+  if (meta.endedAt) summary.endedAt = meta.endedAt
+  if (meta.winner) summary.winner = meta.winner
+  return summary
+}
+
+export const useAuctionStore = defineStore('auction', () => {
+  const current = shallowRef<AuctionSummary | null>(null)
+  const phase = ref<AuctionPhase>('idle')
+  const live = shallowRef<LiveAuction | null>(null)
+  /** Why loading or following failed (phase `error`): an ApiError or a realtime error. */
+  const failure = shallowRef<ApiError | RealtimeError | null>(null)
+  const connection = computed<ConnectionStatus>(() => getRealtimeClient().status.value)
+
+  let stopFollowing: (() => void) | null = null
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let retryAttempt = 0
+  let lastResubscribeAt = 0
+  let loadGeneration = 0
+  /** Bumped on every follow/leave so late callbacks of an old subscription are ignored. */
+  let generation = 0
+
+  // ── getters ──
+  // Each getter depends on the narrowest stable piece of `live`: applyOps keeps unchanged
+  // containers by identity, so an unrelated op (a timer tick) leaves these values identical and
+  // no lot row or bid card re-renders (M1 review, render isolation).
+  const lotsById = computed<Record<string, Lot> | undefined>(() => live.value?.lots)
+  const lotOrder = computed<string[]>(() => live.value?.lotOrder ?? noIds)
+  const pending = computed<Bid[]>(() => live.value?.pending ?? noBids)
+  const orderedLots = computed<Lot[]>(() => {
+    const lots = lotsById.value
+    return lots ? lotOrder.value.map((id) => lots[id]).filter((lot): lot is Lot => !!lot) : []
+  })
+  const totalAmount = computed(() => derive.totalAmount(orderedLots.value))
+  const sumEffective = computed(() => derive.sumEffective(orderedLots.value))
+  const leaderId = computed(() => derive.leaderOf(orderedLots.value))
+  const bidCount = computed(
+    () => pending.value.length + orderedLots.value.reduce((n, lot) => n + lot.bids.length, 0),
+  )
+  const lotCount = computed(() => lotOrder.value.length)
+  /** Lots by trimmed, lower-cased name, for the bid cards' "To {lot}" (first lot wins). */
+  const lotByName = computed(() => {
+    const map = new Map<string, Lot>()
+    for (const lot of orderedLots.value) {
+      const key = derive.nameKey(lot.name)
+      if (!map.has(key)) map.set(key, lot)
+    }
+    return map
+  })
+  const isLive = computed(() => phase.value === 'live')
+  /** The auction's meta (changes only on auction ops). */
+  const meta = computed(() => live.value?.meta)
+
+  function lotById(lotId: string): Lot | undefined {
+    return lotsById.value?.[lotId]
+  }
+
+  function chance(lotId: string): number | null {
+    const lot = lotsById.value?.[lotId]
+    return lot ? derive.chanceOf(lot, sumEffective.value) : null
+  }
+
+  function contributors(lotId: string): derive.Contributor[] {
+    const lot = lotsById.value?.[lotId]
+    return lot ? derive.contributorsOf(lot) : []
+  }
+
+  function visibleLots(options: derive.VisibleLotsOptions): Lot[] {
+    return derive.visibleLots(orderedLots.value, options)
+  }
+
+  function sortedPending(sort: string) {
+    return derive.sortedPending(pending.value, sort)
+  }
+
+  // ── realtime ──
+  function applySnapshot(state: AuctionState): void {
+    live.value = fromState(state)
+    afterChange()
+  }
+
+  function applyEvents(events: LiveEvent[]): void {
+    if (!live.value) return
+    try {
+      live.value = applyOps(live.value, events)
+    } catch (error) {
+      // A gap, or ops this client cannot apply: never keep a state that may be wrong. Start over
+      // from a fresh snapshot (and report anything that is not a plain gap).
+      if (!(error instanceof OpsGapError)) reportError(error)
+      resubscribe(false)
+      return
+    }
+    afterChange()
+  }
+
+  function afterChange(): void {
+    const state = live.value
+    if (!state) return
+    current.value = summaryOf(state)
+    phase.value = state.meta.status === 'ended' ? 'ended' : 'live'
+    failure.value = null
+    retryAttempt = 0
+  }
+
+  function onRealtimeError(error: RealtimeError): void {
+    if (transientCodes.has(error.code)) {
+      clearTimeout(retryTimer)
+      // Exponential backoff with full jitter, like the socket's own reconnects.
+      const delay = resubscribeDelayMs.value + backoffDelay(retryAttempt)
+      retryAttempt += 1
+      retryTimer = setTimeout(() => resubscribe(true), delay)
+      return
+    }
+    failure.value = error
+    phase.value = 'error'
+    unsubscribe()
+  }
+
+  function subscribe(auctionId: string, afterSeq?: number): void {
+    const mine = ++generation
+    const guard =
+      <A extends unknown[]>(fn: (...args: A) => void) =>
+      (...args: A) => {
+        if (mine === generation) fn(...args)
+      }
+    stopFollowing = getRealtimeClient().subscribe(
+      auctionId,
+      {
+        onSnapshot: guard((state: AuctionState) => applySnapshot(state)),
+        onEvents: guard((events: LiveEvent[]) => applyEvents(events)),
+        onError: guard((error: RealtimeError) => onRealtimeError(error)),
+        onForbidden: guard(() => {
+          stopFollowing = null
+          failure.value = { code: 'forbidden', message: '' }
+          phase.value = 'error'
+        }),
+      },
+      afterSeq ? { afterSeq } : undefined,
+    )
+  }
+
+  function unsubscribe(): void {
+    clearTimeout(retryTimer)
+    retryTimer = undefined
+    generation += 1
+    stopFollowing?.()
+    stopFollowing = null
+  }
+
+  /** Re-subscribes to the current auction: resuming after its seq, or from a fresh snapshot. */
+  function resubscribe(resume: boolean): void {
+    const id = current.value?.id
+    if (!id) return
+    // The server allows about one subscribe per second per socket: never loop faster.
+    const wait = lastResubscribeAt + minResubscribeMs - Date.now()
+    if (wait > 0) {
+      clearTimeout(retryTimer)
+      retryTimer = setTimeout(() => resubscribe(resume), wait)
+      return
+    }
+    lastResubscribeAt = Date.now()
+    const afterSeq = resume ? live.value?.seq : undefined
+    unsubscribe()
+    subscribe(id, afterSeq)
+  }
+
+  /** Follows an auction: subscribes and waits for its snapshot. */
+  function follow(summary: AuctionSummary): void {
+    unsubscribe()
+    current.value = summary
+    live.value = null
+    failure.value = null
+    phase.value = 'loading'
+    subscribe(summary.id)
+  }
+
+  // ── actions ──
+  /** Finds the streamer's live auction (GET /auctions/current) and follows it. */
+  async function load(): Promise<void> {
+    const mine = ++loadGeneration
+    phase.value = 'loading'
+    failure.value = null
+    try {
+      const result = await api.get<CurrentAuction>('/api/v1/auctions/current')
+      // The user left (or loaded again) while this request was out: drop its answer.
+      if (mine !== loadGeneration) return
+      if (result?.auction) follow(result.auction)
+      else {
+        unsubscribe()
+        current.value = null
+        live.value = null
+        phase.value = 'none'
+      }
+    } catch (error) {
+      if (mine !== loadGeneration) return
+      failure.value = error instanceof ApiError ? error : null
+      phase.value = 'error'
+      throw error
+    }
+  }
+
+  /** Creates an auction and follows it. Rejects with ApiError (e.g. live_auction_exists). */
+  async function create(request: CreateAuctionRequest): Promise<AuctionSummary> {
+    const summary = await api.post<AuctionSummary>('/api/v1/auctions', request)
+    follow(summary)
+    return summary
+  }
+
+  /** Sends a command to the followed auction. Rejects with ApiError. */
+  function send<T extends CommandType>(
+    type: T,
+    payload: CommandPayloads[T],
+    options?: SendOptions,
+  ): Promise<CommandResult> {
+    const id = current.value?.id
+    if (!id) return Promise.reject(new ApiError(0, 'no_auction', 'no auction is open'))
+    return sendCommand(id, type, payload, options)
+  }
+
+  /** Stops following (leaving the board). */
+  function leave(): void {
+    loadGeneration += 1
+    retryAttempt = 0
+    unsubscribe()
+    current.value = null
+    live.value = null
+    failure.value = null
+    phase.value = 'idle'
+  }
+
+  // Another tab or browser created or ended an auction (QA BUG-07): a new live auction
+  // replaces whatever this tab shows (an ended board, or nothing).
+  onAuctionAnnounced(({ auctionId, status }) => {
+    if (status !== 'live' || auctionId === current.value?.id) return
+    if (phase.value === 'idle') return // not on the board
+    void load().catch(() => {})
+  })
+
+  return {
+    current,
+    phase,
+    live,
+    failure,
+    connection,
+    orderedLots,
+    totalAmount,
+    sumEffective,
+    leaderId,
+    bidCount,
+    lotCount,
+    lotByName,
+    lotById,
+    pending,
+    isLive,
+    meta,
+    chance,
+    contributors,
+    visibleLots,
+    sortedPending,
+    load,
+    create,
+    follow,
+    send,
+    applySnapshot,
+    applyEvents,
+    leave,
+  }
+})

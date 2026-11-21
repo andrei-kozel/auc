@@ -22,10 +22,17 @@ import (
 
 	"auc/backend/internal/auth"
 	"auc/backend/internal/config"
+	"auc/backend/internal/engine"
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/platform/obs"
+	"auc/backend/internal/saves"
+	"auc/backend/internal/settings"
 )
+
+// bigBodyBytes is the body limit of the commands and saves routes (lots.replace and saves
+// carry up to 2,000 lots); every other /api/v1 route keeps MAX_BODY_BYTES.
+const bigBodyBytes = 1 << 20
 
 // Deps are the collaborators the router needs. Pool may be nil in tests of a single group.
 type Deps struct {
@@ -40,6 +47,10 @@ type Deps struct {
 	// PublicLimiter and APILimiter are per-IP token buckets; the caller runs their janitors.
 	PublicLimiter *httpx.IPLimiter
 	APILimiter    *httpx.IPLimiter
+	// Engine, Saves and Settings serve the auction routes (M1); nil leaves them unmounted.
+	Engine   *engine.Engine
+	Saves    *saves.Store
+	Settings *settings.Handler
 }
 
 // NewRouter returns the public HTTP handler.
@@ -74,21 +85,24 @@ func NewRouter(d Deps) http.Handler {
 	public := http.NewServeMux()
 	public.HandleFunc("GET /api/public/s/{handle}", d.Auth.PublicStreamer)
 	public.HandleFunc("/api/public/", notFound)
-	root.Handle("/api/public/", httpx.Chain(public,
+	root.Handle("/api/public/", httpx.Chain(httpx.InnerRoute(public),
 		httpx.RateLimit(d.PublicLimiter),
 		httpx.MaxBytes(1<<10),
 		publicTimeout,
 	))
 
 	// /api/v1: session-authenticated.
-	v1Chain := func(h http.Handler, attach httpx.Middleware) http.Handler {
+	chainWithBody := func(h http.Handler, attach httpx.Middleware, maxBody int64) http.Handler {
 		return httpx.Chain(h,
 			httpx.NoStore,
 			httpx.RateLimit(d.APILimiter),
-			httpx.MaxBytes(cfg.MaxBodyBytes),
+			httpx.MaxBytes(maxBody),
 			httpx.SameOrigin(cfg.AllowedOrigins),
 			attach,
 		)
+	}
+	v1Chain := func(h http.Handler, attach httpx.Middleware) http.Handler {
+		return chainWithBody(h, attach, cfg.MaxBodyBytes)
 	}
 	v1 := http.NewServeMux()
 	user := auth.RequireUser
@@ -97,12 +111,40 @@ func NewRouter(d Deps) http.Handler {
 	v1.Handle("POST /api/v1/me/handle", user(http.HandlerFunc(d.Auth.ClaimHandle)))
 	v1.Handle("GET /api/v1/handles/{handle}", user(http.HandlerFunc(d.Auth.HandleAvailability)))
 	v1.HandleFunc("/api/v1/", notFound)
-	root.Handle("/api/v1/", v1Chain(v1, d.Sessions.Attach))
+	root.Handle("/api/v1/", v1Chain(httpx.InnerRoute(v1), d.Sessions.Attach))
 	// Auth lifecycle endpoints: the same chain, but they never extend the session they are
 	// about to replace or end, so each response sets the session cookie at most once.
 	root.Handle("GET /api/v1/auth/{provider}/callback", v1Chain(http.HandlerFunc(d.Auth.Callback), d.Sessions.AttachNoTouch))
 	root.Handle("POST /api/v1/auth/logout", v1Chain(http.HandlerFunc(d.Auth.Logout), d.Sessions.AttachNoTouch))
 	root.Handle("POST /api/v1/auth/logout-all", v1Chain(user(http.HandlerFunc(d.Auth.LogoutAll)), d.Sessions.AttachNoTouch))
+
+	if d.Engine != nil {
+		h := &auctionHandlers{logger: d.Logger, engine: d.Engine, saves: d.Saves,
+			maxLots: cfg.MaxLotsPerAuction, verifyLast: map[string]time.Time{}}
+		uf := func(f http.HandlerFunc) http.Handler { return user(f) }
+		v1.Handle("POST /api/v1/auctions", uf(h.create))
+		v1.Handle("GET /api/v1/auctions", uf(h.list))
+		v1.Handle("GET /api/v1/auctions/current", uf(h.current))
+		v1.Handle("GET /api/v1/auctions/{id}", uf(h.get))
+		v1.Handle("GET /api/v1/auctions/{id}/verify", uf(h.verify))
+		v1.Handle("GET /api/v1/saves", uf(h.listSaves))
+		v1.Handle("GET /api/v1/saves/{id}", uf(h.getSave))
+		v1.Handle("DELETE /api/v1/saves/{id}", uf(h.deleteSave))
+
+		// Bodies of up to 1 MiB, in their own chain (the group default stays MAX_BODY_BYTES).
+		big := http.NewServeMux()
+		big.Handle("POST /api/v1/auctions/{id}/commands", uf(h.command))
+		big.Handle("POST /api/v1/saves", uf(h.createSave))
+		big.Handle("PUT /api/v1/saves/{id}", uf(h.overwriteSave))
+		bigChain := chainWithBody(httpx.InnerRoute(big), d.Sessions.Attach, bigBodyBytes)
+		root.Handle("POST /api/v1/auctions/{id}/commands", bigChain)
+		root.Handle("POST /api/v1/saves", bigChain)
+		root.Handle("PUT /api/v1/saves/{id}", bigChain)
+	}
+	if d.Settings != nil {
+		v1.Handle("GET /api/v1/settings", user(http.HandlerFunc(d.Settings.Get)))
+		v1.Handle("PUT /api/v1/settings", user(http.HandlerFunc(d.Settings.Put)))
+	}
 
 	if d.WS != nil {
 		root.Handle("GET /ws", httpx.Chain(d.WS, httpx.RateLimit(d.APILimiter)))
@@ -111,7 +153,7 @@ func NewRouter(d Deps) http.Handler {
 	// Webhooks: signature-verified by each provider adapter; raw body; no cookies.
 	webhooks := http.NewServeMux()
 	webhooks.HandleFunc("/webhooks/", notFound)
-	root.Handle("/webhooks/", httpx.Chain(webhooks, httpx.MaxBytes(256<<10)))
+	root.Handle("/webhooks/", httpx.Chain(httpx.InnerRoute(webhooks), httpx.MaxBytes(256<<10)))
 
 	// Everything else is a 404, rate limited like the public group so unknown paths cannot
 	// be used to flood the logs or the process.

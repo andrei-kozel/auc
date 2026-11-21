@@ -7,6 +7,8 @@ withDefaults(
     size?: 'md' | 'lg'
     /** accent: accent-coloured mark · inherit: mark in the current text colour */
     tone?: 'accent' | 'inherit'
+    /** Show only the mark (navigation rail); the wordmark stays for screen readers. */
+    markOnly?: boolean
   }>(),
   { size: 'md', tone: 'accent' },
 )
@@ -28,7 +30,7 @@ withDefaults(
         d="M16 3v6M16 23v6M3 16h6M23 16h6M6.8 6.8l4.2 4.2M21 21l4.2 4.2M6.8 25.2l4.2-4.2M21 11l4.2-4.2"
       />
     </svg>
-    <span class="a-logo__label">{{ label }}</span>
+    <span class="a-logo__label" :class="{ 'a-visually-hidden': markOnly }">{{ label }}</span>
   </span>
 </template>
 

@@ -200,6 +200,9 @@ func newProvider(pool *pgxpool.Pool, logger *slog.Logger) (*goose.Provider, func
 		goose.WithSessionLocker(locker),
 		goose.WithDisableGlobalRegistry(true),
 		goose.WithSlog(logger),
+		// 00004 (M0 review) reached main before 00003 (M1 auctions); a development database
+		// migrated on main has 4 without 3. The two are independent, so 3 may run after 4.
+		goose.WithAllowOutofOrder(true),
 	)
 	if err != nil {
 		_ = sqlDB.Close()

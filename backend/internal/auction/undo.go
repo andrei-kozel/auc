@@ -2,29 +2,57 @@ package auction
 
 import "slices"
 
-// Invert returns the commands that reverse e. Events that cannot be reversed (a confirmed
-// winner, refunds sent to Twitch, an undo itself) return CodeNotInvertible and block undo
-// across them (ADR-0004).
+// Invert returns the commands that reverse e. Events that cannot be reversed return
+// CodeNotInvertible: final events (AuctionEnded) block undo across them, system facts
+// (AuctionCreated, TimerEnded) do not; undo-only events are never targets (ADR-0004,
+// revised 2026-11-21).
 func Invert(e Event) ([]Command, error) {
 	switch p := e.Payload.(type) {
+	case AuctionRenamed:
+		return []Command{RenameAuction{Name: p.From}}, nil
+	case AuctionTypeChanged:
+		return []Command{SetAuctionType{Type: p.From.Type, TypeLabel: p.From.TypeLabel}}, nil
 	case LotAdded:
 		return []Command{DeleteLot{LotID: p.Lot.ID}}, nil
 	case LotRenamed:
 		return []Command{RenameLot{LotID: p.LotID, Name: p.From}}, nil
 	case LotDeleted:
-		return []Command{restoreLot{Lot: p.Lot, Index: p.Index}}, nil
+		return []Command{restoreLot{Lot: p.Lot, Index: p.Index, Returned: p.ReturnedBidIDs}}, nil
 	case LotRestored:
 		return []Command{DeleteLot{LotID: p.Lot.ID}}, nil
+	case LotPinned:
+		return []Command{PinLot{LotID: p.LotID, Pinned: p.From}}, nil
+	case LotLockChanged:
+		return []Command{restoreLock{LotID: p.LotID, LockedBP: cloneBP(p.FromBP)}}, nil
 	case BidPlaced:
 		// Only manual bids are placed by a command (lot.add, lot.addCost, lot.setAmount);
-		// paid bids reach a lot through the queue. Removing a paid bid as an "undo" would
-		// destroy it, so a non-manual BidPlaced is refused instead.
+		// paid bids reach a lot through the queue (BidMoved) or, from M3, from outside.
+		// Removing a paid bid as an "undo" would destroy it, so it is refused (M0 review H9).
 		if p.Bid.Source != SourceManual {
 			return nil, errorf(CodeNotInvertible, "%s of a %s bid cannot be undone", e.Type, p.Bid.Source)
 		}
 		return []Command{RemoveBid{LotID: p.LotID, BidID: p.Bid.ID}}, nil
 	case BidRemoved:
+		if p.LotID == "" {
+			return []Command{requeueBid{Bid: p.Bid, Index: p.Index}}, nil
+		}
 		return []Command{placeBidAt{LotID: p.LotID, Bid: p.Bid, Index: p.Index}}, nil
+	case BidQueued:
+		return []Command{removeQueued{BidID: p.Bid.ID}}, nil
+	case BidMoved:
+		return []Command{moveBid{BidID: p.BidID, To: p.From, PlacedBy: p.PlacedByFrom}}, nil
+	case BidSplit:
+		return []Command{unsplit{Split: p}}, nil
+	case LotsMerged:
+		return []Command{unmerge{Merge: p}}, nil
+	case LotsReplaced:
+		ids := make([]string, len(p.Added))
+		for i, l := range p.Added {
+			ids[i] = l.ID
+		}
+		return []Command{replaceLots{RemoveIDs: ids, Add: p.Removed}}, nil
+	case TimerChanged:
+		return []Command{restoreTimer{To: p.From}}, nil
 	}
 	return nil, errorf(CodeNotInvertible, "%s cannot be undone", e.Type)
 }
@@ -32,7 +60,8 @@ func Invert(e Event) ([]Command, error) {
 // Dependents returns the events in log that must be undone together with targets: later
 // events, not yet undone, whose touched entities overlap the targets' (transitively).
 // log must be gap-free in seq order and contain every target and everything after the
-// first one; a log with a gap, a seq out of order or an event without payload is an error.
+// first one; a log with a gap, a seq out of order or an event without payload is an error
+// (M0 review L18).
 func Dependents(log []Event, targets []int64) ([]int64, error) {
 	if err := checkLog(log); err != nil {
 		return nil, err
@@ -49,7 +78,7 @@ func dependents(log []Event, targets []int64) []int64 {
 	touched := map[EntityRef]bool{}
 	var deps []int64
 	for _, e := range log {
-		if e.Seq < first || undone[e.Seq] || e.Type == EventUndoApplied || e.Causation != 0 {
+		if e.Seq < first || undone[e.Seq] || e.Type == EventUndoApplied || e.Causation != 0 || isFact(e.Type) {
 			continue
 		}
 		isTarget := slices.Contains(targets, e.Seq)
@@ -70,7 +99,6 @@ func dependents(log []Event, targets []int64) []int64 {
 // If later events depend on the targets, it returns a *DependentsError listing them; the
 // client confirms and sends the union. The inverses are decided in reverse seq order
 // against the current state, so an undo that no longer fits fails with an explanation.
-// log is the tail of the auction's log: gap-free and ending at s.Seq.
 func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]Event, error) {
 	if s.Status != StatusLive {
 		return nil, errorf(CodeEnded, "auction %s is %s", s.ID, s.Status)
@@ -84,6 +112,7 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	if len(log) > 0 && log[len(log)-1].Seq != s.Seq {
 		return nil, errorf(CodeInvalid, "log ends at seq %d, state is at %d", log[len(log)-1].Seq, s.Seq)
 	}
+	ctx = ctx.normalized()
 	targets = slices.Clone(targets)
 	slices.Sort(targets)
 	targets = slices.Compact(targets)
@@ -117,6 +146,11 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	if len(missing) > 0 {
 		return nil, &DependentsError{Seqs: missing}
 	}
+	for _, e := range log {
+		if e.Seq > targets[0] && IsFinal(e.Type) {
+			return nil, errorf(CodeNotInvertible, "event %d (%s) is final; nothing before it can be undone", e.Seq, e.Type)
+		}
+	}
 
 	scratch := s.Clone()
 	var out []Event
@@ -139,17 +173,16 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 			}
 		}
 	}
-	// The bid limit is checked once on the result: an undo may pass through a state above
-	// the limit (restore a lot, then delete another), and one that does not add bids is
-	// never refused, even when a plan change left the auction above its limit.
+	// Caps are checked once on the result (M0 review L15): an undo may pass through a state
+	// above a cap (restore a lot, then delete another), and one that adds no bids or lots is
+	// never refused, even when a plan change left the auction above its cap.
 	if limit := ctx.Entitlements.maxBids(); scratch.BidCount > limit && scratch.BidCount > s.BidCount {
-		return nil, errorf(CodeLimit, "undo would take the auction above its bid limit of %d", limit)
+		return nil, limitError(LimitBids, "undo would take the auction above its limit of %d bids", limit)
 	}
-	marker := UndoApplied{Targets: targets}
-	out = append(out, Event{
-		Seq: scratch.Seq + 1, Type: EventUndoApplied, V: payloadVersion[EventUndoApplied],
-		At: ctx.Now, Actor: ctx.Actor.recorded(), Payload: marker,
-	})
+	if limit := ctx.Entitlements.maxLots(); len(scratch.Lots) > limit && len(scratch.Lots) > len(s.Lots) {
+		return nil, limitError(LimitLots, "undo would take the auction above its limit of %d lots", limit)
+	}
+	out = append(out, newEvent(scratch.Seq+1, UndoApplied{Targets: targets}, ctx))
 	return out, nil
 }
 
@@ -167,6 +200,12 @@ func canUndo(e Event, actor Actor) error {
 		return errorf(CodeForbidden, "undoing event %d needs permission %b", e.Seq, need)
 	}
 	return nil
+}
+
+// isFact reports system facts that cannot be undone but do not block undo of other events
+// either (ADR-0004, revised 2026-11-21): they are never dependents.
+func isFact(t EventType) bool {
+	return t == EventAuctionCreated || t == EventTimerEnded
 }
 
 // checkLog verifies that log is gap-free, in seq order and that every event has a payload.

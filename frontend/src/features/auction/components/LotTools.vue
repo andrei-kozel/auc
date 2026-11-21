@@ -1,0 +1,212 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { AButton, AModal, useToast } from '@/shared/ui'
+import { useAuctionStore } from '../store'
+import { isApiError } from '@/shared/api/http'
+import { CodeRateLimited } from '@/shared/api/generated/dto'
+import { commandErrorMessage } from '../commandErrors'
+import { useFormat } from '@/shared/i18n/format'
+import { useCommand } from '../useCommand'
+import { tableOf } from '../derive'
+import { downloadText, lotsFileName, toLotsFile } from '../lotsFile'
+import SavesDialog from './SavesDialog.vue'
+import ImportLotsDialog from './ImportLotsDialog.vue'
+
+/** Table tools (M1-10): saves, import, export and clear all with an undo toast. */
+const { t } = useI18n()
+const toast = useToast()
+const fmt = useFormat()
+const store = useAuctionStore()
+const clear = useCommand()
+
+const savesOpen = ref(false)
+const importOpen = ref(false)
+const clearOpen = ref(false)
+
+function exportTable() {
+  const live = store.live
+  if (!live) return
+  const lots = tableOf(store.orderedLots)
+  const file = toLotsFile({
+    name: live.meta.name,
+    auctionType: live.meta.type,
+    typeLabel: live.meta.typeLabel,
+    lots,
+  })
+  downloadText(lotsFileName(live.meta.name), JSON.stringify(file, null, 2))
+  toast.show({
+    message: t('tableTools.exported', { lots: fmt.count('lots', lots.length) }),
+    tone: 'success',
+  })
+}
+
+function seqRange(first: number, last: number): number[] {
+  const seqs: number[] = []
+  for (let seq = first; seq <= last; seq++) seqs.push(seq)
+  return seqs
+}
+
+async function clearAll() {
+  const result = await clear.run('lots.clear', {})
+  clearOpen.value = false
+  if (!result || result.firstSeq === 0) return
+  offerUndo(seqRange(result.firstSeq, result.seq))
+}
+
+/**
+ * The clear-all toast with Undo. Undo is rate-limited per auction: on a 429 the offer stays
+ * (QA BUG-02) as a countdown toast; Undo clicked during the wait is sent when it ends.
+ */
+function offerUndo(seqs: number[]) {
+  toast.show({
+    message: t('tableTools.cleared'),
+    actionLabel: t('tableTools.undo'),
+    duration: 15000,
+    onAction: () => void sendUndo(seqs),
+  })
+}
+
+async function sendUndo(seqs: number[]) {
+  try {
+    await store.send('undo', { seqs })
+    toast.show({ message: t('tableTools.undone'), tone: 'success' })
+  } catch (error) {
+    if (isApiError(error, CodeRateLimited)) {
+      waitThenOfferUndo(seqs, error.retryAfter ?? 3)
+      return
+    }
+    toast.show({
+      message: commandErrorMessage(error, t, store.live?.limits, fmt.num),
+      tone: 'danger',
+    })
+  }
+}
+
+function waitThenOfferUndo(seqs: number[], seconds: number) {
+  let left = Math.max(1, Math.ceil(seconds))
+  let requested = false
+  let timer: ReturnType<typeof setInterval> | undefined
+  const id = toast.show({
+    message: t('tableTools.undoWait', { seconds: left }),
+    actionLabel: t('tableTools.undo'),
+    duration: 0,
+    // Clicked during the wait: the region dismisses this toast; send when the wait is over.
+    onAction: () => {
+      requested = true
+    },
+  })
+  timer = setInterval(() => {
+    left -= 1
+    if (left > 0) {
+      if (
+        !toast.update(id, { message: t('tableTools.undoWait', { seconds: left }) }) &&
+        !requested
+      ) {
+        clearInterval(timer)
+        timer = undefined
+      }
+      return
+    }
+    clearInterval(timer)
+    timer = undefined
+    if (requested) {
+      void sendUndo(seqs)
+      return
+    }
+    // Ready again: the same toast offers Undo for its normal lifetime.
+    toast.update(id, {
+      message: t('tableTools.undoReady'),
+      onAction: () => void sendUndo(seqs),
+      duration: 15000,
+    })
+  }, 1000)
+}
+</script>
+
+<template>
+  <div class="tools" role="group" :aria-label="t('tableTools.label')">
+    <!-- An ended board is read-only: no saves (load) or import; export stays. -->
+    <AButton
+      v-if="store.isLive"
+      variant="ghost"
+      size="sm"
+      icon-start="book"
+      data-test="tools-saves"
+      @click="savesOpen = true"
+    >
+      {{ t('tableTools.saves') }}
+    </AButton>
+    <AButton
+      v-if="store.isLive"
+      variant="ghost"
+      size="sm"
+      icon-start="plus"
+      data-test="tools-import"
+      @click="importOpen = true"
+    >
+      {{ t('tableTools.import') }}
+    </AButton>
+    <AButton
+      variant="ghost"
+      size="sm"
+      icon-start="external-link"
+      :disabled="store.lotCount === 0"
+      data-test="tools-export"
+      @click="exportTable"
+    >
+      {{ t('tableTools.export') }}
+    </AButton>
+    <AButton
+      v-if="store.isLive"
+      variant="ghost"
+      size="sm"
+      icon-start="trash"
+      :disabled="store.lotCount === 0"
+      data-test="tools-clear"
+      @click="clearOpen = true"
+    >
+      {{ t('tableTools.clearAll') }}
+    </AButton>
+
+    <SavesDialog v-model:open="savesOpen" />
+    <ImportLotsDialog v-model:open="importOpen" />
+    <AModal
+      v-model:open="clearOpen"
+      :title="t('tableTools.clearTitle')"
+      :description="t('tableTools.clearDescription')"
+      :close-label="t('tableTools.close')"
+      icon="trash"
+      icon-tone="danger"
+      :persistent="clear.busy.value"
+    >
+      <div class="tools__confirm">
+        <AButton variant="ghost" :disabled="clear.busy.value" @click="clearOpen = false">{{
+          t('tableTools.cancel')
+        }}</AButton>
+        <AButton
+          variant="danger-solid"
+          :loading="clear.busy.value"
+          data-test="clear-confirm"
+          @click="clearAll"
+        >
+          {{ t('tableTools.clearConfirm') }}
+        </AButton>
+      </div>
+    </AModal>
+  </div>
+</template>
+
+<style scoped>
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.tools__confirm {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+</style>

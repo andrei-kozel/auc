@@ -1,0 +1,238 @@
+// Package settings stores the streamer's server-side settings (timer rules, display options,
+// custom auction types; docs/architecture/m1-design.md §8.1). They live on the server because
+// the auction actor applies the timer rules and a streamer uses several browsers. Theme,
+// palette and hotkeys are browser-local and never reach this package.
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"auc/backend/internal/auction"
+	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/platform/db"
+)
+
+// Bounds of the settings (§8.1).
+const (
+	MaxCustomTypes   = 20
+	MaxTypeNameRunes = 40
+	maxTimerMs       = int64(24 * time.Hour / time.Millisecond)
+	maxStepMs        = int64(time.Hour / time.Millisecond)
+	maxExtendMs      = int64(10 * time.Minute / time.Millisecond)
+	minMs            = int64(time.Second / time.Millisecond)
+)
+
+var customTypeID = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+
+// Errors returned by the store.
+var (
+	// ErrHandleRequired: settings rows belong to streamers, so a user picks a handle first.
+	ErrHandleRequired = errors.New("settings: the user has no handle yet")
+)
+
+// ConflictError means the client edited an old version.
+type ConflictError struct{ Current int }
+
+func (e *ConflictError) Error() string {
+	return fmt.Sprintf("settings: version conflict (current %d)", e.Current)
+}
+
+// InvalidError lists every problem of a rejected PUT.
+type InvalidError struct{ Problems []string }
+
+func (e *InvalidError) Error() string { return "settings: " + strings.Join(e.Problems, "; ") }
+
+// Defaults returns the settings of a streamer who never saved any (version 0).
+func Defaults() dto.Settings {
+	off := dto.ExtendRule{Enabled: false, Ms: 30_000}
+	return dto.Settings{
+		Version: 0,
+		Timer: dto.TimerSettings{
+			InitialMs: 600_000, StepMs: 60_000,
+			ExtendOnNewLot: off, ExtendOnLeaderChange: off, ExtendOnBid: off,
+			SkipAboveMs: 120_000,
+		},
+		Display: dto.DisplaySettings{
+			ShowChances: true, HideAmounts: false, Pinning: true,
+			QueueSort: "oldest", LotSort: "amount",
+		},
+		AuctionTypes: []dto.CustomAuctionType{},
+	}
+}
+
+// Validate returns an *InvalidError listing every problem, or nil. It also normalises
+// whitespace in custom type names.
+func Validate(s *dto.Settings) error {
+	var p []string
+	rng := func(name string, v, lo, hi int64) {
+		if v < lo || v > hi {
+			p = append(p, fmt.Sprintf("%s must be between %d and %d", name, lo, hi))
+		}
+	}
+	t := s.Timer
+	rng("timer.initialMs", t.InitialMs, minMs, maxTimerMs)
+	rng("timer.stepMs", t.StepMs, minMs, maxStepMs)
+	rng("timer.extendOnNewLot.ms", t.ExtendOnNewLot.Ms, minMs, maxExtendMs)
+	rng("timer.extendOnLeaderChange.ms", t.ExtendOnLeaderChange.Ms, minMs, maxExtendMs)
+	rng("timer.extendOnBid.ms", t.ExtendOnBid.Ms, minMs, maxExtendMs)
+	rng("timer.skipAboveMs", t.SkipAboveMs, 0, maxTimerMs)
+	switch s.Display.QueueSort {
+	case "oldest", "newest", "lowest", "highest":
+	default:
+		p = append(p, "display.queueSort must be oldest, newest, lowest or highest")
+	}
+	switch s.Display.LotSort {
+	case "amount", "number":
+	default:
+		p = append(p, "display.lotSort must be amount or number")
+	}
+	if s.AuctionTypes == nil {
+		s.AuctionTypes = []dto.CustomAuctionType{}
+	}
+	if len(s.AuctionTypes) > MaxCustomTypes {
+		p = append(p, fmt.Sprintf("at most %d custom auction types", MaxCustomTypes))
+	}
+	seen := map[string]bool{}
+	for i := range s.AuctionTypes {
+		ct := &s.AuctionTypes[i]
+		ct.Name = strings.Join(strings.Fields(ct.Name), " ")
+		if !customTypeID.MatchString(ct.ID) {
+			p = append(p, fmt.Sprintf("auctionTypes[%d].id must match [a-z0-9-]{1,40}", i))
+		} else if seen[ct.ID] {
+			p = append(p, fmt.Sprintf("auctionTypes[%d].id %q is used twice", i, ct.ID))
+		}
+		seen[ct.ID] = true
+		if n := utf8.RuneCountInString(ct.Name); n == 0 || n > MaxTypeNameRunes || !utf8.ValidString(ct.Name) {
+			p = append(p, fmt.Sprintf("auctionTypes[%d].name must be 1 to %d characters", i, MaxTypeNameRunes))
+		}
+	}
+	if s.Version < 0 {
+		p = append(p, "version must not be negative")
+	}
+	if len(p) > 0 {
+		return &InvalidError{Problems: p}
+	}
+	return nil
+}
+
+// TimerRules maps the settings to the rules the auction actor applies; a disabled rule is 0.
+func TimerRules(s dto.Settings) auction.TimerRules {
+	rule := func(r dto.ExtendRule) int64 {
+		if !r.Enabled {
+			return 0
+		}
+		return r.Ms
+	}
+	return auction.TimerRules{
+		InitialMs:              s.Timer.InitialMs,
+		ExtendOnNewLotMs:       rule(s.Timer.ExtendOnNewLot),
+		ExtendOnLeaderChangeMs: rule(s.Timer.ExtendOnLeaderChange),
+		ExtendOnBidMs:          rule(s.Timer.ExtendOnBid),
+		SkipAboveMs:            s.Timer.SkipAboveMs,
+	}
+}
+
+// CustomTypeLabel returns the name of custom type id ("custom:<id>" without the prefix).
+func CustomTypeLabel(s dto.Settings, id string) (string, bool) {
+	for _, t := range s.AuctionTypes {
+		if t.ID == id {
+			return t.Name, true
+		}
+	}
+	return "", false
+}
+
+// Store is the SQL behind streamer_settings.
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+// NewStore returns a Store on pool.
+func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+
+// Get returns the streamer's settings; defaults with version 0 when none are stored. Fields
+// missing from a stored row (added after it was written) get their defaults.
+func (s *Store) Get(ctx context.Context, streamerID string) (dto.Settings, error) {
+	var (
+		version int
+		raw     []byte
+	)
+	err := s.pool.QueryRow(ctx, `SELECT version, settings FROM streamer_settings WHERE streamer_id = $1`, streamerID).Scan(&version, &raw)
+	if db.IsNoRows(err) {
+		return Defaults(), nil
+	}
+	if err != nil {
+		return dto.Settings{}, fmt.Errorf("settings: load: %w", err)
+	}
+	out := Defaults()
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return dto.Settings{}, fmt.Errorf("settings: decode stored settings: %w", err)
+	}
+	if out.AuctionTypes == nil {
+		out.AuctionTypes = []dto.CustomAuctionType{}
+	}
+	out.Version = version
+	return out, nil
+}
+
+// Put validates and stores in if in.Version is the stored version, and returns the stored
+// settings with the next version. Errors: *InvalidError, *ConflictError, ErrHandleRequired.
+func (s *Store) Put(ctx context.Context, streamerID string, in dto.Settings) (dto.Settings, error) {
+	if err := Validate(&in); err != nil {
+		return dto.Settings{}, err
+	}
+	body := in
+	body.Version = 0
+	raw, err := json.Marshal(stored(body))
+	if err != nil {
+		return dto.Settings{}, err
+	}
+	var version int
+	if in.Version == 0 {
+		err = s.pool.QueryRow(ctx, `
+			INSERT INTO streamer_settings (streamer_id, version, settings, updated_at)
+			SELECT user_id, 1, $2, now() FROM streamers WHERE user_id = $1
+			ON CONFLICT (streamer_id) DO NOTHING
+			RETURNING version`, streamerID, raw).Scan(&version)
+	} else {
+		err = s.pool.QueryRow(ctx, `
+			UPDATE streamer_settings SET version = version + 1, settings = $3, updated_at = now()
+			WHERE streamer_id = $1 AND version = $2
+			RETURNING version`, streamerID, in.Version, raw).Scan(&version)
+	}
+	if db.IsNoRows(err) {
+		cur, gerr := s.Get(ctx, streamerID)
+		if gerr != nil {
+			return dto.Settings{}, gerr
+		}
+		if in.Version == 0 && cur.Version == 0 {
+			return dto.Settings{}, ErrHandleRequired
+		}
+		return dto.Settings{}, &ConflictError{Current: cur.Version}
+	}
+	if err != nil {
+		return dto.Settings{}, fmt.Errorf("settings: store: %w", err)
+	}
+	in.Version = version
+	return in, nil
+}
+
+// stored is the JSON kept in streamer_settings.settings: dto.Settings without the version.
+type storedSettings struct {
+	Timer        dto.TimerSettings       `json:"timer"`
+	Display      dto.DisplaySettings     `json:"display"`
+	AuctionTypes []dto.CustomAuctionType `json:"auctionTypes"`
+}
+
+func stored(s dto.Settings) storedSettings {
+	return storedSettings{Timer: s.Timer, Display: s.Display, AuctionTypes: s.AuctionTypes}
+}

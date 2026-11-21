@@ -14,6 +14,11 @@ const props = withDefaults(
     size?: IconButtonSize
     type?: 'button' | 'submit' | 'reset'
     disabled?: boolean
+    /**
+     * Inactive but still focusable (aria-disabled): use while the button's own command is in
+     * flight, so keyboard focus is not lost (a disabled button drops focus to <body>).
+     */
+    softDisabled?: boolean
     /** Toggle state; renders aria-pressed when set. */
     pressed?: boolean
   }>(),
@@ -25,7 +30,7 @@ const emit = defineEmits<{ click: [event: MouseEvent] }>()
 const iconSizes: Record<IconButtonSize, number> = { sm: 14, md: 16, lg: 18, xl: 20 }
 
 function onClick(event: MouseEvent) {
-  if (!props.disabled) emit('click', event)
+  if (!props.disabled && !props.softDisabled) emit('click', event)
 }
 </script>
 
@@ -35,6 +40,7 @@ function onClick(event: MouseEvent) {
     :class="[`a-icon-button--${variant}`, `a-icon-button--${size}`]"
     :type="type"
     :disabled="disabled || undefined"
+    :aria-disabled="softDisabled ? 'true' : undefined"
     :aria-label="label"
     :aria-pressed="pressed"
     @click="onClick"
@@ -112,7 +118,8 @@ function onClick(event: MouseEvent) {
   color: var(--color-accent-fg);
 }
 
-.a-icon-button:disabled {
+.a-icon-button:disabled,
+.a-icon-button[aria-disabled='true'] {
   background: var(--color-surface-2);
   border-color: var(--color-border);
   border-style: dashed;
