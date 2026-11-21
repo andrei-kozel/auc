@@ -1,22 +1,50 @@
-# Local development dependencies. The architecture docs decide what runs in production.
+# Local development only. Production runs no Postgres container: it uses UpCloud Managed
+# PostgreSQL (ADR-0002); deploy/compose.prod.yml arrives with the Stage 1 deploy (roadmap.md).
+#
+# Host ports are configurable so auc can run next to other projects:
+#   AUC_PG_PORT (default 5432), AUC_REDIS_PORT (default 6379), AUC_API_PORT (default 8080)
+name: auc
+
 services:
   postgres:
     image: postgres:17
+    command: ["postgres", "-c", "max_connections=100"]
     environment:
       POSTGRES_USER: auc
       POSTGRES_PASSWORD: auc
       POSTGRES_DB: auc
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:${AUC_PG_PORT:-5432}:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auc -d auc"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Redis/Valkey is deferred to Stage 2 and holds only ephemeral data (ADR-0006).
+  # Start it with: docker compose --profile scale up -d redis
   redis:
     image: redis:7
-    ports: ["6379:6379"]
+    profiles: ["scale"]
+    ports: ["127.0.0.1:${AUC_REDIS_PORT:-6379}:6379"]
+
+  # The API in a container, for checking the production image locally:
+  #   docker compose --profile app up --build backend
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        VERSION: ${VERSION:-dev}
+    profiles: ["app"]
     environment:
       DATABASE_URL: postgres://auc:auc@postgres:5432/auc?sslmode=disable
-      REDIS_URL: redis://redis:6379/0
-    ports: ["8080:8080"]
-    depends_on: [postgres, redis]
+      HTTP_ADDR: ":8080"
+      METRICS_ADDR: ":9091"
+      PUBLIC_BASE_URL: http://localhost:${AUC_API_PORT:-8080}
+    ports: ["127.0.0.1:${AUC_API_PORT:-8080}:8080"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   pgdata:
