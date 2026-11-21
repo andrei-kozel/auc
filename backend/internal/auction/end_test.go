@@ -1,6 +1,7 @@
 package auction
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -9,7 +10,8 @@ func TestEndAuctionByTopBid(t *testing.T) {
 	h := newHarness(t)
 	h.step = 0
 	a, b := h.addLot("A", 100), h.addLot("B", 300)
-	h.do(streamer, AddPendingBid{Nickname: "v", Amount: 5}) // pending bids stay out of the totals
+	h.do(streamer, AddPendingBid{Nickname: "v", Amount: 5})
+	h.do(streamer, PlacePendingBid{BidID: h.state.Pending[0].ID, LotID: a.ID}) // A = 105
 	h.do(streamer, StartTimer{})
 	h.now = h.now.Add(sec(20))
 	before := SummaryOf(h.state)
@@ -44,7 +46,7 @@ func TestEndAuctionByTopBid(t *testing.T) {
 	if before.Equal(after) || !after.Ended() {
 		t.Fatal("summary did not change at the end")
 	}
-	wantStats := Stats{LotCount: 2, BidCount: 3, Total: 400, FinalSeq: h.state.Seq}
+	wantStats := Stats{LotCount: 2, BidCount: 3, Total: 405, FinalSeq: h.state.Seq}
 	if after.Stats != wantStats || after.Winner != wantWinner {
 		t.Fatalf("summary = %+v, want stats %+v", after, wantStats)
 	}
@@ -129,5 +131,40 @@ func TestSummaryAndTable(t *testing.T) {
 	}
 	if TableOf(Auction{}) == nil {
 		t.Fatal("TableOf of no lots must be non-nil (it means: overwrite the autosave)")
+	}
+}
+
+// TestEndRequiresEmptyQueue: an auction cannot end while bids are pending (product rule
+// 2026-11-21: nothing carries over to the next auction), with or without a winner.
+func TestEndRequiresEmptyQueue(t *testing.T) {
+	h := newHarness(t)
+	a := h.addLot("A", 100)
+	h.do(streamer, AddPendingBid{Nickname: "v", Amount: 5})
+	h.do(streamer, AddPendingBid{Nickname: "w", Amount: 7})
+	for _, cmd := range []EndAuction{{WinnerLotID: &a.ID}, {}} {
+		before := h.state.Clone()
+		d, err := DecideCommand(h.state, cmd, h.ctx(streamer))
+		var de *Error
+		if !errors.As(err, &de) || de.Code != CodeQueueNotEmpty || de.Count != 2 || len(d.Events) != 0 || d.Autosave != nil {
+			t.Fatalf("%+v with 2 pending: err = %#v, decision %+v", cmd, err, d)
+		}
+		if !reflect.DeepEqual(before, h.state) {
+			t.Fatal("refusal changed the state")
+		}
+	}
+	h.do(streamer, PlacePendingBid{BidID: h.state.Pending[0].ID, LotID: a.ID})
+	if _, err := h.try(streamer, EndAuction{}); CodeOf(err) != CodeQueueNotEmpty || err.(*Error).Count != 1 {
+		t.Fatalf("1 pending: err = %v", err)
+	}
+	h.do(streamer, DeletePendingBid{BidID: h.state.Pending[0].ID})
+	h.do(streamer, EndAuction{WinnerLotID: &a.ID})
+	if h.state.Status != StatusEnded {
+		t.Fatal("not ended with an empty queue")
+	}
+	s := h.state.Clone()
+	s.Pending = []Bid{{ID: "x", Amount: 1, Source: SourceTwitch}}
+	s.BidCount++
+	if err := Check(s); err == nil {
+		t.Fatal("Check accepted an ended auction with pending bids")
 	}
 }

@@ -185,6 +185,10 @@ export interface ErrorBody {
    * Limit names the limit that was reached: bids, lots or saves (limit).
    */
   limit?: string;
+  /**
+   * Count is the number of pending bids that block ending the auction (queue_not_empty).
+   */
+  count?: number /* int */;
 }
 /**
  * Error codes shared by REST and WebSocket.
@@ -274,6 +278,10 @@ export const CodeHandleRequired = "handle_required"; // 403: pick a handle befor
  * Error codes shared by REST and WebSocket.
  */
 export const CodeBusy = "busy"; // 503 + Retry-After: retry with the same clientCmdId
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeQueueNotEmpty = "queue_not_empty"; // 409, with Count: place or delete pending bids before ending
 /**
  * Saves (§8.2).
  */

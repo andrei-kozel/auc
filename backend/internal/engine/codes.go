@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
@@ -56,6 +57,8 @@ func ErrorCode(err error) string {
 		return dto.CodeNotInvertible
 	case auction.CodeDependents:
 		return dto.CodeDependents
+	case auction.CodeQueueNotEmpty:
+		return dto.CodeQueueNotEmpty
 	}
 	return dto.CodeInternal
 }
@@ -65,16 +68,27 @@ func ErrorCode(err error) string {
 // generic message and must be logged by the caller.
 func ErrorResponse(err error) (int, dto.ErrorBody) {
 	code := ErrorCode(err)
-	body := dto.ErrorBody{Code: code, Message: err.Error()}
+	body := dto.ErrorBody{Code: code, Message: genericMessage[code]}
 	var (
 		conflict *ConflictError
 		live     *LiveAuctionExistsError
 		dep      *auction.DependentsError
 		de       *auction.Error
 	)
-	if errors.As(err, &de) {
+	switch {
+	case errors.As(err, &de):
+		// Domain messages name ids and rules only, never personal data or internals.
 		body.Message = de.Msg
 		body.Limit = de.Limit
+		if de.Code == auction.CodeQueueNotEmpty {
+			n := de.Count
+			body.Count = &n
+		}
+	case errors.Is(err, ErrBadRequest):
+		body.Message = strings.TrimPrefix(err.Error(), ErrBadRequest.Error()+": ")
+	}
+	if body.Message == "" {
+		body.Message = "request failed"
 	}
 	status := http.StatusInternalServerError
 	switch code {
@@ -84,7 +98,7 @@ func ErrorResponse(err error) (int, dto.ErrorBody) {
 		status = http.StatusNotFound
 	case dto.CodeForbidden, dto.CodeHandleRequired:
 		status = http.StatusForbidden
-	case dto.CodeNotFound, dto.CodeLimit, dto.CodeEnded, dto.CodeNotInvertible, dto.CodeLiveAuctionExists:
+	case dto.CodeNotFound, dto.CodeLimit, dto.CodeEnded, dto.CodeNotInvertible, dto.CodeLiveAuctionExists, dto.CodeQueueNotEmpty:
 		status = http.StatusConflict
 	case dto.CodeConflict:
 		status = http.StatusConflict
@@ -110,4 +124,20 @@ func ErrorResponse(err error) (int, dto.ErrorBody) {
 		body.Message = "you already have a live auction"
 	}
 	return status, body
+}
+
+// genericMessage is the message of every non-domain error: engine internals (error
+// strings such as "engine: not allowed") never reach clients (QA BUG-15). Clients
+// translate the code anyway.
+var genericMessage = map[string]string{
+	dto.CodeBadRequest:        "bad request",
+	dto.CodeAuctionNotFound:   "no such auction",
+	dto.CodeForbidden:         "not allowed",
+	dto.CodeHandleRequired:    "pick a handle first",
+	dto.CodeConflict:          "the auction changed; reload it",
+	dto.CodeLiveAuctionExists: "you already have a live auction",
+	dto.CodeBusy:              "try again",
+	dto.CodeUnavailable:       "try again",
+	dto.CodeRateLimited:       "too many table-wide commands; wait a moment",
+	dto.CodeInternal:          "internal error",
 }

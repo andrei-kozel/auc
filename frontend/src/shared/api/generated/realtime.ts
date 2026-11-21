@@ -33,6 +33,10 @@ export const MsgError = "error";
  */
 export const MsgSettings = "settings"; // the user's settings changed: refetch them
 /**
+ * Server → client message types.
+ */
+export const MsgAuction = "auction"; // one of the user's auctions was created or ended: auctionId, status
+/**
  * Error codes in `error` messages.
  */
 export const ErrCodeBadRequest = "bad_request";
@@ -115,6 +119,10 @@ export interface ServerMessage {
    * settings
    */
   version?: number /* int */;
+  /**
+   * auction (with auctionId): "live" when created, "ended" when it ended
+   */
+  status?: string;
   /**
    * error
    */

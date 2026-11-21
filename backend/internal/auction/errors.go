@@ -20,6 +20,7 @@ const (
 	CodeDependents    Code = "dependents"     // undo needs later events undone together
 
 	CodeUnknownCommand Code = "unknown_command" // DecodeCommand: no such wire type
+	CodeQueueNotEmpty  Code = "queue_not_empty" // auction.end while bids are pending; Error.Count = how many
 )
 
 // Limit names, set in Error.Limit when Code is CodeLimit.
@@ -33,6 +34,7 @@ type Error struct {
 	Code  Code
 	Msg   string
 	Limit string // which limit was hit (LimitBids, LimitLots) when Code is CodeLimit
+	Count int    // CodeQueueNotEmpty: number of pending bids
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("auction: %s: %s", e.Code, e.Msg) }

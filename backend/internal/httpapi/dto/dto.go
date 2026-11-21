@@ -23,6 +23,8 @@ type ErrorBody struct {
 	AuctionID string `json:"auctionId,omitempty"`
 	// Limit names the limit that was reached: bids, lots or saves (limit).
 	Limit string `json:"limit,omitempty"`
+	// Count is the number of pending bids that block ending the auction (queue_not_empty).
+	Count *int `json:"count,omitempty"`
 }
 
 // Error codes shared by REST and WebSocket.
@@ -51,6 +53,7 @@ const (
 	CodeLiveAuctionExists = "live_auction_exists" // 409, with AuctionID
 	CodeHandleRequired    = "handle_required"     // 403: pick a handle before creating an auction
 	CodeBusy              = "busy"                // 503 + Retry-After: retry with the same clientCmdId
+	CodeQueueNotEmpty     = "queue_not_empty"     // 409, with Count: place or delete pending bids before ending
 
 	// Saves (§8.2).
 	CodeSaveNameTaken = "save_name_taken" // 409

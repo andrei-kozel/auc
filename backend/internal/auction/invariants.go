@@ -12,7 +12,8 @@ import "fmt"
 //   - each lock is 1..9999 bp and all locks together stay below 10000 bp (100 %)
 //   - pending bids are positive, not placed by anyone, and are queue entries or paid bids
 //     (never plain manual bids); a negative bid is a manual correction in a lot
-//   - the timer fields match its state; an ended auction has a winner and an end time
+//   - the timer fields match its state; an ended auction has a winner, an end time and an
+//     empty pending queue
 func Check(s Auction) error {
 	lotIDs := map[string]bool{}
 	numbers := map[int]bool{}
@@ -85,6 +86,9 @@ func Check(s Auction) error {
 	}
 	if s.Status == StatusEnded && (s.Winner == nil || s.EndedAt.IsZero()) {
 		return fmt.Errorf("ended auction has no winner or end time")
+	}
+	if s.Status == StatusEnded && len(s.Pending) > 0 {
+		return fmt.Errorf("ended auction still has %d pending bids", len(s.Pending))
 	}
 	if s.Status == StatusLive && (s.Winner != nil || !s.EndedAt.IsZero()) {
 		return fmt.Errorf("live auction has a winner or end time")

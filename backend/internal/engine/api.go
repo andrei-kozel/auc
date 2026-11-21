@@ -72,6 +72,7 @@ func (e *Engine) Create(ctx context.Context, userID string, req dto.CreateAuctio
 		return dto.AuctionSummary{}, err
 	}
 	e.logger.Info("auction created", "auction", sum.ID, "streamer", userID)
+	e.auctionChanged(userID, sum.ID, auction.StatusLive)
 	return summaryFromState(sum), nil
 }
 
@@ -210,6 +211,9 @@ func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.C
 	return dto.CommandResult{}, ErrUnavailable
 }
 
+// selfParticipant is a user's own manual participant, cached per streamer and user.
+type selfParticipant struct{ id, nickname string }
+
 // placeholderParticipant stands in for participants during a precheck.
 const placeholderParticipant = "00000000-0000-7000-8000-000000000000"
 
@@ -255,7 +259,11 @@ func (e *Engine) prepare(ctx context.Context, a *actor, userID string, req dto.C
 	env.cmd = cmd
 	key := a.streamerID + "/" + userID
 	if v, ok := e.selfParticipants.Load(key); ok {
-		env.actorParticipantID = v.(string)
+		// The name goes along every time: this actor (a new auction, a restart) may not
+		// know the participant yet (QA BUG-01).
+		self := v.(selfParticipant)
+		env.actorParticipantID = self.id
+		env.names[self.id] = self.nickname
 		return env, nil
 	}
 	name, err := e.st.displayName(ctx, userID)
@@ -274,7 +282,7 @@ func (e *Engine) prepare(ctx context.Context, a *actor, userID string, req dto.C
 	if err != nil {
 		return nil, err
 	}
-	e.selfParticipants.Store(key, id)
+	e.selfParticipants.Store(key, selfParticipant{id: id, nickname: nick})
 	env.actorParticipantID = id
 	env.names[id] = nick
 	return env, nil
