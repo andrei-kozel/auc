@@ -1128,3 +1128,19 @@ Decisions I made that go beyond or against the brief, for the team lead / produc
 | OP-16 | Orphan participants | a command rejected after the participant upsert leaves a `participants` row with no bid; harmless, covered by erasure; a cleanup job can come with M5-10 retention | lead |
 | OP-17 | Chance rounding | chances are rounded per lot to 2 decimals and may not sum to exactly 100.00 % (same as the original) | product |
 | OP-18 | Auction statuses | ADR-0002 lists `draft/live/ended/archived`; M1 uses `live/ended` only | lead |
+
+## 12. Changes after code review and QA (2026-11-21)
+
+These amend the sections above; where they conflict, this section wins.
+
+| Area | Change |
+| --- | --- |
+| Ending (§2.5, M1-08) | Product owner: an auction cannot end while bids wait in the queue. `auction.end` (with a winner or `winnerLotId: null`) is refused with `queue_not_empty`, HTTP 409, and the number of waiting bids in the error body's `count`. Nothing carries over to the next auction. `winnerLotId` is a required key (`null` = end without a winner). |
+| Text input (§2.5) | Names, nicknames and messages refuse NUL, C0/C1 controls (messages keep line breaks), bidi overrides/isolates and names that are empty without invisible characters. Links must parse as http(s) with a host; `kind` is `[a-z0-9_-]{1,32}`. |
+| Lot names from bids | "New lot" pre-fills the name from the bid message; once the streamer confirms it, it is auction content like any typed lot name and stays in the event log. Listed for the M8 GDPR review. |
+| Hide amounts (§8.1) | Also hides chance percentages, chance bars and the leader card's amount — they reveal the standings. |
+| Rate limits (§4.9) | Per auction: `lots.clear` and `lots.replace` share a bucket (burst 10, then 1 per 3 s); `undo` has its own (burst 20, then 1 per s), and each successful clear/replace earns an undo credit so it can be undone. Over the limit: HTTP 429 `rate_limited`, never retried automatically by the client. |
+| Engine memory (§4.4) | The in-memory tail has a byte budget (16 MiB, at least 100 events kept); `reset` events keep no live JSON, so a resume across one gets a snapshot. `/verify` streams the replay. Idempotency entries expire by age (10 min), bounded at 20,000 per auction. |
+| WebSocket (§6.1) | New user message `{"type":"auction","auctionId","status":"live"\|"ended"}` sent to all the streamer's sockets on create and end. Subscribes are limited per socket (1/s, burst 8 → `error{rate_limited}`); send queues are bounded by bytes (8 MiB → close 4008) as well as count; at most 10 sockets per account (upgrade 429); sessions are re-checked on every ping, an ended session closes with 4401 (≤ ~55 s). A non-drain actor failure sends `error{unavailable}`; clients resubscribe with backoff. |
+| Client liveness (§7.1) | The server's heartbeat is a protocol ping the page cannot see, so after `heartbeatMs` of silence the client re-subscribes one auction with `afterSeq` and reconnects if nothing arrives within 10 s. Follow-up: an app-level `ping`/`pong` message would make this cheaper. |
+| Migrations (§3) | `00004_integrity.sql` (M0 review) may be applied before `00003_auctions.sql` on databases migrated from main first; goose runs with out-of-order allowed. The two are independent. |
