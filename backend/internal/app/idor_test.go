@@ -1,12 +1,15 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/cookiejar"
 	"testing"
+	"time"
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/realtime"
 )
 
 // asNewBrowser returns a client of the same app with an empty cookie jar.
@@ -62,9 +65,29 @@ func TestCrossUserAccessIsRefused(t *testing.T) {
 	if list := decode[dto.SaveList](t, bob.do("GET", "/api/v1/saves", nil, false)); len(list.Items) != 0 {
 		t.Errorf("bob sees saves: %+v", list)
 	}
+	// Over the socket: subscribing to Alice's auction is forbidden, and Alice's later
+	// commands send Bob nothing.
+	ws, err := bob.dialWS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := readWS(t, ws); m.Type != realtime.MsgHello {
+		t.Fatalf("first frame %+v", m)
+	}
+	sendWS(t, ws, realtime.ClientMessage{Type: realtime.MsgSubscribe, AuctionID: auc.ID})
+	if m := readWS(t, ws); m.Type != realtime.MsgError || m.Code != realtime.ErrCodeForbidden {
+		t.Fatalf("bob's subscribe = %+v, want forbidden", m)
+	}
+	wantStatus(t, alice.do("POST", "/api/v1/auctions/"+auc.ID+"/commands", command(auction.CmdLotAdd, 3, auction.AddLot{Name: "second secret"}), true), http.StatusOK)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, data, err := ws.Read(ctx); err == nil {
+		t.Fatalf("bob received a frame after alice's command: %s", data)
+	}
+
 	// Alice's data is unchanged.
 	st := decode[dto.AuctionState](t, alice.do("GET", "/api/v1/auctions/"+auc.ID, nil, false))
-	if len(st.Lots) != 1 || st.Lots[0].Name != "secret lot" {
+	if len(st.Lots) != 2 || st.Lots[0].Name != "secret lot" {
 		t.Fatalf("alice's auction changed: %+v", st.Lots)
 	}
 	if s := decode[dto.Save](t, alice.do("GET", "/api/v1/saves/"+save.ID, nil, false)); s.Name != "Alice save" {
