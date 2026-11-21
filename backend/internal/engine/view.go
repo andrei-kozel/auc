@@ -95,8 +95,8 @@ func meta(s *auction.Auction) dto.AuctionMeta {
 
 func winnerDTO(w auction.Winner) *dto.Winner {
 	return &dto.Winner{
-		LotID: w.LotID, LotName: w.LotName, Total: w.Total, Effective: w.Effective, Method: string(w.Method),
-		PoolTotal: w.PoolTotal, AtOrBelow: w.AtOrBelow, SpinSeq: w.SpinSeq,
+		LotID: w.LotID, LotName: w.LotName, Total: dto.JSSafe(w.Total), Effective: dto.JSSafe(w.Effective),
+		Method: string(w.Method), PoolTotal: dto.JSSafe(w.PoolTotal), AtOrBelow: dto.JSSafe(w.AtOrBelow), SpinSeq: w.SpinSeq,
 	}
 }
 
@@ -118,11 +118,11 @@ func summaryDTO(r summaryRow) dto.AuctionSummary {
 	}
 	if r.EndMethod != nil {
 		w := &dto.Winner{
-			LotID: r.WinnerLotID, LotName: r.WinnerName, Method: *r.EndMethod, Effective: r.WinnerEffective,
-			PoolTotal: r.WinnerPool, AtOrBelow: r.WinnerAtOrBelow, SpinSeq: r.WinnerSpinSeq,
+			LotID: r.WinnerLotID, LotName: r.WinnerName, Method: *r.EndMethod, Effective: dto.JSSafe(r.WinnerEffective),
+			PoolTotal: dto.JSSafe(r.WinnerPool), AtOrBelow: dto.JSSafe(r.WinnerAtOrBelow), SpinSeq: r.WinnerSpinSeq,
 		}
 		if r.WinnerTotal != nil {
-			w.Total = *r.WinnerTotal
+			w.Total = dto.JSSafe(*r.WinnerTotal)
 		}
 		out.Winner = w
 	}
