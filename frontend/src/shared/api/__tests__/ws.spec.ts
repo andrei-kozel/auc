@@ -143,6 +143,7 @@ const state = (seq: number): AuctionState => ({
   timer: { state: 'stopped', remainingMs: 600000, runMs: 0 },
   lots: [],
   pending: [],
+  spin: null,
   limits: { maxBids: 10000, maxLots: 2000 },
 })
 
@@ -858,5 +859,51 @@ describe('realtime client', () => {
     last().receive({ type: 'auction', auctionId: 'a2' }) // no status: ignored
     expect(onAuctionAnnounced).toHaveBeenCalledTimes(1)
     expect(onAuctionAnnounced).toHaveBeenCalledWith({ auctionId: 'a2', status: 'live' })
+  })
+  it('holds a connection without a subscription for user messages (M2 wheel)', () => {
+    const onWheel = vi.fn<(message: { version: number; spin?: unknown }) => void>()
+    const onOpen = vi.fn<() => void>()
+    const { client, sockets, last } = setup({ idleCloseMs: 5000, onWheel, onOpen })
+    const release = client.hold()
+    expect(sockets).toHaveLength(1)
+    last().open()
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(last().sent).toEqual([])
+
+    last().receive({ type: 'wheel', version: 3 })
+    expect(onWheel).toHaveBeenLastCalledWith({ version: 3 })
+    const spin = { id: 's1' } as unknown as LiveServerMessage['spin']
+    last().receive({ type: 'wheel', version: 3, spin })
+    expect(onWheel).toHaveBeenLastCalledWith({ version: 3, spin })
+    last().receive({ type: 'wheel' }) // no version: ignored
+    expect(onWheel).toHaveBeenCalledTimes(2)
+
+    // A reconnect reports the new socket open too (the own list refetches then).
+    last().serverClose(1006)
+    vi.advanceTimersByTime(30_000)
+    expect(sockets).toHaveLength(2)
+    last().open()
+    expect(onOpen).toHaveBeenCalledTimes(2)
+
+    release()
+    release() // idempotent
+    vi.advanceTimersByTime(4999)
+    expect(last().closedWith).toBeUndefined()
+    vi.advanceTimersByTime(1)
+    expect(last().closedWith).toEqual({ code: 1000, reason: undefined })
+    expect(client.status.value).toBe('idle')
+  })
+
+  it('keeps the socket while a hold remains after the last subscription goes', () => {
+    const { client, last } = setup({ idleCloseMs: 5000 })
+    const release = client.hold()
+    const stop = client.subscribe('a1', subscriber())
+    last().open()
+    stop()
+    vi.advanceTimersByTime(10_000)
+    expect(last().closedWith).toBeUndefined()
+    release()
+    vi.advanceTimersByTime(5000)
+    expect(last().closedWith).toBeDefined()
   })
 })

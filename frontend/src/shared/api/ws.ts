@@ -29,7 +29,15 @@ import {
   type ClientMessage,
   type CloseReason,
 } from './generated/realtime'
-import { MsgEvents, MsgSettings, MsgSnapshot, type AuctionState, type LiveEvent } from './contract'
+import {
+  MsgEvents,
+  MsgSettings,
+  MsgSnapshot,
+  MsgWheel,
+  type AuctionState,
+  type LiveEvent,
+  type Spin,
+} from './contract'
 import { api, isUnauthorized } from './http'
 
 export type ConnectionStatus =
@@ -70,6 +78,12 @@ export interface AuctionAnnouncement {
   status: 'live' | 'ended' | string
 }
 
+/** A `wheel` user message (M2): the own wheel list changed and/or a new own spin. */
+export interface WheelMessage {
+  version: number
+  spin?: Spin
+}
+
 /** Any message the server sends (M1 protocol, §6.1). */
 export interface LiveServerMessage {
   type: string
@@ -83,6 +97,8 @@ export interface LiveServerMessage {
   status?: string
   code?: string
   message?: string
+  /** wheel: a new own spin. */
+  spin?: Spin
 }
 
 export interface SubscribeOptions {
@@ -139,6 +155,10 @@ export interface RealtimeClientOptions {
   onSettingsChanged?: (version: number) => void
   /** One of the user's auctions was created or ended (`auction` message, from any tab). */
   onAuctionAnnounced?: (announcement: AuctionAnnouncement) => void
+  /** The own wheel list changed or was spun (`wheel` message, from any tab). */
+  onWheel?: (message: WheelMessage) => void
+  /** A socket opened (first connection or a reconnect): refetch what has no seq to resume. */
+  onOpen?: () => void
   /** Where exceptions thrown by subscriber callbacks go. Default: `reportError`. */
   reportError?: (error: unknown) => void
 }
@@ -154,6 +174,11 @@ export interface RealtimeClient {
     subscriber: AuctionSubscriber,
     options?: SubscribeOptions,
   ): () => void
+  /**
+   * Keeps a connection open without following an auction (user messages such as `wheel`, and
+   * the clock offset) until the returned function is called.
+   */
+  hold(): () => void
   /** Current server time (Unix ms), using the offset measured from `hello`. */
   serverNow(): number
   /** Server clock minus client clock (ms); 0 until the first `hello`. */
@@ -274,6 +299,10 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 
   const status = shallowRef<ConnectionStatus>('idle')
   const subs = new Map<string, Subscription>()
+  /** Holders that want the connection without a subscription (`hold()`). */
+  let holds = 0
+  /** Something wants a connection: a subscription or a hold. */
+  const wanted = () => subs.size > 0 || holds > 0
 
   let socket: WebSocketLike | undefined
   let socketOpen = false
@@ -379,7 +408,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
    */
   function dropDeadSocket(): void {
     closeSocket()
-    if (subs.size === 0) {
+    if (!wanted()) {
       clearIdle()
       unwatchNetwork()
       status.value = 'idle'
@@ -446,7 +475,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     }
     if (!socket) return
     closeSocket()
-    if (subs.size === 0) {
+    if (!wanted()) {
       clearIdle()
       unwatchNetwork()
       status.value = 'idle'
@@ -473,7 +502,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   function connect(): void {
     clearReconnect()
     if (socket || unauthorized) return
-    if (subs.size === 0) {
+    if (!wanted()) {
       status.value = 'idle'
       return
     }
@@ -491,6 +520,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
       status.value = 'open'
       startWatchdog()
       for (const sub of subs.values()) sendSubscribe(sub)
+      if (options.onOpen) safely(options.onOpen)
     }
     ws.onmessage = (event) => {
       if (socket === ws) handleMessage(event.data)
@@ -543,7 +573,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 
     if (code === CloseUnauthorized) return goUnauthorized()
     if (code === CloseForbidden) return goForbidden()
-    if (subs.size === 0) {
+    if (!wanted()) {
       unwatchNetwork()
       status.value = 'idle'
       return
@@ -579,7 +609,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     } catch {
       alive = true
     }
-    if (current !== generation || socket || unauthorized || subs.size === 0) return
+    if (current !== generation || socket || unauthorized || !wanted()) return
     if (alive) scheduleBackoff()
     else goUnauthorized()
   }
@@ -618,6 +648,13 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
         if (typeof message.version === 'number' && options.onSettingsChanged) {
           const version = message.version
           safely(() => options.onSettingsChanged?.(version))
+        }
+        return
+      case MsgWheel:
+        if (typeof message.version === 'number' && options.onWheel) {
+          const wheel: WheelMessage = { version: message.version }
+          if (message.spin && typeof message.spin === 'object') wheel.spin = message.spin
+          safely(() => options.onWheel?.(wheel))
         }
         return
       case MsgError: {
@@ -686,23 +723,41 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
       if (subs.get(auctionId) !== sub) return
       subs.delete(auctionId)
       if (socket && sub.sentOn === socket) send({ type: MsgUnsubscribe, auctionId })
-      if (subs.size > 0) return
-      clearReconnect()
-      if (socket) {
-        clearIdle()
-        idleTimer = setTimeout(() => {
-          idleTimer = undefined
-          if (subs.size > 0) return
-          closeSocket()
-          unwatchNetwork()
-          status.value = 'idle'
-        }, idleCloseMs)
-        return
-      }
-      // No socket: waiting for a backoff timer or a session check. Neither matters any more.
-      generation += 1
-      unwatchNetwork()
-      if (!unauthorized) status.value = 'idle'
+      releaseIfUnwanted()
+    }
+  }
+
+  /** Nothing wants the connection any more: close it after `idleCloseMs`. */
+  function releaseIfUnwanted(): void {
+    if (wanted()) return
+    clearReconnect()
+    if (socket) {
+      clearIdle()
+      idleTimer = setTimeout(() => {
+        idleTimer = undefined
+        if (wanted()) return
+        closeSocket()
+        unwatchNetwork()
+        status.value = 'idle'
+      }, idleCloseMs)
+      return
+    }
+    // No socket: waiting for a backoff timer or a session check. Neither matters any more.
+    generation += 1
+    unwatchNetwork()
+    if (!unauthorized) status.value = 'idle'
+  }
+
+  function hold(): () => void {
+    holds += 1
+    if (socketOpen) clearIdle()
+    else ensureConnected()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      holds -= 1
+      releaseIfUnwanted()
     }
   }
 
@@ -712,7 +767,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     attempt = 0
     if (socket) return
     clearReconnect()
-    if (subs.size === 0) {
+    if (!wanted()) {
       status.value = 'idle'
       return
     }
@@ -725,6 +780,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     clearReconnect()
     clearIdle()
     subs.clear()
+    holds = 0
     closeSocket()
     unwatchNetwork()
     unauthorized = false
@@ -735,6 +791,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   return {
     status: readonly(status),
     subscribe,
+    hold,
     serverNow: () => now() + offset,
     clockOffset: () => offset,
     reconnect,
@@ -746,6 +803,8 @@ let shared: RealtimeClient | undefined
 const settingsListeners = new Set<(version: number) => void>()
 const auctionListeners = new Set<(announcement: AuctionAnnouncement) => void>()
 const unauthorizedListeners = new Set<() => void>()
+const wheelListeners = new Set<(message: WheelMessage) => void>()
+const openListeners = new Set<() => void>()
 
 /** The tab's realtime client (created on first use; it connects only when something subscribes). */
 export function getRealtimeClient(): RealtimeClient {
@@ -757,6 +816,10 @@ export function getRealtimeClient(): RealtimeClient {
       for (const listener of settingsListeners) listener(version)
     },
     onAuctionAnnounced: emitAuctionAnnouncement,
+    onWheel: emitWheelMessage,
+    onOpen: () => {
+      for (const listener of openListeners) listener()
+    },
   })
   return shared
 }
@@ -803,4 +866,27 @@ export function onAuctionAnnounced(
 ): () => void {
   auctionListeners.add(listener)
   return () => auctionListeners.delete(listener)
+}
+
+/** Passes a `wheel` user message to every listener (the shared client calls this). */
+export function emitWheelMessage(message: WheelMessage): void {
+  for (const listener of wheelListeners) listener(message)
+}
+
+/**
+ * Calls `listener` on every `wheel` user message: the own wheel list changed (`version`) or was
+ * spun (`spin`), in any tab. Returns the function that removes it.
+ */
+export function onWheelMessage(listener: (message: WheelMessage) => void): () => void {
+  wheelListeners.add(listener)
+  return () => wheelListeners.delete(listener)
+}
+
+/**
+ * Calls `listener` whenever the tab's socket opens (the first time and after every reconnect),
+ * so state without a seq to resume (the own wheel list) can be refetched.
+ */
+export function onRealtimeOpen(listener: () => void): () => void {
+  openListeners.add(listener)
+  return () => openListeners.delete(listener)
 }

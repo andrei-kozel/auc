@@ -2,7 +2,16 @@
  * Builders for auction states used by tests and the dev fake (M1 design §9.2). Shapes follow
  * the contract (§6.3); values are plain and deterministic.
  */
-import type { AuctionMeta, AuctionState, Bid, Lot, LotHeader, Timer } from '@/shared/api/contract'
+import type {
+  AuctionMeta,
+  AuctionState,
+  Bid,
+  Lot,
+  LotHeader,
+  Spin,
+  Timer,
+} from '@/shared/api/contract'
+import { layoutSegments, stopPosOf } from '@/features/wheel/geometry'
 
 export const T0 = '2026-11-21T19:00:00Z'
 export const T0_MS = Date.parse(T0)
@@ -73,6 +82,7 @@ export function state(overrides: Partial<AuctionState> = {}): AuctionState {
     lots: [],
     pending: [],
     limits: { maxBids: 10_000, maxLots: 2_000 },
+    spin: null,
     ...overrides,
   }
 }
@@ -109,4 +119,49 @@ export function sampleState(): AuctionState {
       viewer('q-3', 'pixel_pete', 300, 'some indie horror idk, signalis?'),
     ],
   })
+}
+
+/**
+ * A spin over the given lots (auction wheel) as the server would send it: segments and stop
+ * position from the same layout rules (m2-design §2.3). `ticket` picks the winner.
+ */
+export function spin(
+  lots: readonly Pick<Lot, 'id' | 'name' | 'effective'>[],
+  ticket: number,
+  overrides: Partial<Spin> = {},
+): Spin {
+  const slots = lots
+    .filter((l) => l.effective > 0)
+    .map((l) => ({ key: l.id, name: l.name, weight: l.effective }))
+  const weights = slots.map((s) => s.weight)
+  const dividing = overrides.dividing ?? 1
+  const segments = layoutSegments(weights, dividing)
+  let start = 0
+  let winnerIndex = 0
+  for (let i = 0; i < weights.length; i++) {
+    const w = weights[i] ?? 0
+    if (ticket < start + w) {
+      winnerIndex = i
+      break
+    }
+    start += w
+  }
+  const winnerWeight = weights[winnerIndex] ?? 0
+  return {
+    id: `spin-${ticket}`,
+    seq: 1,
+    slots,
+    segments,
+    total: weights.reduce((a, b) => a + b, 0),
+    stopPos: stopPosOf(weights, segments, dividing, ticket),
+    winnerIndex,
+    atOrBelow: weights.filter((w) => w <= winnerWeight).reduce((a, b) => a + b, 0),
+    prevStopPos: 0,
+    prevTotal: 0,
+    startAtMs: T0_MS + 500,
+    durationMs: 12_000,
+    dividing,
+    current: true,
+    ...overrides,
+  }
 }

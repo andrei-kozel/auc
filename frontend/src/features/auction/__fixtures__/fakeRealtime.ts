@@ -16,6 +16,8 @@ export interface FakeRealtimeClient extends RealtimeClient {
   readonly subscriptions: Map<string, { subscriber: AuctionSubscriber; options?: SubscribeOptions }>
   /** Every subscribe call, in order (auction id and afterSeq). */
   readonly log: { auctionId: string; afterSeq?: number }[]
+  /** Open holds (`hold()` calls not yet released). */
+  readonly holds: number
   setStatus(status: ConnectionStatus): void
   setOffset(ms: number): void
   snapshot(auctionId: string, state: AuctionState): void
@@ -28,6 +30,7 @@ export function createFakeRealtime(now: () => number = () => Date.now()): FakeRe
   const subscriptions: FakeRealtimeClient['subscriptions'] = new Map()
   const log: FakeRealtimeClient['log'] = []
   let offset = 0
+  let holds = 0
 
   return {
     status: readonly(status),
@@ -42,6 +45,19 @@ export function createFakeRealtime(now: () => number = () => Date.now()): FakeRe
       return () => {
         if (subscriptions.get(auctionId) === entry) subscriptions.delete(auctionId)
       }
+    },
+    hold() {
+      holds += 1
+      status.value = 'open'
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        holds -= 1
+      }
+    },
+    get holds() {
+      return holds
     },
     serverNow: () => now() + offset,
     clockOffset: () => offset,

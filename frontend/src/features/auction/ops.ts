@@ -14,6 +14,7 @@ import {
   type Lot,
   type LotHeader,
   type Op,
+  type Spin,
   type Timer,
 } from '@/shared/api/contract'
 
@@ -27,6 +28,8 @@ export interface LiveAuction {
   lots: Record<string, Lot>
   pending: Bid[]
   limits: Limits
+  /** The latest spin of the auction wheel (M2), null before the first. */
+  spin: Spin | null
 }
 
 /** Thrown when an event does not follow the state's seq (the caller must resync). */
@@ -57,6 +60,8 @@ export function fromState(state: AuctionState): LiveAuction {
     lots,
     pending: [...(state.pending ?? [])],
     limits: state.limits,
+    // Absent from servers before M2.
+    spin: state.spin ?? null,
   }
 }
 
@@ -69,6 +74,7 @@ export function toState(live: LiveAuction): AuctionState {
     lots: live.lotOrder.map((id) => live.lots[id]).filter((lot): lot is Lot => lot !== undefined),
     pending: live.pending,
     limits: live.limits,
+    spin: live.spin,
   }
 }
 
@@ -90,6 +96,7 @@ class Draft {
   meta: AuctionMeta
   timer: Timer
   limits: Limits
+  spin: Spin | null
   private order: string[]
   private orderCopied = false
   private lots: Record<string, Lot>
@@ -104,6 +111,7 @@ class Draft {
     this.meta = base.meta
     this.timer = base.timer
     this.limits = base.limits
+    this.spin = base.spin
     this.order = base.lotOrder
     this.lots = base.lots
     this.pending = base.pending
@@ -150,6 +158,7 @@ class Draft {
     this.meta = next.meta
     this.timer = next.timer
     this.limits = next.limits
+    this.spin = next.spin
     this.order = next.lotOrder
     this.orderCopied = true
     this.lots = next.lots
@@ -277,6 +286,9 @@ class Draft {
       case 'reset':
         if (op.state) this.reset(op.state)
         return
+      case 'spin':
+        if (op.spin) this.spin = op.spin
+        return
       default:
         // An op from a newer server: ignore (the next snapshot corrects anything missed).
         return
@@ -291,7 +303,8 @@ class Draft {
       this.seq === this.base.seq &&
       this.meta === this.base.meta &&
       this.timer === this.base.timer &&
-      this.limits === this.base.limits
+      this.limits === this.base.limits &&
+      this.spin === this.base.spin
     )
       return this.base
     return {
@@ -302,6 +315,7 @@ class Draft {
       lots: this.lots,
       pending: this.pending,
       limits: this.limits,
+      spin: this.spin,
     }
   }
 }

@@ -107,6 +107,10 @@ export const useAuctionStore = defineStore('auction', () => {
   const isLive = computed(() => phase.value === 'live')
   /** The auction's meta (changes only on auction ops). */
   const meta = computed(() => live.value?.meta)
+  /** The latest spin of the auction wheel (M2; changes only on `spin` ops and snapshots). */
+  const spin = computed(() => live.value?.spin ?? null)
+  /** The auction timer (changes only on timer ops). */
+  const timer = computed(() => live.value?.timer)
 
   function lotById(lotId: string): Lot | undefined {
     return lotsById.value?.[lotId]
@@ -310,6 +314,8 @@ export const useAuctionStore = defineStore('auction', () => {
     pending,
     isLive,
     meta,
+    spin,
+    timer,
     chance,
     contributors,
     visibleLots,

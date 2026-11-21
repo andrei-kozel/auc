@@ -1,5 +1,5 @@
 /**
- * M1 API and realtime shapes (docs/architecture/m1-design.md §5, §6, §8) for the features.
+ * M1/M2 API and realtime shapes (m1-design.md §5, §6, §8; m2-design.md §7) for the features.
  *
  * Thin adapter over the generated types: everything the backend already generates (tygo,
  * `./generated/`) is re-exported from there; only the wire-type → payload map, a few narrow
@@ -51,6 +51,41 @@ export {
 } from './generated/dto'
 export { MsgEvents, MsgSettings, MsgSnapshot } from './generated/realtime'
 
+// ── Wheel (M2, m2-design §7) ────────────────────────────────────────────────────────────
+
+export type {
+  CenterImage,
+  OwnSpinRequest,
+  OwnWheel,
+  OwnWheelWrite,
+  Spin,
+  WheelDuration,
+  WheelSegment,
+  WheelSettings,
+  WheelSlot,
+} from './generated/dto'
+export type { WheelItem } from './generated/commands'
+export {
+  CodeSpinInProgress,
+  CodeSpinStale,
+  CodeTimerRunning,
+  CodeWheelEmpty,
+} from './generated/dto'
+export { MsgWheel } from './generated/realtime'
+
+/** Built-in centre images (m2-design §7.2), in picker order. */
+export const CenterImageBuiltins = ['logo', 'star', 'crown', 'gift', 'trophy', 'dice'] as const
+export type CenterImageBuiltin = (typeof CenterImageBuiltins)[number]
+
+/** Domain limits (m2-design §2.1); the server checks them again. */
+export const MinSpinMs = 1_000
+export const MaxSpinMs = 60_000
+export const MaxDividing = 8
+export const DivideMinShareBP = 1_000
+export const MaxWheelTotal = Number.MAX_SAFE_INTEGER
+export const MaxWheelItems = 2_000
+export const MaxCenterImageUrlLength = 2_048
+
 export type TimerState = 'stopped' | 'running' | 'paused'
 export type QueueSort = 'oldest' | 'newest' | 'lowest' | 'highest'
 export type LotSort = 'amount' | 'number'
@@ -100,6 +135,8 @@ export interface CommandPayloads {
   'auction.rename': cmd.RenameAuction
   'auction.setType': cmd.SetAuctionType
   'auction.end': cmd.EndAuction
+  'wheel.spin': cmd.WheelSpin
+  'wheel.confirm': cmd.WheelConfirm
   undo: cmd.Undo
 }
 

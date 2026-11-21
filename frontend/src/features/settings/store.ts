@@ -1,6 +1,6 @@
 /**
- * The streamer's server-side settings (M1 design §8.1): timer rules, auction display and
- * custom auction types. Loaded once, refetched when another tab or browser changes them (the
+ * The streamer's server-side settings (M1 design §8.1): timer rules, auction display,
+ * custom auction types and the wheel (M2 design §7.2). Loaded once, refetched when another tab or browser changes them (the
  * `settings` realtime message), saved with optimistic concurrency on `version`.
  */
 import { defineStore } from 'pinia'
@@ -30,6 +30,11 @@ export function defaultSettings(): Settings {
       lotSort: 'amount',
     },
     auctionTypes: [],
+    wheel: {
+      duration: { mode: 'fixed', fixedMs: 12_000, minMs: 8_000, maxMs: 16_000 },
+      dividing: 1,
+      centerImage: { kind: 'builtin', builtin: 'logo' },
+    },
   }
 }
 
