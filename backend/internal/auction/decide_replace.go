@@ -1,10 +1,5 @@
 package auction
 
-import (
-	"strings"
-	"unicode/utf8"
-)
-
 // Clear all, load and import (M1-10). One LotsReplaced event removes and/or appends lots;
 // paid bids and queue entries of removed lots go back to the queue, other manual bids are
 // discarded, and a loaded lot's amount becomes one manual bid by the loading user.
@@ -113,29 +108,6 @@ func savedLot(s *Auction, sl SavedLot, i int) (Lot, error) {
 		Number: s.NextLotNumber + i, Name: name, Type: s.Type, Links: links,
 		Pinned: sl.Pinned, LockedBP: cloneBP(sl.LockedBP), Bids: []Bid{},
 	}, nil
-}
-
-// cleanLinks accepts at most MaxLinksPerLot http(s) links with a short kind.
-func cleanLinks(in []Link) ([]Link, error) {
-	if len(in) == 0 {
-		return nil, nil
-	}
-	if len(in) > MaxLinksPerLot {
-		return nil, errorf(CodeInvalid, "more than %d links", MaxLinksPerLot)
-	}
-	out := make([]Link, len(in))
-	for i, l := range in {
-		lower := strings.ToLower(l.URL)
-		if !utf8.ValidString(l.URL) || len(l.URL) > MaxLinkURLLen ||
-			!(strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://")) {
-			return nil, errorf(CodeInvalid, "link %d must be an http(s) URL of at most %d bytes", i+1, MaxLinkURLLen)
-		}
-		if k := string(l.Kind); k == "" || len(k) > 32 || !utf8.ValidString(k) {
-			return nil, errorf(CodeInvalid, "link %d has an invalid kind", i+1)
-		}
-		out[i] = l
-	}
-	return out, nil
 }
 
 // decideReplaceLotsInverse undoes a LotsReplaced: it removes the lots the original added and

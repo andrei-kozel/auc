@@ -4,7 +4,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 // BuiltinTypes are the built-in auction types; labels come from the client's i18n.
@@ -67,21 +66,6 @@ func cleanType(typ, label string) (AuctionType, error) {
 		return AuctionType{}, err
 	}
 	return AuctionType{Type: typ, TypeLabel: l}, nil
-}
-
-// cleanText trims s and checks it is valid UTF-8, not empty and at most max runes.
-func cleanText(what, s string, max int) (string, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "", errorf(CodeInvalid, "%s is empty", what)
-	}
-	if !utf8.ValidString(s) {
-		return "", errorf(CodeInvalid, "%s is not valid UTF-8", what)
-	}
-	if utf8.RuneCountInString(s) > max {
-		return "", errorf(CodeInvalid, "%s is longer than %d characters", what, max)
-	}
-	return s, nil
 }
 
 // --- auction settings (M1-09) -------------------------------------------------------------

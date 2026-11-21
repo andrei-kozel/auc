@@ -1,10 +1,5 @@
 package auction
 
-import (
-	"strings"
-	"unicode/utf8"
-)
-
 // Lot and pending-queue commands of M1-02 that are not in decide.go.
 
 func decideSetLotAmount(s *Auction, c SetLotAmount, ctx DecideContext) ([]Payload, error) {
@@ -60,18 +55,6 @@ func decideAddPendingBid(s *Auction, c AddPendingBid, ctx DecideContext) ([]Payl
 		CreatedAt: ctx.Now, FromQueue: true,
 	}
 	return []Payload{BidQueued{Bid: bid, Index: len(s.Pending)}}, nil
-}
-
-// cleanMessage trims a queue entry's message; it may be empty.
-func cleanMessage(m string) (string, error) {
-	m = strings.TrimSpace(m)
-	if !utf8.ValidString(m) {
-		return "", errorf(CodeInvalid, "message is not valid UTF-8")
-	}
-	if utf8.RuneCountInString(m) > MaxMessageLength {
-		return "", errorf(CodeInvalid, "message is longer than %d characters", MaxMessageLength)
-	}
-	return m, nil
 }
 
 func decidePlacePendingBid(s *Auction, c PlacePendingBid, ctx DecideContext) ([]Payload, error) {

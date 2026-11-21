@@ -1,11 +1,6 @@
 package auction
 
-import (
-	"strings"
-	"time"
-	"unicode"
-	"unicode/utf8"
-)
+import "time"
 
 // AnonymousNickname is the display name of an empty typed nickname (and of erased participants).
 const AnonymousNickname = "Anonymous"
@@ -25,26 +20,6 @@ type BidText struct {
 	ParticipantID string
 	Message       string
 	ReceivedAt    time.Time
-}
-
-// NormalizeNickname cleans a typed nickname: trimmed, inner whitespace collapsed to one
-// space, at most MaxNicknameLength runes; an empty name becomes "Anonymous". The key is the
-// participant key of a typed name ("name:" + lower case).
-func NormalizeNickname(raw string) (display, key string, err error) {
-	if !utf8.ValidString(raw) {
-		return "", "", errorf(CodeInvalid, "nickname is not valid UTF-8")
-	}
-	display = strings.Join(strings.Fields(raw), " ")
-	if strings.ContainsFunc(display, unicode.IsControl) {
-		return "", "", errorf(CodeInvalid, "nickname contains control characters")
-	}
-	if utf8.RuneCountInString(display) > MaxNicknameLength {
-		return "", "", errorf(CodeInvalid, "nickname is longer than %d characters", MaxNicknameLength)
-	}
-	if display == "" {
-		display = AnonymousNickname
-	}
-	return display, "name:" + strings.ToLower(display), nil
 }
 
 // UserParticipantKey is the participant key of a user's own manual bids.
