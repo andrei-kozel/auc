@@ -36,6 +36,8 @@ export function commands(requests: RecordedRequest[]) {
     })
 }
 
+const mountedBoards: { unmount: () => void }[] = []
+
 /** Mounts the board on a live auction (sample state unless given). */
 export async function mountBoard(
   options: {
@@ -59,6 +61,7 @@ export async function mountBoard(
     ...options.routes,
   })
   const mounted = await mountView(AuctionBoardView, '/', { me, locale: options.locale })
+  mountedBoards.push(mounted.wrapper)
   await flushPromises()
   fake.snapshot(state.auction.id, state)
   await flushPromises()
@@ -66,6 +69,7 @@ export async function mountBoard(
 }
 
 export function cleanup() {
+  for (const wrapper of mountedBoards.splice(0)) wrapper.unmount()
   setRealtimeClient(undefined)
   document.body.innerHTML = ''
 }

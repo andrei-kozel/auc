@@ -10,6 +10,10 @@ import { SettingsConflictError, useSettingsStore } from './store'
 import DurationField from './components/DurationField.vue'
 import SettingRow from './components/SettingRow.vue'
 import AuctionTypesSection from './components/AuctionTypesSection.vue'
+import AppearanceSection from './components/AppearanceSection.vue'
+import HotkeysSection from './components/HotkeysSection.vue'
+import { useAuthStore } from '@/features/auth/store'
+import { RouterLink } from 'vue-router'
 
 /**
  * /settings (design 7, M1-03/05/09/11). Server settings are edited as a draft and saved with
@@ -19,6 +23,7 @@ const { t } = useI18n()
 const fmt = useFormat()
 const toast = useToast()
 const store = useSettingsStore()
+const auth = useAuthStore()
 
 const second = 1000
 const minute = 60 * second
@@ -46,6 +51,9 @@ const toc = computed(() => [
   { id: 'timer', label: t('settings.timer.title') },
   { id: 'display', label: t('settings.display.title') },
   { id: 'types', label: t('auctionTypesSettings.title') },
+  { id: 'appearance', label: t('appearance.title') },
+  { id: 'hotkeys', label: t('hotkeys.title') },
+  { id: 'account', label: t('accountSettings.title') },
 ])
 
 const lotSortOptions = computed(() => [
@@ -271,6 +279,31 @@ onMounted(reload)
               }}</AButton>
             </div>
           </template>
+
+          <section id="appearance" class="settings__card" aria-labelledby="settings-appearance">
+            <h2 id="settings-appearance" class="settings__h2">{{ t('appearance.title') }}</h2>
+            <AppearanceSection />
+          </section>
+
+          <section id="hotkeys" class="settings__card" aria-labelledby="settings-hotkeys">
+            <h2 id="settings-hotkeys" class="settings__h2">{{ t('hotkeys.title') }}</h2>
+            <HotkeysSection />
+          </section>
+
+          <section id="account" class="settings__card" aria-labelledby="settings-account">
+            <h2 id="settings-account" class="settings__h2">{{ t('accountSettings.title') }}</h2>
+            <p>
+              {{
+                t('accountSettings.signedInAs', {
+                  name: auth.me?.user.displayName ?? '',
+                  handle: auth.me?.streamer?.handle ?? '',
+                })
+              }}
+            </p>
+            <RouterLink to="/account" class="settings__link">{{
+              t('accountSettings.manage')
+            }}</RouterLink>
+          </section>
         </div>
       </div>
     </div>
@@ -340,6 +373,12 @@ onMounted(reload)
   padding-bottom: var(--space-3);
   font-family: var(--font-display);
   font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+.settings__link {
+  margin-top: var(--space-2);
+  color: var(--color-accent-fg);
   font-weight: var(--font-weight-semibold);
 }
 

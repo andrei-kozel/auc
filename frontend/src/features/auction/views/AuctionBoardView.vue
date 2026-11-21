@@ -26,6 +26,7 @@ import LotTools from '../components/LotTools.vue'
 import { useCommand } from '../useCommand'
 import { useFormat } from '@/shared/i18n/format'
 import { commandErrorMessage } from '../commandErrors'
+import { useHotkeys } from '@/features/settings/useHotkeys'
 
 const { t } = useI18n()
 const store = useAuctionStore()
@@ -60,6 +61,17 @@ const visible = computed(() =>
 )
 const sortedQueue = computed(() => store.sortedPending(display.value.queueSort))
 const winner = computed(() => store.live?.meta.winner)
+
+useHotkeys({
+  timerToggle: () => timerPanel.value?.toggle(),
+  timerReset: () => timerPanel.value?.reset(),
+  timerPlus: () => timerPanel.value?.add(1),
+  timerMinus: () => timerPanel.value?.add(-1),
+  timerDouble: () => timerPanel.value?.add(2),
+  focusAddLot: () => addLotForm.value?.focus(),
+  focusSearch: () => searchInput.value?.focus(),
+  focusQueue: () => void queue.value?.focusAdd(),
+})
 
 function openBids(lotId: string) {
   bidsLotId.value = lotId
