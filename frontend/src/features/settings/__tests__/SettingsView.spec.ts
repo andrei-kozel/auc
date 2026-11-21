@@ -1,0 +1,79 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { useToast } from '@/shared/ui'
+import { json, lastOf, mockApi } from '@/__tests__/fetchMock'
+import { mountView } from '@/__tests__/mountView'
+import type { Me } from '@/shared/api/generated/dto'
+import SettingsView from '../SettingsView.vue'
+import { defaultSettings } from '../store'
+
+const me: Me = {
+  user: { id: 'u-1', displayName: 'Carlic', role: 'user' },
+  streamer: { handle: 'carlic_live' },
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  useToast().clearAll()
+  document.body.innerHTML = ''
+})
+
+describe('SettingsView', () => {
+  it('edits timer and display settings and saves them with the version', async () => {
+    const { requests } = mockApi({
+      'GET /api/v1/settings': () => json(200, { ...defaultSettings(), version: 3 }),
+      'PUT /api/v1/settings': (r) => json(200, { ...(r.body as object), version: 4 }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    expect(wrapper.find('[data-test="settings-save"]').exists()).toBe(false)
+
+    await wrapper.get('input[data-test="settings-step"]').setValue('0:30')
+    await wrapper.get('[data-test="settings-extendOnNewLot"] button').trigger('click')
+    await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="settings-save"]').trigger('click')
+    await flushPromises()
+
+    const put = requests.find((r) => r.method === 'PUT')?.body as ReturnType<typeof defaultSettings>
+    expect(put.version).toBe(3)
+    expect(put.timer.stepMs).toBe(30_000)
+    expect(put.timer.extendOnNewLot).toEqual({ enabled: true, ms: 30_000 })
+    expect(put.display.pinning).toBe(false)
+    expect(lastOf(useToast().toasts)?.message).toBe('Settings saved.')
+    expect(wrapper.find('[data-test="settings-save"]').exists()).toBe(false)
+  })
+
+  it('blocks saving while a duration is invalid', async () => {
+    const { requests } = mockApi({
+      'GET /api/v1/settings': () => json(200, defaultSettings()),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    await wrapper.get('input[data-test="settings-initial"]').setValue('25:00:00')
+    await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Between 0:01 and 24:00:00.')
+    await wrapper.get('[data-test="settings-save"]').trigger('click')
+    await flushPromises()
+    expect(requests.some((r) => r.method === 'PUT')).toBe(false)
+  })
+
+  it('reloads and explains a version conflict', async () => {
+    let gets = 0
+    mockApi({
+      'GET /api/v1/settings': () => {
+        gets += 1
+        return json(200, { ...defaultSettings(), version: gets })
+      },
+      'PUT /api/v1/settings': () => json(409, { code: 'conflict', message: 'stale', seq: 2 }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    await wrapper.get('[data-test="settings-pinning"] button').trigger('click')
+    await wrapper.get('[data-test="settings-save"]').trigger('click')
+    await flushPromises()
+    expect(lastOf(useToast().toasts)?.message).toContain('changed in another tab')
+    expect(wrapper.find('[data-test="settings-save"]').exists()).toBe(false)
+  })
+})

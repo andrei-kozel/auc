@@ -17,6 +17,7 @@ import BoardSummary from '../components/BoardSummary.vue'
 import AddLotForm from '../components/AddLotForm.vue'
 import LotTable from '../components/LotTable.vue'
 import BidQueue from '../components/BidQueue.vue'
+import TimerPanel from '../components/TimerPanel.vue'
 import LotBidsDialog from '../components/LotBidsDialog.vue'
 import MergeLotsDialog from '../components/MergeLotsDialog.vue'
 import { useCommand } from '../useCommand'
@@ -40,6 +41,7 @@ const mergeOpen = ref(false)
 const addLotForm = ref<InstanceType<typeof AddLotForm>>()
 const searchInput = ref<InstanceType<typeof AInput>>()
 const queue = ref<InstanceType<typeof BidQueue>>()
+const timerPanel = ref<InstanceType<typeof TimerPanel>>()
 
 const display = computed(() => settingsStore.settings.display)
 const readonly = computed(() => store.phase !== 'live')
@@ -242,6 +244,14 @@ onBeforeUnmount(() => {
           </section>
 
           <aside class="board__side">
+            <TimerPanel
+              ref="timerPanel"
+              :timer="store.live.timer"
+              :step-ms="settingsStore.settings.timer.stepMs"
+              :initial-ms="settingsStore.settings.timer.initialMs"
+              :show-total-time="settingsStore.settings.timer.showTotalTime"
+              :readonly="readonly"
+            />
             <BidQueue
               ref="queue"
               :bids="sortedQueue"

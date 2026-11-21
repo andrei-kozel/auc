@@ -14,6 +14,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresStreamer: true },
   },
   {
+    path: '/settings',
+    name: 'settings',
+    component: () => import('@/features/settings/SettingsView.vue'),
+    meta: { requiresStreamer: true },
+  },
+  {
     path: '/login',
     name: 'login',
     component: () => import('@/features/auth/views/LoginView.vue'),

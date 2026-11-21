@@ -1,0 +1,379 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ABanner, AButton, ASelect, ASkeleton, ASwitch, useToast } from '@/shared/ui'
+import { MaxTimerMs, type Settings } from '@/shared/api/contract'
+import AppShell from '@/features/shell/AppShell.vue'
+import { commandErrorMessage } from '@/features/auction/commandErrors'
+import { useFormat } from '@/shared/i18n/format'
+import { SettingsConflictError, useSettingsStore } from './store'
+import DurationField from './components/DurationField.vue'
+import SettingRow from './components/SettingRow.vue'
+
+/**
+ * /settings (design 7, M1-03/05/09/11). Server settings are edited as a draft and saved with
+ * their version; appearance and hotkeys apply at once and stay in this browser.
+ */
+const { t } = useI18n()
+const fmt = useFormat()
+const toast = useToast()
+const store = useSettingsStore()
+
+const second = 1000
+const minute = 60 * second
+const draft = ref<Settings>(structuredClone(store.settings) as Settings)
+const invalid = reactive(new Set<string>())
+
+const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(store.settings))
+
+watch(
+  () => store.settings,
+  (next) => {
+    if (!dirty.value || draft.value.version !== next.version)
+      draft.value = structuredClone(next) as Settings
+  },
+)
+
+function valid(field: string, ok: boolean) {
+  if (ok) invalid.delete(field)
+  else invalid.add(field)
+}
+
+const toc = computed(() => [
+  { id: 'timer', label: t('settings.timer.title') },
+  { id: 'display', label: t('settings.display.title') },
+])
+
+const lotSortOptions = computed(() => [
+  { value: 'amount', label: t('settings.display.lotSortAmount') },
+  { value: 'number', label: t('settings.display.lotSortNumber') },
+])
+const queueSortOptions = computed(() => [
+  { value: 'oldest', label: t('queue.sortOldest') },
+  { value: 'newest', label: t('queue.sortNewest') },
+  { value: 'lowest', label: t('queue.sortLowest') },
+  { value: 'highest', label: t('queue.sortHighest') },
+])
+
+const extendRules = computed(() => [
+  { key: 'extendOnNewLot' as const, label: t('settings.timer.extendNewLot') },
+  { key: 'extendOnLeaderChange' as const, label: t('settings.timer.extendLeader') },
+  { key: 'extendOnBid' as const, label: t('settings.timer.extendBid') },
+])
+
+async function save() {
+  if (invalid.size > 0) {
+    toast.show({ message: t('settings.fixErrors'), tone: 'danger' })
+    return
+  }
+  const next = draft.value
+  try {
+    await store.update((target) => {
+      target.timer = next.timer
+      target.display = next.display
+      target.auctionTypes = next.auctionTypes
+    })
+    draft.value = structuredClone(store.settings) as Settings
+    toast.show({ message: t('settings.saved'), tone: 'success' })
+  } catch (error) {
+    if (error instanceof SettingsConflictError) {
+      draft.value = structuredClone(store.settings) as Settings
+      toast.show({ message: t('settings.conflict'), tone: 'danger', duration: 10000 })
+    } else {
+      toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
+    }
+  }
+}
+
+function discard() {
+  draft.value = structuredClone(store.settings) as Settings
+  invalid.clear()
+}
+
+function reload() {
+  void store.load().catch(() => {})
+}
+
+onMounted(reload)
+</script>
+
+<template>
+  <AppShell>
+    <div class="settings">
+      <header class="settings__header">
+        <h1 class="a-text-h1">{{ t('settings.title') }}</h1>
+        <p class="settings__lead">{{ t('settings.lead') }}</p>
+      </header>
+
+      <div class="settings__layout">
+        <nav class="settings__toc" :aria-label="t('settings.sections')">
+          <a v-for="item in toc" :key="item.id" :href="`#${item.id}`" class="settings__toc-link">{{
+            item.label
+          }}</a>
+        </nav>
+
+        <div class="settings__content">
+          <ABanner v-if="store.status === 'error'" tone="danger">
+            {{ t('settings.loadFailed') }}
+            <template #actions>
+              <AButton variant="secondary" size="sm" @click="reload">{{
+                t('common.retry')
+              }}</AButton>
+            </template>
+          </ABanner>
+          <section
+            v-if="store.status === 'loading' || store.status === 'idle'"
+            class="settings__card"
+            aria-busy="true"
+            :aria-label="t('settings.loading')"
+          >
+            <ASkeleton v-for="n in 5" :key="n" shape="block" height="44px" />
+          </section>
+
+          <template v-else>
+            <section id="timer" class="settings__card" aria-labelledby="settings-timer">
+              <h2 id="settings-timer" class="settings__h2">{{ t('settings.timer.title') }}</h2>
+              <SettingRow :title="t('settings.timer.initial')">
+                <DurationField
+                  v-model="draft.timer.initialMs"
+                  :label="t('settings.timer.initial')"
+                  hide-label
+                  :hint="t('settings.timer.initialHint')"
+                  :min-ms="second"
+                  :max-ms="MaxTimerMs"
+                  data-test="settings-initial"
+                  @valid="(ok) => valid('initialMs', ok)"
+                />
+              </SettingRow>
+              <SettingRow :title="t('settings.timer.step')">
+                <DurationField
+                  v-model="draft.timer.stepMs"
+                  :label="t('settings.timer.step')"
+                  hide-label
+                  :hint="t('settings.timer.stepHint')"
+                  :min-ms="second"
+                  :max-ms="60 * minute"
+                  data-test="settings-step"
+                  @valid="(ok) => valid('stepMs', ok)"
+                />
+              </SettingRow>
+              <SettingRow v-for="rule in extendRules" :key="rule.key">
+                <div class="settings__extend">
+                  <ASwitch
+                    v-model="draft.timer[rule.key].enabled"
+                    :label="rule.label"
+                    :description="t('settings.timer.extendHint')"
+                    :data-test="`settings-${rule.key}`"
+                  />
+                  <div class="settings__extend-ms">
+                    <DurationField
+                      v-model="draft.timer[rule.key].ms"
+                      :label="`${rule.label}: ${t('settings.timer.extendBy')}`"
+                      :min-ms="second"
+                      :max-ms="10 * minute"
+                      :disabled="!draft.timer[rule.key].enabled"
+                      @valid="(ok) => valid(rule.key, ok)"
+                    />
+                  </div>
+                </div>
+              </SettingRow>
+              <SettingRow :title="t('settings.timer.skipAbove')">
+                <DurationField
+                  v-model="draft.timer.skipAboveMs"
+                  :label="t('settings.timer.skipAbove')"
+                  hide-label
+                  :hint="t('settings.timer.skipAboveHint')"
+                  :min-ms="0"
+                  :max-ms="MaxTimerMs"
+                  @valid="(ok) => valid('skipAboveMs', ok)"
+                />
+              </SettingRow>
+              <SettingRow>
+                <ASwitch
+                  v-model="draft.timer.showTotalTime"
+                  :label="t('settings.timer.showTotal')"
+                  :description="t('settings.timer.showTotalHint')"
+                />
+              </SettingRow>
+            </section>
+
+            <section id="display" class="settings__card" aria-labelledby="settings-display">
+              <h2 id="settings-display" class="settings__h2">{{ t('settings.display.title') }}</h2>
+              <SettingRow>
+                <ASwitch
+                  v-model="draft.display.showChances"
+                  :label="t('settings.display.showChances')"
+                  :description="t('settings.display.showChancesHint')"
+                  data-test="settings-show-chances"
+                />
+              </SettingRow>
+              <SettingRow>
+                <ASwitch
+                  v-model="draft.display.hideAmounts"
+                  :label="t('settings.display.hideAmounts')"
+                  :description="t('settings.display.hideAmountsHint')"
+                />
+              </SettingRow>
+              <SettingRow>
+                <ASwitch
+                  v-model="draft.display.pinning"
+                  :label="t('settings.display.pinning')"
+                  :description="t('settings.display.pinningHint')"
+                  data-test="settings-pinning"
+                />
+              </SettingRow>
+              <SettingRow :title="t('settings.display.lotSort')">
+                <ASelect
+                  v-model="draft.display.lotSort"
+                  :label="t('settings.display.lotSort')"
+                  hide-label
+                  :options="lotSortOptions"
+                  size="sm"
+                />
+              </SettingRow>
+              <SettingRow :title="t('settings.display.queueSort')">
+                <ASelect
+                  v-model="draft.display.queueSort"
+                  :label="t('settings.display.queueSort')"
+                  hide-label
+                  :options="queueSortOptions"
+                  size="sm"
+                />
+              </SettingRow>
+            </section>
+
+            <div
+              v-if="dirty"
+              class="settings__savebar"
+              role="region"
+              :aria-label="t('settings.unsaved')"
+            >
+              <p>{{ t('settings.unsaved') }}</p>
+              <AButton variant="ghost" :disabled="store.saving" @click="discard">{{
+                t('settings.discard')
+              }}</AButton>
+              <AButton :loading="store.saving" data-test="settings-save" @click="save">{{
+                t('settings.save')
+              }}</AButton>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+  </AppShell>
+</template>
+
+<style scoped>
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.settings__lead {
+  margin-top: var(--space-1);
+  color: var(--color-text-2);
+}
+
+.settings__layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-5);
+}
+
+.settings__toc {
+  position: sticky;
+  top: var(--space-5);
+  display: flex;
+  flex: 0 0 200px;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.settings__toc-link {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-2);
+  font-weight: var(--font-weight-semibold);
+  text-decoration: none;
+}
+
+.settings__toc-link:hover {
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.settings__content {
+  display: flex;
+  flex: 1 1 560px;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.settings__card {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+  scroll-margin-top: var(--space-5);
+}
+
+.settings__h2 {
+  padding-bottom: var(--space-3);
+  font-family: var(--font-display);
+  font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+.settings__extend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3) var(--space-6);
+}
+
+.settings__extend > :first-child {
+  flex: 1 1 280px;
+}
+
+.settings__extend-ms {
+  flex: 0 1 300px;
+}
+
+.settings__savebar {
+  position: sticky;
+  bottom: var(--space-4);
+  z-index: var(--z-sticky);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-banner);
+  border: 1px solid var(--color-accent);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-2);
+}
+
+.settings__savebar p {
+  flex: 1 1 auto;
+}
+
+@media (max-width: 640px) {
+  .settings__toc {
+    position: static;
+    flex: 1 1 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .settings__card {
+    padding: var(--space-4);
+  }
+}
+</style>
