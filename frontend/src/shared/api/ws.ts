@@ -238,13 +238,29 @@ function defaultUrl(): string {
   return `${protocol === 'https:' ? 'wss:' : 'ws:'}//${host}/ws`
 }
 
+/** How long the default session check may take before it counts as a network failure (ms). */
+export const sessionCheckTimeoutMs = { value: 10_000 }
+
 async function defaultCheckSession(): Promise<boolean> {
+  // A hanging request must not stall reconnecting: give up (and retry with backoff) after a while.
+  const controller = new AbortController()
+  const timer = setTimeout(
+    () => controller.abort(new DOMException('session check timed out', 'TimeoutError')),
+    sessionCheckTimeoutMs.value,
+  )
   try {
-    await api.get('/api/v1/me')
+    await api.get('/api/v1/me', { signal: controller.signal })
     return true
   } catch (error) {
     return !isUnauthorized(error)
+  } finally {
+    clearTimeout(timer)
   }
+}
+
+/** The browser says there is no network: dialing would only fail. */
+function offline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false
 }
 
 function defaultReportError(error: unknown): void {
@@ -285,7 +301,14 @@ interface Subscription {
   lastSeq: number | undefined
   /** The socket the subscribe message went out on, if any. */
   sentOn: WebSocketLike | undefined
+  /** When this subscription last re-subscribed for a snapshot after a gap (client clock). */
+  lastResyncAt: number
+  /** A resync held back by the one-per-second floor. */
+  resyncTimer: ReturnType<typeof setTimeout> | undefined
 }
+
+/** Fewest milliseconds between two gap resyncs of one subscription (server allows ~1/s). */
+const minResyncMs = 1000
 
 export function createRealtimeClient(options: RealtimeClientOptions = {}): RealtimeClient {
   const backoff = { ...defaultBackoff, ...options.backoff }
@@ -433,6 +456,8 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 
   function closeSocket(): void {
     const ws = socket
+    // A socket that was fine for a while does not count towards the backoff (as in handleClose).
+    if (ws && socketOpen && now() - openedAt >= backoff.stableMs) attempt = 0
     socket = undefined
     socketOpen = false
     stopWatchdog()
@@ -454,9 +479,13 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     if (socket) dropDeadSocket()
   }
 
-  /** Back online: skip a pending backoff wait. */
+  /**
+   * Back online: connect now, skipping a backoff wait, a session check still out, or a dial
+   * held back while offline. The network changed, so the backoff starts over.
+   */
   function onOnline(): void {
-    if (unauthorized || reconnectTimer === undefined) return
+    if (unauthorized || socket || !wanted()) return
+    attempt = 0
     clearReconnect()
     connect()
   }
@@ -470,12 +499,14 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     const hiddenFor = hiddenAt > 0 ? now() - hiddenAt : 0
     hiddenAt = 0
     if (unauthorized || hiddenFor < liveness.hiddenResumeMs) return
-    if (reconnectTimer !== undefined) {
-      clearReconnect()
-      connect()
+    if (!socket) {
+      // Waiting (backoff, a session check, offline): try now instead.
+      if (reconnectTimer !== undefined || wanted()) {
+        clearReconnect()
+        connect()
+      }
       return
     }
-    if (!socket) return
     closeSocket()
     if (!wanted()) {
       clearIdle()
@@ -510,8 +541,13 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     }
     // A session check still running for an earlier socket no longer matters.
     generation += 1
-    if (status.value !== 'reconnecting') status.value = 'connecting'
     watchNetwork()
+    if (offline()) {
+      // No network: do not dial; `online` (watched above) connects.
+      status.value = 'reconnecting'
+      return
+    }
+    if (status.value !== 'reconnecting') status.value = 'connecting'
     const ws = createSocket(resolveUrl())
     socket = ws
     socketOpen = false
@@ -553,6 +589,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     clearReconnect()
     unwatchNetwork()
     const dropped = [...subs.values()]
+    for (const sub of dropped) dropSubscription(sub)
     subs.clear()
     status.value = 'forbidden'
     for (const sub of dropped)
@@ -584,8 +621,9 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     switch (code) {
       case CloseServiceRestart: {
         const hinted = parseReconnectIn(reason)
+        // Never wait longer than the backoff cap (a huge hint would also overflow setTimeout).
         if (hinted === undefined) scheduleBackoff()
-        else scheduleReconnect(hinted)
+        else scheduleReconnect(Math.min(hinted, backoff.maxMs))
         return
       }
       case CloseResync:
@@ -697,13 +735,32 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     if (gap) resync(sub)
   }
 
-  /** Lost events: re-subscribe without afterSeq so the server sends a snapshot. */
+  /**
+   * Lost events: re-subscribe without afterSeq so the server sends a snapshot. At most once a
+   * second per subscription (a server that keeps sending gaps must not make us loop); events
+   * meanwhile are dropped, as there is no baseline.
+   */
   function resync(sub: Subscription): void {
     if (subs.get(sub.auctionId) !== sub) return
     sub.lastSeq = undefined
+    if (sub.resyncTimer !== undefined) return
+    const wait = sub.lastResyncAt + minResyncMs - now()
+    if (wait > 0) {
+      sub.resyncTimer = setTimeout(() => {
+        sub.resyncTimer = undefined
+        if (subs.get(sub.auctionId) === sub && sub.lastSeq === undefined) resync(sub)
+      }, wait)
+      return
+    }
     if (!socket || !socketOpen) return
+    sub.lastResyncAt = now()
     if (sub.sentOn === socket) send({ type: MsgUnsubscribe, auctionId: sub.auctionId })
     sendSubscribe(sub)
+  }
+
+  function dropSubscription(sub: Subscription): void {
+    if (sub.resyncTimer !== undefined) clearTimeout(sub.resyncTimer)
+    sub.resyncTimer = undefined
   }
 
   function subscribe(
@@ -717,6 +774,8 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
       subscriber,
       lastSeq: subscribeOptions.afterSeq || undefined,
       sentOn: undefined,
+      lastResyncAt: -Infinity,
+      resyncTimer: undefined,
     }
     subs.set(auctionId, sub)
     if (socketOpen) {
@@ -728,6 +787,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 
     return () => {
       if (subs.get(auctionId) !== sub) return
+      dropSubscription(sub)
       subs.delete(auctionId)
       if (socket && sub.sentOn === socket) send({ type: MsgUnsubscribe, auctionId })
       releaseIfUnwanted()
@@ -786,6 +846,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     generation += 1
     clearReconnect()
     clearIdle()
+    for (const sub of subs.values()) dropSubscription(sub)
     subs.clear()
     holds = 0
     closeSocket()
@@ -807,6 +868,17 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 }
 
 let shared: RealtimeClient | undefined
+
+/** Calls every listener; one that throws is reported and does not stop the others. */
+function notify<A extends unknown[]>(listeners: Set<(...args: A) => void>, ...args: A): void {
+  for (const listener of listeners) {
+    try {
+      listener(...args)
+    } catch (error) {
+      defaultReportError(error)
+    }
+  }
+}
 const settingsListeners = new Set<(version: number) => void>()
 const auctionListeners = new Set<(announcement: AuctionAnnouncement) => void>()
 const unauthorizedListeners = new Set<() => void>()
@@ -817,17 +889,11 @@ const clockListeners = new Set<() => void>()
 /** The tab's realtime client (created on first use; it connects only when something subscribes). */
 export function getRealtimeClient(): RealtimeClient {
   shared ??= createRealtimeClient({
-    onUnauthorized: () => {
-      for (const listener of unauthorizedListeners) listener()
-    },
-    onSettingsChanged: (version) => {
-      for (const listener of settingsListeners) listener(version)
-    },
+    onUnauthorized: () => notify(unauthorizedListeners),
+    onSettingsChanged: (version) => notify(settingsListeners, version),
     onAuctionAnnounced: emitAuctionAnnouncement,
     onWheel: emitWheelMessage,
-    onOpen: () => {
-      for (const listener of openListeners) listener()
-    },
+    onOpen: () => notify(openListeners),
     onClockChange: emitServerClockChange,
   })
   return shared
@@ -863,7 +929,7 @@ export function onSettingsChanged(listener: (version: number) => void): () => vo
 
 /** Passes an `auction` user message to every listener (the shared client calls this). */
 export function emitAuctionAnnouncement(announcement: AuctionAnnouncement): void {
-  for (const listener of auctionListeners) listener(announcement)
+  notify(auctionListeners, announcement)
 }
 
 /**
@@ -879,7 +945,7 @@ export function onAuctionAnnounced(
 
 /** Passes a `wheel` user message to every listener (the shared client calls this). */
 export function emitWheelMessage(message: WheelMessage): void {
-  for (const listener of wheelListeners) listener(message)
+  notify(wheelListeners, message)
 }
 
 /**
@@ -902,7 +968,7 @@ export function onRealtimeOpen(listener: () => void): () => void {
 
 /** Tells every listener that the server clock offset changed (the shared client calls this). */
 export function emitServerClockChange(): void {
-  for (const listener of clockListeners) listener()
+  notify(clockListeners)
 }
 
 /**

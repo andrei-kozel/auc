@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import {
   backoffDelay,
   createRealtimeClient,
+  emitAuctionAnnouncement,
+  onAuctionAnnounced,
   type LiveServerMessage,
   type RealtimeError,
   type RealtimeClientOptions,
@@ -949,5 +951,131 @@ describe('realtime client', () => {
     release()
     vi.advanceTimersByTime(5000)
     expect(last().closedWith).toBeDefined()
+  })
+
+  describe('M1 review M18: backoff and network coordination', () => {
+    it('1012: a huge reconnect hint is capped at the backoff maximum', async () => {
+      const { client, sockets, last } = setup()
+      client.subscribe('a1', subscriber())
+      last().open()
+      last().serverClose(1012, JSON.stringify({ reconnectInMs: 600_000 }))
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(sockets).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(sockets).toHaveLength(2)
+    })
+
+    it('coming back online starts the backoff over', async () => {
+      const { client, sockets, last } = setup({ random: () => 0.999999 })
+      client.subscribe('a1', subscriber())
+      for (let i = 0; i < 5; i++) {
+        last().fail()
+        await vi.advanceTimersByTimeAsync(30_000)
+      }
+      last().fail()
+      await vi.advanceTimersByTimeAsync(0)
+      window.dispatchEvent(new Event('online'))
+      const before = sockets.length
+      last().fail() // fails again right away: the next wait is the first step's (< 0.5 s)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(sockets).toHaveLength(before + 1)
+    })
+
+    it('a socket that was stable before going dead does not inherit an old backoff', async () => {
+      const { client, sockets, last } = setup({ random: () => 0.999999 })
+      client.subscribe('a1', subscriber())
+      for (let i = 0; i < 5; i++) {
+        last().fail()
+        await vi.advanceTimersByTimeAsync(30_000)
+      }
+      last().open()
+      await vi.advanceTimersByTimeAsync(11_000)
+      last().receive(events('a1')) // keeps the watchdog quiet
+      const before = sockets.length
+      window.dispatchEvent(new Event('offline')) // drops the socket (dead without close)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(sockets).toHaveLength(before + 1)
+    })
+
+    it('does not dial while the browser is offline; online connects', async () => {
+      const { client, sockets, last } = setup()
+      client.subscribe('a1', subscriber())
+      last().open()
+      const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+      window.dispatchEvent(new Event('offline'))
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(sockets).toHaveLength(1)
+      expect(client.status.value).toBe('reconnecting')
+      onLine.mockReturnValue(true)
+      window.dispatchEvent(new Event('online'))
+      expect(sockets).toHaveLength(2)
+      onLine.mockRestore()
+      client.close()
+    })
+
+    it('online does not wait for a session check that hangs', async () => {
+      const { client, sockets, last, checkSession } = setup()
+      checkSession.mockReturnValue(new Promise<boolean>(() => {}))
+      client.subscribe('a1', subscriber())
+      last().fail() // session check out, never answers
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(sockets).toHaveLength(1)
+      window.dispatchEvent(new Event('online'))
+      expect(sockets).toHaveLength(2)
+      client.close()
+    })
+
+    it('the default session check gives up after a while and reconnects', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          (_input: unknown, init: RequestInit = {}) =>
+            new Promise((_resolve, reject) => {
+              init.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+            }),
+        ),
+      )
+      const { client, sockets, last } = setup({ checkSession: undefined })
+      client.subscribe('a1', subscriber())
+      last().fail()
+      await vi.advanceTimersByTimeAsync(9_000)
+      expect(sockets).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1_000 + 500)
+      expect(sockets).toHaveLength(2)
+      expect(client.status.value).toBe('reconnecting')
+      client.close()
+      vi.unstubAllGlobals()
+    })
+  })
+
+  describe('M1 review L29', () => {
+    it('resyncs a subscription at most once a second', async () => {
+      const { client, last } = setup()
+      client.subscribe('a1', subscriber(), { afterSeq: 1 })
+      last().open()
+      last().receive(events('a1', 3)) // gap → resync now
+      last().receive(snapshot('a1', 3))
+      last().receive(events('a1', 5)) // gap again within 1 s → held back
+      expect(subscribes(last())).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(subscribes(last())).toHaveLength(3)
+      expect(lastOf(subscribes(last()))).toEqual({ type: 'subscribe', auctionId: 'a1' })
+    })
+
+    it('a listener that throws does not stop the others', () => {
+      const report = vi.fn<(error: unknown) => void>()
+      vi.stubGlobal('reportError', report)
+      const seen: string[] = []
+      const stopA = onAuctionAnnounced(() => {
+        throw new Error('boom')
+      })
+      const stopB = onAuctionAnnounced(({ auctionId }) => seen.push(auctionId))
+      emitAuctionAnnouncement({ auctionId: 'a9', status: 'live' })
+      expect(seen).toEqual(['a9'])
+      expect(report).toHaveBeenCalledTimes(1)
+      stopA()
+      stopB()
+      vi.unstubAllGlobals()
+    })
   })
 })
