@@ -29,6 +29,9 @@ func checkTouches(before, after Auction, e Event) error {
 	if !before.Timer.Equal(after.Timer) && !touched[timerRef] {
 		return fmt.Errorf("%s changed the timer without touching it", e.Type)
 	}
+	if !reflect.DeepEqual(before.Spin, after.Spin) && !touched[wheelRef] {
+		return fmt.Errorf("%s changed the wheel spin without touching it", e.Type)
+	}
 
 	lotsB, lotsA := lotMap(before), lotMap(after)
 	for id := range union(lotsB, lotsA) {

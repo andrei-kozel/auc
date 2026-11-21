@@ -33,6 +33,7 @@ const (
 	EventTimerEnded         EventType = "TimerEnded"
 	EventAuctionEnded       EventType = "AuctionEnded"
 	EventUndoApplied        EventType = "UndoApplied"
+	EventWheelSpun          EventType = "WheelSpun"
 )
 
 // IsFinal reports whether events of type t are final: they cannot be undone and block undo
@@ -49,6 +50,7 @@ const (
 	EntityTimer    EntityKind = "timer"
 	EntitySettings EntityKind = "settings"
 	EntityAuction  EntityKind = "auction"
+	EntityWheel    EntityKind = "wheel" // the auction wheel's latest spin (Auction.Spin)
 )
 
 // EntityRef identifies one touched entity. The timer and the auction itself have an empty
@@ -58,12 +60,13 @@ type EntityRef struct {
 	ID   string     `json:"id"`
 }
 
-// String is the stored form: "lot:<id>", "bid:<id>", "timer:", "auction:".
+// String is the stored form: "lot:<id>", "bid:<id>", "timer:", "auction:", "wheel:".
 func (r EntityRef) String() string { return string(r.Kind) + ":" + r.ID }
 
 var (
 	timerRef   = EntityRef{EntityTimer, ""}
 	auctionRef = EntityRef{EntityAuction, ""}
+	wheelRef   = EntityRef{EntityWheel, ""}
 )
 
 func lotRef(id string) EntityRef { return EntityRef{EntityLot, id} }
@@ -296,6 +299,14 @@ type UndoApplied struct {
 	Targets []int64 `json:"targets"`
 }
 
+// WheelSpun records a spin of the auction wheel: the slots it was drawn on, the ticket, the
+// duration and where it stops (m2-design §2.2). Spin.Seq is 0 in the payload; Apply sets it
+// to the event's seq. Not undoable, not final: it touches only the wheel, so it never blocks
+// undo of lot changes, and a re-spin replaces it (ADR-0004, revised for M2).
+type WheelSpun struct {
+	Spin Spin `json:"spin"`
+}
+
 func (AuctionCreated) EventType() EventType     { return EventAuctionCreated }
 func (AuctionRenamed) EventType() EventType     { return EventAuctionRenamed }
 func (AuctionTypeChanged) EventType() EventType { return EventAuctionTypeChanged }
@@ -318,6 +329,7 @@ func (TimerChanged) EventType() EventType       { return EventTimerChanged }
 func (TimerEnded) EventType() EventType         { return EventTimerEnded }
 func (AuctionEnded) EventType() EventType       { return EventAuctionEnded }
 func (UndoApplied) EventType() EventType        { return EventUndoApplied }
+func (WheelSpun) EventType() EventType          { return EventWheelSpun }
 
 func (AuctionCreated) Touches() []EntityRef     { return []EntityRef{auctionRef, timerRef} }
 func (AuctionRenamed) Touches() []EntityRef     { return []EntityRef{auctionRef} }
@@ -366,6 +378,7 @@ func (TimerChanged) Touches() []EntityRef { return []EntityRef{timerRef} }
 func (TimerEnded) Touches() []EntityRef   { return []EntityRef{timerRef} }
 func (AuctionEnded) Touches() []EntityRef { return []EntityRef{auctionRef, timerRef} }
 func (UndoApplied) Touches() []EntityRef  { return nil }
+func (WheelSpun) Touches() []EntityRef    { return []EntityRef{wheelRef} }
 
 func lotAndBids(refs []EntityRef, l Lot) []EntityRef {
 	refs = append(refs, lotRef(l.ID))
@@ -438,6 +451,7 @@ var payloadCodecs = map[EventType]payloadCodec{
 	EventTimerEnded:         codec[TimerEnded](1),
 	EventAuctionEnded:       codec[AuctionEnded](1),
 	EventUndoApplied:        codec[UndoApplied](1),
+	EventWheelSpun:          codec[WheelSpun](1),
 }
 
 func payloadVersion(t EventType) int { return payloadCodecs[t].version }

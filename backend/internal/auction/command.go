@@ -47,6 +47,8 @@ func (SetTime) permission() Permission          { return PermTimer }
 func (RenameAuction) permission() Permission    { return PermEditSettings }
 func (SetAuctionType) permission() Permission   { return PermEditSettings }
 func (EndAuction) permission() Permission       { return PermPickWinner }
+func (WheelSpin) permission() Permission        { return PermPickWinner }
+func (WheelConfirm) permission() Permission     { return PermPickWinner }
 func (Undo) permission() Permission             { return 0 } // checked per target by DecideUndo
 
 func (c ReplaceLots) permission() Permission {
@@ -181,6 +183,8 @@ var decoders = map[string]func(json.RawMessage) (Command, error){
 	CmdAuctionSetType: decodeAs[SetAuctionType],
 	CmdAuctionEnd:     decodeAs[EndAuction],
 	CmdUndo:           decodeAs[Undo],
+	CmdWheelSpin:      decodeAs[WheelSpin],
+	CmdWheelConfirm:   decodeAs[WheelConfirm],
 }
 
 // ClientCommandTypes lists every wire type DecodeCommand accepts, sorted.

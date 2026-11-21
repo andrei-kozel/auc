@@ -20,7 +20,12 @@ const (
 	CodeDependents    Code = "dependents"     // undo needs later events undone together
 
 	CodeUnknownCommand Code = "unknown_command" // DecodeCommand: no such wire type
-	CodeQueueNotEmpty  Code = "queue_not_empty" // auction.end while bids are pending; Error.Count = how many
+	CodeQueueNotEmpty  Code = "queue_not_empty" // auction.end, wheel.spin/confirm while bids are pending; Error.Count = how many
+
+	CodeWheelEmpty     Code = "wheel_empty"      // no slot with weight > 0
+	CodeSpinInProgress Code = "spin_in_progress" // the previous spin on this wheel has not reached EndsAt
+	CodeSpinStale      Code = "spin_stale"       // wheel.confirm names a spin that is not the latest, or the lots changed since
+	CodeTimerRunning   Code = "timer_running"    // wheel.spin while the auction timer runs (m2-design §11)
 )
 
 // Limit names, set in Error.Limit when Code is CodeLimit.

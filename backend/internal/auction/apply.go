@@ -182,6 +182,12 @@ func (a *Auction) apply(e Event) error {
 	case UndoApplied:
 		// A marker; the inverse changes are separate events.
 
+	case WheelSpun:
+		// Nothing else changes (m2-design W2).
+		sp := p.Spin.clone()
+		sp.Seq = e.Seq
+		a.Spin = &sp
+
 	default:
 		return errorf(CodeInvalid, "cannot apply payload %T", e.Payload)
 	}
