@@ -1,9 +1,6 @@
 package auction
 
-import (
-	"slices"
-	"time"
-)
+import "time"
 
 // DecideContext carries everything Decide needs from outside the domain: the clock, the
 // actor, the plan, the streamer's timer rules, the event tail (for undo) and an id generator
@@ -302,12 +299,14 @@ func decideRestoreLot(s *Auction, c restoreLot, ctx DecideContext) ([]Payload, e
 	if err := checkLotCap(s, ctx, 1); err != nil {
 		return nil, err
 	}
+	where := s.bidLocations()
+	returned := toSet(c.Returned)
 	for _, b := range c.Lot.Bids {
-		if slices.Contains(c.Returned, b.ID) {
-			if s.PendingIndex(b.ID) < 0 {
+		if returned[b.ID] {
+			if where[b.ID] != pendingWhere {
 				return nil, errorf(CodeConflict, "bid %s is no longer pending", b.ID)
 			}
-		} else if _, where := s.findBid(b.ID); where != "" {
+		} else if where[b.ID] != "" {
 			return nil, errorf(CodeConflict, "bid %s exists again", b.ID)
 		}
 	}
@@ -351,6 +350,21 @@ func (a *Auction) findBid(id string) (Bid, string) {
 }
 
 const pendingWhere = "pending"
+
+// bidLocations maps every bid id to where it is (a lot id or "pending"), for checks over
+// many bids at once.
+func (a *Auction) bidLocations() map[string]string {
+	out := make(map[string]string, a.BidCount)
+	for _, l := range a.Lots {
+		for _, b := range l.Bids {
+			out[b.ID] = l.ID
+		}
+	}
+	for _, b := range a.Pending {
+		out[b.ID] = pendingWhere
+	}
+	return out
+}
 
 func checkAmount(amount, min int64) error {
 	if amount < min || amount > MaxBidAmount {

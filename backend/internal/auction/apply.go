@@ -195,7 +195,7 @@ func (l *Lot) insertBid(b Bid, pos int) {
 
 // insertLot adds a lot with its bids at index. With fromPending, bids found in the pending
 // queue are taken out of it and only the others count as new records (restore, replace);
-// otherwise every bid is new.
+// otherwise every bid is new. One pass over the queue keeps this linear for big lots.
 func (a *Auction) insertLot(l Lot, index int, fromPending bool) error {
 	if a.LotIndex(l.ID) >= 0 {
 		return errorf(CodeConflict, "lot %s already exists", l.ID)
@@ -205,15 +205,14 @@ func (a *Auction) insertLot(l Lot, index int, fromPending bool) error {
 		lot.Bids = []Bid{}
 	}
 	lot.Total = lot.Sum()
-	for _, b := range lot.Bids {
-		if fromPending {
-			if j := a.PendingIndex(b.ID); j >= 0 {
-				a.Pending = slices.Delete(a.Pending, j, j+1)
-				continue
-			}
-		}
-		a.BidCount++
+	added := len(lot.Bids)
+	if fromPending && len(lot.Bids) > 0 && len(a.Pending) > 0 {
+		ids := toSet(bidIDs(lot.Bids))
+		before := len(a.Pending)
+		a.Pending = slices.DeleteFunc(a.Pending, func(b Bid) bool { return ids[b.ID] })
+		added -= before - len(a.Pending)
 	}
+	a.BidCount += added
 	a.Lots = slices.Insert(a.Lots, clamp(index, len(a.Lots)), lot)
 	a.NextLotNumber = max(a.NextLotNumber, lot.Number+1)
 	return nil

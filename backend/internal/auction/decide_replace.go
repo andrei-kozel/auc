@@ -156,13 +156,14 @@ func decideReplaceLotsInverse(s *Auction, c replaceLots, ctx DecideContext) ([]P
 	}
 	newRecords := 0
 	locks := make([]*int, 0, len(c.Add))
+	location := s.bidLocations()
 	for _, l := range c.Add {
 		if s.LotIndex(l.ID) >= 0 {
 			return nil, errorf(CodeConflict, "lot %s exists again", l.ID)
 		}
 		locks = append(locks, l.LockedBP)
 		for _, b := range l.Bids {
-			_, where := s.findBid(b.ID)
+			where := location[b.ID]
 			switch {
 			case b.returnsToQueue() && where != pendingWhere:
 				return nil, errorf(CodeConflict, "bid %s is no longer pending", b.ID)
