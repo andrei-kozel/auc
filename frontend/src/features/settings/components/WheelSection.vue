@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AInput, ASegmented, AStepper } from '@/shared/ui'
 import {
@@ -30,7 +30,8 @@ const minSeconds = MinSpinMs / 1000
 const maxSeconds = MaxSpinMs / 1000
 
 function patch(change: (draft: WheelSettings) => void) {
-  const draft = structuredClone(model.value) as WheelSettings
+  // The settings draft is deeply reactive: clone the raw object (a Proxy can't be cloned).
+  const draft = structuredClone(toRaw(model.value)) as WheelSettings
   change(draft)
   model.value = draft
 }

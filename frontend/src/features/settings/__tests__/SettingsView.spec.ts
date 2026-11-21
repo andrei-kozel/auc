@@ -44,6 +44,31 @@ describe('SettingsView', () => {
     expect(wrapper.find('[data-test="settings-save"]').exists()).toBe(false)
   })
 
+  it('edits the wheel section in the draft and always sends it (M2-03)', async () => {
+    const { requests } = mockApi({
+      'GET /api/v1/settings': () => json(200, { ...defaultSettings(), version: 3 }),
+      'PUT /api/v1/settings': (r) => json(200, { ...(r.body as object), version: 4 }),
+    })
+    const { wrapper } = await mountView(SettingsView, '/settings', { me })
+    await flushPromises()
+    // The draft is deeply reactive: editing it must not try to clone a Proxy.
+    await wrapper.get('[data-test="wheel-builtin-dice"]').trigger('change')
+    const modes = wrapper.findAll('[data-test="wheel-duration-mode"] [role="radio"]')
+    await modes[1]?.trigger('click')
+    await wrapper
+      .get('[data-test="wheel-dividing"] [role="spinbutton"]')
+      .trigger('keydown', { key: 'ArrowUp' })
+    await flushPromises()
+    await wrapper.get('[data-test="settings-save"]').trigger('click')
+    await flushPromises()
+    const put = requests.find((r) => r.method === 'PUT')?.body as ReturnType<typeof defaultSettings>
+    expect(put.wheel).toEqual({
+      duration: { mode: 'random', fixedMs: 12_000, minMs: 8_000, maxMs: 16_000 },
+      dividing: 2,
+      centerImage: { kind: 'builtin', builtin: 'dice' },
+    })
+  })
+
   it('blocks saving while a duration is invalid', async () => {
     const { requests } = mockApi({
       'GET /api/v1/settings': () => json(200, defaultSettings()),
