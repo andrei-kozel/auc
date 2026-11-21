@@ -1,260 +1,62 @@
 /**
- * M1 API and realtime shapes, written from `docs/architecture/m1-design.md` (§5, §6, §8).
+ * M1 API and realtime shapes (docs/architecture/m1-design.md §5, §6, §8) for the features.
  *
- * Thin adapter: the backend generates the real types into `./generated/` (tygo). Until those
- * files carry the M1 shapes, features import from here, so switching to the generated types
- * is a change to this file only. Keep every shape exactly as the design doc states it.
+ * Thin adapter over the generated types: everything the backend already generates (tygo,
+ * `./generated/`) is re-exported from there; the shapes it does not generate yet (saves,
+ * the lots file, typed command payloads) are written here from the design doc. Features import
+ * from this file only, so picking up new generated types is a change here.
  */
+export type {
+  AuctionList,
+  AuctionMeta,
+  AuctionState,
+  AuctionSummary,
+  Bid,
+  CommandRequest,
+  CommandResult,
+  CreateAuctionRequest,
+  CurrentAuction,
+  CustomAuctionType,
+  DisplaySettings,
+  EventActor,
+  ExtendRule,
+  Limits,
+  Link,
+  LiveEvent,
+  Lot,
+  LotHeader,
+  Op,
+  Settings,
+  Timer,
+  TimerSettings,
+  VerifyResult,
+  Winner,
+} from './generated/dto'
+export {
+  CodeAuctionNotFound,
+  CodeBusy,
+  CodeDependents,
+  CodeEnded,
+  CodeHandleRequired,
+  CodeInvalid,
+  CodeLimit,
+  CodeLiveAuctionExists,
+  CodeNotInvertible,
+  CodeSaveNameTaken,
+  CodeSaveReadonly,
+  CodeUnknownCommand,
+  LimitBids,
+  LimitLots,
+  LimitSaves,
+  WherePending as PendingWhere,
+} from './generated/dto'
+export { MsgEvents, MsgSettings, MsgSnapshot } from './generated/realtime'
+
 import type { Link } from './generated/dto'
 
-export type { Link }
-
-// ── Auction state (§6.3) ────────────────────────────────────────────────────────────────
-
-export type AuctionStatus = 'live' | 'ended'
 export type TimerState = 'stopped' | 'running' | 'paused'
-export type EndMethod = 'topBid' | 'none'
-
-export interface Winner {
-  /** Empty when method = none. */
-  lotId?: string
-  lotName?: string
-  total: number
-  effective: number
-  method: EndMethod | string
-}
-
-export interface AuctionMeta {
-  id: string
-  name: string
-  /** games|movies|series|anime|videos|other|custom:<id> */
-  type: string
-  /** Display name of a custom type; "" for built-ins. */
-  typeLabel: string
-  status: AuctionStatus | string
-  createdAt: string
-  endedAt?: string
-  winner?: Winner
-}
-
-export interface Timer {
-  state: TimerState | string
-  /** running: deadline, Unix ms (server clock). */
-  endsAtMs?: number
-  /** stopped/paused: the value shown. */
-  remainingMs: number
-  /** Time run before the current run. */
-  runMs: number
-  /** running: when the current run started, Unix ms. */
-  runningSinceMs?: number
-}
-
-export interface Limits {
-  maxBids: number
-  maxLots: number
-}
-
-export interface LotHeader {
-  id: string
-  number: number
-  name: string
-  type?: string
-  links: Link[]
-  pinned: boolean
-  /** Locked share in basis points (1..9999); absent = unlocked. */
-  lockedBp?: number
-  total: number
-  /** Effective amount (locked lots: derived from the unlocked total). Drives the chance. */
-  effective: number
-}
-
-export interface Bid {
-  id: string
-  participantId: string
-  nickname: string
-  message?: string
-  /** Present for users with View amounts (always for the streamer). */
-  amount?: number
-  originalAmount?: number
-  currency?: string
-  source: string
-  createdAt: string
-  placedBy: string
-  splitGroupId?: string
-  fromQueue?: boolean
-}
-
-export interface Lot extends LotHeader {
-  bids: Bid[]
-}
-
-export interface AuctionState {
-  seq: number
-  auction: AuctionMeta
-  timer: Timer
-  /** Server order. */
-  lots: Lot[]
-  /** Queue order (arrival); display sort is client-side. */
-  pending: Bid[]
-  limits: Limits
-}
-
-// ── Live events and ops (§6.3, §6.4) ────────────────────────────────────────────────────
-
-export interface EventActor {
-  kind: string
-  id?: string
-}
-
-export type OpKind =
-  | 'auction'
-  | 'timer'
-  | 'lot.add'
-  | 'lot.update'
-  | 'lot.remove'
-  | 'lot.order'
-  | 'bid.add'
-  | 'bid.remove'
-  | 'names'
-  | 'reset'
-
-export interface Op {
-  op: OpKind | string
-  auction?: AuctionMeta
-  timer?: Timer
-  lot?: Lot
-  header?: LotHeader
-  lotId?: string
-  lotIds?: string[]
-  /** bid.add: a lot id or "pending". */
-  where?: string
-  index?: number
-  bid?: Bid
-  bidId?: string
-  names?: Record<string, string>
-  state?: AuctionState
-}
-
-export const PendingWhere = 'pending'
-
-export interface LiveEvent {
-  seq: number
-  type: string
-  at: string
-  actor: EventActor
-  causation?: number
-  ops: Op[]
-}
-
-// ── Realtime protocol additions (§6.1) ──────────────────────────────────────────────────
-
-export const MsgSnapshot = 'snapshot'
-export const MsgEvents = 'events'
-export const MsgSettings = 'settings'
-
-// ── HTTP (§5) ───────────────────────────────────────────────────────────────────────────
-
-export interface CreateAuctionRequest {
-  name: string
-  type: string
-}
-
-export interface AuctionSummary {
-  id: string
-  name: string
-  type: string
-  typeLabel: string
-  status: AuctionStatus | string
-  createdAt: string
-  endedAt?: string
-  winner?: Winner
-  /** Ended auctions only. */
-  lotCount?: number
-  bidCount?: number
-  total?: number
-}
-
-export interface CurrentAuction {
-  auction: AuctionSummary | null
-}
-
-export interface AuctionList {
-  items: AuctionSummary[]
-  nextCursor?: string
-}
-
-export interface CommandRequest {
-  clientCmdId: string
-  type: string
-  payload: unknown
-  expectSeq?: number
-}
-
-export interface CommandResult {
-  seq: number
-  /** 0 = nothing changed. */
-  firstSeq: number
-}
-
-export interface VerifyResult {
-  ok: boolean
-  seq: number
-  problems: string[]
-}
-
-/** Error codes added in M1 (§4.9, §5); the M0 ones are in generated/dto. */
-export const CodeInvalid = 'invalid'
-export const CodeUnknownCommand = 'unknown_command'
-export const CodeAuctionNotFound = 'auction_not_found'
-export const CodeLimit = 'limit'
-export const CodeEnded = 'ended'
-export const CodeNotInvertible = 'not_invertible'
-export const CodeDependents = 'dependents'
-export const CodeLiveAuctionExists = 'live_auction_exists'
-export const CodeHandleRequired = 'handle_required'
-export const CodeBusy = 'busy'
-export const CodeSaveNameTaken = 'save_name_taken'
-export const CodeSaveReadonly = 'save_readonly'
-
-// ── Settings (§8.1) ─────────────────────────────────────────────────────────────────────
-
-export interface ExtendRule {
-  enabled: boolean
-  ms: number
-}
-
-export interface TimerSettings {
-  initialMs: number
-  stepMs: number
-  extendOnNewLot: ExtendRule
-  extendOnLeaderChange: ExtendRule
-  extendOnBid: ExtendRule
-  skipAboveMs: number
-  showTotalTime: boolean
-}
-
 export type QueueSort = 'oldest' | 'newest' | 'lowest' | 'highest'
 export type LotSort = 'amount' | 'number'
-
-export interface DisplaySettings {
-  showChances: boolean
-  hideAmounts: boolean
-  pinning: boolean
-  queueSort: QueueSort | string
-  lotSort: LotSort | string
-}
-
-export interface CustomAuctionType {
-  id: string
-  name: string
-}
-
-export interface Settings {
-  version: number
-  timer: TimerSettings
-  display: DisplaySettings
-  auctionTypes: CustomAuctionType[]
-}
 
 // ── Saves, import and export (§8.2, §8.3) ───────────────────────────────────────────────
 
