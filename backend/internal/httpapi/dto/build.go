@@ -58,19 +58,18 @@ func NewLot(l auction.Lot, effective int64, v PrivilegedView) Lot {
 }
 
 // maxSafeInteger is the largest integer a JavaScript number holds exactly (2^53 − 1).
+// Amounts above it (a lot locked near 100 % can have an effective amount near 1e17) are
+// sent as they are: JSON.parse rounds them by at most a few units, while two lots' effective
+// amounts differ by far more, so order and the top lot survive (M1 review L38). Only wheel
+// positions, which must tile exactly, are scaled (NewSpin).
 const maxSafeInteger = 1<<53 - 1
-
-// JSSafe clamps a derived amount sent to browsers to maxSafeInteger: a lot locked near
-// 100 % can have an effective amount near 1e17, which JSON.parse would round, so two top
-// lots could look tied (M1 review L38). Stored and decided values stay exact.
-func JSSafe(v int64) int64 { return min(v, maxSafeInteger) }
 
 // NewLotHeader builds a lot DTO without bids.
 func NewLotHeader(l auction.Lot, effective int64) LotHeader {
 	return LotHeader{
 		ID: l.ID, Number: l.Number, Name: l.Name, Type: l.Type,
 		Links: links(l.Links), Pinned: l.Pinned, LockedBP: clone(l.LockedBP),
-		Total: JSSafe(l.Total), Effective: JSSafe(effective),
+		Total: l.Total, Effective: effective,
 	}
 }
 
@@ -113,7 +112,7 @@ type PublicView struct {
 func NewPublicLot(l auction.Lot, v PublicView) PublicLot {
 	out := PublicLot{Number: l.Number, Name: l.Name, Type: l.Type, Links: links(l.Links)}
 	if v.ShowTotals {
-		total := JSSafe(l.Total)
+		total := l.Total
 		out.Total = &total
 	}
 	if v.ShowNicknames {

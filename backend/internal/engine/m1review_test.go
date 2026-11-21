@@ -255,25 +255,52 @@ func TestNoStaleReadsWhileLeasesAreUnhealthy(t *testing.T) {
 	h.state(e, id)
 }
 
-// H5.2: an activation whose load outlasted the lease does not register an actor.
-func TestSlowActivationDoesNotRegisterAnExpiredLease(t *testing.T) {
+// H5.2: an activation whose lease was taken while it loaded does not register an actor; a
+// load slower than the lease TTL keeps its lease (renewed while loading) and finishes.
+func TestActivationKeepsOrLosesItsLease(t *testing.T) {
 	h := newHarness(t)
-	var slow atomic.Bool
+	var mode atomic.Int32 // 1: slow load (inst-1); 2: the lease is stolen during the load (inst-2)
 	e := h.engineHooks("inst-1", hooks{load: func() error {
-		if slow.Swap(false) {
-			time.Sleep(700 * time.Millisecond)
+		if mode.Swap(0) == 1 {
+			time.Sleep(1200 * time.Millisecond) // > 2 × LeaseTTL
 		}
 		return nil
-	}}, func(o *Options) { o.LeaseTTL = 500 * time.Millisecond; o.AcquireRetry = time.Millisecond })
+	}}, func(o *Options) {
+		o.LeaseTTL, o.RenewEvery, o.AcquireRetry = 500*time.Millisecond, 100*time.Millisecond, time.Millisecond
+	})
 	id := h.create(e, "Slow", "games")
-	slow.Store(true)
-	if _, err := e.State(context.Background(), h.user, id); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("State after a load longer than the lease: %v", err)
+	mode.Store(1)
+	if _, err := e.State(context.Background(), h.user, id); err != nil {
+		t.Fatalf("State after a load longer than the lease TTL: %v", err)
 	}
-	if n := len(e.liveActors()); n != 0 {
-		t.Fatalf("%d actors registered on an expired lease", n)
+	if n := len(e.liveActors()); n != 1 {
+		t.Fatalf("%d actors after the slow load, want 1", n)
 	}
-	h.state(e, id) // the next activation is quick and works
+	dctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := e.Drain(dctx); err != nil {
+		t.Fatal(err)
+	}
+
+	e2 := h.engineHooks("inst-2", hooks{load: func() error {
+		if mode.Swap(0) == 2 {
+			_, err := h.pool.Exec(context.Background(), `UPDATE auction_leases
+				SET owner_instance = 'thief', epoch = epoch + 1, expires_at = now() + interval '1 hour'`)
+			return err
+		}
+		return nil
+	}}, func(o *Options) { o.AcquireRetry = time.Millisecond })
+	mode.Store(2)
+	if _, err := e2.State(context.Background(), h.user, id); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("State after the lease was taken during the load: %v", err)
+	}
+	if n := len(e2.liveActors()); n != 0 {
+		t.Fatalf("%d actors registered on a lost lease", n)
+	}
+	if _, err := h.pool.Exec(context.Background(), `UPDATE auction_leases SET expires_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	h.state(e2, id) // the thief's lease expired: the next activation works
 }
 
 // M7: a stop request wins over work queued on the control channel.
@@ -551,5 +578,38 @@ func TestDatabaseErrorsAreUnavailable(t *testing.T) {
 		if status, _ := ErrorResponse(c.err); status != c.want {
 			t.Errorf("%v → %d, want %d", c.err, status, c.want)
 		}
+	}
+}
+
+// H6.3: a credit spent by an undo whose commit fails is refunded.
+func TestUndoCreditRefundedWhenTheCommitFails(t *testing.T) {
+	h := newHarness(t)
+	var failing atomic.Bool
+	e := h.engineHooks("inst-1", hooks{commit: func(ctx context.Context, b commitBatch, real func(context.Context, commitBatch) error) error {
+		if failing.Load() {
+			return errors.New("injected: commit failed")
+		}
+		return real(ctx, b)
+	}}, func(o *Options) { o.UndoBurst, o.UndoEvery = 1, time.Hour })
+	id := h.create(e, "Refund", "games")
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "a"}))
+	h.submit(e, id, cmdReq(auction.CmdLotsClear, auction.ClearLots{})) // earns a credit
+	b := h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "b"}))
+	h.submit(e, id, cmdReq(auction.CmdUndo, auction.Undo{Seqs: []int64{b.FirstSeq}})) // the bucket's only token
+	c := h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "c"}))
+	if n := undoCredits(t, e, id); n != 1 {
+		t.Fatalf("%d credits before, want 1", n)
+	}
+	failing.Store(true)
+	if _, err := e.Submit(context.Background(), h.user, id, cmdReq(auction.CmdUndo, auction.Undo{Seqs: []int64{c.FirstSeq}})); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("undo with a failing commit: %v", err)
+	}
+	failing.Store(false)
+	if n := undoCredits(t, e, id); n != 1 {
+		t.Fatalf("%d credits after the failed commit, want 1 (refunded)", n)
+	}
+	h.submit(e, id, cmdReq(auction.CmdUndo, auction.Undo{Seqs: []int64{c.FirstSeq}})) // uses it
+	if n := undoCredits(t, e, id); n != 0 {
+		t.Fatalf("%d credits after the undo, want 0", n)
 	}
 }

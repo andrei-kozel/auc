@@ -304,7 +304,7 @@ func (d *differ) ops(s *auction.Auction, touches []auction.EntityRef, before, af
 // headerMatches reports whether h still describes l without building a new header.
 func headerMatches(h dto.LotHeader, l auction.Lot, effective int64) bool {
 	if h.ID != l.ID || h.Number != l.Number || h.Name != l.Name || h.Type != l.Type ||
-		h.Pinned != l.Pinned || h.Total != dto.JSSafe(l.Total) || h.Effective != dto.JSSafe(effective) {
+		h.Pinned != l.Pinned || h.Total != l.Total || h.Effective != effective {
 		return false
 	}
 	if (h.LockedBP == nil) != (l.LockedBP == nil) || (h.LockedBP != nil && *h.LockedBP != *l.LockedBP) {

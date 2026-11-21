@@ -144,6 +144,9 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The actor is not registered yet, so renewLoop does not renew its lease: keep it alive
+	// while a slow load runs (up to activateTimeout), so it can finish.
+	defer e.renewWhileLoading(ctx, id, epoch)()
 	a := &actor{
 		e: e, id: id, streamerID: row.StreamerID, epoch: epoch,
 		subs:    map[*subscription]struct{}{},
@@ -181,6 +184,33 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 	a.lastCommand = e.opts.Now()
 	e.logger.Info("auction actor started", "auction", id, "epoch", epoch, "seq", a.state.Seq)
 	return a, nil
+}
+
+// renewWhileLoading renews the lease every RenewEvery until the returned stop is called
+// (which waits for the renewer). A lease lost meanwhile is caught by activate's final
+// renewal.
+func (e *Engine) renewWhileLoading(ctx context.Context, id string, epoch int64) (stop func()) {
+	done, exited := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(exited)
+		t := time.NewTicker(e.opts.RenewEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				rctx, cancel := context.WithTimeout(ctx, e.opts.RenewEvery)
+				if _, err := e.st.renewLeases(rctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL); err != nil {
+					e.logger.Warn("engine: renew lease while loading", "auction", id, "err", err)
+				}
+				cancel()
+			}
+		}
+	}()
+	return func() { close(done); <-exited }
 }
 
 // applyRules takes timer and wheel rules of a settings version newer than the current one.
