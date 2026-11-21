@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, shallowRef } from 'vue'
+import { winnerChances } from './winnerFacts'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
 import { ABanner, AButton, AChip, AEmptyState, ASkeleton } from '@/shared/ui'
@@ -121,6 +122,20 @@ onMounted(load)
                   }}
                 </template>
                 <template v-else>{{ t('history.noWinner') }}</template>
+              </p>
+              <p v-if="item.winner?.lotName" class="history__counts" data-test="history-method">
+                {{
+                  item.winner.method === 'wheel'
+                    ? t('history.methodWheel')
+                    : t('history.methodTopBid')
+                }}<template v-if="winnerChances(item.winner)">
+                  ·
+                  <span class="a-num">{{
+                    t('history.chance', {
+                      chance: fmt.pct(winnerChances(item.winner)?.chance ?? 0),
+                    })
+                  }}</span></template
+                >
               </p>
               <p class="history__counts a-num">
                 {{

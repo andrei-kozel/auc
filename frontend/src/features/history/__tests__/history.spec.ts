@@ -57,6 +57,37 @@ describe('history', () => {
     expect(requests).toHaveLength(2)
   })
 
+  it('shows the wheel as the method, with the chance (M2-05)', async () => {
+    mockApi({
+      'GET /api/v1/auctions?status=ended&limit=20': () =>
+        json(200, {
+          items: [
+            {
+              ...ended('a1', 'Friday'),
+              winner: {
+                lotId: 'l1',
+                lotName: 'Catan',
+                total: 300,
+                effective: 300,
+                method: 'wheel',
+                poolTotal: 1200,
+                atOrBelow: 500,
+                spinSeq: 33,
+              },
+            },
+            ended('a0', 'Old'),
+          ],
+        }),
+    })
+    const { wrapper } = await mountView(HistoryListView, '/history', { me })
+    await flushPromises()
+    const methods = wrapper.findAll('[data-test="history-method"]').map((m) => m.text())
+    expect(methods[0]).toContain('Picked by the wheel')
+    expect(methods[0]).toContain('Chance 25.00%')
+    // Ended before M2: no pool recorded, so no chance.
+    expect(methods[1]).toBe('Top bid')
+  })
+
   it('shows an empty state', async () => {
     mockApi({ 'GET /api/v1/auctions?status=ended&limit=20': () => json(200, { items: [] }) })
     const { wrapper } = await mountView(HistoryListView, '/history', { me })
@@ -92,6 +123,43 @@ describe('history', () => {
     const rows = wrapper.findAll('[data-test="result-lot"]').map((r) => r.text())
     expect(rows[0]).toContain('B')
     expect(rows[0]).toContain('75.00%')
+  })
+
+  it('shows both chances of a wheel winner on the result page', async () => {
+    mockApi({
+      'GET /api/v1/auctions/a1': () =>
+        json(
+          200,
+          state({
+            seq: 40,
+            auction: meta({
+              id: 'a1',
+              status: 'ended',
+              winner: {
+                lotId: 'l1',
+                lotName: 'A',
+                total: 100,
+                effective: 100,
+                method: 'wheel',
+                poolTotal: 400,
+                atOrBelow: 100,
+                spinSeq: 39,
+              },
+            }),
+            lots: [lot('l1', 1, 'A', [bid('b1', 100)]), lot('l2', 2, 'B', [bid('b2', 300)])],
+          }),
+        ),
+    })
+    const { wrapper } = await mountView(AuctionResultView, '/history/a1', {
+      me,
+      props: { id: 'a1' },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-test="result-method"]').text()).toBe('Picked by the wheel')
+    expect(wrapper.get('[data-test="result-chance"]').text()).toBe('Chance 25.00%')
+    expect(wrapper.get('[data-test="result-at-or-below"]').text()).toBe(
+      'Lots at or below it: 25.00%',
+    )
   })
 
   it('explains a missing auction', async () => {

@@ -12,6 +12,7 @@ import AppShell from '@/features/shell/AppShell.vue'
 import { auctionTypeLabel, chipType, lotTypeLabel } from '@/features/auction/auctionTypes'
 import { chanceOf, sumEffective, tableOf, visibleLots } from '@/features/auction/derive'
 import { downloadText, lotsFileName, toLotsFile } from '@/features/auction/lotsFile'
+import { winnerChances } from './winnerFacts'
 
 /** /history/:id — the final, read-only table of one auction (M1-08). */
 const props = defineProps<{ id: string }>()
@@ -30,6 +31,7 @@ const lots = computed<Lot[]>(() =>
 const sum = computed(() => sumEffective(lots.value))
 const meta = computed(() => state.value?.auction)
 const winner = computed(() => meta.value?.winner)
+const chances = computed(() => winnerChances(winner.value))
 const bidCount = computed(() =>
   state.value
     ? state.value.pending.length + state.value.lots.reduce((n, lot) => n + lot.bids.length, 0)
@@ -140,6 +142,22 @@ function chanceText(lot: Lot): string {
               ? t('history.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
               : t('history.noWinner')
           }}
+          <template v-if="winner?.lotName" #meta>
+            <span data-test="result-method">{{
+              winner.method === 'wheel' ? t('history.methodWheel') : t('history.methodTopBid')
+            }}</span>
+            <template v-if="chances">
+              ·
+              <span class="a-num" data-test="result-chance">{{
+                t('history.chance', { chance: fmt.pct(chances.chance) })
+              }}</span>
+              ·
+              <span class="a-num" data-test="result-at-or-below">{{
+                t('history.atOrBelow', { chance: fmt.pct(chances.atOrBelow) })
+              }}</span>
+            </template>
+            <template v-else> · {{ t('history.chanceUnknown') }}</template>
+          </template>
         </ABanner>
 
         <section class="result__card" aria-labelledby="result-lots">

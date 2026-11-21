@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   ABanner,
   AButton,
@@ -35,6 +35,7 @@ import { useCommand } from '../useCommand'
 import { useFormat } from '@/shared/i18n/format'
 import { commandErrorMessage } from '../commandErrors'
 import { useHotkeys } from '@/features/settings/useHotkeys'
+import { winnerChances } from '@/features/history/winnerFacts'
 
 const { t } = useI18n()
 const store = useAuctionStore()
@@ -88,6 +89,7 @@ const visible = computed(() =>
 )
 const sortedQueue = computed(() => store.sortedPending(display.value.queueSort))
 const winner = computed(() => store.live?.meta.winner)
+const winnerChance = computed(() => winnerChances(winner.value))
 
 useHotkeys({
   timerToggle: () => timerPanel.value?.toggle(),
@@ -168,6 +170,20 @@ onMounted(() => {
 onBeforeUnmount(() => {
   store.leave()
 })
+
+// "Go to the queue" from the wheel (/?focus=queue): focus it once the board is live.
+const route = useRoute()
+const router = useRouter()
+watch(
+  () => [store.phase, route.query.focus] as const,
+  async ([phase, focus]) => {
+    if (phase !== 'live' || focus !== 'queue') return
+    await nextTick()
+    queue.value?.focusQueue()
+    void router.replace({ query: { ...route.query, focus: undefined } })
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -228,8 +244,16 @@ onBeforeUnmount(() => {
           {{
             winner?.lotName
               ? display.hideAmounts
-                ? t('ended.winnerHidden', { name: winner.lotName })
-                : t('ended.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
+                ? winner.method === 'wheel'
+                  ? t('ended.winnerWheelHidden', { name: winner.lotName })
+                  : t('ended.winnerHidden', { name: winner.lotName })
+                : winner.method === 'wheel' && winnerChance
+                  ? t('ended.winnerWheel', {
+                      name: winner.lotName,
+                      amount: fmt.num(winner.total),
+                      chance: fmt.pct(winnerChance.chance),
+                    })
+                  : t('ended.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
               : t('ended.noWinner')
           }}
           {{ t('ended.readonly') }}
