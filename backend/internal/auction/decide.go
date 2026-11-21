@@ -104,7 +104,11 @@ func decide(s Auction, cmd Command, ctx DecideContext, checkPermission bool) ([]
 	}
 	events := make([]Event, len(payloads))
 	for i, p := range payloads {
-		events[i] = newEvent(s.Seq+int64(i)+1, p, ctx)
+		ectx := ctx
+		if p.EventType() == EventTimerEnded {
+			ectx.Actor = Actor{Kind: ActorSystem} // the deadline ended it, whoever was acting
+		}
+		events[i] = newEvent(s.Seq+int64(i)+1, p, ectx)
 	}
 	return events, nil
 }

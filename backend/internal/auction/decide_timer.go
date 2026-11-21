@@ -9,6 +9,25 @@ const maxTimer = time.Duration(MaxTimerMs) * time.Millisecond
 
 func decideTimer(s *Auction, cmd Command, ctx DecideContext) ([]Payload, error) {
 	now, from := ctx.Now, s.Timer
+	if _, ok := cmd.(expireTimer); ok {
+		if !expired(from, now) {
+			return nil, nil // not running, or the deadline moved; the actor re-arms its timer
+		}
+		return []Payload{endedPayload(from)}, nil
+	}
+
+	// A command that arrives after the deadline but before the actor's expiry first records
+	// the end (TimerEnded, as the system), then applies to the stopped timer: the end is
+	// never lost and run time never counts past the deadline.
+	var out []Payload
+	if _, undo := cmd.(restoreTimer); !undo && expired(from, now) {
+		ended := endedPayload(from)
+		out = append(out, ended)
+		from = ended.To
+		if _, ok := cmd.(PauseTimer); ok {
+			return out, nil // nothing left to pause
+		}
+	}
 	running := from.State == TimerRunning
 	to := from
 	var reason TimerReason
@@ -16,7 +35,7 @@ func decideTimer(s *Auction, cmd Command, ctx DecideContext) ([]Payload, error) 
 	switch c := cmd.(type) {
 	case StartTimer:
 		if running {
-			return nil, nil
+			return out, nil
 		}
 		rem := from.RemainingMs
 		if rem <= 0 {
@@ -30,15 +49,11 @@ func decideTimer(s *Auction, cmd Command, ctx DecideContext) ([]Payload, error) 
 			return nil, errorf(CodeConflict, "the timer is not running")
 		}
 		reason = TimerReasonPause
-		to = Timer{State: TimerPaused, RemainingMs: remainingAt(from, now), RunMs: from.RunMs + since(from.RunningSince, now)}
+		to = Timer{State: TimerPaused, RemainingMs: remainingAt(from, now), RunMs: runUntil(from, now)}
 
 	case ResetTimer:
-		run := from.RunMs
-		if running {
-			run += since(from.RunningSince, now)
-		}
 		reason = TimerReasonReset
-		to = Timer{State: TimerStopped, RemainingMs: ctx.Rules.initialMs(), RunMs: run}
+		to = Timer{State: TimerStopped, RemainingMs: ctx.Rules.initialMs(), RunMs: runUntil(from, now)}
 
 	case AddTime:
 		if c.DeltaMs == 0 || c.DeltaMs > MaxTimerMs || c.DeltaMs < -MaxTimerMs {
@@ -46,8 +61,8 @@ func decideTimer(s *Auction, cmd Command, ctx DecideContext) ([]Payload, error) 
 		}
 		reason = TimerReasonAdd
 		if running {
-			// A deadline at or before now makes the actor's timer fire at once.
-			to.EndsAt = capDeadline(from.EndsAt.Add(ms(c.DeltaMs)), now)
+			// Never below now: a deadline of now makes the actor's timer fire at once.
+			to.EndsAt = capDeadline(latest(from.EndsAt.Add(ms(c.DeltaMs)), now), now)
 		} else {
 			to.RemainingMs = min(max(from.RemainingMs+c.DeltaMs, 0), MaxTimerMs)
 		}
@@ -63,24 +78,56 @@ func decideTimer(s *Auction, cmd Command, ctx DecideContext) ([]Payload, error) 
 			to.RemainingMs = c.RemainingMs
 		}
 
-	case expireTimer:
-		if !running || from.EndsAt.After(now) {
-			return nil, nil // the deadline moved; the actor re-arms its timer
-		}
-		to = Timer{State: TimerStopped, RunMs: from.RunMs + since(from.RunningSince, from.EndsAt)}
-		return []Payload{TimerEnded{EndsAt: from.EndsAt, From: from, To: to}}, nil
-
 	case restoreTimer:
 		reason = TimerReasonUndo
-		to = c.To
+		to = restorable(c.To, now)
 
 	default:
 		return nil, errorf(CodeInvalid, "not a timer command: %T", cmd)
 	}
 	if to.Equal(from) {
-		return nil, nil
+		return out, nil
 	}
-	return []Payload{TimerChanged{Reason: reason, From: from, To: to}}, nil
+	return append(out, TimerChanged{Reason: reason, From: from, To: to}), nil
+}
+
+// expired reports whether a running timer has reached its deadline at now.
+func expired(t Timer, now time.Time) bool {
+	return t.State == TimerRunning && !t.EndsAt.After(now)
+}
+
+// endedPayload is the TimerEnded of a running timer: stopped at 0, run time up to EndsAt.
+func endedPayload(from Timer) TimerEnded {
+	to := Timer{State: TimerStopped, RunMs: runUntil(from, from.EndsAt)}
+	return TimerEnded{EndsAt: from.EndsAt, From: from, To: to}
+}
+
+// runUntil is the total run time of t at time at, never counting past the deadline.
+func runUntil(t Timer, at time.Time) int64 {
+	if t.State != TimerRunning {
+		return t.RunMs
+	}
+	if t.EndsAt.Before(at) {
+		at = t.EndsAt
+	}
+	return t.RunMs + since(t.RunningSince, at)
+}
+
+// restorable is the timer an undo puts back. A running timer whose deadline passed in the
+// meantime comes back as ended (stopped at 0, run time up to that deadline) instead of
+// firing at once and counting the time since as run time.
+func restorable(t Timer, now time.Time) Timer {
+	if !expired(t, now) {
+		return t
+	}
+	return endedPayload(t).To
+}
+
+func latest(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 func ms(v int64) time.Duration { return time.Duration(v) * time.Millisecond }

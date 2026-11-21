@@ -1,6 +1,7 @@
 package auction
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -246,5 +247,107 @@ func TestExtensionIsUndoneSeparately(t *testing.T) {
 	}
 	if len(h.state.Lots) != 0 || !h.state.Timer.Equal(ev[1].Payload.(TimerChanged).To) {
 		t.Fatalf("undo of the lot changed the timer: %+v", h.state.Timer)
+	}
+}
+
+func TestNegativeAddNeverMovesDeadlineBelowNow(t *testing.T) {
+	h := newHarness(t)
+	h.step = 0
+	start := h.now
+	h.do(streamer, StartTimer{}) // 60 s
+	h.now = start.Add(sec(10))
+	h.do(streamer, AddTime{DeltaMs: -120_000})
+	if !h.state.Timer.EndsAt.Equal(h.now) {
+		t.Fatalf("deadline %v, want now %v", h.state.Timer.EndsAt, h.now)
+	}
+	ev := h.do(system, ExpireTimerCommand())
+	if p := ev[0].Payload.(TimerEnded); p.To.RunMs != 10_000 {
+		t.Fatalf("run time = %d, want 10000", p.To.RunMs)
+	}
+}
+
+// TestCommandsAfterDeadlineEndTheTimerFirst: a timer command that arrives after the deadline
+// but before the actor's expiry records TimerEnded first; run time stops at the deadline.
+func TestCommandsAfterDeadlineEndTheTimerFirst(t *testing.T) {
+	cases := []struct {
+		cmd   Command
+		types []EventType
+		want  Timer
+	}{
+		{PauseTimer{}, []EventType{EventTimerEnded}, Timer{State: TimerStopped, RunMs: 60_000}},
+		{ResetTimer{}, []EventType{EventTimerEnded, EventTimerChanged}, Timer{State: TimerStopped, RemainingMs: 60_000, RunMs: 60_000}},
+		{SetTime{RemainingMs: 5000}, []EventType{EventTimerEnded, EventTimerChanged}, Timer{State: TimerStopped, RemainingMs: 5000, RunMs: 60_000}},
+		{AddTime{DeltaMs: 5000}, []EventType{EventTimerEnded, EventTimerChanged}, Timer{State: TimerStopped, RemainingMs: 5000, RunMs: 60_000}},
+		{StartTimer{}, []EventType{EventTimerEnded, EventTimerChanged}, Timer{State: TimerRunning, EndsAt: t0.Add(sec(66 + 60)), RunMs: 60_000, RunningSince: t0.Add(sec(66))}},
+	}
+	for _, c := range cases {
+		t.Run(fmt.Sprintf("%T", c.cmd), func(t *testing.T) {
+			h := newHarness(t)
+			h.step = 0
+			h.now = t0
+			h.do(streamer, StartTimer{})
+			h.now = t0.Add(sec(66))
+			ev := h.do(streamer, c.cmd)
+			var types []EventType
+			for _, e := range ev {
+				types = append(types, e.Type)
+			}
+			if !slices.Equal(types, c.types) {
+				t.Fatalf("events = %v, want %v", types, c.types)
+			}
+			if ev[0].Actor != (Actor{Kind: ActorSystem}) || !ev[0].Payload.(TimerEnded).EndsAt.Equal(t0.Add(sec(60))) {
+				t.Fatalf("TimerEnded = %+v", ev[0])
+			}
+			if !h.state.Timer.Equal(c.want) {
+				t.Fatalf("timer = %+v, want %+v", h.state.Timer, c.want)
+			}
+			if ev := h.do(system, ExpireTimerCommand()); len(ev) != 0 && c.want.State != TimerRunning {
+				t.Fatalf("the end was recorded twice: %+v", ev)
+			}
+		})
+	}
+}
+
+func TestEndAfterDeadlineCountsRunTimeToDeadline(t *testing.T) {
+	h := newHarness(t)
+	h.step = 0
+	h.do(streamer, StartTimer{})
+	h.now = h.now.Add(sec(90))
+	ev := h.do(streamer, EndAuction{})
+	if to := ev[0].Payload.(AuctionEnded).TimerTo; !to.Equal(Timer{State: TimerStopped, RunMs: 60_000}) {
+		t.Fatalf("timer at end = %+v", to)
+	}
+}
+
+func TestTimerEndedDoesNotBlockUndo(t *testing.T) {
+	h := newHarness(t)
+	h.step = 0
+	before := h.state.Timer
+	start := h.do(streamer, StartTimer{})
+	h.now = h.now.Add(sec(61))
+	h.do(system, ExpireTimerCommand())
+	if deps := Dependents(h.log, []int64{start[0].Seq}); len(deps) != 0 {
+		t.Fatalf("dependents of the start = %v, want none (TimerEnded is a fact)", deps)
+	}
+	if _, err := h.undo(streamer, start[0].Seq); err != nil {
+		t.Fatalf("undo of the start after TimerEnded: %v", err)
+	}
+	if !h.state.Timer.Equal(before) {
+		t.Fatalf("timer = %+v, want %+v", h.state.Timer, before)
+	}
+}
+
+func TestUndoRestoresAnExpiredRunningTimerAsEnded(t *testing.T) {
+	h := newHarness(t)
+	h.step = 0
+	h.do(streamer, StartTimer{}) // deadline t+60 s
+	h.now = h.now.Add(sec(10))
+	pause := h.do(streamer, PauseTimer{})
+	h.now = h.now.Add(sec(100)) // the original deadline is long gone
+	if _, err := h.undo(streamer, pause[0].Seq); err != nil {
+		t.Fatal(err)
+	}
+	if want := (Timer{State: TimerStopped, RunMs: 60_000}); !h.state.Timer.Equal(want) {
+		t.Fatalf("timer = %+v, want %+v (ended, run time up to the deadline)", h.state.Timer, want)
 	}
 }

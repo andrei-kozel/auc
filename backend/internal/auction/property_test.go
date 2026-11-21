@@ -377,8 +377,13 @@ func undoNewestSeeds(t *testing.T, mu *sync.Mutex, undone map[EventType]int) {
 				if !invertible {
 					continue
 				}
+				undoAt := g.h.now
 				if _, err := g.h.undo(streamer, targets...); err != nil {
 					t.Fatalf("step %d: undo %T %v: %v", step, cmd, targets, err)
+				}
+				// A running timer whose deadline passed meanwhile comes back ended.
+				if slices.ContainsFunc(events, func(e Event) bool { return e.Type == EventTimerChanged }) {
+					before.Timer = restorable(before.Timer, undoAt)
 				}
 				mu.Lock()
 				for _, e := range events {

@@ -23,16 +23,13 @@ func decideEndAuction(s *Auction, c EndAuction, ctx DecideContext) ([]Payload, e
 	return []Payload{AuctionEnded{Winner: winner, TimerFrom: s.Timer, TimerTo: stoppedAt(s.Timer, ctx)}}, nil
 }
 
-// stoppedAt is the timer stopped at ctx.Now with the remaining time kept.
+// stoppedAt is the timer stopped at ctx.Now with the remaining time kept; run time counts
+// only up to the deadline.
 func stoppedAt(t Timer, ctx DecideContext) Timer {
 	if t.State != TimerRunning {
 		return Timer{State: TimerStopped, RemainingMs: t.RemainingMs, RunMs: t.RunMs}
 	}
-	return Timer{
-		State:       TimerStopped,
-		RemainingMs: remainingAt(t, ctx.Now),
-		RunMs:       t.RunMs + since(t.RunningSince, ctx.Now),
-	}
+	return Timer{State: TimerStopped, RemainingMs: remainingAt(t, ctx.Now), RunMs: runUntil(t, ctx.Now)}
 }
 
 // autosaveOf is the lot table the engine writes to the streamer's autosave slot with the
