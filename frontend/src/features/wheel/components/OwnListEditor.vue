@@ -316,14 +316,21 @@ const status = computed(() => {
         size="sm"
         icon-start="plus"
         :soft-disabled="locked"
-        :aria-describedby="room === 0 ? 'own-full' : undefined"
+        :aria-describedby="addError ? 'own-add-error' : room === 0 ? 'own-full' : undefined"
       >
         {{ t('ownList.add') }}
       </AButton>
-      <p v-if="room === 0" id="own-full" class="own__hint" data-test="own-full">
+      <!-- One message: the hint, replaced by the alert when Enter is pressed on a full list. -->
+      <p v-if="room === 0 && !addError" id="own-full" class="own__hint" data-test="own-full">
         {{ t('ownList.full', { max: fmt.num(MaxWheelItems) }) }}
       </p>
-      <p v-if="addError" class="own__error" role="alert" data-test="own-add-error">
+      <p
+        v-if="addError"
+        id="own-add-error"
+        class="own__error"
+        role="alert"
+        data-test="own-add-error"
+      >
         {{ addError }}
       </p>
     </form>

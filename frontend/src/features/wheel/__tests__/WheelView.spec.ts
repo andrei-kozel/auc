@@ -541,6 +541,9 @@ describe('WheelView — review regressions', () => {
     await wrapper.find('[data-test="own-add"] input').setValue('One more')
     await wrapper.find('[data-test="own-add"]').trigger('submit')
     expect(wrapper.find('[data-test="own-add-error"]').text()).toContain('The list is full')
+    // QA M2 NEW-01: the message is shown once, not as hint and alert together.
+    expect(wrapper.find('[data-test="own-full"]').exists()).toBe(false)
+    expect(wrapper.text().split('The list is full').length - 1).toBe(1)
     expect(useOwnWheelStore().items).toHaveLength(2000)
   })
 })
