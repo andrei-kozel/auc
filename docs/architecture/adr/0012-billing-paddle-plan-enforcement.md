@@ -119,3 +119,13 @@ Limits must be enforced server-side. We store no emails (ADR-0011). Paddle's web
   that data (ADR-0013).
 - Tables: `subscriptions`, `billing_events` (kept 2 years for accounting traceability — confirm
   with the accountant/lawyer), `plan_overrides`.
+
+## Revised 2026-11-21
+
+Was: Pro has no live-auction limit, so the one-live-auction rule is a locked-transaction check
+and "a partial unique index is not used". Changed because `SPEC.md` *Plans* settles **one live
+auction at a time on both Free and Pro**, and M1-12 needs it before billing exists. The rule is now
+enforced by `CREATE UNIQUE INDEX auctions_one_live_per_streamer ON auctions (streamer_id) WHERE
+status = 'live'` (migration `00003`); a second create answers 409 `live_auction_exists`
+([`m1-design.md`](../m1-design.md) §3, §5). If a plan ever allows more, replace the index with the
+locked-transaction check described above. The 10,000-bids cap is unchanged and lives in the actor.

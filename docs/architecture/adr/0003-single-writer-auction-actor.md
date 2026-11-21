@@ -67,3 +67,25 @@ instances we must guarantee one order per auction without global locks.
   tens of ms). The timer does not lose time because it is a deadline (ADR-0010).
 - Instance-pause split brain is safe thanks to fencing; the stale owner fails its next write.
 - Internal forwarding needs a private network and an auth secret; covered in `security.md`.
+
+## Revised 2026-11-21
+
+Refined for M1 ([`m1-design.md`](../m1-design.md) §4); the decision itself stands.
+
+- **Fencing check:** the commit transaction starts with `SELECT 1 FROM auction_leases WHERE
+  auction_id=$1 AND owner_instance=$me AND epoch=$e FOR SHARE` (zero rows ⇒ fenced, roll back, stop
+  the actor) instead of `INSERT ... WHERE EXISTS`. The share lock makes a concurrent acquire wait
+  until the batch commits, so a new owner always loads every committed event. The `(auction_id,
+  seq)` primary key stays as the second guard.
+- **Idempotency survives handoff:** `auction_events.client_cmd_id` is stored, and a loading actor
+  seeds its 10-minute LRU from the tail, so a retry after a restart or deploy returns the original
+  result instead of applying twice.
+- **Batching:** no artificial wait; a batch is whatever is queued (≤ 64) when the previous commit
+  ends. Commands are applied to the live state in place; a failed commit reloads the actor from
+  snapshot + events (instead of deep-copying the state per batch).
+- **Subscriptions are served by the actor** between batches, so a snapshot or replay is always
+  followed by exactly the next events.
+- **M1 has no forwarding:** a command that finds the lease held elsewhere retries the acquire for
+  up to 3 s (blue/green handoff), then answers 503 `unavailable`; clients retry with the same
+  `clientCmdId`.
+- Package path is `internal/engine` (the README's `internal/auction/engine` is superseded).

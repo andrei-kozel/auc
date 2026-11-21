@@ -95,3 +95,17 @@ Rules:
 Added "no personal data inline" because the owner settled GDPR erasure as pseudonymisation
 (nickname → "Anonymous", messages deleted, amounts kept). Rewriting event payloads on every erasure
 would contradict "events are never edited"; referencing participants by id avoids it.
+
+## Revised 2026-11-21
+
+Was: every user-visible event is either invertible or `final`. Changed for M1
+([`m1-design.md`](../m1-design.md) §2.6) because some events are neither:
+
+- **Not undoable, not final:** system facts (`AuctionCreated`, `TimerEnded`) cannot be undone
+  themselves but do not block undo or rollback of other events. Only `final` events
+  (`AuctionEnded` now; `WinnerConfirmed`/refunds later) block across them.
+- **Undo-only events** (`SplitReverted`, `MergeReverted`, `LotsReplaced{reason:"undo"}`,
+  `TimerChanged{reason:"undo"}`) are produced only by undo, carry `causation`, and need no
+  `Invert` because undoing an undo is refused (as the domain already does).
+- Viewer messages are written to `bid_texts` in the same transaction as the event that creates the
+  bid; parts of a split bid share the original's message through `splitGroupId`.

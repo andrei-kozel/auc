@@ -119,3 +119,20 @@ Was: the public live board conditional on old open question Q1, endpoint keyed b
 the live board ships at `/@handle/live` with lot totals (hideable), chances and timer, nicknames
 opt-in; and because verification showed `s-maxage` disables stale serving on Cloudflare, so edge
 policy moved to `Cloudflare-CDN-Cache-Control` plus one Cache Rule for eligibility.
+
+## Revised 2026-11-21
+
+Was: commands over the socket (`cmd` → `ack`), one `event` message per event, `subscribed` ack.
+Changed for M1 ([`m1-design.md`](../m1-design.md) §6):
+
+- **Commands go over REST only** (`POST /api/v1/auctions/{id}/commands`, returns `{seq,
+  firstSeq}` after commit). The socket is server → client plus `subscribe`/`unsubscribe`. The WS
+  `cmd` message stays a later option.
+- **Server messages:** `hello`, `snapshot{seq, state}` (sent on subscribe when there is no usable
+  `afterSeq`), `events{events[]}` (one frame per commit batch, each event carrying a small fixed
+  vocabulary of state *ops* computed by diffing state before/after, so clients need no domain
+  logic), `error`, `settings`. `subscribed` and `event` are removed. Batching per commit keeps a busy
+  batch (up to ~190 events) within the 64-frame send queue.
+- **Resync** is a re-subscribe without `afterSeq` (the server sends a snapshot), not a REST call.
+- Each live auction's actor owns its subscriber set in M1; the hub keeps sockets, limits and
+  per-socket subscriptions. Cross-instance fan-out (Stage 2) is unchanged in principle.
