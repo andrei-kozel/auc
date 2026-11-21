@@ -86,7 +86,7 @@ func decideTimer(s *Auction, cmd Command, ctx DecideContext) ([]Payload, error) 
 		to = restorable(c.To, now)
 
 	default:
-		return nil, errorf(CodeInvalid, "not a timer command: %T", cmd)
+		return nil, errorf(CodeInvalid, "%s is not a timer command", commandName(cmd))
 	}
 	if to.Equal(from) {
 		return out, nil

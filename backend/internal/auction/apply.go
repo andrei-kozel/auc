@@ -189,7 +189,7 @@ func (a *Auction) apply(e Event) error {
 		a.Spin = &sp
 
 	default:
-		return errorf(CodeInvalid, "cannot apply payload %T", e.Payload)
+		return errorf(CodeInvalid, "cannot apply a %s event", e.Type)
 	}
 	return nil
 }

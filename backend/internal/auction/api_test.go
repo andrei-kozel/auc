@@ -23,8 +23,8 @@ func TestDecodeCommandKnowsEveryWireType(t *testing.T) {
 		t.Fatalf("ClientCommandTypes = %v\nwant %v", ClientCommandTypes, want)
 	}
 	for _, typ := range ClientCommandTypes {
-		if typ == CmdAuctionEnd {
-			continue // winnerLotId is a required key
+		if typ == CmdAuctionEnd || typ == CmdLotLock {
+			continue // winnerLotId and lockedBp are required keys
 		}
 		if _, err := DecodeCommand(typ, json.RawMessage(`{}`)); err != nil {
 			t.Errorf("%s: decode {}: %v", typ, err)
@@ -68,6 +68,13 @@ func TestDecodeCommand(t *testing.T) {
 		{CmdLotAdd, `{"name":"x"}{"name":"y"}`, nil, CodeInvalid},
 		{CmdLotAdd, `[1]`, nil, CodeInvalid},
 		{CmdLotAdd, `{"name":`, nil, CodeInvalid},
+		// M1 review M3: lockedBp is required (null unlocks), and keys match exactly.
+		{CmdLotLock, `{"lotId":"l"}`, nil, CodeInvalid},
+		{CmdLotLock, `{}`, nil, CodeInvalid},
+		{CmdLotLock, ``, nil, CodeInvalid},
+		{CmdLotLock, `{"lotId":"l","lockedBP":2550}`, nil, CodeInvalid},
+		{CmdLotLock, `{"lotId":"l","lockedBp":null,"LockedBp":2550}`, nil, CodeInvalid},
+		{CmdLotAdd, `{"Name":"x"}`, nil, CodeInvalid},
 	}
 	for _, c := range cases {
 		t.Run(c.typ+" "+c.payload, func(t *testing.T) {
@@ -79,6 +86,40 @@ func TestDecodeCommand(t *testing.T) {
 				t.Fatalf("got %#v, want %#v", got, c.want)
 			}
 		})
+	}
+}
+
+// TestDecodeErrorsNameWireFields covers M1 review L19: decode errors reach clients as the
+// message of a 400, so they name wire fields and JSON kinds, never Go structs or types.
+func TestDecodeErrorsNameWireFields(t *testing.T) {
+	cases := []struct{ typ, payload, want string }{
+		{CmdLotAdd, `{"name":1}`, `"name" must not be a JSON number`},
+		{CmdLotsReplace, `{"lots":[{"name":"a","amount":"x"}]}`, `"lots.0.amount" must not be a JSON string`},
+		{CmdLotAdd, `[1]`, "payload must be a JSON object"},
+		{CmdLotAdd, `{"name":`, "payload is not valid JSON"},
+		{CmdLotAdd, `{"name" "x"}`, "payload is not valid JSON"},
+		{CmdLotAdd, `{"nope":1}`, `unknown field "nope"`},
+		{CmdLotAdd, `{"NAME":"x"}`, `unknown field "NAME"`},
+		{CmdLotLock, `{"lotId":"l"}`, `"lockedBp" is required`},
+	}
+	for _, c := range cases {
+		_, err := DecodeCommand(c.typ, json.RawMessage(c.payload))
+		var de *Error
+		if !errors.As(err, &de) || de.Code != CodeInvalid || !strings.Contains(de.Msg, c.want) {
+			t.Errorf("%s %s: err = %v, want invalid containing %q", c.typ, c.payload, err, c.want)
+			continue
+		}
+		for _, leak := range []string{"Go ", "auction.", "int64", "struct", "LockLot", "AddLot", "ReplaceLots"} {
+			if strings.Contains(de.Msg, leak) {
+				t.Errorf("%s %s: message %q leaks %q", c.typ, c.payload, de.Msg, leak)
+			}
+		}
+	}
+	// Forbidden names the wire command and the missing permissions, not a Go type or bit mask.
+	h := newHarness(t)
+	_, err := h.try(Actor{Kind: ActorModerator, ID: "m", Permissions: PermEditLots}, AddLot{Name: "x", Amount: 5})
+	if de, ok := err.(*Error); !ok || de.Code != CodeForbidden || de.Msg != "lot.add needs the permissions changeAmounts" {
+		t.Errorf("forbidden: err = %v", err)
 	}
 }
 

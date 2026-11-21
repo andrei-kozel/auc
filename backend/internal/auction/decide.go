@@ -107,7 +107,7 @@ func decide(s Auction, cmd Command, ctx DecideContext, checkPermission bool) ([]
 		return nil, errorf(CodeEnded, "auction %s is %s", s.ID, s.Status)
 	}
 	if checkPermission && !ctx.Actor.Permissions.Has(cmd.permission()) {
-		return nil, errorf(CodeForbidden, "%T needs permission %b", cmd, cmd.permission())
+		return nil, errorf(CodeForbidden, "%s needs the permissions %s", commandName(cmd), cmd.permission()&^ctx.Actor.Permissions)
 	}
 	payloads, err := decidePayloads(&s, cmd, ctx)
 	if err != nil || len(payloads) == 0 {
@@ -211,7 +211,7 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 	case replaceLots:
 		return decideReplaceLotsInverse(s, c, ctx)
 	}
-	return nil, errorf(CodeInvalid, "unknown command %T", cmd)
+	return nil, errorf(CodeInvalid, "unknown command")
 }
 
 // --- lots ---------------------------------------------------------------------------------
