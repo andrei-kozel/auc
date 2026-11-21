@@ -43,3 +43,27 @@ func TestOtherTabsLearnAboutNewAndEndedAuctions(t *testing.T) {
 		}
 	}
 }
+
+// TestRateLimitedCommandHasRetryAfter: a 429 from the per-auction command limit tells the
+// client when to try again.
+func TestRateLimitedCommandHasRetryAfter(t *testing.T) {
+	e := startApp(t)
+	e.login("/")
+	wantStatus(t, e.do("POST", "/api/v1/me/handle", dto.ClaimHandleRequest{Handle: "cool_streamer"}, true), http.StatusCreated)
+	resp := e.do("POST", "/api/v1/auctions", dto.CreateAuctionRequest{Name: "Limits", Type: "games"}, true)
+	wantStatus(t, resp, http.StatusCreated)
+	id := decode[dto.AuctionSummary](t, resp).ID
+	for i := range 20 { // the default burst of table-wide commands is 10
+		resp = e.do("POST", "/api/v1/auctions/"+id+"/commands", command(auction.CmdLotsClear, 100+i, auction.ClearLots{}), true)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			break
+		}
+	}
+	wantStatus(t, resp, http.StatusTooManyRequests)
+	if body := decode[dto.ErrorBody](t, resp); body.Code != dto.CodeRateLimited {
+		t.Fatalf("code = %q", body.Code)
+	}
+	if ra := resp.Header.Get("Retry-After"); ra == "" || ra == "0" {
+		t.Fatalf("Retry-After = %q", ra)
+	}
+}

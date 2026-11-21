@@ -239,6 +239,13 @@ func TestHeavyCommandsAreRateLimited(t *testing.T) {
 	if status, body := ErrorResponse(err); status != 429 || body.Code != dto.CodeRateLimited {
 		t.Fatalf("third clear: %d %+v", status, body)
 	}
+	// The next token comes in an hour (HeavyEvery): Retry-After says so, rounded up.
+	if secs, ok := RetryAfterSeconds(err); !ok || secs < 3599 || secs > 3600 {
+		t.Fatalf("Retry-After = %d (%v), want 3600", secs, ok)
+	}
+	if _, ok := RetryAfterSeconds(ErrBusy); ok {
+		t.Fatal("Retry-After for a non-rate-limit error")
+	}
 	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "ordinary commands still pass"}))
 }
 

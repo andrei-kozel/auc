@@ -664,8 +664,8 @@ func TestPerUserSocketCap(t *testing.T) {
 
 	f := newFixture(t, Options{MaxPerUser: 1}, nil)
 	f.mustDial(t, "u1")
-	if _, resp, err := f.dial(t, "u1"); err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("second socket of u1: err=%v resp=%v, want 429", err, resp)
+	if _, resp, err := f.dial(t, "u1"); err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("second socket of u1: err=%v resp=%v, want 429 with Retry-After", err, resp)
 	}
 }
 
