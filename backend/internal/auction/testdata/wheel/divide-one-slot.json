@@ -1,0 +1,88 @@
+{
+  "name": "divide-one-slot",
+  "description": "a single slot cut into 4 pieces of 12/13/12/13: ticket 37 stops in the last piece",
+  "spin": {
+    "id": "spin-divide-one-slot",
+    "slots": [
+      {
+        "key": "lot-a",
+        "weight": 50
+      }
+    ],
+    "total": 50,
+    "ticket": 37,
+    "winnerIndex": 0,
+    "atOrBelow": 50,
+    "dividing": 4,
+    "prevStopPos": 0,
+    "prevTotal": 0,
+    "startAt": "2026-11-21T18:41:00.75Z",
+    "durationMs": 4000
+  },
+  "startAtMs": 1795286460750,
+  "segments": [
+    {
+      "slot": 0,
+      "piece": 0,
+      "from": 0,
+      "len": 12
+    },
+    {
+      "slot": 0,
+      "piece": 1,
+      "from": 12,
+      "len": 13
+    },
+    {
+      "slot": 0,
+      "piece": 2,
+      "from": 25,
+      "len": 12
+    },
+    {
+      "slot": 0,
+      "piece": 3,
+      "from": 37,
+      "len": 13
+    }
+  ],
+  "stopPos": 37,
+  "startDeg": 0,
+  "endDeg": 90,
+  "turns": 3,
+  "deltaDeg": 1170,
+  "samples": [
+    {
+      "p": 0,
+      "rotationDeg": 0
+    },
+    {
+      "p": 0.1,
+      "rotationDeg": 317.0699999999999
+    },
+    {
+      "p": 0.25,
+      "rotationDeg": 676.40625
+    },
+    {
+      "p": 0.5,
+      "rotationDeg": 1023.75
+    },
+    {
+      "p": 0.75,
+      "rotationDeg": 1151.71875
+    },
+    {
+      "p": 0.9,
+      "rotationDeg": 1168.83
+    },
+    {
+      "p": 0.999,
+      "rotationDeg": 1169.99999883
+    },
+    {
+      "p": 1,
+      "rotationDeg": 1170
+    }
+  ]
+}

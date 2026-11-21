@@ -324,6 +324,12 @@ func mappingWeightSets() map[string][]int64 {
 // slot's pieces sum to its weight. This catches off-by-one and layout bugs that a
 // statistical test cannot.
 func TestFairnessExactMapping(t *testing.T) {
+	cut := 0 // layouts where dividing cut a slot, so the test covers it
+	defer func() {
+		if !t.Failed() && cut == 0 {
+			t.Error("no weight set was divided; the mapping test does not cover dividing")
+		}
+	}()
 	for name, weights := range mappingWeightSets() {
 		slots := make([]WheelSlot, len(weights))
 		var total int64
@@ -335,6 +341,9 @@ func TestFairnessExactMapping(t *testing.T) {
 			segs := Spin{Slots: slots, Total: total, Dividing: d}.Segments()
 			if err := checkTiling(segs, weights); err != nil {
 				t.Fatalf("%s, d=%d: %v", name, d, err)
+			}
+			if len(segs) > len(weights) {
+				cut++
 			}
 			owner := make([]int, total) // wheel position -> slot
 			for _, sg := range segs {

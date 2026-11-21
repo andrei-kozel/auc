@@ -1,0 +1,350 @@
+{
+  "name": "divide-several",
+  "description": "dividing 8: five slots ≥ 10 % cut (one exactly 10 %), 9.9 %, 0.5 % and 0.7 % whole",
+  "spin": {
+    "id": "spin-divide-several",
+    "slots": [
+      {
+        "key": "lot-a",
+        "weight": 150
+      },
+      {
+        "key": "lot-b",
+        "weight": 120
+      },
+      {
+        "key": "lot-c",
+        "weight": 100
+      },
+      {
+        "key": "lot-d",
+        "weight": 99
+      },
+      {
+        "key": "lot-e",
+        "weight": 200
+      },
+      {
+        "key": "lot-f",
+        "weight": 5
+      },
+      {
+        "key": "lot-g",
+        "weight": 7
+      },
+      {
+        "key": "lot-h",
+        "weight": 319
+      }
+    ],
+    "total": 1000,
+    "ticket": 950,
+    "winnerIndex": 7,
+    "atOrBelow": 1000,
+    "dividing": 8,
+    "prevStopPos": 897,
+    "prevTotal": 1000,
+    "startAt": "2026-11-21T18:40:00.75Z",
+    "durationMs": 15000
+  },
+  "startAtMs": 1795286400750,
+  "segments": [
+    {
+      "slot": 0,
+      "piece": 0,
+      "from": 0,
+      "len": 18
+    },
+    {
+      "slot": 1,
+      "piece": 0,
+      "from": 18,
+      "len": 15
+    },
+    {
+      "slot": 2,
+      "piece": 0,
+      "from": 33,
+      "len": 12
+    },
+    {
+      "slot": 3,
+      "piece": 0,
+      "from": 45,
+      "len": 99
+    },
+    {
+      "slot": 4,
+      "piece": 0,
+      "from": 144,
+      "len": 25
+    },
+    {
+      "slot": 7,
+      "piece": 0,
+      "from": 169,
+      "len": 39
+    },
+    {
+      "slot": 0,
+      "piece": 1,
+      "from": 208,
+      "len": 19
+    },
+    {
+      "slot": 1,
+      "piece": 1,
+      "from": 227,
+      "len": 15
+    },
+    {
+      "slot": 2,
+      "piece": 1,
+      "from": 242,
+      "len": 13
+    },
+    {
+      "slot": 4,
+      "piece": 1,
+      "from": 255,
+      "len": 25
+    },
+    {
+      "slot": 5,
+      "piece": 0,
+      "from": 280,
+      "len": 5
+    },
+    {
+      "slot": 7,
+      "piece": 1,
+      "from": 285,
+      "len": 40
+    },
+    {
+      "slot": 0,
+      "piece": 2,
+      "from": 325,
+      "len": 19
+    },
+    {
+      "slot": 1,
+      "piece": 2,
+      "from": 344,
+      "len": 15
+    },
+    {
+      "slot": 2,
+      "piece": 2,
+      "from": 359,
+      "len": 12
+    },
+    {
+      "slot": 4,
+      "piece": 2,
+      "from": 371,
+      "len": 25
+    },
+    {
+      "slot": 6,
+      "piece": 0,
+      "from": 396,
+      "len": 7
+    },
+    {
+      "slot": 7,
+      "piece": 2,
+      "from": 403,
+      "len": 40
+    },
+    {
+      "slot": 0,
+      "piece": 3,
+      "from": 443,
+      "len": 19
+    },
+    {
+      "slot": 1,
+      "piece": 3,
+      "from": 462,
+      "len": 15
+    },
+    {
+      "slot": 2,
+      "piece": 3,
+      "from": 477,
+      "len": 13
+    },
+    {
+      "slot": 4,
+      "piece": 3,
+      "from": 490,
+      "len": 25
+    },
+    {
+      "slot": 7,
+      "piece": 3,
+      "from": 515,
+      "len": 40
+    },
+    {
+      "slot": 0,
+      "piece": 4,
+      "from": 555,
+      "len": 18
+    },
+    {
+      "slot": 1,
+      "piece": 4,
+      "from": 573,
+      "len": 15
+    },
+    {
+      "slot": 2,
+      "piece": 4,
+      "from": 588,
+      "len": 12
+    },
+    {
+      "slot": 4,
+      "piece": 4,
+      "from": 600,
+      "len": 25
+    },
+    {
+      "slot": 7,
+      "piece": 4,
+      "from": 625,
+      "len": 40
+    },
+    {
+      "slot": 0,
+      "piece": 5,
+      "from": 665,
+      "len": 19
+    },
+    {
+      "slot": 1,
+      "piece": 5,
+      "from": 684,
+      "len": 15
+    },
+    {
+      "slot": 2,
+      "piece": 5,
+      "from": 699,
+      "len": 13
+    },
+    {
+      "slot": 4,
+      "piece": 5,
+      "from": 712,
+      "len": 25
+    },
+    {
+      "slot": 7,
+      "piece": 5,
+      "from": 737,
+      "len": 40
+    },
+    {
+      "slot": 0,
+      "piece": 6,
+      "from": 777,
+      "len": 19
+    },
+    {
+      "slot": 1,
+      "piece": 6,
+      "from": 796,
+      "len": 15
+    },
+    {
+      "slot": 2,
+      "piece": 6,
+      "from": 811,
+      "len": 12
+    },
+    {
+      "slot": 4,
+      "piece": 6,
+      "from": 823,
+      "len": 25
+    },
+    {
+      "slot": 7,
+      "piece": 6,
+      "from": 848,
+      "len": 40
+    },
+    {
+      "slot": 0,
+      "piece": 7,
+      "from": 888,
+      "len": 19
+    },
+    {
+      "slot": 1,
+      "piece": 7,
+      "from": 907,
+      "len": 15
+    },
+    {
+      "slot": 2,
+      "piece": 7,
+      "from": 922,
+      "len": 13
+    },
+    {
+      "slot": 4,
+      "piece": 7,
+      "from": 935,
+      "len": 25
+    },
+    {
+      "slot": 7,
+      "piece": 7,
+      "from": 960,
+      "len": 40
+    }
+  ],
+  "stopPos": 878,
+  "startDeg": 36.900000000000034,
+  "endDeg": 43.74000000000001,
+  "turns": 10,
+  "deltaDeg": 3606.84,
+  "samples": [
+    {
+      "p": 0,
+      "rotationDeg": 36.900000000000034
+    },
+    {
+      "p": 0.1,
+      "rotationDeg": 1014.3536399999998
+    },
+    {
+      "p": 0.25,
+      "rotationDeg": 2122.1043750000003
+    },
+    {
+      "p": 0.5,
+      "rotationDeg": 3192.885
+    },
+    {
+      "p": 0.75,
+      "rotationDeg": 3587.3831250000003
+    },
+    {
+      "p": 0.9,
+      "rotationDeg": 3640.1331600000003
+    },
+    {
+      "p": 0.999,
+      "rotationDeg": 3643.7399963931603
+    },
+    {
+      "p": 1,
+      "rotationDeg": 3643.7400000000002
+    }
+  ]
+}

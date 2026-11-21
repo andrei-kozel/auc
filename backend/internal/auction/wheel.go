@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"math/bits"
 	"slices"
 	"time"
 )
@@ -74,7 +75,7 @@ func (s Spin) EndsAt() time.Time {
 }
 
 // Segments returns the wheel layout of the spin (m2-design §2.3): segments in drawing
-// order, tiling [0, Total). Without dividing they are the slots in order.
+// order, tiling [0, Total); see layout. At most len(Slots) + 10·(Dividing−1) segments.
 func (s Spin) Segments() []Segment {
 	return layout(s.Slots, s.Dividing)
 }
@@ -89,15 +90,67 @@ func (s Spin) StopPos() int64 {
 	return stopPosIn(s.Segments(), s.Slots, s.Ticket)
 }
 
-// layout lays the slots out as segments. Dividing arrives with M2-03.
-func layout(slots []WheelSlot, _ int) []Segment {
-	out := make([]Segment, 0, len(slots))
-	var from int64
+// layout lays the slots out as segments (m2-design §2.3):
+//
+//  1. slot i is cut into k_i = d pieces if d > 1, its share is ≥ DivideMinShareBP and
+//     w_i ≥ d (so no piece is empty); otherwise k_i = 1;
+//  2. piece j of slot i covers the slot-local offsets [⌊j·w_i/k_i⌋, ⌊(j+1)·w_i/k_i⌋);
+//  3. if no slot is cut, segments are the slots in order; otherwise piece j of a cut slot
+//     gets round j and an uncut slot gets round r mod d (r = its rank among uncut slots), and
+//     segments are sorted by (round, slot, piece), which spreads the big slots around the
+//     wheel;
+//  4. segments are laid end to end from 0.
+//
+// Every slot keeps exactly w_i positions, so dividing never changes a chance.
+func layout(slots []WheelSlot, d int) []Segment {
+	var total int64
+	for _, sl := range slots {
+		total += sl.Weight
+	}
+	type piece struct {
+		round int
+		seg   Segment
+	}
+	pieces := make([]piece, 0, len(slots))
+	divided, rank := false, 0
 	for i, sl := range slots {
-		out = append(out, Segment{Slot: i, From: from, Len: sl.Weight})
-		from += sl.Weight
+		if d > 1 && sl.Weight >= int64(d) && shareAtLeast(sl.Weight, total, DivideMinShareBP) {
+			divided = true
+			w := sl.Weight
+			for j := range d {
+				start, end := int64(j)*w/int64(d), int64(j+1)*w/int64(d)
+				pieces = append(pieces, piece{round: j, seg: Segment{Slot: i, Piece: j, Len: end - start}})
+			}
+			continue
+		}
+		round := 0
+		if d > 1 {
+			round = rank % d
+		}
+		rank++
+		pieces = append(pieces, piece{round: round, seg: Segment{Slot: i, Len: sl.Weight}})
+	}
+	if divided {
+		// Pieces were appended in (slot, piece) order, so a stable sort by round gives
+		// (round, slot, piece).
+		slices.SortStableFunc(pieces, func(a, b piece) int { return a.round - b.round })
+	}
+	out := make([]Segment, len(pieces))
+	var from int64
+	for k, p := range pieces {
+		out[k] = p.seg
+		out[k].From = from
+		from += p.seg.Len
 	}
 	return out
+}
+
+// shareAtLeast reports w·10000 ≥ bp·total, in 128 bits (w·10000 can exceed int64 for a
+// wheel near MaxWheelTotal).
+func shareAtLeast(w, total int64, bp int64) bool {
+	hi1, lo1 := bits.Mul64(uint64(w), MaxBP)
+	hi2, lo2 := bits.Mul64(uint64(bp), uint64(total))
+	return hi1 > hi2 || (hi1 == hi2 && lo1 >= lo2)
 }
 
 // stopPosIn maps ticket to its wheel position in segs: the winning slot's pieces appear in

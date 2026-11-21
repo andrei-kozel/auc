@@ -1,0 +1,154 @@
+{
+  "name": "divide-two",
+  "description": "dividing 3: two slots (40 %, 30 %) cut, five 6 % slots whole; the winner is a piece of the 30 % slot",
+  "spin": {
+    "id": "spin-divide-two",
+    "slots": [
+      {
+        "key": "lot-a",
+        "weight": 60
+      },
+      {
+        "key": "lot-b",
+        "weight": 400
+      },
+      {
+        "key": "lot-c",
+        "weight": 60
+      },
+      {
+        "key": "lot-d",
+        "weight": 300
+      },
+      {
+        "key": "lot-e",
+        "weight": 60
+      },
+      {
+        "key": "lot-f",
+        "weight": 60
+      },
+      {
+        "key": "lot-g",
+        "weight": 60
+      }
+    ],
+    "total": 1000,
+    "ticket": 777,
+    "winnerIndex": 3,
+    "atOrBelow": 600,
+    "dividing": 3,
+    "prevStopPos": 600,
+    "prevTotal": 1000,
+    "startAt": "2026-11-21T18:39:00.75Z",
+    "durationMs": 10000
+  },
+  "startAtMs": 1795286340750,
+  "segments": [
+    {
+      "slot": 0,
+      "piece": 0,
+      "from": 0,
+      "len": 60
+    },
+    {
+      "slot": 1,
+      "piece": 0,
+      "from": 60,
+      "len": 133
+    },
+    {
+      "slot": 3,
+      "piece": 0,
+      "from": 193,
+      "len": 100
+    },
+    {
+      "slot": 5,
+      "piece": 0,
+      "from": 293,
+      "len": 60
+    },
+    {
+      "slot": 1,
+      "piece": 1,
+      "from": 353,
+      "len": 133
+    },
+    {
+      "slot": 2,
+      "piece": 0,
+      "from": 486,
+      "len": 60
+    },
+    {
+      "slot": 3,
+      "piece": 1,
+      "from": 546,
+      "len": 100
+    },
+    {
+      "slot": 6,
+      "piece": 0,
+      "from": 646,
+      "len": 60
+    },
+    {
+      "slot": 1,
+      "piece": 2,
+      "from": 706,
+      "len": 134
+    },
+    {
+      "slot": 3,
+      "piece": 2,
+      "from": 840,
+      "len": 100
+    },
+    {
+      "slot": 4,
+      "piece": 0,
+      "from": 940,
+      "len": 60
+    }
+  ],
+  "stopPos": 897,
+  "startDeg": 143.82,
+  "endDeg": 36.900000000000034,
+  "turns": 7,
+  "deltaDeg": 2773.08,
+  "samples": [
+    {
+      "p": 0,
+      "rotationDeg": 143.82
+    },
+    {
+      "p": 0.1,
+      "rotationDeg": 895.3246799999997
+    },
+    {
+      "p": 0.25,
+      "rotationDeg": 1747.0068749999998
+    },
+    {
+      "p": 0.5,
+      "rotationDeg": 2570.265
+    },
+    {
+      "p": 0.75,
+      "rotationDeg": 2873.5706250000003
+    },
+    {
+      "p": 0.9,
+      "rotationDeg": 2914.12692
+    },
+    {
+      "p": 0.999,
+      "rotationDeg": 2916.8999972269203
+    },
+    {
+      "p": 1,
+      "rotationDeg": 2916.9
+    }
+  ]
+}

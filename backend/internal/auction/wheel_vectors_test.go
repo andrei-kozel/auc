@@ -118,8 +118,21 @@ var vectorCases = []vectorCase{
 		slots: keyed(1, 2, 3, 4), prev: "turns-rounding", rules: fixedMs(1_000), ticket: 2},
 	{name: "own-list", description: "own wheel list: no keys, names in the slots; longest duration",
 		slots: []WheelSlot{{Name: "Alice", Weight: 5}, {Name: "Bob", Weight: 1}, {Name: "Carol", Weight: 10}},
-		prev: "minimum-turns", rules: WheelRules{MinMs: 30_000, MaxMs: 60_000}, ticket: 5, extraMs: 30_000},
+		prev:  "minimum-turns", rules: WheelRules{MinMs: 30_000, MaxMs: 60_000}, ticket: 5, extraMs: 30_000},
 }
+
+var dividingCases = []vectorCase{
+	{name: "divide-one", description: "dividing 4: the 70 % slot is cut into 4 spread pieces, the 5 % slots stay whole; ticket 400 stops in piece 2",
+		slots: keyed(700, 50, 50, 50, 50, 50, 50), prev: "own-list", rules: WheelRules{MinMs: 12_000, MaxMs: 12_000, Dividing: 4}, ticket: 400},
+	{name: "divide-two", description: "dividing 3: two slots (40 %, 30 %) cut, five 6 % slots whole; the winner is a piece of the 30 % slot",
+		slots: keyed(60, 400, 60, 300, 60, 60, 60), prev: "divide-one", rules: WheelRules{MinMs: 10_000, MaxMs: 10_000, Dividing: 3}, ticket: 777},
+	{name: "divide-several", description: "dividing 8: five slots ≥ 10 % cut (one exactly 10 %), 9.9 %, 0.5 % and 0.7 % whole",
+		slots: keyed(150, 120, 100, 99, 200, 5, 7, 319), prev: "divide-two", rules: WheelRules{MinMs: 15_000, MaxMs: 15_000, Dividing: 8}, ticket: 950},
+	{name: "divide-one-slot", description: "a single slot cut into 4 pieces of 12/13/12/13: ticket 37 stops in the last piece",
+		slots: keyed(50), rules: WheelRules{MinMs: 4_000, MaxMs: 4_000, Dividing: 4}, ticket: 37},
+}
+
+func init() { vectorCases = append(vectorCases, dividingCases...) }
 
 var vectorSamples = []float64{0, 0.1, 0.25, 0.5, 0.75, 0.9, 0.999, 1}
 
