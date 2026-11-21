@@ -1,0 +1,212 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { RouterLink, useRouter } from 'vue-router'
+import { ABanner, AButton, AChip, ASkeleton, ATable, ATd, ATh, ATr } from '@/shared/ui'
+import { api, isApiError } from '@/shared/api/http'
+import { CodeAuctionNotFound, type AuctionState, type Lot } from '@/shared/api/contract'
+import { CodeNotFound } from '@/shared/api/generated/dto'
+import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
+import { useFormat } from '@/shared/i18n/format'
+import AppShell from '@/features/shell/AppShell.vue'
+import { auctionTypeLabel, chipType } from '@/features/auction/auctionTypes'
+import { chanceOf, sumEffective, visibleLots } from '@/features/auction/derive'
+
+/** /history/:id — the final, read-only table of one auction (M1-08). */
+const props = defineProps<{ id: string }>()
+
+const { t } = useI18n()
+const fmt = useFormat()
+const router = useRouter()
+
+const state = shallowRef<AuctionState | null>(null)
+const status = ref<'loading' | 'ready' | 'error'>('loading')
+const failure = ref('')
+
+const lots = computed<Lot[]>(() =>
+  state.value ? visibleLots(state.value.lots, { pinning: false, lotSort: 'amount' }) : [],
+)
+const sum = computed(() => sumEffective(lots.value))
+const meta = computed(() => state.value?.auction)
+const winner = computed(() => meta.value?.winner)
+const bidCount = computed(() =>
+  state.value
+    ? state.value.pending.length + state.value.lots.reduce((n, lot) => n + lot.bids.length, 0)
+    : 0,
+)
+const total = computed(() => lots.value.reduce((s, lot) => s + lot.total, 0))
+
+async function load(id: string) {
+  status.value = 'loading'
+  try {
+    state.value = await api.get<AuctionState>(`/api/v1/auctions/${encodeURIComponent(id)}`)
+    status.value = 'ready'
+  } catch (error) {
+    failure.value =
+      isApiError(error, CodeAuctionNotFound) || isApiError(error, CodeNotFound)
+        ? t('history.notFound')
+        : `${t('history.resultLoadFailed')} ${apiErrorMessage(error, t)}`
+    status.value = 'error'
+  }
+}
+
+watch(
+  () => props.id,
+  (id) => void load(id),
+  { immediate: true },
+)
+
+function chanceText(lot: Lot): string {
+  const chance = chanceOf(lot, sum.value)
+  return chance === null ? '—' : `${fmt.pct(chance)}%`
+}
+</script>
+
+<template>
+  <AppShell>
+    <div class="result">
+      <RouterLink to="/history" class="result__back">← {{ t('history.back') }}</RouterLink>
+
+      <section
+        v-if="status === 'loading'"
+        aria-busy="true"
+        :aria-label="t('history.loading')"
+        class="result__card"
+      >
+        <ASkeleton shape="text" width="40%" height="28px" />
+        <ASkeleton v-for="n in 5" :key="n" shape="block" height="40px" />
+      </section>
+
+      <ABanner v-else-if="status === 'error'" tone="danger" data-test="result-error">{{
+        failure
+      }}</ABanner>
+
+      <template v-else-if="state && meta">
+        <header class="result__header">
+          <h1 class="a-text-h1" data-test="result-name">{{ meta.name }}</h1>
+          <p class="result__meta">
+            <AChip :type="chipType(meta.type)">{{
+              auctionTypeLabel(meta.type, meta.typeLabel, t)
+            }}</AChip>
+            <span class="a-num">{{
+              t('history.created', { date: fmt.dateTime(meta.createdAt) })
+            }}</span>
+            <span v-if="meta.endedAt" class="a-num">{{
+              t('history.endedAt', { date: fmt.dateTime(meta.endedAt) })
+            }}</span>
+          </p>
+          <p class="result__meta a-num">
+            {{
+              t('history.counts', {
+                lots: fmt.num(lots.length),
+                bids: fmt.num(bidCount),
+                total: fmt.num(total),
+              })
+            }}
+          </p>
+        </header>
+
+        <ABanner v-if="meta.status !== 'ended'" tone="info">
+          {{ t('history.stillLive') }}
+          <template #actions>
+            <AButton variant="secondary" size="sm" @click="router.push('/')">{{
+              t('history.openBoard')
+            }}</AButton>
+          </template>
+        </ABanner>
+        <ABanner v-else tone="success" icon="trophy" data-test="result-winner">
+          {{
+            winner?.lotName
+              ? t('history.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
+              : t('history.noWinner')
+          }}
+        </ABanner>
+
+        <section class="result__card" aria-labelledby="result-lots">
+          <h2 id="result-lots" class="result__h2">{{ t('history.lotsTitle') }}</h2>
+          <ATable
+            :caption="t('history.tableCaption', { name: meta.name })"
+            hide-caption
+            min-width="640px"
+          >
+            <thead>
+              <tr>
+                <ATh width="64px">{{ t('history.colRank') }}</ATh>
+                <ATh width="56px">{{ t('lots.colNumber') }}</ATh>
+                <ATh>{{ t('lots.colLot') }}</ATh>
+                <ATh width="110px">{{ t('lots.colType') }}</ATh>
+                <ATh align="end" width="110px">{{ t('lots.colTotal') }}</ATh>
+                <ATh align="end" width="100px">{{ t('history.colChance') }}</ATh>
+              </tr>
+            </thead>
+            <tbody>
+              <ATr
+                v-for="(lot, index) in lots"
+                :key="lot.id"
+                :highlighted="winner?.lotId === lot.id"
+                data-test="result-lot"
+              >
+                <ATd muted numeric>{{ index + 1 }}</ATd>
+                <ATd muted numeric>#{{ lot.number }}</ATd>
+                <ATd>{{ lot.name }}</ATd>
+                <ATd
+                  ><AChip :type="chipType(lot.type)">{{
+                    auctionTypeLabel(lot.type, undefined, t)
+                  }}</AChip></ATd
+                >
+                <ATd numeric>{{ fmt.num(lot.total) }}</ATd>
+                <ATd numeric>{{ chanceText(lot) }}</ATd>
+              </ATr>
+            </tbody>
+          </ATable>
+        </section>
+      </template>
+    </div>
+  </AppShell>
+</template>
+
+<style scoped>
+.result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 960px;
+}
+
+.result__back {
+  align-self: flex-start;
+  color: var(--color-accent-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.result__header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.result__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-2);
+  font-size: var(--font-size-md);
+}
+
+.result__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.result__h2 {
+  font-family: var(--font-display);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-semibold);
+}
+</style>

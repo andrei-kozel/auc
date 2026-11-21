@@ -21,6 +21,7 @@ import TimerPanel from '../components/TimerPanel.vue'
 import LotBidsDialog from '../components/LotBidsDialog.vue'
 import MergeLotsDialog from '../components/MergeLotsDialog.vue'
 import SplitBidDialog from '../components/SplitBidDialog.vue'
+import EndAuctionDialog from '../components/EndAuctionDialog.vue'
 import { useCommand } from '../useCommand'
 import { useFormat } from '@/shared/i18n/format'
 import { commandErrorMessage } from '../commandErrors'
@@ -34,6 +35,7 @@ const fmt = useFormat()
 const place = useCommand()
 
 const newAuctionOpen = ref(false)
+const endOpen = ref(false)
 const search = ref('')
 const bidsLotId = ref<string | null>(null)
 const bidsOpen = ref(false)
@@ -165,6 +167,7 @@ onBeforeUnmount(() => {
         <BoardTopBar
           :custom-types="settingsStore.settings.auctionTypes"
           @new-auction="newAuctionOpen = true"
+          @end-auction="endOpen = true"
         />
 
         <ABanner v-if="store.phase === 'ended'" tone="info" icon="trophy" data-test="board-ended">
@@ -279,6 +282,7 @@ onBeforeUnmount(() => {
           :hide-amounts="display.hideAmounts"
           :readonly="readonly"
         />
+        <EndAuctionDialog v-model:open="endOpen" />
         <SplitBidDialog
           v-model:open="splitOpen"
           :bid="store.pending.find((b) => b.id === splitBidId)"

@@ -14,6 +14,19 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresStreamer: true },
   },
   {
+    path: '/history',
+    name: 'history',
+    component: () => import('@/features/history/HistoryListView.vue'),
+    meta: { requiresStreamer: true },
+  },
+  {
+    path: '/history/:id',
+    name: 'history-result',
+    component: () => import('@/features/history/AuctionResultView.vue'),
+    props: true,
+    meta: { requiresStreamer: true },
+  },
+  {
     path: '/settings',
     name: 'settings',
     component: () => import('@/features/settings/SettingsView.vue'),
