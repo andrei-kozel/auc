@@ -1,0 +1,326 @@
+package auth
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/oauth2"
+
+	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/platform/crypto"
+	"auc/backend/internal/platform/httpx"
+)
+
+// Handler serves login, logout, the current user and handle selection.
+type Handler struct {
+	Logger   *slog.Logger
+	Store    *Store
+	Sessions *Sessions
+	Provider IdentityProvider // nil when Twitch is not configured (development)
+	Keyring  *crypto.Keyring  // seals the pre-login cookie
+	Secure   bool
+	// OnLogout runs after a user's sessions end, e.g. to close their sockets with 4401.
+	OnLogout func(userID string)
+}
+
+const (
+	loginStateTTL = 10 * time.Minute
+	loginStateAAD = "auc/login-state/v1"
+)
+
+// Login error codes passed to /login?error=.
+const (
+	loginFailed      = "login_failed"
+	loginCancelled   = "login_cancelled"
+	loginExpired     = "login_expired"
+	loginUnavailable = "login_unavailable"
+)
+
+type loginState struct {
+	State    string `json:"s"`
+	Nonce    string `json:"n"`
+	Verifier string `json:"v"`
+	ReturnTo string `json:"r"`
+	Exp      int64  `json:"e"`
+}
+
+func (h *Handler) loginCookieName() string {
+	if h.Secure {
+		return "__Host-auc_login"
+	}
+	return "auc_login"
+}
+
+// LoginStart handles GET /api/v1/auth/{provider}/login?returnTo=/path.
+func (h *Handler) LoginStart(w http.ResponseWriter, r *http.Request) {
+	if h.Provider == nil || r.PathValue("provider") != h.Provider.Name() {
+		h.Logger.WarnContext(r.Context(), "login requested but the provider is not configured", "provider", r.PathValue("provider"))
+		redirectLoginError(w, r, loginUnavailable)
+		return
+	}
+	st := loginState{
+		State: randomToken(), Nonce: randomToken(), Verifier: oauth2.GenerateVerifier(),
+		ReturnTo: SafeReturnTo(r.URL.Query().Get("returnTo")),
+		Exp:      time.Now().Add(loginStateTTL).Unix(),
+	}
+	target, err := h.Provider.AuthCodeURL(r.Context(), st.State, st.Nonce, st.Verifier)
+	if err != nil {
+		h.Logger.ErrorContext(r.Context(), "start login", "err", err)
+		redirectLoginError(w, r, loginUnavailable)
+		return
+	}
+	raw, _ := json.Marshal(st)
+	http.SetCookie(w, &http.Cookie{
+		Name: h.loginCookieName(), Value: h.Keyring.SealString(string(raw), []byte(loginStateAAD)),
+		Path: "/", MaxAge: int(loginStateTTL.Seconds()),
+		Secure: h.Secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, // Lax: sent on the top-level redirect back
+	})
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	http.Redirect(w, r, target, http.StatusFound)
+}
+
+// Callback handles GET /api/v1/auth/{provider}/callback.
+func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	h.clearLoginCookie(w)
+	if h.Provider == nil || r.PathValue("provider") != h.Provider.Name() {
+		redirectLoginError(w, r, loginUnavailable)
+		return
+	}
+	if e := q.Get("error"); e != "" {
+		code := loginFailed
+		if e == "access_denied" {
+			code = loginCancelled
+		}
+		redirectLoginError(w, r, code)
+		return
+	}
+
+	st, err := h.readLoginState(r)
+	if err != nil {
+		redirectLoginError(w, r, loginExpired)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(st.State), []byte(q.Get("state"))) != 1 {
+		h.Logger.WarnContext(r.Context(), "login state mismatch")
+		redirectLoginError(w, r, loginFailed)
+		return
+	}
+	id, err := h.Provider.Exchange(r.Context(), q.Get("code"), st.Nonce, st.Verifier)
+	if err != nil {
+		h.Logger.WarnContext(r.Context(), "login exchange failed", "provider", h.Provider.Name(), "err", err)
+		redirectLoginError(w, r, loginFailed)
+		return
+	}
+	userID, created, err := h.Store.UpsertLogin(r.Context(), id)
+	if err != nil {
+		h.Logger.ErrorContext(r.Context(), "login: upsert user", "err", err)
+		redirectLoginError(w, r, loginFailed)
+		return
+	}
+	// A fresh session on every login; any session the browser had is ended (fixation).
+	_ = h.Sessions.Destroy(r.Context(), w, r)
+	if err := h.Sessions.Create(r.Context(), w, userID, r.UserAgent()); err != nil {
+		h.Logger.ErrorContext(r.Context(), "login: create session", "err", err)
+		redirectLoginError(w, r, loginFailed)
+		return
+	}
+	h.Logger.InfoContext(r.Context(), "login", "user_id", userID, "provider", id.Provider, "new_user", created)
+	http.Redirect(w, r, st.ReturnTo, http.StatusSeeOther)
+}
+
+func (h *Handler) readLoginState(r *http.Request) (loginState, error) {
+	c, err := r.Cookie(h.loginCookieName())
+	if err != nil {
+		return loginState{}, errBadState
+	}
+	raw, err := h.Keyring.OpenString(c.Value, []byte(loginStateAAD))
+	if err != nil {
+		return loginState{}, errBadState
+	}
+	var st loginState
+	if err := json.Unmarshal([]byte(raw), &st); err != nil || time.Now().Unix() > st.Exp {
+		return loginState{}, errBadState
+	}
+	return st, nil
+}
+
+func (h *Handler) clearLoginCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: h.loginCookieName(), Value: "", Path: "/", MaxAge: -1,
+		Secure: h.Secure, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// Logout handles POST /api/v1/auth/logout.
+func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+	u, ok := UserFrom(r.Context())
+	if err := h.Sessions.Destroy(r.Context(), w, r); err != nil {
+		h.Logger.ErrorContext(r.Context(), "logout", "err", err)
+		httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
+		return
+	}
+	if ok && h.OnLogout != nil {
+		h.OnLogout(u.ID)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// LogoutAll handles POST /api/v1/auth/logout-all.
+func (h *Handler) LogoutAll(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFrom(r.Context())
+	if err := h.Sessions.DestroyAll(r.Context(), w, u.ID); err != nil {
+		h.Logger.ErrorContext(r.Context(), "logout all", "err", err)
+		httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
+		return
+	}
+	if h.OnLogout != nil {
+		h.OnLogout(u.ID)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Me handles GET /api/v1/me.
+func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFrom(r.Context())
+	me, err := h.me(r, u.ID)
+	if err != nil {
+		h.writeStoreError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, me)
+}
+
+func (h *Handler) me(r *http.Request, userID string) (dto.Me, error) {
+	a, err := h.Store.Account(r.Context(), userID)
+	if err != nil {
+		return dto.Me{}, err
+	}
+	me := dto.Me{User: dto.User{ID: a.UserID, DisplayName: a.DisplayName, Role: a.Role}}
+	if a.Handle != "" {
+		me.Streamer = &dto.Streamer{Handle: a.Handle}
+		return me, nil
+	}
+	if s := SuggestHandle(a.DisplayName); s != "" {
+		if taken, err := h.Store.HandleTaken(r.Context(), s); err == nil && !taken {
+			me.SuggestedHandle = s
+		}
+	}
+	return me, nil
+}
+
+// HandleAvailability handles GET /api/v1/handles/{handle}.
+func (h *Handler) HandleAvailability(w http.ResponseWriter, r *http.Request) {
+	handle := NormalizeHandle(r.PathValue("handle"))
+	out := dto.HandleAvailability{Handle: handle, Available: true}
+	if p := CheckHandle(handle); p != HandleOK {
+		out.Available, out.Reason = false, string(p)
+	} else {
+		taken, err := h.Store.HandleTaken(r.Context(), handle)
+		if err != nil {
+			h.writeStoreError(w, r, err)
+			return
+		}
+		if taken {
+			out.Available, out.Reason = false, dto.CodeHandleTaken
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+// ClaimHandle handles POST /api/v1/me/handle.
+func (h *Handler) ClaimHandle(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFrom(r.Context())
+	var req dto.ClaimHandleRequest
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, dto.CodeBadRequest, "invalid JSON body")
+		return
+	}
+	handle := NormalizeHandle(req.Handle)
+	if p := CheckHandle(handle); p != HandleOK {
+		httpx.WriteError(w, http.StatusBadRequest, string(p), "handle cannot be used")
+		return
+	}
+	switch err := h.Store.ClaimHandle(r.Context(), u.ID, handle); {
+	case errors.Is(err, ErrHandleTaken):
+		httpx.WriteError(w, http.StatusConflict, dto.CodeHandleTaken, "handle is taken")
+		return
+	case errors.Is(err, ErrHasHandle):
+		httpx.WriteError(w, http.StatusConflict, dto.CodeHasHandle, "you already have a handle")
+		return
+	case err != nil:
+		h.writeStoreError(w, r, err)
+		return
+	}
+	me, err := h.me(r, u.ID)
+	if err != nil {
+		h.writeStoreError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, me)
+}
+
+// PublicStreamer handles GET /api/public/s/{handle}: cacheable at Cloudflare, no cookies.
+func (h *Handler) PublicStreamer(w http.ResponseWriter, r *http.Request) {
+	handle := NormalizeHandle(r.PathValue("handle"))
+	if CheckHandle(handle) == HandleInvalid {
+		publicCache(w, 30)
+		httpx.WriteError(w, http.StatusNotFound, dto.CodeNotFound, "no such streamer")
+		return
+	}
+	a, err := h.Store.PublicStreamer(r.Context(), handle)
+	if errors.Is(err, ErrNotFound) {
+		publicCache(w, 30)
+		httpx.WriteError(w, http.StatusNotFound, dto.CodeNotFound, "no such streamer")
+		return
+	}
+	if err != nil {
+		h.writeStoreError(w, r, err)
+		return
+	}
+	publicCache(w, 60)
+	httpx.WriteJSON(w, http.StatusOK, dto.PublicStreamer{Handle: a.Handle, DisplayName: a.DisplayName})
+}
+
+// publicCache sets the browser and Cloudflare cache headers for public JSON (ADR-0005).
+func publicCache(w http.ResponseWriter, seconds int) {
+	v := "public, max-age=" + strconv.Itoa(seconds)
+	w.Header().Set("Cache-Control", v)
+	w.Header().Set("Cloudflare-CDN-Cache-Control", v+", stale-while-revalidate=600, stale-if-error=86400")
+}
+
+func (h *Handler) writeStoreError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, ErrNotFound) {
+		httpx.WriteError(w, http.StatusNotFound, dto.CodeNotFound, "not found")
+		return
+	}
+	h.Logger.ErrorContext(r.Context(), "auth store", "err", err, "request_id", httpx.RequestID(r.Context()))
+	httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
+}
+
+func redirectLoginError(w http.ResponseWriter, r *http.Request, code string) {
+	http.Redirect(w, r, "/login?error="+url.QueryEscape(code), http.StatusSeeOther)
+}
+
+// SafeReturnTo accepts only a same-site relative path ("/x"), never "//host", "/\host" or an
+// absolute URL, so the login flow cannot be used as an open redirect.
+func SafeReturnTo(s string) string {
+	if s == "" || len(s) > 512 || !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.HasPrefix(s, "/\\") {
+		return "/"
+	}
+	if strings.ContainsAny(s, "\r\n\t") {
+		return "/"
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.IsAbs() || u.Host != "" {
+		return "/"
+	}
+	return s
+}
