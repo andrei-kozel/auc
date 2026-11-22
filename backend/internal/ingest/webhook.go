@@ -266,11 +266,12 @@ func (h *Webhook) dispatch(ctx context.Context, msgType string, env eventsub.Env
 			h.log.ErrorContext(ctx, "webhook: undecodable redemption update", "err", err)
 			return resultIgnored, nil
 		}
-		conn, ok, err := h.connection(ctx, ev)
+		// A known row is updated by its external id, whatever happened to the reward since.
+		conn, ok, err := h.opts.Ingest.opts.Directory.ByBroadcaster(ctx, ev.BroadcasterUserID)
 		if err != nil || !ok {
 			return resultIgnored, err
 		}
-		changed, err := h.opts.Ingest.StatusFromTwitch(ctx, conn, ev)
+		changed, err := h.opts.Ingest.UpdateFromTwitch(ctx, conn, ev, env.Event)
 		if err != nil || !changed {
 			return resultIgnored, err
 		}
