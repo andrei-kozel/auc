@@ -1,0 +1,118 @@
+package httpapi
+
+import (
+	"context"
+	"math"
+	"net/http"
+	"strconv"
+	"time"
+
+	"auc/backend/internal/auth"
+	"auc/backend/internal/config"
+	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/platform/httpx"
+)
+
+// IntegrationHandlers serve /api/v1/integrations (docs/architecture/m3-design.md §7.1;
+// internal/integrations, engineer D). Every method is mounted behind the session middleware
+// and the CSRF origin check; all but Connect and Callback also behind auth.RequireUser.
+// Connect and Callback are top-level navigations: without a session they redirect to /login
+// themselves.
+type IntegrationHandlers interface {
+	List(w http.ResponseWriter, r *http.Request)         // GET    /api/v1/integrations
+	Connect(w http.ResponseWriter, r *http.Request)      // GET    /api/v1/integrations/twitch/connect?returnTo=
+	Callback(w http.ResponseWriter, r *http.Request)     // GET    /api/v1/integrations/twitch/callback
+	SetListening(w http.ResponseWriter, r *http.Request) // PUT    /api/v1/integrations/twitch/listening
+	Check(w http.ResponseWriter, r *http.Request)        // POST   /api/v1/integrations/twitch/check
+	Disconnect(w http.ResponseWriter, r *http.Request)   // DELETE /api/v1/integrations/twitch[?force=true]
+	Rewards(w http.ResponseWriter, r *http.Request)      // GET    /api/v1/integrations/twitch/rewards
+	PutRewards(w http.ResponseWriter, r *http.Request)   // PUT    /api/v1/integrations/twitch/rewards
+}
+
+// RedemptionHandlers serve the redemptions page and the end-of-auction settle dialog
+// (m3-design §6.6; internal/ingest). Mounted behind auth.RequireUser.
+type RedemptionHandlers interface {
+	List(w http.ResponseWriter, r *http.Request)    // GET  /api/v1/redemptions
+	Actions(w http.ResponseWriter, r *http.Request) // POST /api/v1/redemptions/actions
+	Preview(w http.ResponseWriter, r *http.Request) // GET  /api/v1/auctions/{id}/redemptions
+	Settle(w http.ResponseWriter, r *http.Request)  // POST /api/v1/auctions/{id}/redemptions/settle
+}
+
+// webhookMaxBody is the body limit of POST /webhooks/twitch (m3-design §6.1).
+const webhookMaxBody = 64 << 10
+
+// RouteLimits are the per-user limits of the M3 routes (m3-design §7.1), in memory.
+type RouteLimits struct {
+	Connect *httpx.KeyLimiter // 5 per minute
+	Rewards *httpx.KeyLimiter // burst 3, then 1 per 2 s
+	Actions *httpx.KeyLimiter // 2 per second, burst 10
+	Settle  *httpx.KeyLimiter // 1 per 5 s per user and auction
+}
+
+// NewRouteLimits returns the limits of m3-design §7.1.
+func NewRouteLimits() *RouteLimits {
+	return &RouteLimits{
+		Connect: httpx.NewKeyLimiter(12*time.Second, 5),
+		Rewards: httpx.NewKeyLimiter(2*time.Second, 3),
+		Actions: httpx.NewKeyLimiter(500*time.Millisecond, 10),
+		Settle:  httpx.NewKeyLimiter(5*time.Second, 1),
+	}
+}
+
+// Run evicts idle buckets until ctx is done.
+func (l *RouteLimits) Run(ctx context.Context) {
+	for _, k := range []*httpx.KeyLimiter{l.Connect, l.Rewards, l.Actions, l.Settle} {
+		go k.Run(ctx)
+	}
+}
+
+// perUser limits a route per logged-in user (and the path value named by also, if any).
+// Requests without a user pass: the handler answers them (401 or a redirect to /login).
+func perUser(l *httpx.KeyLimiter, also string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, ok := auth.UserFrom(r.Context())
+		if ok {
+			key := u.ID
+			if also != "" {
+				key += "/" + r.PathValue(also)
+			}
+			if allowed, wait := l.Allow(key, time.Now()); !allowed {
+				w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
+				httpx.WriteError(w, http.StatusTooManyRequests, dto.CodeRateLimited, "too many requests")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// mountIntegrations adds the M3 routes to the /api/v1 mux and the webhook to root.
+func mountIntegrations(root, v1 *http.ServeMux, d Deps) {
+	limits := d.RouteLimits
+	if limits == nil {
+		limits = NewRouteLimits() // tests of a single group; nobody evicts, which is fine there
+	}
+	user := auth.RequireUser
+	if h := d.Integrations; h != nil {
+		v1.Handle("GET /api/v1/integrations", user(http.HandlerFunc(h.List)))
+		v1.Handle("GET /api/v1/integrations/twitch/connect", perUser(limits.Connect, "", http.HandlerFunc(h.Connect)))
+		v1.Handle("GET /api/v1/integrations/twitch/callback", http.HandlerFunc(h.Callback))
+		v1.Handle("PUT /api/v1/integrations/twitch/listening", user(http.HandlerFunc(h.SetListening)))
+		v1.Handle("POST /api/v1/integrations/twitch/check", user(http.HandlerFunc(h.Check)))
+		v1.Handle("DELETE /api/v1/integrations/twitch", user(http.HandlerFunc(h.Disconnect)))
+		v1.Handle("GET /api/v1/integrations/twitch/rewards", user(http.HandlerFunc(h.Rewards)))
+		v1.Handle("PUT /api/v1/integrations/twitch/rewards", user(perUser(limits.Rewards, "", http.HandlerFunc(h.PutRewards))))
+	}
+	if h := d.Redemptions; h != nil {
+		v1.Handle("GET /api/v1/redemptions", user(http.HandlerFunc(h.List)))
+		v1.Handle("POST /api/v1/redemptions/actions", user(perUser(limits.Actions, "", http.HandlerFunc(h.Actions))))
+		v1.Handle("GET /api/v1/auctions/{id}/redemptions", user(http.HandlerFunc(h.Preview)))
+		v1.Handle("POST /api/v1/auctions/{id}/redemptions/settle", user(perUser(limits.Settle, "id", http.HandlerFunc(h.Settle))))
+	}
+	if d.TwitchWebhook != nil {
+		// Own chain, not the public per-IP limiter: Twitch sends from a few shared IPs. The
+		// handler limits failed verifications per IP before verifying and bounds successful
+		// ones per broadcaster after (m3-design §6.1).
+		root.Handle("POST "+config.EventSubPath, httpx.Chain(d.TwitchWebhook, httpx.MaxBytes(webhookMaxBody)))
+	}
+}

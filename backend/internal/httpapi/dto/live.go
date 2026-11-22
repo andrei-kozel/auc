@@ -107,6 +107,9 @@ type Bid struct {
 	CreatedAt      time.Time `json:"createdAt"`
 	PlacedBy       string    `json:"placedBy"` // "auto" or a user id
 	SplitGroupID   string    `json:"splitGroupId,omitempty"`
+	// RedemptionID is the inbox id of a paid bid, on every part of a split bid: the parts of
+	// one redemption leave the auction together (docs/architecture/m3-design.md §2.2).
+	RedemptionID string `json:"redemptionId,omitempty"`
 }
 
 // LiveEvent is one committed event as ops. A WebSocket `events` frame carries the events of

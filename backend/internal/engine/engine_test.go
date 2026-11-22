@@ -675,7 +675,7 @@ func TestSettingsChangedReachesTheActor(t *testing.T) {
 	if st := h.state(e, id); st.Timer.RemainingMs != 600_000 {
 		t.Fatalf("default initial time = %d", st.Timer.RemainingMs)
 	}
-	e.SettingsChanged(h.user, 1, auction.TimerRules{InitialMs: 90_000}, auction.WheelRules{MinMs: 5000, MaxMs: 5000, Dividing: 1})
+	e.SettingsChanged(h.user, 1, auction.TimerRules{InitialMs: 90_000}, auction.WheelRules{MinMs: 5000, MaxMs: 5000, Dividing: 1}, auction.IntakeRules{})
 	h.submit(e, id, cmdReq(auction.CmdTimerReset, auction.ResetTimer{}))
 	if st := h.state(e, id); st.Timer.RemainingMs != 90_000 {
 		t.Fatalf("initial time after the settings change = %d", st.Timer.RemainingMs)

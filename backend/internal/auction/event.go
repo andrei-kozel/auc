@@ -34,6 +34,7 @@ const (
 	EventAuctionEnded       EventType = "AuctionEnded"
 	EventUndoApplied        EventType = "UndoApplied"
 	EventWheelSpun          EventType = "WheelSpun"
+	EventPaidBidsRemoved    EventType = "PaidBidsRemoved"
 )
 
 // IsFinal reports whether events of type t are final: they cannot be undone and block undo
@@ -149,6 +150,9 @@ type LotDeleted struct {
 	Index           int      `json:"index"`
 	ReturnedBidIDs  []string `json:"returnedBidIds,omitempty"`  // moved to pending
 	DiscardedBidIDs []string `json:"discardedBidIds,omitempty"` // manual amounts, dropped
+	// PaidRemoved: the same command took the lot's paid bids out first (PaidBidsRemoved), so
+	// the deletion cannot be undone (m3-design §2.3).
+	PaidRemoved bool `json:"paidRemoved,omitempty"`
 }
 
 // LotRestored puts a deleted lot back at its old position with all its bids; returned bids
@@ -255,6 +259,9 @@ type LotsReplaced struct {
 	ReturnedBidIDs  []string      `json:"returnedBidIds,omitempty"`
 	DiscardedBidIDs []string      `json:"discardedBidIds,omitempty"`
 	Added           []Lot         `json:"added"`
+	// PaidRemoved: the same command took paid bids out first (PaidBidsRemoved), so the
+	// replacement cannot be undone (m3-design §2.3).
+	PaidRemoved bool `json:"paidRemoved,omitempty"`
 }
 
 // TimerReason says why the timer changed.
@@ -306,6 +313,36 @@ type WheelSpun struct {
 	Spin Spin `json:"spin"`
 }
 
+// PaidOutcome says why paid bids left the auction.
+type PaidOutcome string
+
+const (
+	PaidOutcomeRefund PaidOutcome = "refund" // the streamer refunded them
+	PaidOutcomeAccept PaidOutcome = "accept" // the streamer removed them without a refund
+	PaidOutcomeTwitch PaidOutcome = "twitch" // canceled on the provider's side
+)
+
+// RemovedBid is one bid record taken out by PaidBidsRemoved: from a lot, or from the pending
+// queue when LotID is "". Index is its position at removal, in removal order.
+type RemovedBid struct {
+	LotID string `json:"lotId"`
+	Bid   Bid    `json:"bid"`
+	Index int    `json:"index"`
+}
+
+// RemovedRedemption is every record of one redemption a PaidBidsRemoved took out.
+type RemovedRedemption struct {
+	InboxID string       `json:"inboxId"`
+	Removed []RemovedBid `json:"removed"`
+}
+
+// PaidBidsRemoved takes whole redemptions out of the auction (I6). It is immediate and not
+// undoable, but not final: it blocks nothing except the undo of earlier events of its bids.
+type PaidBidsRemoved struct {
+	Outcome     PaidOutcome         `json:"outcome"`
+	Redemptions []RemovedRedemption `json:"redemptions"`
+}
+
 func (AuctionCreated) EventType() EventType     { return EventAuctionCreated }
 func (AuctionRenamed) EventType() EventType     { return EventAuctionRenamed }
 func (AuctionTypeChanged) EventType() EventType { return EventAuctionTypeChanged }
@@ -329,6 +366,7 @@ func (TimerEnded) EventType() EventType         { return EventTimerEnded }
 func (AuctionEnded) EventType() EventType       { return EventAuctionEnded }
 func (UndoApplied) EventType() EventType        { return EventUndoApplied }
 func (WheelSpun) EventType() EventType          { return EventWheelSpun }
+func (PaidBidsRemoved) EventType() EventType    { return EventPaidBidsRemoved }
 
 func (AuctionCreated) Touches() []EntityRef     { return []EntityRef{auctionRef, timerRef} }
 func (AuctionRenamed) Touches() []EntityRef     { return []EntityRef{auctionRef} }
@@ -378,6 +416,20 @@ func (TimerEnded) Touches() []EntityRef   { return []EntityRef{timerRef} }
 func (AuctionEnded) Touches() []EntityRef { return []EntityRef{auctionRef, timerRef} }
 func (UndoApplied) Touches() []EntityRef  { return nil }
 func (WheelSpun) Touches() []EntityRef    { return []EntityRef{wheelRef} }
+func (p PaidBidsRemoved) Touches() []EntityRef {
+	var refs []EntityRef
+	lots := map[string]bool{}
+	for _, r := range p.Redemptions {
+		for _, rb := range r.Removed {
+			refs = append(refs, bidRef(rb.Bid.ID))
+			if rb.LotID != "" && !lots[rb.LotID] {
+				lots[rb.LotID] = true
+				refs = append(refs, lotRef(rb.LotID))
+			}
+		}
+	}
+	return refs
+}
 
 func lotAndBids(refs []EntityRef, l Lot) []EntityRef {
 	refs = append(refs, lotRef(l.ID))
@@ -451,6 +503,7 @@ var payloadCodecs = map[EventType]payloadCodec{
 	EventAuctionEnded:       codec[AuctionEnded](1),
 	EventUndoApplied:        codec[UndoApplied](1),
 	EventWheelSpun:          codec[WheelSpun](1),
+	EventPaidBidsRemoved:    codec[PaidBidsRemoved](1),
 }
 
 func payloadVersion(t EventType) int { return payloadCodecs[t].version }
