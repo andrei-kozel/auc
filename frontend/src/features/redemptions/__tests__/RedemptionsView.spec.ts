@@ -342,7 +342,7 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
 
       const posted = api.requests.filter((r) => r.method === 'POST')
       expect(posted).toHaveLength(2)
-      expect((posted[1]?.body as { ids: string[] }).ids).toEqual(['r500'])
+      expect(posted[1]?.body).toMatchObject({ ids: ['r500'] })
       // The dialog closed; the result tells what was done and what was not.
       expect(page().find('[data-test="redemptions-confirm"]').exists()).toBe(false)
       const result = page().get('[data-test="redemptions-result"]')

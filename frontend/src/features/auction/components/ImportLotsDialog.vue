@@ -17,7 +17,7 @@ import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
-import { usePaidRemoval } from '../usePaidRemoval'
+import { usePaidRemoval, type RemovalOutcome } from '../usePaidRemoval'
 import { saveErrorMessage } from '../commandErrors'
 import { savesApi } from '../saves'
 import {
@@ -275,20 +275,20 @@ async function runImport() {
     ...(sourceName ? { sourceName } : {}),
   }
   // Replacing the table takes its channel-point bids out: the paid-bids dialog asks first.
-  const outcome =
+  const outcome: RemovalOutcome =
     payload.mode === 'replace'
       ? await removal.remove('lots.replace', payload, { kind: 'replace' }, { announce: false })
       : await command
           .run('lots.replace', payload)
-          .then((result) => (result ? { status: 'done' as const } : { status: 'failed' as const }))
+          .then((result) =>
+            result ? { status: 'done' as const, result, count: 0 } : { status: 'failed' as const },
+          )
   if (outcome.status === 'done') {
     const imported = t('importLots.imported', { lots: fmt.count('lots', count) })
-    const paidText = 'paidText' in outcome ? outcome.paidText : undefined
-    const action = 'toastAction' in outcome ? outcome.toastAction : undefined
     toast.show({
-      message: [imported, paidText].filter(Boolean).join(' '),
+      message: [imported, outcome.paidText].filter(Boolean).join(' '),
       tone: 'success',
-      ...action,
+      ...outcome.toastAction,
     })
     open.value = false
   }
