@@ -292,7 +292,7 @@ describe('PaidBidsDialog (M3-05)', () => {
       createdAt: '2026-11-21T18:00:00Z',
       updatedAt: '2026-11-21T18:00:00Z',
     }
-    const { wrapper, api } = await board({
+    const { wrapper, api, router } = await board({
       routes: {
         'GET /api/v1/saves': () => json(200, { items: [save] }),
         'GET /api/v1/saves/s1': () => json(200, { ...save, lots: [{ name: 'A', amount: 100 }] }),
@@ -316,9 +316,32 @@ describe('PaidBidsDialog (M3-05)', () => {
         },
       },
     ])
-    expect(lastOf(useToast().toasts)?.message).toBe(
-      'Loaded “Friday”. Removed 2 bids and asked Twitch to refund them.',
-    )
+    const toast = lastOf(useToast().toasts)
+    expect(toast?.message).toBe('Loaded “Friday”. Removed 2 bids and asked Twitch to refund them.')
+    // The refund links to its result, as for a single bid (review L30).
+    expect(toast?.actionLabel).toBe('See result')
+    toast?.onAction?.()
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/redemptions?tab=recent')
+
+    // Appending keeps the paid bids: no dialog, no choice (the test's title, review weak
+    // assertion).
+    useToast().clearAll()
+    await wrapper.get('[data-test="tools-saves"]').trigger('click')
+    await flushPromises()
+    await click('[data-test="save-load"]')
+    await click('[data-test="save-load-append"]')
+    expect(dialog().exists()).toBe(false)
+    expect(commands(api.requests)[1]).toEqual({
+      type: 'lots.replace',
+      payload: {
+        mode: 'append',
+        reason: 'load',
+        sourceName: 'Friday',
+        lots: [{ name: 'A', amount: 100 }],
+      },
+    })
+    expect(lastOf(useToast().toasts)?.actionLabel).toBeUndefined()
   })
 
   it('import replacing the table asks too', async () => {
@@ -350,6 +373,36 @@ describe('PaidBidsDialog (M3-05)', () => {
         },
       },
     ])
+    // Removed without refund: nothing to follow up on Twitch, so no "See result".
+    expect(lastOf(useToast().toasts)?.actionLabel).toBeUndefined()
+  })
+
+  it('import and clear with Refund points link the toast to the result (review L30)', async () => {
+    const { wrapper } = await board()
+    await wrapper.get('[data-test="tools-import"]').trigger('click')
+    await flushPromises()
+    page()
+      .findAll('[role="tab"]')
+      .find((t) => t.text() === 'Pasted list')
+      ?.element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+    await page().get('textarea[data-test="import-list"]').setValue('Silksong, 100')
+    await page()
+      .findAll('button')
+      .find((b) => b.text() === 'Replace the table')
+      ?.trigger('click')
+    await flushPromises()
+    await click('[data-test="import-submit"]')
+    await click('[data-test="paid-refund"]')
+    expect(lastOf(useToast().toasts)?.actionLabel).toBe('See result')
+
+    useToast().clearAll()
+    await wrapper.get('[data-test="tools-clear"]').trigger('click')
+    await flushPromises()
+    await click('[data-test="paid-refund"]')
+    const toast = lastOf(useToast().toasts)
+    expect(toast?.message).toContain('All lots cleared.')
+    expect(toast?.actionLabel).toBe('See result')
   })
 
   it('paid_choice_required (a paid bid arrived meanwhile) opens the dialog with the server count', async () => {

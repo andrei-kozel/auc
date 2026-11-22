@@ -82,7 +82,7 @@ async function clearAll() {
   if (outcome.choice) {
     // Paid bids went too: the clear can't be undone (m3-design §2.2), so no Undo is offered.
     const message = [t('tableTools.cleared'), outcome.paidText].filter(Boolean).join(' ')
-    toast.show({ message, tone: 'success' })
+    toast.show({ message, tone: 'success', ...outcome.toastAction })
     return
   }
   const { result } = outcome

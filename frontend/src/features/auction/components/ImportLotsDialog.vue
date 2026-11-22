@@ -284,7 +284,12 @@ async function runImport() {
   if (outcome.status === 'done') {
     const imported = t('importLots.imported', { lots: fmt.count('lots', count) })
     const paidText = 'paidText' in outcome ? outcome.paidText : undefined
-    toast.show({ message: [imported, paidText].filter(Boolean).join(' '), tone: 'success' })
+    const action = 'toastAction' in outcome ? outcome.toastAction : undefined
+    toast.show({
+      message: [imported, paidText].filter(Boolean).join(' '),
+      tone: 'success',
+      ...action,
+    })
     open.value = false
   }
 }
