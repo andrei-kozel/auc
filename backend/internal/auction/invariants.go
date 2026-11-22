@@ -12,6 +12,8 @@ import "fmt"
 //   - each lock is 1..9999 bp and all locks together stay below 10000 bp (100 %)
 //   - no bid is zero; pending bids are positive, not placed by anyone, and are queue entries
 //     or paid bids (never plain manual bids); a negative bid is a manual correction in a lot
+//   - a bid with an inbox id is paid, and is the inbox row's bid (ID = InboxID) or a part of
+//     it (SplitGroupID = InboxID)
 //   - the status is live or ended
 //   - the timer fields match its state; an ended auction has a winner, an end time and an
 //     empty pending queue
@@ -32,6 +34,12 @@ func Check(s Auction) error {
 		}
 		if b.Amount < 0 && (b.Source != SourceManual || b.FromQueue) {
 			return fmt.Errorf("bid %s has negative amount %d but is not a manual correction", b.ID, b.Amount)
+		}
+		if b.InboxID != "" && b.Source == SourceManual {
+			return fmt.Errorf("bid %s has an inbox id but is manual", b.ID)
+		}
+		if b.InboxID != "" && b.ID != b.InboxID && b.SplitGroupID != b.InboxID {
+			return fmt.Errorf("bid %s of inbox row %s is neither the row's bid nor a part of it", b.ID, b.InboxID)
 		}
 		return nil
 	}

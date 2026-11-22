@@ -1,0 +1,130 @@
+[
+  {
+    "input": "Silksong",
+    "key": "silksong"
+  },
+  {
+    "input": "silksong",
+    "key": "silksong"
+  },
+  {
+    "input": "SILKSONG",
+    "key": "silksong"
+  },
+  {
+    "input": "  Silksong  ",
+    "key": "silksong"
+  },
+  {
+    "input": "Silksong ",
+    "key": "silksong"
+  },
+  {
+    "input": "\tSilksong\n",
+    "key": "silksong"
+  },
+  {
+    "input": "Hollow Knight: Silksong",
+    "key": "hollow knight: silksong"
+  },
+  {
+    "input": "hollow  knight",
+    "key": "hollow  knight"
+  },
+  {
+    "input": "  Mixed CaSe Name ",
+    "key": "mixed case name"
+  },
+  {
+    "input": "Ведьмак 3",
+    "key": "ведьмак 3"
+  },
+  {
+    "input": "ВЕДЬМАК 3",
+    "key": "ведьмак 3"
+  },
+  {
+    "input": " ведьмак 3 ",
+    "key": "ведьмак 3"
+  },
+  {
+    "input": "Ёлки",
+    "key": "ёлки"
+  },
+  {
+    "input": "ЁЛКИ-ПАЛКИ",
+    "key": "ёлки-палки"
+  },
+  {
+    "input": "Ångström",
+    "key": "ångström"
+  },
+  {
+    "input": "ÉCOLE",
+    "key": "école"
+  },
+  {
+    "input": "Straße",
+    "key": "straße"
+  },
+  {
+    "input": "ΑΘΗΝΑ ΠΟΛΗ",
+    "key": "αθηνα πολη"
+  },
+  {
+    "input": "日本語のゲーム",
+    "key": "日本語のゲーム"
+  },
+  {
+    "input": "ゼルダの伝説",
+    "key": "ゼルダの伝説"
+  },
+  {
+    "input": "Pokémon",
+    "key": "pokémon"
+  },
+  {
+    "input": "POKÉMON  ",
+    "key": "pokémon"
+  },
+  {
+    "input": " Non-breaking ",
+    "key": "non-breaking"
+  },
+  {
+    "input": "　Ideographic space　",
+    "key": "ideographic space"
+  },
+  {
+    "input": "﻿BOM first",
+    "key": "bom first"
+  },
+  {
+    "input": "Emoji 🎮 Game",
+    "key": "emoji 🎮 game"
+  },
+  {
+    "input": "123",
+    "key": "123"
+  },
+  {
+    "input": "A",
+    "key": "a"
+  },
+  {
+    "input": " ",
+    "key": ""
+  },
+  {
+    "input": "",
+    "key": ""
+  },
+  {
+    "input": "Çağ",
+    "key": "çağ"
+  },
+  {
+    "input": "DŽungla",
+    "key": "džungla"
+  }
+]

@@ -103,8 +103,13 @@ func CanceledOnTwitchCommand(inboxID string) Command { return twitchCanceled{Inb
 func Refundable(src Source) bool { return src == SourceTwitch }
 
 // LotNameKey is the key two lot names match by: trimmed and lower-cased. It is the Go twin of
-// the frontend's nameKey (derive.ts); testdata/namekey.json holds the shared vectors.
-func LotNameKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+// the frontend's nameKey (derive.ts: trim + toLocaleLowerCase); testdata/namekey.json holds
+// the shared vectors. Like JavaScript's trim it also trims U+FEFF. Known differences, which
+// the vectors avoid: JavaScript lowers a word-final capital sigma to ς (Go: σ) and 'İ' to
+// "i̇" (Go: "i"), and does not trim U+0085 (a control character, refused in lot names).
+func LotNameKey(name string) string {
+	return strings.ToLower(strings.TrimFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }))
+}
 
 // CleanIncomingMessage sanitises provider text (I4: never rejected, a bad character must not
 // lose a payment): invalid UTF-8 becomes U+FFFD, CRLF and CR become LF, tabs become spaces,

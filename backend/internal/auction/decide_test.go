@@ -96,23 +96,22 @@ func TestBidLimit(t *testing.T) {
 	}
 }
 
-func TestDeleteLotReturnsPaidBidsToPending(t *testing.T) {
+func TestDeleteLotRemovesPaidBidsOnlyWithAChoice(t *testing.T) {
 	h := newHarness(t)
 	h.do(streamer, AddLot{Name: "A", Amount: 100})
-	// A paid bid, as an integration would place it (M3); built by hand here.
+	// A paid bid, as an integration would place it; built by hand here.
 	lotID := h.state.Lots[0].ID
-	paid := Bid{ID: "bid-paid", ParticipantID: "p-viewer", Amount: 700, Source: SourceTwitch, ExternalID: "redemption-1", CreatedAt: t0, PlacedBy: "auto"}
+	paid := Bid{ID: "bid-paid", ParticipantID: "p-viewer", InboxID: "bid-paid", Amount: 700, Source: SourceTwitch, ExternalID: "redemption-1", CreatedAt: t0, PlacedBy: "auto"}
 	h.applyAll([]Event{{Seq: h.state.Seq + 1, Type: EventBidPlaced, V: 1, At: t0, Actor: Actor{Kind: ActorIntegration}, Payload: BidPlaced{LotID: lotID, Bid: paid}}})
 
-	h.do(streamer, DeleteLot{LotID: lotID})
-	if len(h.state.Lots) != 0 {
-		t.Fatal("lot not deleted")
+	_, err := h.try(streamer, DeleteLot{LotID: lotID})
+	var de *Error
+	if !errors.As(err, &de) || de.Code != CodePaidChoiceRequired || de.Count != 1 {
+		t.Fatalf("delete without paidBids: err = %#v, want paid_choice_required with count 1", err)
 	}
-	if len(h.state.Pending) != 1 || h.state.Pending[0].ID != "bid-paid" {
-		t.Fatalf("pending = %+v, want the paid bid back in the queue", h.state.Pending)
-	}
-	if h.state.BidCount != 1 {
-		t.Errorf("BidCount = %d, want 1 (manual bid discarded, paid bid kept)", h.state.BidCount)
+	h.do(streamer, DeleteLot{LotID: lotID, PaidBids: PaidAccept})
+	if len(h.state.Lots) != 0 || len(h.state.Pending) != 0 || h.state.BidCount != 0 {
+		t.Fatalf("after delete: lots %d pending %+v count %d; the paid bid must leave the auction", len(h.state.Lots), h.state.Pending, h.state.BidCount)
 	}
 }
 

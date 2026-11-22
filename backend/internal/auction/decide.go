@@ -73,10 +73,20 @@ func DecideCommand(s Auction, cmd Command, ctx DecideContext) (Decision, error) 
 		return decideUndoCommand(s, u, ctx)
 	}
 	events, err := decide(s, cmd, ctx, true)
-	if err != nil || len(events) == 0 {
+	if err != nil {
 		return Decision{}, err
 	}
-	d := Decision{Events: events, Texts: textsOf(cmd, events, ctx), Autosave: autosaveOf(s, cmd)}
+	if rb, ok := cmd.(refundBids); ok {
+		// A refund of bids that are gone still settles the redemptions (m3-design §4.3).
+		return Decision{Events: events, Redemptions: refundRedemptions(rb, events)}, nil
+	}
+	if len(events) == 0 {
+		return Decision{}, nil
+	}
+	d := Decision{
+		Events: events, Texts: textsOf(cmd, events, ctx), Autosave: autosaveOf(s, cmd),
+		Redemptions: redemptionsOf(events),
+	}
 	if ext, ok := autoExtend(s, cmd, events, ctx); ok {
 		d.Events = append(d.Events, ext)
 	}
@@ -151,7 +161,7 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 	case RenameLot:
 		return decideRenameLot(s, c)
 	case DeleteLot:
-		return decideDeleteLot(s, c)
+		return decideDeleteLot(s, c, ctx)
 	case AddCost:
 		return decideAddCost(s, c, ctx)
 	case SetLotAmount:
@@ -159,7 +169,7 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 	case PinLot:
 		return decidePinLot(s, c)
 	case RemoveBid:
-		return decideRemoveBid(s, c)
+		return decideRemoveBid(s, c, ctx)
 	// pending queue (M1-02)
 	case AddPendingBid:
 		return decideAddPendingBid(s, c, ctx)
@@ -168,7 +178,7 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 	case CreateLotFromBid:
 		return decideCreateLotFromBid(s, c, ctx)
 	case DeletePendingBid:
-		return decideDeletePendingBid(s, c)
+		return decideDeletePendingBid(s, c, ctx)
 	// timer (M1-03)
 	case StartTimer, PauseTimer, ResetTimer, AddTime, SetTime, expireTimer, restoreTimer:
 		return decideTimer(s, c, ctx)
@@ -190,7 +200,7 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 		return decideSetAuctionType(s, c)
 	// clear, load, import (M1-10)
 	case ClearLots:
-		return decideClearLots(s)
+		return decideClearLots(s, c, ctx)
 	case ReplaceLots:
 		return decideReplaceLots(s, c, ctx)
 	// wheel (M2)
@@ -199,8 +209,12 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 	case WheelConfirm:
 		return decideWheelConfirm(s, c, ctx)
 	// paid bids (M3)
-	case receiveBid, refundBids, twitchCanceled:
-		return nil, errorf(CodeInvalid, "not implemented")
+	case receiveBid:
+		return decideReceiveBid(s, c, ctx)
+	case refundBids:
+		return decideRefundBids(s, c)
+	case twitchCanceled:
+		return decideTwitchCanceled(s, c)
 
 	// inverses (undo only)
 	case restoreLot:
@@ -270,15 +284,26 @@ func decideRenameLot(s *Auction, c RenameLot) ([]Payload, error) {
 	return []Payload{LotRenamed{LotID: lot.ID, From: lot.Name, To: name}}, nil
 }
 
-func decideDeleteLot(s *Auction, c DeleteLot) ([]Payload, error) {
+func decideDeleteLot(s *Auction, c DeleteLot, ctx DecideContext) ([]Payload, error) {
+	if err := checkPaidChoice(c.PaidBids); err != nil {
+		return nil, err
+	}
 	i := s.LotIndex(c.LotID)
 	if i < 0 {
 		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
 	}
+	plan, outcome, err := paidInLots(s, map[string]bool{c.LotID: true}, c.PaidBids, ctx)
+	if err != nil {
+		return nil, err
+	}
 	lot := s.Lots[i].clone()
 	p := LotDeleted{Lot: lot, Index: i}
 	p.ReturnedBidIDs, p.DiscardedBidIDs = splitReturned(lot.Bids, nil, nil)
-	return []Payload{p}, nil
+	if plan.empty() {
+		return []Payload{p}, nil
+	}
+	p.PaidRemoved = true
+	return withPaidRemoved(s, p, plan, outcome, ctx)
 }
 
 // splitReturned appends the ids of bids that return to the queue and of bids that are
@@ -320,7 +345,10 @@ func withUnlock(lot Lot, p Payload) []Payload {
 	return out
 }
 
-func decideRemoveBid(s *Auction, c RemoveBid) ([]Payload, error) {
+func decideRemoveBid(s *Auction, c RemoveBid, ctx DecideContext) ([]Payload, error) {
+	if err := checkPaidChoice(c.PaidBids); err != nil {
+		return nil, err
+	}
 	lot, ok := s.Lot(c.LotID)
 	if !ok {
 		return nil, errorf(CodeNotFound, "lot %s", c.LotID)
@@ -328,6 +356,9 @@ func decideRemoveBid(s *Auction, c RemoveBid) ([]Payload, error) {
 	j := bidIndex(lot.Bids, c.BidID)
 	if j < 0 {
 		return nil, errorf(CodeNotFound, "bid %s in lot %s", c.BidID, c.LotID)
+	}
+	if isPaid(lot.Bids[j]) {
+		return decidePaidSingle(s, lot.Bids[j], c.PaidBids, ctx)
 	}
 	if t, ok := subAmount(lot.Total, lot.Bids[j].Amount); !ok || t < 0 {
 		return nil, errorf(CodeConflict, "removing bid %s would make lot %s negative", c.BidID, c.LotID)

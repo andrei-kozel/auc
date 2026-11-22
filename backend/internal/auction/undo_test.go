@@ -41,8 +41,8 @@ func TestUndoDeleteRestoresLotAndPendingBids(t *testing.T) {
 	h.do(streamer, AddLot{Name: "A", Amount: 100})
 	h.do(streamer, AddLot{Name: "B"})
 	lotID := h.state.Lots[0].ID
-	paid := Bid{ID: "bid-paid", ParticipantID: "p-viewer", Amount: 700, Source: SourceTwitch, CreatedAt: t0, PlacedBy: "auto"}
-	h.applyAll([]Event{{Seq: h.state.Seq + 1, Type: EventBidPlaced, V: 1, At: t0, Actor: Actor{Kind: ActorIntegration}, Payload: BidPlaced{LotID: lotID, Bid: paid}}})
+	h.do(streamer, AddPendingBid{Nickname: "viewer", Amount: 700}) // a queue entry returns to the queue
+	h.do(streamer, PlacePendingBid{BidID: h.state.Pending[0].ID, LotID: lotID})
 	before := h.state.Clone()
 
 	del := h.do(streamer, DeleteLot{LotID: lotID})
@@ -318,13 +318,17 @@ func TestUndoPaidBidPlacementIsRefused(t *testing.T) {
 	if !reflect.DeepEqual(before, h.state) {
 		t.Fatal("refused undo changed the state")
 	}
-	// Removing the paid bid is an explicit Delete; undoing that puts it back.
-	removed := h.do(streamer, RemoveBid{LotID: h.state.Lots[0].ID, BidID: paid.Payload.(BidPlaced).Bid.ID})
-	if _, err := h.undo(streamer, removed[0].Seq); err != nil {
-		t.Fatal(err)
+	// Removing the paid bid is an explicit choice (M3: refund or remove without refund),
+	// immediate and not undoable: the paid bid never comes back.
+	removed := h.do(streamer, RemoveBid{LotID: h.state.Lots[0].ID, BidID: paid.Payload.(BidPlaced).Bid.ID, PaidBids: PaidAccept})
+	if len(removed) != 1 || removed[0].Type != EventPaidBidsRemoved {
+		t.Fatalf("removing a paid bid: %+v, want one PaidBidsRemoved", removed)
 	}
-	if !reflect.DeepEqual(normalize(before), normalize(h.state)) {
-		t.Fatalf("undo of RemoveBid did not restore the paid bid: %s", lotNames(h.state))
+	if _, err := h.undo(streamer, removed[0].Seq); CodeOf(err) != CodeNotInvertible {
+		t.Fatalf("undo of PaidBidsRemoved: err = %v, want not_invertible", err)
+	}
+	if h.state.Lots[0].Total != 0 {
+		t.Fatalf("after removal: %s", lotNames(h.state))
 	}
 }
 
