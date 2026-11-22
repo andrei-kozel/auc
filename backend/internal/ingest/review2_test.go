@@ -1,9 +1,12 @@
 package ingest
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/riverqueue/river"
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/engine"
@@ -108,5 +111,44 @@ func TestLiveRefundPartialFailure(t *testing.T) {
 	f.eng.submits, f.eng.failSubmitAt = nil, 1
 	if code := f.do("POST", "/api/v1/redemptions/actions", f.svc.Handlers().Actions, dto.RedemptionAction{Action: "refund", IDs: ids[:5]}, nil); code != http.StatusServiceUnavailable {
 		t.Fatalf("first chunk fails: %d, want 503", code)
+	}
+}
+
+// A's RedemptionsSkippedError: the refund committed, some ids were not refunded. They are
+// reported as skipped with the engine's reasons, never as a failure, and not retried.
+func TestLiveRefundSkippedByTheEngine(t *testing.T) {
+	f := newFixture(t)
+	live := f.addAuction(false)
+	a, _ := f.addRow(row{auctionID: live})
+	b, _ := f.addRow(row{auctionID: live})
+	f.eng.skipped = []dto.RedemptionSkip{{ID: b, Reason: dto.SkipInProgress}}
+	var res dto.RedemptionActionResult
+	if code := f.do("POST", "/api/v1/redemptions/actions", f.svc.Handlers().Actions, dto.RedemptionAction{Action: "refund", IDs: []string{a, b}}, &res); code != 200 {
+		t.Fatalf("refund: %d", code)
+	}
+	if res.Refunded != 1 || len(res.Skipped) != 1 || res.Skipped[0] != (dto.RedemptionSkip{ID: b, Reason: dto.SkipInProgress}) || res.Error != "" {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(f.eng.submits) != 1 {
+		t.Fatalf("%d engine calls, want 1 (no retry)", len(f.eng.submits))
+	}
+}
+
+// Review L1 (engine side): Deliver's ErrUnavailable with a live auction is retried (the job
+// snoozes), never refunded.
+func TestDeliverUnavailableIsRetriedNotRefunded(t *testing.T) {
+	f := newFixture(t)
+	f.eng.err = engine.ErrUnavailable
+	id := f.insert("r-unavailable")
+	w := &deliverWorker{s: f.svc}
+	var snooze *river.JobSnoozeError
+	if err := w.Work(f.ctx, &river.Job[DeliverArgs]{Args: DeliverArgs{InboxID: id}}); !errors.As(err, &snooze) {
+		t.Fatalf("unavailable: %v, want a snooze", err)
+	}
+	if state, reason, _, wanted, _ := f.inbox(id); state != "pending" || reason != "" || wanted != "" {
+		t.Fatalf("row after unavailable: %s %s %q", state, reason, wanted)
+	}
+	if f.jobsOf("redemptions.apply") != 0 {
+		t.Fatal("a refund was queued")
 	}
 }
