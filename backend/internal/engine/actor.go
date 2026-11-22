@@ -74,8 +74,9 @@ type actor struct {
 	tail         *tail
 	idem         *idem
 	rules        auction.TimerRules
-	wheel        auction.WheelRules // read at spin time and recorded in the spin
-	rulesVersion int                // settings version of rules and wheel; older changes are ignored
+	wheel        auction.WheelRules  // read at spin time and recorded in the spin
+	intake       auction.IntakeRules // what happens to incoming paid bids (M3)
+	rulesVersion int                 // settings version of the rules; older changes are ignored
 	subs         map[*subscription]struct{}
 	heavy        *rate.Limiter // lots.clear / lots.replace per auction
 	undo         *rate.Limiter // undo per auction
@@ -216,7 +217,7 @@ func (e *Engine) renewWhileLoading(ctx context.Context, id string, epoch int64) 
 // applyRules takes timer and wheel rules of a settings version newer than the current one.
 func (a *actor) applyRules(r versionedRules) {
 	if r.version > a.rulesVersion {
-		a.rules, a.wheel, a.rulesVersion = r.rules, r.wheel, r.version
+		a.rules, a.wheel, a.intake, a.rulesVersion = r.rules, r.wheel, r.intake, r.version
 	}
 }
 

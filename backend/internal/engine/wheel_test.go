@@ -274,7 +274,7 @@ func TestWheelRulesReachTheActor(t *testing.T) {
 	h := newHarness(t)
 	e := h.engine("inst-1", func(o *Options) { o.Random = seededRandom(6) })
 	id := h.wheelAuction(e)
-	e.SettingsChanged(h.user, 1, auction.TimerRules{InitialMs: 600_000}, auction.WheelRules{MinMs: 5000, MaxMs: 5000, Dividing: 4})
+	e.SettingsChanged(h.user, 1, auction.TimerRules{InitialMs: 600_000}, auction.WheelRules{MinMs: 5000, MaxMs: 5000, Dividing: 4}, auction.IntakeRules{})
 	h.submit(e, id, cmdReq(auction.CmdWheelSpin, auction.WheelSpin{}))
 	sp := h.state(e, id).Spin
 	if sp.DurationMs != 5000 || sp.Dividing != 4 {
