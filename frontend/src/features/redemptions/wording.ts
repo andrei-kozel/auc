@@ -1,10 +1,13 @@
 /** Plain-language texts for redemption rows (m3-design §6.6, §7.2); codes are never shown raw. */
 import type { Redemption, RedemptionSkip } from '@/shared/api/contract'
+import { CodeConflict } from '@/shared/api/generated/dto'
+import { ApiError } from '@/shared/api/http'
+import { commandErrorMessage } from '@/features/auction/commandErrors'
 
 type Translate = (key: string, named?: Record<string, unknown>, plural?: number) => string
 
 const states = new Set(['pending', 'delivered', 'dropped'])
-const reasons = new Set(['no_auction', 'cap', 'canceled'])
+const reasons = new Set(['no_auction', 'cap', 'canceled', 'rejected'])
 const statuses = new Set(['unfulfilled', 'fulfilled', 'canceled', 'unknown'])
 const wanted = new Set(['fulfilled', 'canceled'])
 const statusErrors = new Set([
@@ -16,7 +19,7 @@ const statusErrors = new Set([
   'unchanged_on_twitch',
   'not_found_on_twitch',
 ])
-const skipReasons = new Set(['not_found', 'settled', 'in_progress', 'live_auction'])
+const skipReasons = new Set(['not_found', 'settled', 'in_progress', 'live_auction', 'failed'])
 
 /** Where the redemption went: "In the auction", "Refunded at once — no live auction". */
 export function stateText(row: Redemption, t: Translate): string {
@@ -58,4 +61,14 @@ export function skippedSummary(
     counts.set(reason, (counts.get(reason) ?? 0) + 1)
   }
   return [...counts].map(([reason, n]) => t(`redemptions.skipped.${reason}`, { n: num(n) }, n))
+}
+
+/**
+ * Why a refund of live bids stopped part way (`RedemptionActionResult.error`, an ErrorBody
+ * code): the rows not refunded are skipped as `failed`. A conflict there is a lot whose total
+ * would go below zero.
+ */
+export function actionErrorText(code: string, t: Translate): string {
+  if (code === CodeConflict) return t('paidBids.negative')
+  return commandErrorMessage(new ApiError(200, code, code), t)
 }
