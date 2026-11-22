@@ -113,6 +113,10 @@ func mountIntegrations(root, v1 *http.ServeMux, d Deps) {
 		// Own chain, not the public per-IP limiter: Twitch sends from a few shared IPs. The
 		// handler limits failed verifications per IP before verifying and bounds successful
 		// ones per broadcaster after (m3-design §6.1).
-		root.Handle("POST "+config.EventSubPath, httpx.Chain(d.TwitchWebhook, httpx.MaxBytes(webhookMaxBody)))
+		// The {key} form carries the id of the secret a subscription was created with (D's
+		// rotation); the receiver ignores it and tries every secret.
+		chain := httpx.Chain(d.TwitchWebhook, httpx.MaxBytes(webhookMaxBody))
+		root.Handle("POST "+config.EventSubPath, chain)
+		root.Handle("POST "+config.EventSubPath+"/{key}", chain)
 	}
 }

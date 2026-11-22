@@ -11,6 +11,7 @@ type Metrics struct {
 	lag        prometheus.Gauge
 	dropped    *prometheus.CounterVec // reason
 	updates    *prometheus.CounterVec // status, result
+	unstorable *prometheus.CounterVec // source
 }
 
 // NewMetrics returns unregistered metrics; register Collectors in the process registry.
@@ -41,6 +42,10 @@ func NewMetrics() *Metrics {
 			Name: "auc_inbox_dropped_total",
 			Help: "Inbox rows that never reached an auction and were refunded, by reason.",
 		}, []string{"reason"}),
+		unstorable: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "auc_ingest_unstorable_total",
+			Help: "Payments the database refused even without their raw payload: acknowledged, not stored (alert on any).",
+		}, []string{"source"}),
 		updates: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "auc_redemption_updates_total",
 			Help: "Redemption status changes by status and result (ok, an error code, or twitch for changes made on Twitch).",
@@ -50,5 +55,5 @@ func NewMetrics() *Metrics {
 
 // Collectors returns every metric, for the process registry.
 func (m *Metrics) Collectors() []prometheus.Collector {
-	return []prometheus.Collector{m.webhooks, m.ingested, m.deliveries, m.delivery, m.lag, m.dropped, m.updates}
+	return []prometheus.Collector{m.webhooks, m.ingested, m.deliveries, m.delivery, m.lag, m.dropped, m.updates, m.unstorable}
 }
