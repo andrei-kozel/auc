@@ -329,10 +329,12 @@ func TestDrainStopsActorsDespiteAHungActivation(t *testing.T) {
 	other := h.newStreamer("other_" + uuid.NewString()[:8])
 	var hang atomic.Bool
 	unblock := make(chan struct{})
+	hung := make(chan struct{}) // closed once the activation is inside the hung load
 	t.Cleanup(func() { close(unblock) })
 	e := New(h.pool, testLogger(), nil, Options{InstanceID: "inst-1", CheckInvariants: true})
 	e.hooks = hooks{load: func() error {
 		if hang.Load() {
+			close(hung)
 			<-unblock
 		}
 		return nil
@@ -345,7 +347,14 @@ func TestDrainStopsActorsDespiteAHungActivation(t *testing.T) {
 	}
 	hang.Store(true)
 	go func() { _, _ = e.State(context.Background(), other, sum.ID) }()
-	waitUntil(t, func() bool { e.mu.Lock(); defer e.mu.Unlock(); return len(e.loading) == 1 })
+	// Wait until the activation hangs in its load, not merely until it is registered as
+	// loading: before the load it is still acquiring the lease, which honours the context, and
+	// Drain's cancellation would end it at once (so there would be nothing hung to report).
+	select {
+	case <-hung:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the activation never reached its load")
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
