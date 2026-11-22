@@ -5,6 +5,7 @@ import { json } from '@/__tests__/fetchMock'
 import { disposeStores } from '@/__tests__/pinia'
 import { cleanup, mountBoard } from '@/features/auction/__tests__/boardHarness'
 import { twitchItem } from '../__fixtures__/integrations'
+import { state } from '@/features/auction/__fixtures__/builders'
 
 afterEach(() => {
   cleanup()
@@ -24,6 +25,9 @@ describe('Twitch status on every page (M3-01, M3-07)', () => {
     const pill = wrapper.get('[data-test="twitch-pill"]')
     expect(pill.attributes('href')).toBe('/redemptions')
     expect(pill.text()).toBe('Tw · Listening · 3 open')
+    expect(pill.attributes('aria-label')).toBe(
+      'Twitch channel points: Listening, 3 open — open the redemptions page',
+    )
     expect(wrapper.find('[data-test="reauth-banner"]').exists()).toBe(false)
   })
 
@@ -56,5 +60,28 @@ describe('Twitch status on every page (M3-01, M3-07)', () => {
       '/api/v1/integrations/twitch/connect?returnTo=%2F',
     )
     expect(wrapper.get('[data-test="twitch-pill"]').text()).toBe('Tw · Reconnect needed')
+  })
+
+  it('no double period after "Reconnecting…" in the pill label (QA-12)', async () => {
+    const { wrapper } = await mountBoard({
+      routes: {
+        'GET /api/v1/integrations': () =>
+          json(200, { items: [twitchItem({ status: 'reconnecting' })] }),
+      },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-test="twitch-pill"]').attributes('aria-label')).toBe(
+      'Twitch channel points: Reconnecting… — open the redemptions page',
+    )
+  })
+
+  it('the empty queue stops promising channel points once Twitch is connected (QA-12)', async () => {
+    const { wrapper } = await mountBoard({
+      state: state(),
+      routes: { 'GET /api/v1/integrations': () => json(200, { items: [twitchItem()] }) },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('channel-point bids that don’t join a lot by themselves')
+    expect(wrapper.text()).not.toContain('come with integrations')
   })
 })

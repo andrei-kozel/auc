@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ABanner, AButton, AModal, ASkeleton, useToast } from '@/shared/ui'
 import { SettleModes, type SettleGroupSummary, type SettleMode } from '@/shared/api/contract'
@@ -32,8 +32,38 @@ watch(
   },
 )
 
+/**
+ * Another dialog is open (the wheel's winner dialog right after a wheel end): wait for it to
+ * close, then open on top. Opening under it let focus fall outside both when it closed (QA-7).
+ */
+const othersOpen = ref(false)
+let observer: MutationObserver | undefined
+
+function countOthers() {
+  othersOpen.value = [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].some(
+    (panel) => !panel.querySelector('[data-test="settle-dialog"]'),
+  )
+}
+
+watch(
+  () => store.open,
+  (wanted) => {
+    observer?.disconnect()
+    observer = undefined
+    if (!wanted || typeof MutationObserver === 'undefined') {
+      othersOpen.value = false
+      return
+    }
+    countOthers()
+    observer = new MutationObserver(countOthers)
+    observer.observe(document.body, { childList: true, subtree: true })
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => observer?.disconnect())
+
 const open = computed({
-  get: () => store.open,
+  get: () => store.open && !othersOpen.value,
   set: (value: boolean) => {
     if (!value) store.dismiss()
   },

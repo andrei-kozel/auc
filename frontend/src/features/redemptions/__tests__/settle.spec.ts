@@ -240,6 +240,26 @@ describe('SettleRedemptionsDialog (M3-05)', () => {
     expect(store.preview?.count).toBe(6)
   })
 
+  it('waits for another open dialog (the wheel winner) and then takes focus (QA-7)', async () => {
+    await mountDialog({ 'GET /api/v1/auctions/auc-1/redemptions': () => json(200, preview()) })
+    const winner = document.createElement('div')
+    winner.setAttribute('role', 'dialog')
+    winner.setAttribute('aria-modal', 'true')
+    document.body.appendChild(winner)
+
+    const store = useSettleStore()
+    await store.offer({ auctionId: 'auc-1' })
+    await flushPromises()
+    expect(store.open).toBe(true)
+    expect(page().find('[data-test="settle-dialog"]').exists()).toBe(false)
+
+    winner.remove() // the winner dialog closes
+    await flushPromises()
+    await flushPromises()
+    const panel = page().get('[data-test="settle-dialog"]').element.closest('[role="dialog"]')
+    expect(panel?.contains(document.activeElement)).toBe(true)
+  })
+
   it('show() with nothing open does not open the dialog (review M4)', async () => {
     await mountDialog({
       'GET /api/v1/auctions/auc-1/redemptions': () => json(200, preview({ count: 0 })),

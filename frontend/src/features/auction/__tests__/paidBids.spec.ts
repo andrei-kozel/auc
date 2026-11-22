@@ -172,7 +172,7 @@ async function openLotMenu(wrapper: Board['wrapper'], name: string) {
 
 describe('PaidBidsDialog (M3-05)', () => {
   it('delete a queued paid bid → Refund points sends paidBids=refund', async () => {
-    const { wrapper, api } = await board()
+    const { wrapper, api, router } = await board()
     await queueCard(wrapper, 'night_owl_ru').get('[data-test="bid-delete"]').trigger('click')
     await flushPromises()
     expect(dialog().exists()).toBe(true)
@@ -189,7 +189,14 @@ describe('PaidBidsDialog (M3-05)', () => {
       { type: 'queue.delete', payload: { bidId: 'q-paid', paidBids: 'refund' } },
     ])
     expect(dialog().exists()).toBe(false)
-    expect(lastOf(useToast().toasts)?.message).toBe('Points refunded for 1 bid.')
+    // A refund is a request to Twitch (it may have been settled there already, QA-8): the toast
+    // says so and links to the result.
+    const toast = lastOf(useToast().toasts)
+    expect(toast?.message).toBe('Removed 1 bid and asked Twitch to refund it.')
+    expect(toast?.actionLabel).toBe('See result')
+    toast?.onAction?.()
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/redemptions?tab=recent')
   })
 
   it('Cancel changes nothing', async () => {
@@ -309,7 +316,9 @@ describe('PaidBidsDialog (M3-05)', () => {
         },
       },
     ])
-    expect(lastOf(useToast().toasts)?.message).toBe('Loaded “Friday”. Points refunded for 2 bids.')
+    expect(lastOf(useToast().toasts)?.message).toBe(
+      'Loaded “Friday”. Removed 2 bids and asked Twitch to refund them.',
+    )
   })
 
   it('import replacing the table asks too', async () => {

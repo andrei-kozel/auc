@@ -168,6 +168,20 @@ describe('RewardsEditor (M3-02)', () => {
     expect(rows[1]?.get('[data-test="rewards-state"]').text()).toBe('Not saved yet')
   })
 
+  it('shows a title renamed on Twitch and what Save sets it to (QA-11)', async () => {
+    const set = rewardSet()
+    set.rewards[0] = { ...set.rewards[0]!, title: 'Big bid' }
+    const { wrapper } = await mountEditor({}, set)
+    expect(titles(wrapper)[0]).toBe('Big bid')
+    expect(wrapper.get('[data-test="rewards-renamed"]').text()).toBe(
+      'Renamed on Twitch. Saving sets it back to “Auction 100”.',
+    )
+    // Editing the prefix previews the new title instead.
+    await wrapper.get('input[data-test="rewards-prefix"]').setValue('Bid')
+    expect(titles(wrapper)[0]).toBe('Bid 100')
+    expect(wrapper.find('[data-test="rewards-renamed"]').exists()).toBe(false)
+  })
+
   it('shows deleted-on-Twitch and retiring rewards', async () => {
     const set = rewardSet()
     set.rewards[1] = { ...set.rewards[1]!, state: 'missing', errorCode: 'deleted_on_twitch' }

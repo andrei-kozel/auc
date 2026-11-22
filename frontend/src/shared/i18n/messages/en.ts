@@ -213,7 +213,8 @@ const en = {
     bids: 'Bids…',
     delete: 'Delete lot',
     confirmDelete: 'Delete for good',
-    deleteHint: 'Queue and viewer bids go back to the queue; your manual bids are removed.',
+    deleteHint:
+      'Bids placed from the queue go back to the queue; your other manual bids are removed.',
     amountInvalid: 'Enter a whole number.',
     amountPositive: 'Amount must be positive.',
     amountTooLarge: 'At most {max}.',
@@ -253,6 +254,8 @@ const en = {
     emptyTitle: 'Queue is clear',
     emptyDescription:
       'Bids you add by hand land here. Channel points and donations come with integrations.',
+    emptyDescriptionTwitch:
+      'Bids you add by hand land here, and channel-point bids that don’t join a lot by themselves.',
     cardLabel: 'Bid of {amount} pts from {nickname}',
     cardLabelHidden: 'Bid from {nickname}',
     pts: 'pts',
@@ -949,7 +952,7 @@ const en = {
     reauthBanner:
       'Twitch channel points stopped: {app} lost access to your channel. Reconnect to keep taking redemptions.',
     loadFailed: 'Couldn’t load the Twitch connection.',
-    pillLabel: 'Twitch channel points: {status}. Open the redemptions page',
+    pillLabel: 'Twitch channel points: {status} — open the redemptions page',
     pillOpen: '{n} open',
   },
   twitchErrors: {
@@ -993,6 +996,7 @@ const en = {
     costLabel: 'Cost of reward {n}',
     colorLabel: 'Colour of reward {n}',
     titleLabel: 'Title on Twitch',
+    renamedOnTwitch: 'Renamed on Twitch. Saving sets it back to “{title}”.',
     titleCount: '{used}/{max}',
     titleTooLong: 'The title is longer than {max} characters. Shorten the prefix or the cost.',
     costInvalid: 'Enter whole points from 1 to {max}.',
@@ -1072,7 +1076,9 @@ const en = {
     acceptHint: 'The points stay spent.',
     cancel: 'Cancel',
     close: 'Close',
-    refunded: 'Points refunded for {n} bid. | Points refunded for {n} bids.',
+    refunded:
+      'Removed {n} bid and asked Twitch to refund it. | Removed {n} bids and asked Twitch to refund them.',
+    refundedAction: 'See result',
     accepted: '{n} bid removed without refund. | {n} bids removed without refund.',
     forbidden: 'You’re not allowed to refund points. Remove without refund instead.',
     negative: 'A lot’s total would go below zero. Lower that lot’s manual correction first.',
@@ -1174,7 +1180,7 @@ const en = {
     loadFailed: 'Couldn’t load the redemptions.',
     state: {
       pending: 'Arriving',
-      delivered: 'In the auction',
+      delivered: 'Went to the auction',
       dropped: 'Refunded at once',
     },
     stateReason: '{state} — {reason}',
