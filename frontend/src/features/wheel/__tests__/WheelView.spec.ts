@@ -392,7 +392,12 @@ describe('WheelView — review regressions', () => {
     const queued = bid('q1', 5, { fromQueue: true })
     const at = { at: T0, actor: { kind: 'streamer' as const } }
     fake.events(state.auction.id, [
-      { seq: 11, type: 'BidQueued', ...at, ops: [{ op: 'bid.add', where: 'pending', bid: queued }] },
+      {
+        seq: 11,
+        type: 'BidQueued',
+        ...at,
+        ops: [{ op: 'bid.add', where: 'pending', bid: queued }],
+      },
     ])
     await flushPromises()
     expect(page().find('[data-test="wheel-confirm-queue"]').exists()).toBe(true)

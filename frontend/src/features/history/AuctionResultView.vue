@@ -328,9 +328,7 @@ function chanceText(lot: Lot): string {
                 :highlighted="winner?.lotId === lot.id"
                 data-test="result-lot"
               >
-                <ATd v-if="!hideAmounts" muted numeric data-test="result-rank">{{
-                  index + 1
-                }}</ATd>
+                <ATd v-if="!hideAmounts" muted numeric data-test="result-rank">{{ index + 1 }}</ATd>
                 <ATd muted numeric>#{{ lot.number }}</ATd>
                 <ATd class="result__name">{{ lot.name }}</ATd>
                 <ATd

@@ -205,7 +205,12 @@ watch(previewUrl, () => (previewState.value = 'loading'))
           data-test="wheel-max"
         />
       </template>
-      <p v-if="rangeInvalid" class="wheel-settings__error" role="alert" data-test="wheel-range-error">
+      <p
+        v-if="rangeInvalid"
+        class="wheel-settings__error"
+        role="alert"
+        data-test="wheel-range-error"
+      >
         {{ t('wheelSettings.rangeError') }}
       </p>
     </SettingRow>

@@ -115,7 +115,11 @@ describe('createReloader (M3 review M2, L1, L2)', () => {
     it('neither onError nor the caller sees the failure of an invalidated request', async () => {
       const answer = deferred<number>()
       const onError = vi.fn<(error: unknown) => void>()
-      const loader = createReloader(() => answer.promise, () => {}, onError)
+      const loader = createReloader(
+        () => answer.promise,
+        () => {},
+        onError,
+      )
       const load = loader.load()
       loader.invalidate()
       answer.reject(new Error('401'))
@@ -170,13 +174,10 @@ describe('createReloader (M3 review M2, L1, L2)', () => {
       const answer = deferred<number>()
       const apply = vi.fn<(value: number) => void>()
       let calls = 0
-      const loader = createReloader(
-        () => {
-          calls++
-          return answer.promise
-        },
-        apply,
-      )
+      const loader = createReloader(() => {
+        calls++
+        return answer.promise
+      }, apply)
       const load = loader.load()
       void loader.load() // queues a rerun
       loader.schedule()

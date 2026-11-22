@@ -38,7 +38,9 @@ function isBuiltin(value: string | undefined): value is CenterImageBuiltin {
 
 // The settings rule again (M3 review L22): a stored value the server would refuse never loads.
 const url = computed(() =>
-  props.image.kind === 'url' && validCentreUrl(props.image.url ?? '') ? (props.image.url ?? '') : '',
+  props.image.kind === 'url' && validCentreUrl(props.image.url ?? '')
+    ? (props.image.url ?? '')
+    : '',
 )
 const builtin = computed<CenterImageBuiltin | undefined>(() => {
   if (props.image.kind === 'none') return undefined

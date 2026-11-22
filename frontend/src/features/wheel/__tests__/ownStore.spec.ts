@@ -306,7 +306,7 @@ describe('useOwnWheelStore', () => {
       handlers['GET /api/v1/wheel'] = () => json(503, { code: 'unavailable', message: '' })
       const store = useOwnWheelStore()
       const release = store.activate()
-      await expect(store.load()).rejects.toThrow()
+      await expect(store.load()).rejects.toMatchObject({ code: 'unavailable' })
       expect(store.phase).toBe('error')
       delete handlers['GET /api/v1/wheel']
       emitRealtimeOpen()
