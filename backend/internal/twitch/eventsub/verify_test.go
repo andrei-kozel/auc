@@ -49,7 +49,10 @@ func TestVerify(t *testing.T) {
 		{"missing id", headers("", ts(0), "sha256=00"), body, []string{secret}, ErrMissingHeader},
 		{"id too long", ok(strings.Repeat("a", 129), ts(0)), body, []string{secret}, ErrMissingHeader},
 		{"missing timestamp", headers("m1", "", "sha256=00"), body, []string{secret}, ErrMissingHeader},
-		{"bad timestamp", headers("m1", "yesterday", "sha256=00"), body, []string{secret}, ErrMissingHeader},
+		{"bad timestamp, bad signature", headers("m1", "yesterday", "sha256=00"), body, []string{secret}, ErrBadSignature},
+		{"bad timestamp, valid signature", ok("m1", "yesterday"), body, []string{secret}, ErrStale},
+		// The signature is checked first: a forged old message is a bad signature, not stale.
+		{"stale and forged", headers("m1", ts(-time.Hour), Sign("wrong-secret-xx", "m1", ts(-time.Hour), body)), body, []string{secret}, ErrBadSignature},
 		{"missing signature", headers("m1", ts(0), ""), body, []string{secret}, ErrMissingHeader},
 	}
 	for _, tt := range tests {
