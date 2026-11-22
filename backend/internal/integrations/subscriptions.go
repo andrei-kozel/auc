@@ -151,34 +151,37 @@ func hasScopes(scopes []string) bool {
 var errMissingAuthorization = errors.New("integrations: subscription missing authorization")
 
 // ensureSubscriptions makes the four per-connection subscriptions exist (m3-design §5.3):
-// adopt the ones Twitch has (enabled or pending, our callback), recreate failed ones.
+// adopt the ones Twitch has (enabled or pending, our current callback), create the missing
+// ones, then remove ours that are failed, duplicated or signed with an older secret (their
+// callback carries another key id). New ones are created before old ones are deleted, so a
+// secret rotation never leaves a gap (duplicate deliveries meanwhile dedupe in the inbox).
+// Subscriptions with another deployment's callback are left alone.
 func (s *Service) ensureSubscriptions(ctx context.Context, c conn) error {
 	existing, err := s.client.ListSubscriptions(ctx, twitch.SubscriptionFilter{UserID: c.BroadcasterID})
 	if err != nil {
 		return err
 	}
 	keep := map[string]eventsub.Subscription{}
+	var remove []string
 	for _, sub := range existing {
-		if sub.Condition.BroadcasterUserID != c.BroadcasterID || !slices.Contains(eventsub.ConnectionTypes, sub.Type) {
+		if sub.Condition.BroadcasterUserID != c.BroadcasterID || !slices.Contains(eventsub.ConnectionTypes, sub.Type) ||
+			!s.ourCallback(sub.Transport.Callback) {
 			continue
 		}
-		usable := sub.Transport.Callback == s.opts.EventSubCallbackURL &&
+		usable := sub.Transport.Callback == s.callback &&
 			(sub.Status == eventsub.StatusEnabled || sub.Status == eventsub.StatusVerificationPending)
 		if _, dup := keep[sub.Type]; usable && !dup {
 			keep[sub.Type] = sub
 			continue
 		}
-		// Failed, revoked, a stale callback or a duplicate: remove it.
-		if err := s.client.DeleteSubscription(ctx, sub.ID); err != nil {
-			return err
-		}
+		remove = append(remove, sub.ID)
 	}
 	for _, typ := range eventsub.ConnectionTypes {
 		if _, ok := keep[typ]; ok {
 			continue
 		}
 		sub, err := s.client.CreateSubscription(ctx, typ, eventsub.Version1,
-			eventsub.Condition{BroadcasterUserID: c.BroadcasterID}, s.opts.EventSubCallbackURL, s.signingSecret())
+			eventsub.Condition{BroadcasterUserID: c.BroadcasterID}, s.callback, s.signingSecret())
 		switch {
 		case errors.Is(err, twitch.ErrConflict) && sub.ID != "":
 			sub.Status = eventsub.StatusVerificationPending
@@ -188,6 +191,11 @@ func (s *Service) ensureSubscriptions(ctx context.Context, c conn) error {
 			return err
 		}
 		keep[typ] = sub
+	}
+	for _, id := range remove {
+		if err := s.client.DeleteSubscription(ctx, id); err != nil {
+			return err
+		}
 	}
 	// Store exactly these.
 	ids := make([]string, 0, len(keep))
@@ -221,7 +229,7 @@ func (s *Service) finishSetup(ctx context.Context, c conn) error {
 	enabled, failed := 0, false
 	for _, sub := range subs {
 		if sub.Condition.BroadcasterUserID != c.BroadcasterID || !slices.Contains(eventsub.ConnectionTypes, sub.Type) ||
-			sub.Transport.Callback != s.opts.EventSubCallbackURL {
+			sub.Transport.Callback != s.callback {
 			continue
 		}
 		switch sub.Status {
@@ -303,7 +311,8 @@ func (s *Service) backfill(ctx context.Context, c conn) error {
 	return nil
 }
 
-// AppSetup ensures the app-wide user.authorization.revoke subscription.
+// AppSetup ensures the app-wide user.authorization.revoke subscription on the current
+// callback (and secret); older ones of ours are removed after the new one exists.
 func (s *Service) AppSetup(ctx context.Context) error {
 	if !s.Configured() || s.opts.EventSubCallbackURL == "" {
 		return errNotConfigured
@@ -313,28 +322,79 @@ func (s *Service) AppSetup(ctx context.Context) error {
 		return err
 	}
 	have := false
+	var remove []string
 	for _, sub := range subs {
-		ok := sub.Condition.ClientID == s.opts.ClientID && sub.Transport.Callback == s.opts.EventSubCallbackURL &&
+		if sub.Condition.ClientID != s.opts.ClientID || !s.ourCallback(sub.Transport.Callback) {
+			continue
+		}
+		ok := sub.Transport.Callback == s.callback &&
 			(sub.Status == eventsub.StatusEnabled || sub.Status == eventsub.StatusVerificationPending)
 		if ok && !have {
 			have = true
 			continue
 		}
-		if sub.Condition.ClientID == s.opts.ClientID {
-			if err := s.client.DeleteSubscription(ctx, sub.ID); err != nil {
+		remove = append(remove, sub.ID)
+	}
+	if !have {
+		_, err = s.client.CreateSubscription(ctx, eventsub.TypeAuthorizationRevoke, eventsub.Version1,
+			eventsub.Condition{ClientID: s.opts.ClientID}, s.callback, s.signingSecret())
+		if err != nil && !errors.Is(err, twitch.ErrConflict) {
+			return err
+		}
+	}
+	for _, id := range remove {
+		if err := s.client.DeleteSubscription(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resubscribeStale finds our enabled subscriptions whose callback is not the current one
+// (signed with an older secret, or created before the key id was added) and schedules their
+// replacement: twitch.setup (with backfill) per connection, twitch.app_setup for the
+// app-wide one. It sets auc_twitch_stale_subscriptions; a rotation is complete when it is 0.
+func (s *Service) resubscribeStale(ctx context.Context) error {
+	subs, err := s.client.ListSubscriptions(ctx, twitch.SubscriptionFilter{Status: eventsub.StatusEnabled})
+	if err != nil {
+		return err
+	}
+	stale := 0
+	conns := map[string]bool{}
+	app := false
+	for _, sub := range subs {
+		if !s.ourCallback(sub.Transport.Callback) || sub.Transport.Callback == s.callback {
+			continue
+		}
+		stale++
+		if sub.Type == eventsub.TypeAuthorizationRevoke {
+			app = true
+			continue
+		}
+		if b := sub.Condition.BroadcasterUserID; b != "" && !conns[b] {
+			conns[b] = true
+			c, err := s.connByBroadcaster(ctx, s.opts.Pool, b)
+			if errors.Is(err, errNoConnection) {
+				continue // left over from a disconnect: twitch.cleanup's business
+			}
+			if err != nil {
 				return err
+			}
+			if c.hasTokens() {
+				if err := s.enqueueSetup(ctx, nil, c.ID, true); err != nil {
+					return err
+				}
 			}
 		}
 	}
-	if have {
-		return nil
+	s.staleSubs.Set(float64(stale))
+	if stale > 0 {
+		s.opts.Logger.InfoContext(ctx, "twitch subscriptions on an older secret; resubscribing", "count", stale)
 	}
-	_, err = s.client.CreateSubscription(ctx, eventsub.TypeAuthorizationRevoke, eventsub.Version1,
-		eventsub.Condition{ClientID: s.opts.ClientID}, s.opts.EventSubCallbackURL, s.signingSecret())
-	if errors.Is(err, twitch.ErrConflict) {
-		return nil
+	if app {
+		return s.enqueue(ctx, nil, AppSetupArgs{})
 	}
-	return err
+	return nil
 }
 
 // ---------------------------------------------------------------------------------------
@@ -542,6 +602,9 @@ func (s *Service) Reconcile(ctx context.Context) error {
 				return s.jobResult(ctx, err)
 			}
 		}
+	}
+	if err := s.resubscribeStale(ctx); err != nil {
+		return s.jobResult(ctx, err)
 	}
 	rows, err := s.opts.Pool.Query(ctx, `SELECT id::text, status FROM integration_connections
 		WHERE provider = 'twitch' AND access_token IS NOT NULL`)

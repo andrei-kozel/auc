@@ -2,6 +2,8 @@ package integrations
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -62,6 +64,10 @@ type Service struct {
 	tokens  *tokenStore
 	metrics *twitch.Metrics
 	gauge   *prometheus.GaugeVec
+	// staleSubs is auc_twitch_stale_subscriptions (set by twitch.reconcile).
+	staleSubs prometheus.Gauge
+	// callback is EventSubCallbackURL plus "?k=<key id of the signing secret>" (§5.3).
+	callback string
 
 	ingest Ingest
 	jobs   *river.Client[pgx.Tx]
@@ -116,6 +122,11 @@ func New(opts Options) (*Service, error) {
 			Help: "Integration connections by provider and status (refreshed by twitch.reconcile).",
 		}, []string{"provider", "status"}),
 	}
+	s.staleSubs = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "auc_twitch_stale_subscriptions",
+		Help: "Our enabled EventSub subscriptions signed with an older secret (0 = a secret rotation is complete).",
+	})
+	s.callback = callbackWithKey(opts.EventSubCallbackURL, s.signingSecret())
 	if s.connectLimit == nil {
 		s.connectLimit = httpx.NewKeyLimiter(12*time.Second, 5)
 	}
@@ -131,6 +142,24 @@ func New(opts Options) (*Service, error) {
 }
 
 func (s *Service) now() time.Time { return s.opts.Now() }
+
+// callbackWithKey adds the key id of the signing secret to the EventSub callback, so that
+// the subscriptions signed with an older secret can be found after a rotation (Twitch never
+// returns a subscription's secret). The key id is 8 hex digits of SHA-256 over a label and
+// the secret: it identifies a secret without revealing a strong one.
+func callbackWithKey(base, secret string) string {
+	if base == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("auc/eventsub-key-id/v1:" + secret))
+	return base + "?k=" + hex.EncodeToString(sum[:4])
+}
+
+// ourCallback reports whether cb is this deployment's callback, with any key id.
+func (s *Service) ourCallback(cb string) bool {
+	base := s.opts.EventSubCallbackURL
+	return base != "" && (cb == base || strings.HasPrefix(cb, base+"?"))
+}
 
 // Configured reports whether Twitch credentials are set.
 func (s *Service) Configured() bool { return s.opts.ClientID != "" && s.opts.ClientSecret != "" }
@@ -151,7 +180,7 @@ func (s *Service) Redemptions() Redemptions { return redemptions{c: s.client} }
 // auc_twitch_requests_total{endpoint, class}, auc_twitch_token_refresh_total{result},
 // auc_integrations{provider, status}.
 func (s *Service) Collectors() []prometheus.Collector {
-	return append(s.metrics.Collectors(), s.gauge)
+	return append(s.metrics.Collectors(), s.gauge, s.staleSubs)
 }
 
 // ---------------------------------------------------------------------------------------
