@@ -112,6 +112,8 @@ type fakeEngine struct {
 	submits   []string // "user|auction|n ids"
 	integ     []string
 	integErr  error
+	// skipped makes SubmitCommand commit with these ids skipped (RedemptionsSkippedError).
+	skipped []dto.RedemptionSkip
 	// failSubmitAt makes the n-th and later SubmitCommand calls fail (0: never).
 	failSubmitAt int
 	groups       map[string]auction.SettleFlags
@@ -134,6 +136,9 @@ func (f *fakeEngine) SubmitCommand(_ context.Context, userID, auctionID, _ strin
 	f.submits = append(f.submits, userID+"|"+auctionID)
 	if f.failSubmitAt > 0 && len(f.submits) >= f.failSubmitAt {
 		return dto.CommandResult{}, engine.ErrBusy
+	}
+	if f.skipped != nil {
+		return dto.CommandResult{Seq: 2}, &engine.RedemptionsSkippedError{Skipped: f.skipped}
 	}
 	return dto.CommandResult{}, f.err
 }
@@ -390,6 +395,7 @@ type fakeTwitch struct {
 	calls    []string          // "update reward n status" / "get reward n"
 	failNext error
 	getErr   error           // returned by every GetRedemptions while set
+	down     bool            // every call answers ErrUnavailable
 	missing  map[string]bool // reward ids deleted
 }
 
@@ -409,6 +415,9 @@ func (f *fakeTwitch) UpdateRedemptionStatus(_ context.Context, _, rewardID strin
 	f.calls = append(f.calls, fmt.Sprintf("update %s %d %s", rewardID, len(ids), status))
 	if len(ids) > 50 {
 		return nil, fmt.Errorf("more than 50 ids")
+	}
+	if f.down {
+		return nil, twitch.ErrUnavailable
 	}
 	if err := f.failNext; err != nil {
 		f.failNext = nil

@@ -391,3 +391,38 @@ func TestLiveCanceledOnTwitchLeavesTheAuction(t *testing.T) {
 		t.Fatalf("verify: %+v %v", v, err)
 	}
 }
+
+// With the real engine: a refund from the redemptions page racing an earlier "remove
+// without refund" from another tab skips the redemption as in progress; it is not refunded
+// (its Twitch status stays the one asked first).
+func TestLiveRefundAfterRemoveWithoutRefundIsInProgress(t *testing.T) {
+	f := newFixture(t)
+	eng := liveSetup(t, f, "inst-1")
+	f.runWorker()
+	auctionID := createAuction(t, f, eng)
+	if rec := f.send(body(t, eventsub.TypeRedemptionAdd, redemption("r-1", "V", "", 100, ourReward)), req{}); rec.Code != 204 {
+		t.Fatal(rec.Code)
+	}
+	waitFor(t, 10*time.Second, "delivered", func() bool {
+		return f.count(`SELECT count(*) FROM inbox WHERE state = 'delivered'`) == 1
+	})
+	id := f.inboxID("r-1")
+	f.twitch.mu.Lock()
+	f.twitch.down = true // the accept stays wanted (in progress) for the rest of the test
+	f.twitch.mu.Unlock()
+	// Another tab: delete the queued paid bid with "Remove without refund".
+	payload, _ := json.Marshal(auction.DeletePendingBid{BidID: id, PaidBids: auction.PaidAccept})
+	if _, err := eng.Submit(f.ctx, f.streamer, auctionID, dto.CommandRequest{ClientCmdID: "tab-2", Type: auction.CmdQueueDelete, Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	var res dto.RedemptionActionResult
+	if code := f.do("POST", "/api/v1/redemptions/actions", f.svc.Handlers().Actions, dto.RedemptionAction{Action: "refund", IDs: []string{id}}, &res); code != 200 {
+		t.Fatalf("refund: %d", code)
+	}
+	if res.Refunded != 0 || len(res.Skipped) != 1 || res.Skipped[0].Reason != dto.SkipInProgress {
+		t.Fatalf("result = %+v", res)
+	}
+	if _, _, status, wanted, _ := f.inbox(id); status != "unfulfilled" || wanted != "fulfilled" {
+		t.Fatalf("after the refund attempt: %s %q, want the accept still wanted", status, wanted)
+	}
+}
