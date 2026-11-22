@@ -310,6 +310,20 @@ func TestOwnListExpiry(t *testing.T) {
 	if again, _ := f.store.WipeExpired(ctx); again != 0 {
 		t.Fatalf("second wipe = %d", again)
 	}
+	// In batches: five expired lists with a batch of two take three statements, all wiped.
+	old := wipeBatch
+	wipeBatch = 2
+	defer func() { wipeBatch = old }()
+	for i := range 5 {
+		u := f.streamer(fmt.Sprintf("batch_%d", i))
+		if _, err := f.store.Put(ctx, u, dto.OwnWheelWrite{Items: items("b", 1)}); err != nil {
+			t.Fatal(err)
+		}
+		expire(u)
+	}
+	if n, err := f.store.WipeExpired(ctx); err != nil || n != 5 {
+		t.Fatalf("batched WipeExpired = %d, %v; want 5", n, err)
+	}
 	if got, _ := f.store.Get(ctx, carol); got.Version != 1 {
 		t.Fatalf("wiped list version = %d, want 1", got.Version)
 	}
@@ -371,6 +385,10 @@ func TestOwnListVersionBounds(t *testing.T) {
 	}
 	if _, err := f.store.Spin(ctx, user, dto.OwnSpinRequest{Version: math.MaxInt32 + 1, ClientSpinID: "x"}, rules); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("spin with version 2^31: %v", err)
+	}
+	// A save of version 2^31-1 would store 2^31 (M3 review nit).
+	if _, err := f.store.Put(ctx, user, dto.OwnWheelWrite{Version: math.MaxInt32, Items: items("a", 1)}); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("put with version 2^31-1: %v", err)
 	}
 }
 

@@ -169,8 +169,9 @@ func checkIncoming(in IncomingBid) error {
 		return errorf(CodeInvalid, "incoming bid has no participant")
 	case in.Source == "" || in.Source == SourceManual:
 		return errorf(CodeInvalid, "incoming bid needs a paid source, not %q", in.Source)
-	case in.ExternalID == "" || len(in.ExternalID) > maxExternalIDLen:
-		return errorf(CodeInvalid, "incoming bid external id must be 1..%d bytes", maxExternalIDLen)
+	case in.ExternalID == "" || utf8.RuneCountInString(in.ExternalID) > maxExternalIDLen:
+		// Characters, like the inbox column's check (M3 review L5).
+		return errorf(CodeInvalid, "incoming bid external id must be 1..%d characters", maxExternalIDLen)
 	case in.ReceivedAt.IsZero():
 		return errorf(CodeInvalid, "incoming bid has no time")
 	case in.OriginalAmount != nil && *in.OriginalAmount < 0:

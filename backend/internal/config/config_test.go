@@ -317,4 +317,20 @@ func TestTwitchChannelPointsConfig(t *testing.T) {
 	if cfg, _ := load(lookupFrom(nil)); cfg.DBMaxConns != DefaultDBMaxConns {
 		t.Errorf("DB_MAX_CONNS default = %d", cfg.DBMaxConns)
 	}
+	// M3 review M5: the worker role calls Twitch, so it needs the client credentials too.
+	for _, key := range []string{"TWITCH_CLIENT_ID", "TWITCH_CLIENT_SECRET"} {
+		if _, err := load(lookupFrom(prodEnv(map[string]string{"ROLES": "worker", key: ""}))); err == nil ||
+			!strings.Contains(err.Error(), "TWITCH_CLIENT_ID") {
+			t.Errorf("worker-only prod without %s: %v", key, err)
+		}
+	}
+	if _, err := load(lookupFrom(prodEnv(map[string]string{"ROLES": "ingest", "TWITCH_CLIENT_ID": "", "TWITCH_CLIENT_SECRET": ""}))); err != nil {
+		t.Errorf("ingest-only prod without Twitch credentials: %v", err)
+	}
+	// Nit: TWITCH_API_URL refuses a bare "?" and opaque URLs like the callback does.
+	for _, bad := range []string{"http://127.0.0.1:5556/helix?", "https:api.twitch.tv/helix"} {
+		if _, err := load(lookupFrom(map[string]string{"TWITCH_API_URL": bad})); err == nil || !strings.Contains(err.Error(), "TWITCH_API_URL") {
+			t.Errorf("TWITCH_API_URL %q accepted: %v", bad, err)
+		}
+	}
 }
