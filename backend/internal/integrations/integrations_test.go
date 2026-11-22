@@ -117,10 +117,10 @@ func newEnv(t *testing.T) *env {
 	mux.HandleFunc("GET /api/v1/integrations", h.List)
 	mux.HandleFunc("GET /api/v1/integrations/twitch/connect", h.Connect)
 	mux.HandleFunc("GET /api/v1/integrations/twitch/callback", h.Callback)
-	mux.HandleFunc("PUT /api/v1/integrations/twitch/listening", h.SetListening)
+	mux.HandleFunc("PUT /api/v1/integrations/twitch/listening", h.PutListening)
 	mux.HandleFunc("POST /api/v1/integrations/twitch/check", h.Check)
 	mux.HandleFunc("DELETE /api/v1/integrations/twitch", h.Disconnect)
-	mux.HandleFunc("GET /api/v1/integrations/twitch/rewards", h.Rewards)
+	mux.HandleFunc("GET /api/v1/integrations/twitch/rewards", h.GetRewards)
 	mux.HandleFunc("PUT /api/v1/integrations/twitch/rewards", h.PutRewards)
 	return e
 }

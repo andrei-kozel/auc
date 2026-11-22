@@ -83,9 +83,9 @@ func (s *Service) unsettled(ctx context.Context, streamerID string) (int, error)
 	return n, err
 }
 
-// SetListening handles PUT /api/v1/integrations/twitch/listening {listening} →
+// PutListening handles PUT /api/v1/integrations/twitch/listening {listening} →
 // dto.Integration. Off hides the rewards (is_enabled=false, m3-design §11 item 5).
-func (h *Handler) SetListening(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) PutListening(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
 	if !ok {
 		return
@@ -182,8 +182,8 @@ type errUnsettled struct{ n int }
 
 func (e *errUnsettled) Error() string { return "integrations: unsettled redemptions" }
 
-// Rewards handles GET /api/v1/integrations/twitch/rewards → dto.TwitchRewards.
-func (h *Handler) Rewards(w http.ResponseWriter, r *http.Request) {
+// GetRewards handles GET /api/v1/integrations/twitch/rewards → dto.TwitchRewards.
+func (h *Handler) GetRewards(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
 	if !ok {
 		return
