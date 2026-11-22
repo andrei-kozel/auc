@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
@@ -37,14 +38,29 @@ type DeliverResult struct {
 // status_error still_counted and must not retry (a retry removes nothing more).
 var ErrStillCounted = errors.New("engine: some bids of the redemption stay in the auction")
 
+// RedemptionsSkippedError: SubmitCommand(RefundCommand) committed, but some of its ids were
+// not refunded: Skipped lists them with the redemptions page's reason (dto.SkipNotFound: not
+// delivered to this auction; dto.SkipInProgress: another status is already wanted, e.g. an
+// earlier "remove without refund" whose Twitch call is pending; dto.SkipSettled: already
+// settled at Twitch). Like ErrStillCounted it is a success with a warning: the result is
+// valid and the caller must not retry.
+type RedemptionsSkippedError struct {
+	Skipped []dto.RedemptionSkip
+}
+
+func (e *RedemptionsSkippedError) Error() string {
+	return fmt.Sprintf("engine: %d redemptions were not refunded", len(e.Skipped))
+}
+
 // lookups bounds how often Deliver and SubmitIntegration look the live auction up again when
 // the one they found ends meanwhile.
 const lookups = 3
 
 // Deliver hands one inbox row to the streamer's live auction (I1): the row is consumed by
 // exactly one committed batch, guarded in the database and by the actor's set of consumed
-// rows. Transient failures return ErrUnavailable / ErrBusy (or the context's error); the
-// caller retries.
+// rows. noAuction means the streamer has no live auction (looked up again after an end);
+// every transient or internal failure returns ErrUnavailable / ErrBusy (or the context's
+// error), never noAuction, and the caller retries.
 func (e *Engine) Deliver(ctx context.Context, streamerID, connectionID string, in auction.IncomingBid) (res DeliverResult, err error) {
 	defer func() {
 		outcome := string(res.Outcome)
@@ -79,8 +95,8 @@ func (e *Engine) Deliver(ctx context.Context, streamerID, connectionID string, i
 			return DeliverResult{}, err
 		}
 		env := &envelope{
-			actor: auction.Actor{Kind: auction.ActorIntegration, ID: connectionID},
-			cmd:   auction.ReceiveBidCommand(in), inboxID: in.InboxID, names: names,
+			typ: "receiveBid", actor: auction.Actor{Kind: auction.ActorIntegration, ID: connectionID},
+			cmd: auction.ReceiveBidCommand(in), inboxID: in.InboxID, names: names,
 			reply: make(chan reply, 1),
 		}
 		r, retry, err := e.send(ctx, a, env)
@@ -102,11 +118,15 @@ func (e *Engine) Deliver(ctx context.Context, streamerID, connectionID string, i
 		}
 		return DeliverResult{Outcome: DeliverDelivered, AuctionID: a.id, Seq: r.res.FirstSeq}, nil
 	}
-	return DeliverResult{Outcome: DeliverNoAuction}, nil
+	// Out of attempts while a live auction exists (its actor kept stopping or reported it
+	// ended while the row still says live): an internal, temporary failure. Never noAuction,
+	// which would refund a payment the live auction should get; the caller retries.
+	return DeliverResult{}, ErrUnavailable
 }
 
 // SubmitCommand runs an internal command (RefundCommand) as the user, with the permissions
-// Submit gives them, idempotent by clientCmdID like Submit.
+// Submit gives them, idempotent by clientCmdID like Submit. Ids the commit did not refund are
+// returned as a *RedemptionsSkippedError together with the committed result.
 func (e *Engine) SubmitCommand(ctx context.Context, userID, auctionID, clientCmdID string, cmd auction.Command) (dto.CommandResult, error) {
 	if !clientCmdIDPattern.MatchString(clientCmdID) {
 		return dto.CommandResult{}, badRequest("clientCmdId must match [A-Za-z0-9_-]{1,64}")
@@ -128,6 +148,7 @@ func (e *Engine) SubmitCommand(ctx context.Context, userID, auctionID, clientCmd
 		env := &envelope{
 			userID: userID, clientCmdID: clientCmdID, typ: auction.CommandName(cmd),
 			actor: streamerActor(userID), cmd: cmd, reply: make(chan reply, 1), names: map[string]string{},
+			reportSkipped: true,
 		}
 		r, retry, err := e.send(ctx, a, env)
 		if retry {

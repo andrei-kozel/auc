@@ -336,7 +336,14 @@ func (e *Engine) liveActors() []*actor {
 // Drain stops activations (and waits for the ones in flight), lets every actor finish its
 // batch, write a snapshot and release its lease, and waits for them (ADR-0010 step 3,
 // m1-design §4.8).
-func (e *Engine) Drain(ctx context.Context) error {
+func (e *Engine) Drain(ctx context.Context) (err error) {
+	// The hooks goroutine stops last, after the actors (their last signals are told), and
+	// also when Drain gives up early; it never waits past ctx.
+	defer func() {
+		if cerr := e.notify.close(ctx); cerr != nil && err == nil {
+			err = fmt.Errorf("engine: drain: hooks: %w", cerr)
+		}
+	}()
 	e.mu.Lock()
 	e.draining = true
 	e.drainFlag.Store(true)
@@ -362,7 +369,6 @@ func (e *Engine) Drain(ctx context.Context) error {
 	if err := waitGroup(ctx, &e.background); err != nil {
 		return fmt.Errorf("engine: drain: %w", err)
 	}
-	e.notify.close() // after the actors: their last signals are told
 	return nil
 }
 
