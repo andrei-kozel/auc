@@ -587,15 +587,20 @@ reconcile pass away.
   `POST /webhooks/twitch/{key}` on the same chain as `POST /webhooks/twitch` and ignores the
   value. Ours = the bare base, `base/<one segment>`, or an earlier `base?k=…`; every one of ours
   but the current callback counts as "another key id". Setup and `twitch.app_setup` keep only
-  our subscriptions on the current callback, create missing ones first and then delete ours on
-  another key id (duplicate deliveries meanwhile dedupe in the inbox). `twitch.reconcile` lists
+  our subscriptions on the current callback, create missing ones first, wait until they are
+  **enabled** (verified), and only then delete ours on another key id (duplicate deliveries
+  meanwhile dedupe in the inbox). A new subscription that does not verify in time leaves the old
+  ones in place for the next reconcile (I1: never drop the only working subscription). `twitch.reconcile` lists
   our enabled subscriptions on another key id, schedules `twitch.setup` (with backfill) per
   connection and `twitch.app_setup`, and sets `auc_twitch_stale_subscriptions`. **Drop the old
   secret only when that gauge is 0** (about one reconcile period after the deploy).
   Subscriptions on another deployment's callback (same client id) are never touched: two
   deployments may share a client id, but one per client id is the supported setup.
-- **Revocation** (message or reconcile): `authorization_revoked`/`user_removed` and
-  `user.authorization.revoke` → tokens NULL, `needs_reauth`; `notification_failures_exceeded`/
+- **Revocation** (message or reconcile): only subscriptions of ours known in
+  `twitch_subscriptions` count. `authorization_revoked`/`user_removed` and
+  `user.authorization.revoke` → `reconnecting` and an immediate `twitch.setup`, which validates
+  the current grant first: a dead grant becomes `needs_reauth` (`token_revoked`) within seconds,
+  while a stale message never wipes a grant from a newer reconnect (review M3R H2/H3); `notification_failures_exceeded`/
   `version_removed`/`webhook_callback_verification_failed` → `reconnecting`, resubscribe, then
   **backfill**: `GET …/custom_rewards/redemptions?status=UNFULFILLED&reward_id=…&first=50` (all
   pages) for each of our rewards → B's `ingest.Insert` (idempotent; a backfilled redemption is
