@@ -48,6 +48,9 @@ const (
 	DefaultMaxLotsPerAuction = 2_000
 )
 
+// DefaultDBMaxConns is the pool size per process (DB_MAX_CONNS).
+const DefaultDBMaxConns = 20
+
 // DefaultTwitchIssuer is Twitch's OpenID Connect issuer.
 const DefaultTwitchIssuer = "https://id.twitch.tv/oauth2"
 
@@ -228,7 +231,9 @@ func load(lookup lookupFunc) (Config, error) {
 		e.fail("MAX_LOTS_PER_AUCTION", fmt.Errorf("must be between 1 and %d", DefaultMaxLotsPerAuction))
 	}
 	// Checked before the int32 conversion, so a huge value cannot wrap to a valid one.
-	if n := e.int("DB_MAX_CONNS", 10); n <= 0 || n > math.MaxInt32 {
+	// 20 since M3: the inbox and twitch job queues, the webhook and the engine share it
+	// (each sized from it: inbox workers half, twitch a fifth, webhook in-flight half).
+	if n := e.int("DB_MAX_CONNS", DefaultDBMaxConns); n <= 0 || n > math.MaxInt32 {
 		e.fail("DB_MAX_CONNS", fmt.Errorf("must be between 1 and %d", math.MaxInt32))
 	} else {
 		cfg.DBMaxConns = int32(n)
@@ -278,8 +283,9 @@ func (c Config) validateProd(e *envReader) {
 	if c.TwitchAPIURL != DefaultTwitchAPIURL {
 		e.fail("TWITCH_API_URL", errors.New("may only be overridden in dev"))
 	}
-	if c.Has(RoleAPI) && slices.Contains(c.TwitchEventSubSecrets, DevEventSubSecret) {
-		e.fail("TWITCH_EVENTSUB_SECRET", errors.New("required for the api role in prod; the development default is not allowed"))
+	// The api role verifies with it; the worker role signs new subscriptions with it.
+	if (c.Has(RoleAPI) || c.Has(RoleWorker)) && slices.Contains(c.TwitchEventSubSecrets, DevEventSubSecret) {
+		e.fail("TWITCH_EVENTSUB_SECRET", errors.New("required for the api and worker roles in prod; the development default is not allowed"))
 	}
 	// Twitch calls back only on https port 443 (m3-design §5).
 	if u, err := url.Parse(c.TwitchEventSubCallbackURL); err == nil &&

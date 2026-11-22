@@ -47,9 +47,13 @@ type App struct {
 	metrics  *obs.Metrics
 	draining atomic.Bool
 
-	hub    *realtime.Hub
-	engine *engine.Engine
-	worker *river.Client[pgx.Tx]
+	hub *realtime.Hub
+	// published is the hub for publishers that are built before it (engine hooks, ingest
+	// and integrations services, which run goroutines from New on): nil until buildAPI
+	// built the hub, and in processes without the api role.
+	published atomic.Pointer[realtime.Hub]
+	engine    *engine.Engine
+	worker    *river.Client[pgx.Tx]
 	// river inserts jobs: the worker client with the worker role, else an insert-only one.
 	river *river.Client[pgx.Tx]
 
@@ -190,11 +194,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		CheckInvariants: !cfg.IsProd(),
 		NewID:           newID,
 		OnAuctionChange: func(streamerID, auctionID, status string) {
-			// The hub is built below; the engine only calls this after commands, by then
-			// it is set.
-			if h := a.hub; h != nil {
-				h.PublishUser(streamerID, realtime.ServerMessage{Type: realtime.MsgAuction, AuctionID: auctionID, Status: status})
-			}
+			a.publishUser(streamerID, realtime.ServerMessage{Type: realtime.MsgAuction, AuctionID: auctionID, Status: status})
 		},
 		// Reward binding (m3-design §5.5) and redemption statuses wanted by a commit (§4.3);
 		// neither blocks.
@@ -250,6 +250,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 			OnConnChange:   a.metrics.WSConnChange,
 		})
 	a.hub = hub
+	a.published.Store(hub)
 
 	authHandler := &auth.Handler{
 		Logger: a.logger, Store: store, Sessions: sessions, Provider: provider,
@@ -286,6 +287,8 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	routeLimits.Run(bgCtx)
 	webhook := ingest.NewWebhook(ingest.WebhookOptions{
 		Logger: a.logger, Secrets: cfg.TwitchEventSubSecrets, Ingest: a.ingest, Events: a.integrations,
+		// Each verified request holds a connection: leave the other half to the engine.
+		MaxInFlight: max(2, int(cfg.DBMaxConns)/2),
 	})
 	go webhook.Run(bgCtx)
 
@@ -305,16 +308,20 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	return nil
 }
 
+// publishUser sends a user message once the hub exists; before that (and without the api
+// role) there is no socket to send it to.
+func (a *App) publishUser(userID string, msg realtime.ServerMessage) {
+	if h := a.published.Load(); h != nil {
+		h.PublishUser(userID, msg)
+	}
+}
+
 // buildIntegrations builds the Twitch integration and the inbox (m3-design §5, §6). The
-// realtime hub they publish to is built later by buildAPI (nil in other roles); they only
-// publish from requests and jobs, which start after New.
+// realtime hub they publish to is built later by buildAPI (nil in other roles); publishUser
+// reads it atomically.
 func (a *App) buildIntegrations(keyring *crypto.Keyring) error {
 	cfg := a.cfg
-	publish := func(streamerID string, msg realtime.ServerMessage) {
-		if h := a.hub; h != nil {
-			h.PublishUser(streamerID, msg)
-		}
-	}
+	publish := a.publishUser
 	integ, err := integrations.New(integrations.Options{
 		Pool: a.pool, Logger: a.logger, Keyring: keyring,
 		ClientID: cfg.TwitchClientID, ClientSecret: cfg.TwitchClientSecret,
