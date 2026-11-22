@@ -38,6 +38,7 @@ const (
 	keyRequestID ctxKey = iota
 	keyClientIP
 	keyRoute // *string filled by InnerRoute
+	keyShed  // *atomic.Bool set by Shed
 )
 
 // RequestID returns the id assigned by WithRequestID, or "".

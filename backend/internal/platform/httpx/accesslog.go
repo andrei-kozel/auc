@@ -20,6 +20,19 @@ type AccessLogOptions struct {
 	OnDone func(r *http.Request, status int, d time.Duration)
 }
 
+// shedSampleEvery: requests refused on purpose under load (Shed) are logged one in N, at
+// warn level. A burst sheds hundreds at once, and the metrics count each of them.
+const shedSampleEvery = 100
+
+// Shed marks a request refused on purpose to protect the process (an in-flight cap, a
+// per-key bucket): the access log writes it at warn level, sampled, not as an error. The
+// caller still answers it (503 or 429 with Retry-After).
+func Shed(r *http.Request) {
+	if flag, ok := r.Context().Value(keyShed).(*atomic.Bool); ok {
+		flag.Store(true)
+	}
+}
+
 // unmatchedRoute is logged for a request no route pattern matched. The raw path is never
 // logged: it is client-chosen, up to the header limit long, and may carry tokens.
 const unmatchedRoute = "<unmatched>"
@@ -28,13 +41,15 @@ const unmatchedRoute = "<unmatched>"
 // never the raw path or query string, so tokens in URLs never reach the logs; IPs are
 // truncated (ADR-0013).
 func AccessLog(logger *slog.Logger, opts AccessLogOptions) Middleware {
-	var n atomic.Uint64
+	var n, shed atomic.Uint64
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			rec := &statusRecorder{ResponseWriter: w}
 			inner := new(string)
-			r = r.WithContext(context.WithValue(r.Context(), keyRoute, inner))
+			shedFlag := new(atomic.Bool)
+			ctx := context.WithValue(r.Context(), keyRoute, inner)
+			r = r.WithContext(context.WithValue(ctx, keyShed, shedFlag))
 			next.ServeHTTP(rec, r)
 			d := time.Since(start)
 			status := rec.statusCode()
@@ -47,6 +62,10 @@ func AccessLog(logger *slog.Logger, opts AccessLogOptions) Middleware {
 			if status < 400 && opts.SampleEvery > 1 && n.Add(1)%opts.SampleEvery != 0 {
 				return
 			}
+			isShed := shedFlag.Load()
+			if isShed && (shed.Add(1)-1)%shedSampleEvery != 0 {
+				return
+			}
 			route := r.Pattern
 			if *inner != "" {
 				route = *inner // the pattern of a nested mux (see InnerRoute)
@@ -55,7 +74,10 @@ func AccessLog(logger *slog.Logger, opts AccessLogOptions) Middleware {
 				route = logMethod(r.Method) + " " + unmatchedRoute
 			}
 			level := slog.LevelInfo
-			if status >= 500 {
+			switch {
+			case isShed:
+				level = slog.LevelWarn
+			case status >= 500:
 				level = slog.LevelError
 			}
 			logger.LogAttrs(r.Context(), level, "http request",

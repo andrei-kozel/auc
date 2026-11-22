@@ -1,14 +1,19 @@
 package ingest
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/riverqueue/river"
 
 	"auc/backend/internal/auction"
+	"auc/backend/internal/auth"
 	"auc/backend/internal/engine"
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/twitch/eventsub"
@@ -150,5 +155,19 @@ func TestDeliverUnavailableIsRetriedNotRefunded(t *testing.T) {
 	}
 	if f.jobsOf("redemptions.apply") != 0 {
 		t.Fatal("a refund was queued")
+	}
+}
+
+// M3 QA-13: a request the browser aborted is not logged as an error.
+func TestCanceledRequestIsNotAnError(t *testing.T) {
+	f := newFixture(t)
+	var logs strings.Builder
+	f.svc.log = slog.New(slog.NewJSONHandler(&logs, nil))
+	ctx, cancel := context.WithCancel(auth.WithUser(context.Background(), auth.User{ID: f.streamer}))
+	cancel()
+	r := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/redemptions", nil)
+	f.svc.Handlers().List(httptest.NewRecorder(), r)
+	if strings.Contains(logs.String(), `"level":"ERROR"`) {
+		t.Fatalf("aborted request logged as an error: %s", logs.String())
 	}
 }

@@ -46,6 +46,11 @@ func userID(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 func (h *Handlers) unavailable(w http.ResponseWriter, r *http.Request, op string, err error) {
+	if r.Context().Err() != nil {
+		// The client went away (navigation, an aborted refetch): nobody reads the answer.
+		h.s.log.DebugContext(r.Context(), "redemptions: "+op+": request canceled", "err", err, "request_id", httpx.RequestID(r.Context()))
+		return
+	}
 	h.s.log.ErrorContext(r.Context(), "redemptions: "+op, "err", err, "request_id", httpx.RequestID(r.Context()))
 	w.Header().Set("Retry-After", "1")
 	httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
@@ -54,6 +59,9 @@ func (h *Handlers) unavailable(w http.ResponseWriter, r *http.Request, op string
 // engineError answers an engine error like the commands endpoint.
 func (h *Handlers) engineError(w http.ResponseWriter, r *http.Request, err error) {
 	status, body := engine.ErrorResponse(err)
+	if r.Context().Err() != nil {
+		return // the client went away
+	}
 	if status >= 500 {
 		h.s.log.ErrorContext(r.Context(), "redemptions: engine", "err", err, "request_id", httpx.RequestID(r.Context()))
 		w.Header().Set("Retry-After", "1")
