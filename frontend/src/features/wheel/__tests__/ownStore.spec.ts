@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
 import type { OwnWheel, Spin } from '@/shared/api/contract'
-import { emitWheelMessage } from '@/shared/api/ws'
-import { json, lastOf, mockFetch, type RecordedRequest } from '@/__tests__/fetchMock'
+import { emitRealtimeOpen, emitWheelMessage } from '@/shared/api/ws'
+import { deferred, json, lastOf, mockFetch, type RecordedRequest } from '@/__tests__/fetchMock'
 import { retry } from '@/features/auction/commands'
 import { spin as buildSpin } from '@/features/auction/__fixtures__/builders'
 import { OwnWheelSaveError, saveDelay, useOwnWheelStore } from '../store'
@@ -87,7 +87,7 @@ describe('useOwnWheelStore', () => {
     state.version = 7
     state.items = [{ name: 'Elsewhere', amount: 2 }]
     store.setItems([])
-    await store.flush()
+    await expect(store.flush()).rejects.toThrow(OwnWheelSaveError)
     await flushPromises()
     expect(store.notice?.kind).toBe('conflict')
     expect(store.version).toBe(7)
@@ -121,7 +121,7 @@ describe('useOwnWheelStore', () => {
     state.version = 1
     state.items = [{ name: 'Theirs', amount: 2 }]
     store.setItems([{ name: 'Mine', amount: 1 }])
-    await store.flush()
+    await expect(store.flush()).rejects.toThrow(OwnWheelSaveError)
     await flushPromises()
     expect(store.notice?.kind).toBe('conflict')
     expect(store.items).toEqual([{ name: 'Theirs', amount: 2 }])
@@ -217,5 +217,114 @@ describe('useOwnWheelStore', () => {
     expect(store.spinCurrent).toBe(true)
     store.setItems([{ name: 'Changed', amount: 1 }])
     expect(store.spinCurrent).toBe(false)
+  })
+
+  describe('M3 review', () => {
+    const posts = (api: { requests: RecordedRequest[] }) =>
+      api.requests.filter((r) => r.method === 'POST')
+
+    it('H6: a spin waiting for a save that lost a race stops after the reload', async () => {
+      const { state, api, handlers } = server()
+      handlers['POST /api/v1/wheel/spin'] = () => json(200, ownSpin('s-x'))
+      const store = useOwnWheelStore()
+      await store.load()
+      state.version = 7
+      state.items = [{ name: 'Elsewhere', amount: 2 }]
+      store.setItems([{ name: 'Mine', amount: 1 }])
+      await expect(store.spinList()).rejects.toThrow(OwnWheelSaveError)
+      expect(store.notice?.kind).toBe('conflict')
+      expect(store.items).toEqual([{ name: 'Elsewhere', amount: 2 }])
+      expect(posts(api)).toHaveLength(0)
+      expect(store.spin).toBeNull()
+    })
+
+    it('H7: a reload during unsaved edits keeps their version, so the save gets its 409', async () => {
+      const { state, api } = server()
+      const store = useOwnWheelStore()
+      await store.load()
+      store.setItems([{ name: 'Mine', amount: 1 }])
+      state.version = 7 // another tab saved
+      state.items = [{ name: 'Theirs', amount: 2 }]
+      await store.load()
+      expect(store.version).toBe(3)
+      expect(store.items).toEqual([{ name: 'Mine', amount: 1 }]) // the edits stay on screen
+      await expect(store.flush()).rejects.toThrow(OwnWheelSaveError)
+      expect(api.requests.filter((r) => r.method === 'PUT').map((r) => r.body)).toEqual([
+        { version: 3, items: [{ name: 'Mine', amount: 1 }] },
+      ])
+      expect(state.items).toEqual([{ name: 'Theirs', amount: 2 }]) // not overwritten
+      expect(store.items).toEqual([{ name: 'Theirs', amount: 2 }])
+      expect(store.notice?.kind).toBe('conflict')
+    })
+
+    it("H7: edits on a new list take an empty server list's version without a 409", async () => {
+      // An expired list keeps its version.
+      const { state, api } = server({ version: 5, items: [], spin: null })
+      const store = useOwnWheelStore()
+      const loading = store.load()
+      store.setItems([{ name: 'Mine', amount: 1 }]) // edited while the first load was out
+      await loading
+      expect(store.version).toBe(5)
+      await store.flush()
+      expect(api.requests.filter((r) => r.method === 'PUT').map((r) => r.body)).toEqual([
+        { version: 5, items: [{ name: 'Mine', amount: 1 }] },
+      ])
+      expect(state.items).toEqual([{ name: 'Mine', amount: 1 }])
+    })
+
+    it('M20: reloading an expired list forgets its spin', async () => {
+      const { state, handlers } = server()
+      handlers['POST /api/v1/wheel/spin'] = () => json(200, ownSpin('s-4'))
+      const store = useOwnWheelStore()
+      await store.load()
+      await store.spinList()
+      expect(store.spinCurrent).toBe(true)
+      state.items = [] // expired: items and spin wiped, version kept
+      state.spin = null
+      await store.load()
+      expect(store.spin).toBeNull()
+      expect(store.spinCurrent).toBe(false)
+    })
+
+    it('M20: a reload sent before a spin does not take the spin back', async () => {
+      const { handlers } = server()
+      handlers['POST /api/v1/wheel/spin'] = () => json(200, ownSpin('s-5'))
+      const store = useOwnWheelStore()
+      await store.load()
+      const answer = deferred<Response>()
+      handlers['GET /api/v1/wheel'] = () => answer.promise as unknown as Response
+      const loading = store.load()
+      await store.spinList()
+      answer.resolve(json(200, { version: 3, items, spin: null }))
+      await loading
+      expect(store.spin?.id).toBe('s-5')
+      expect(store.spinCurrent).toBe(true)
+    })
+
+    it('L23: a reconnect retries a load that failed', async () => {
+      const { handlers, api } = server()
+      handlers['GET /api/v1/wheel'] = () => json(503, { code: 'unavailable', message: '' })
+      const store = useOwnWheelStore()
+      const release = store.activate()
+      await expect(store.load()).rejects.toThrow()
+      expect(store.phase).toBe('error')
+      delete handlers['GET /api/v1/wheel']
+      emitRealtimeOpen()
+      await flushPromises()
+      expect(store.phase).toBe('ready')
+      expect(api.requests.filter((r) => r.method === 'GET')).toHaveLength(2)
+      release()
+    })
+
+    it('L23: a disposed store does not save its pending edits later', async () => {
+      const { api } = server()
+      const store = useOwnWheelStore()
+      await store.load()
+      store.setItems([{ name: 'Late', amount: 1 }])
+      store.$dispose()
+      vi.advanceTimersByTime(saveDelay.ms * 2)
+      await flushPromises()
+      expect(api.requests.filter((r) => r.method === 'PUT')).toHaveLength(0)
+    })
   })
 })

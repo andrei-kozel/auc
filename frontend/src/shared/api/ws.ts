@@ -932,7 +932,7 @@ export function getRealtimeClient(): RealtimeClient {
     onWheel: emitWheelMessage,
     onIntegrations: emitIntegrations,
     onRedemptions: emitRedemptions,
-    onOpen: () => notify(openListeners),
+    onOpen: emitRealtimeOpen,
     onClockChange: emitServerClockChange,
   })
   return shared
@@ -999,6 +999,11 @@ export function emitWheelMessage(message: WheelMessage): void {
 export function onWheelMessage(listener: (message: WheelMessage) => void): () => void {
   wheelListeners.add(listener)
   return () => wheelListeners.delete(listener)
+}
+
+/** Tells every listener that the tab's socket opened (the shared client calls this). */
+export function emitRealtimeOpen(): void {
+  notify(openListeners)
 }
 
 /**
