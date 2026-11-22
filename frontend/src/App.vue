@@ -4,9 +4,11 @@ import { useI18n } from 'vue-i18n'
 import AToastRegion from './shared/ui/components/AToast/AToastRegion.vue'
 import SettleRedemptionsDialog from './features/redemptions/components/SettleRedemptionsDialog.vue'
 import { useIntegrationsApp } from './features/integrations/useIntegrationsApp'
+import { useSettingsSession } from './features/settings/useSettingsSession'
 
 const { t } = useI18n()
 useIntegrationsApp()
+useSettingsSession()
 </script>
 
 <template>

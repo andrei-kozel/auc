@@ -110,6 +110,8 @@ export const useSettingsStore = defineStore('settings', () => {
   /** Saves run one after another, so each starts from the version the previous one produced. */
   let queue: Promise<unknown> = Promise.resolve()
   let inFlight = 0
+  /** Bumped by reset(): answers to requests from before it belong to another session. */
+  let epoch = 0
 
   /**
    * Takes settings from the server unless they are older than what the store holds (versions
@@ -125,19 +127,24 @@ export const useSettingsStore = defineStore('settings', () => {
   function load(): Promise<void> {
     if (pending) return pending
     if (status.value !== 'ready') status.value = 'loading'
-    pending = api
+    const mine = epoch
+    const request = api
       .get<Settings>(settingsPath)
       .then(
-        (result) => accept(result),
+        (result) => {
+          if (mine === epoch) accept(result)
+        },
         (error: unknown) => {
+          if (mine !== epoch) return
           if (status.value !== 'ready') status.value = 'error'
           throw error
         },
       )
       .finally(() => {
-        pending = null
+        if (pending === request) pending = null
       })
-    return pending
+    pending = request
+    return request
   }
 
   async function ensureLoaded(): Promise<void> {
@@ -158,11 +165,15 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   async function put(body: Settings): Promise<Settings> {
+    const mine = epoch
     try {
-      accept(await api.put<Settings>(settingsPath, body))
+      const result = await api.put<Settings>(settingsPath, body)
+      // Logged out meanwhile: the answer belongs to the old session, not to this store.
+      if (mine !== epoch) return withDefaults(result)
+      accept(result)
       return settings.value
     } catch (error) {
-      if (isApiError(error, CodeConflict)) {
+      if (mine === epoch && isApiError(error, CodeConflict)) {
         await load().catch(() => {})
         throw new SettingsConflictError('settings changed elsewhere')
       }
@@ -193,10 +204,33 @@ export const useSettingsStore = defineStore('settings', () => {
     return enqueue(() => put(body))
   }
 
+  /**
+   * Forgets the signed-in user's settings (logout, session ended; M3 review M17). Without it the
+   * next account's settings would be refused as older (versions only grow per account), and its
+   * screens would show the previous account's settings until a reload. Answers to requests made
+   * before the reset are dropped.
+   */
+  function reset(): void {
+    epoch += 1
+    pending = null
+    settings.value = defaultSettings()
+    status.value = 'idle'
+  }
+
   const stopListening = onSettingsChanged((version) => {
     if (version > settings.value.version) void load().catch(() => {})
   })
   onScopeDispose(stopListening)
 
-  return { settings, status, saving, effectiveHideAmounts, load, ensureLoaded, update, save }
+  return {
+    settings,
+    status,
+    saving,
+    effectiveHideAmounts,
+    load,
+    ensureLoaded,
+    update,
+    save,
+    reset,
+  }
 })
