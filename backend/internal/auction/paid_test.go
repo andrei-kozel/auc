@@ -801,3 +801,53 @@ func TestApplyPaidBidsRemovedVerifiesIndexes(t *testing.T) {
 		t.Fatalf("wrong index: err = %v, want conflict", err)
 	}
 }
+
+// TestPaidRemovalOfALotWithANegativeCorrection is the case behind the event order of
+// m3-design §2.2 rule 4: a lot [paid 100, manual −50] (total 50) is deleted, cleared or
+// replaced. Taking the paid bid out first would leave the lot at −50 between two events;
+// instead the lot's own event goes first (its paid record passes through the queue) and
+// PaidBidsRemoved follows. The harness runs Check after every event.
+func TestPaidRemovalOfALotWithANegativeCorrection(t *testing.T) {
+	cmds := map[string]func(h *harness) Command{
+		"lot.delete": func(h *harness) Command { return DeleteLot{LotID: h.lotByName("A").ID, PaidBids: PaidRefund} },
+		"lots.clear": func(*harness) Command { return ClearLots{PaidBids: PaidAccept} },
+		"lots.replace": func(*harness) Command {
+			return ReplaceLots{Mode: ReplaceModeReplace, Reason: ReplaceReasonLoad, Lots: []SavedLot{{Name: "S", Amount: 5}}, PaidBids: PaidAccept}
+		},
+	}
+	for name, cmd := range cmds {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			a := h.addLot("A", 0)
+			h.receive(incoming("r1", 100, ""))
+			h.do(streamer, PlacePendingBid{BidID: "r1", LotID: a.ID})
+			h.do(streamer, SetLotAmount{LotID: a.ID, Amount: 50}) // [paid 100, manual −50]
+			if l := h.lotByName("A"); len(l.Bids) != 2 || l.Bids[1].Amount != -50 {
+				t.Fatalf("lot = %+v", l)
+			}
+			ev := h.do(streamer, cmd(h))
+			if len(ev) != 2 || ev[1].Type != EventPaidBidsRemoved {
+				t.Fatalf("events = %v", eventTypes(ev))
+			}
+			switch p := ev[0].Payload.(type) {
+			case LotDeleted:
+				if !p.PaidRemoved || !slices.Contains(p.ReturnedBidIDs, "r1") || len(p.DiscardedBidIDs) != 1 {
+					t.Fatalf("LotDeleted = %+v", p)
+				}
+			case LotsReplaced:
+				if !p.PaidRemoved || !slices.Contains(p.ReturnedBidIDs, "r1") || len(p.DiscardedBidIDs) != 1 {
+					t.Fatalf("LotsReplaced = %+v", p)
+				}
+			default:
+				t.Fatalf("first event %s", ev[0].Type)
+			}
+			if rb := ev[1].Payload.(PaidBidsRemoved).Redemptions[0].Removed[0]; rb.LotID != "" || rb.Bid.ID != "r1" {
+				t.Fatalf("removed %+v, want r1 from the queue", rb)
+			}
+			if RedemptionCount(h.state, "r1") != 0 || len(h.state.Pending) != 0 {
+				t.Fatalf("after: %s pending %v", lotNames(h.state), h.state.Pending)
+			}
+			replayEquals(t, h)
+		})
+	}
+}

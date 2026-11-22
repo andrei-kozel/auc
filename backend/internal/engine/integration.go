@@ -32,7 +32,9 @@ type DeliverResult struct {
 
 // ErrStillCounted: SubmitIntegration(CanceledOnTwitchCommand) removed what it could, but some
 // records of the redemption stay in the auction, because removing them would take a lot
-// below zero (m3-design §6.5). The removable ones are committed.
+// below zero (m3-design §6.5). It is a success with a warning, not a failure: the removable
+// records are committed and the result returned with it is valid. Callers record
+// status_error still_counted and must not retry (a retry removes nothing more).
 var ErrStillCounted = errors.New("engine: some bids of the redemption stay in the auction")
 
 // lookups bounds how often Deliver and SubmitIntegration look the live auction up again when
@@ -142,8 +144,9 @@ func (e *Engine) SubmitCommand(ctx context.Context, userID, auctionID, clientCmd
 
 // SubmitIntegration runs an internal command (CanceledOnTwitchCommand) in the streamer's live
 // auction as the integration actor of connectionID. With no live auction it returns the
-// domain error ended. A cancellation that leaves records in the auction returns
-// ErrStillCounted after committing what it could remove.
+// domain error ended. A cancellation that leaves records in the auction returns the
+// committed result together with ErrStillCounted (success with a warning; see there). No
+// records of the id at all is plain success with no events.
 func (e *Engine) SubmitIntegration(ctx context.Context, streamerID, connectionID string, cmd auction.Command) (dto.CommandResult, error) {
 	name := auction.CommandName(cmd)
 	if cmd == nil || name != "twitchCanceled" {
