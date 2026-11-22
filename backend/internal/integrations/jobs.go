@@ -107,7 +107,7 @@ func (CleanupArgs) InsertOpts() river.InsertOpts {
 // AddWorkers registers the twitch.* workers.
 func (s *Service) AddWorkers(w *river.Workers) {
 	river.AddWorker(w, river.WorkFunc(func(ctx context.Context, j *river.Job[SetupArgs]) error {
-		return s.jobResult(ctx, s.Setup(ctx, j.Args.ConnectionID, j.Args.Backfill))
+		return s.jobResult(ctx, s.setup(ctx, j.Args.ConnectionID, j.Args.Backfill, j.CreatedAt))
 	}))
 	river.AddWorker(w, river.WorkFunc(func(ctx context.Context, j *river.Job[ApplyArgs]) error {
 		return s.jobResult(ctx, s.ApplyRewards(ctx, j.Args.ConnectionID, j.Args.Full))
