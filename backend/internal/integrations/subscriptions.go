@@ -146,10 +146,37 @@ func (s *Service) setupOutcome(ctx context.Context, connID string, err error) er
 			return serr
 		}
 		return nil
+	case errors.Is(err, twitch.ErrUnavailable):
+		// Twitch failing transiently: reconnecting (error after 10 min), retried.
+		s.markUnavailable(ctx, connID)
+		return err
 	default:
-		// Twitch failing transiently: stay reconnecting and retry with River's backoff.
 		s.markStuck(ctx, connID)
 		return err
+	}
+}
+
+// markUnavailable shows that Twitch cannot be reached for a connection (QA-2): an active or
+// paused connection becomes reconnecting (and a setup is queued to bring it back), one
+// reconnecting for over 10 min becomes error twitch_unavailable.
+func (s *Service) markUnavailable(ctx context.Context, connID string) {
+	c, err := s.connByID(ctx, s.opts.Pool, connID)
+	if err != nil || !c.hasTokens() {
+		return
+	}
+	switch c.Status {
+	case StatusActive, StatusPaused:
+		if err := s.setStatus(ctx, connID, StatusReconnecting, ""); err != nil {
+			s.opts.Logger.WarnContext(ctx, "integrations: mark reconnecting", "err", err)
+			return
+		}
+		if s.jobs != nil {
+			if err := s.enqueueSetup(ctx, nil, connID, true); err != nil {
+				s.opts.Logger.WarnContext(ctx, "integrations: enqueue setup", "err", err)
+			}
+		}
+	default:
+		s.markStuck(ctx, connID)
 	}
 }
 
@@ -634,27 +661,8 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			return err
 		}
 	}
-	for _, status := range []string{eventsub.StatusVerificationFailed, eventsub.StatusNotificationFailures,
-		eventsub.StatusAuthorizationRevoked, eventsub.StatusUserRemoved, eventsub.StatusVersionRemoved} {
-		subs, err := s.client.ListSubscriptions(ctx, twitch.SubscriptionFilter{Status: status})
-		if err != nil {
-			return s.jobResult(ctx, err)
-		}
-		for _, sub := range subs {
-			if err := s.reconcileSubscription(ctx, sub); err != nil {
-				return err
-			}
-			if !s.ourCallback(sub.Transport.Callback) {
-				continue
-			}
-			if err := s.client.DeleteSubscription(ctx, sub.ID); err != nil {
-				return s.jobResult(ctx, err)
-			}
-		}
-	}
-	if err := s.resubscribeStale(ctx); err != nil {
-		return s.jobResult(ctx, err)
-	}
+	// Per connection first (database only): it must run while Twitch is down too, so that
+	// failing syncs show in the status (QA-2).
 	rows, err := s.opts.Pool.Query(ctx, `SELECT id::text, status, COALESCE(error_code, ''), status_since
 		FROM integration_connections WHERE provider = 'twitch' AND access_token IS NOT NULL`)
 	if err != nil {
@@ -686,10 +694,11 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			if it.code == codeCallbackUnreachable && s.now().Sub(it.since) < time.Hour {
 				continue
 			}
-			err = s.enqueueSetup(ctx, nil, it.id, true)
+			err = s.enqueueSetupNow(ctx, nil, it.id, true)
 		case StatusReconnecting:
 			s.markStuck(ctx, it.id)
-			err = s.enqueueSetup(ctx, nil, it.id, true)
+			// Run now, not after the growing retry backoff of an outage (≤ one pass).
+			err = s.enqueueSetupNow(ctx, nil, it.id, true)
 		default:
 			// A full reward sync adopts edits we missed and deletes retiring rewards whose
 			// redemptions are settled.
@@ -698,6 +707,27 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+	}
+	for _, status := range []string{eventsub.StatusVerificationFailed, eventsub.StatusNotificationFailures,
+		eventsub.StatusAuthorizationRevoked, eventsub.StatusUserRemoved, eventsub.StatusVersionRemoved} {
+		subs, err := s.client.ListSubscriptions(ctx, twitch.SubscriptionFilter{Status: status})
+		if err != nil {
+			return s.jobResult(ctx, err)
+		}
+		for _, sub := range subs {
+			if err := s.reconcileSubscription(ctx, sub); err != nil {
+				return err
+			}
+			if !s.ourCallback(sub.Transport.Callback) {
+				continue
+			}
+			if err := s.client.DeleteSubscription(ctx, sub.ID); err != nil {
+				return s.jobResult(ctx, err)
+			}
+		}
+	}
+	if err := s.resubscribeStale(ctx); err != nil {
+		return s.jobResult(ctx, err)
 	}
 	return nil
 }

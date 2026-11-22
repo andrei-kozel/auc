@@ -325,7 +325,7 @@ func (s *Service) storeConnection(ctx context.Context, userID string, v twitch.V
 					return err
 				}
 			}
-			return s.enqueueSetup(ctx, tx, connID, true)
+			return s.enqueueSetupNow(ctx, tx, connID, true)
 		}
 		if !db.IsNoRows(err) {
 			return err
@@ -357,7 +357,7 @@ func (s *Service) storeConnection(ctx context.Context, userID string, v twitch.V
 				return err
 			}
 		}
-		return s.enqueueSetup(ctx, tx, connID, true)
+		return s.enqueueSetupNow(ctx, tx, connID, true)
 	})
 	if err != nil {
 		return fmt.Errorf("integrations: store connection: %w", err)

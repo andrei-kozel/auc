@@ -546,6 +546,12 @@ verification still pending 2 min after the job was created, ends it with `error`
 `callback_unreachable` (River snoozes do not count attempts, so a snooze loop must end by
 itself). Reconcile retries `callback_unreachable` hourly, other errors every pass, and never
 moves `error` back to `reconnecting` by itself; "Check again" does, and retries at once.
+Twitch unreachable (network, 5xx) in a setup or a reward sync → an `active`/`paused` connection
+becomes `reconnecting` (and a setup is queued); 10 min later `error/twitch_unavailable`.
+Reconcile's per-connection pass runs before its Twitch calls, so this happens during an outage
+too. "Check again", a (re)connect and reconcile make a setup job waiting in retry backoff run
+now (`JobRetry`) instead of being dropped as a duplicate, so a retry is never more than one
+reconcile pass away.
 
 ### 5.3 Tokens, subscriptions, status
 
