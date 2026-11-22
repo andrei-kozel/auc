@@ -33,6 +33,10 @@ func newNotifier(onOpen func(string, string, bool), onRedemptions func(string)) 
 		opens: map[string]openSignal{}, reds: map[string]bool{},
 		wake: make(chan struct{}, 1), done: make(chan struct{}),
 	}
+	if onOpen == nil && onRedemptions == nil {
+		close(n.done) // nothing to call: no goroutine (tests that never Drain leak none)
+		return n
+	}
 	go n.run()
 	return n
 }
@@ -112,6 +116,7 @@ func (n *notifier) run() {
 				break
 			}
 			id := n.order[0]
+			n.order[0] = "" // the backing array outlives the slice
 			n.order = n.order[1:]
 			sig, open := n.opens[id]
 			red := n.reds[id]

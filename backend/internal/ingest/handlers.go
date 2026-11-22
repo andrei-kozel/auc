@@ -279,7 +279,7 @@ func (s *Service) act(ctx context.Context, uid, action string, ids []string) (dt
 		if action == dto.RedemptionRefund {
 			wanted = dto.StatusCanceled
 		}
-		done, err := s.want(ctx, uid, direct, wanted)
+		done, err := s.want(ctx, s.opts.Pool, uid, direct, wanted)
 		if err != nil {
 			return res, err
 		}
@@ -347,11 +347,13 @@ func (s *Service) act(ctx context.Context, uid, action string, ids []string) (dt
 
 // want sets status_wanted on the rows of ids that are still open (delivered, unfulfilled,
 // nothing in progress) and returns the ids it changed.
-func (s *Service) want(ctx context.Context, uid string, ids []string, wanted string) ([]string, error) {
+func (s *Service) want(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, uid string, ids []string, wanted string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := s.opts.Pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		UPDATE inbox SET status_wanted = $3, status_requested_by = $1, status_requested_at = now(), status_error = NULL
 		 WHERE streamer_id = $1 AND id = ANY($2::uuid[]) AND state = 'delivered'
 		   AND redemption_status = 'unfulfilled' AND status_wanted IS NULL
@@ -399,16 +401,18 @@ type openRow struct {
 }
 
 // openRows returns the auction's open redemptions, oldest first, at most limit (0 = all),
-// and their total count.
-func (s *Service) openRows(ctx context.Context, auctionID string, limit int) ([]openRow, int, error) {
+// and their total count. The streamer id lets both queries use inbox_unsettled_idx (M3
+// review L7).
+func (s *Service) openRows(ctx context.Context, streamerID, auctionID string, limit int) ([]openRow, int, error) {
 	q := `
 		SELECT i.id::text, i.amount, p.nickname
 		  FROM inbox i JOIN participants p ON p.id = i.participant_id
-		 WHERE i.auction_id = $1 AND i.state = 'delivered' AND i.redemption_status = 'unfulfilled' AND i.status_wanted IS NULL
+		 WHERE i.streamer_id = $1 AND i.auction_id = $2
+		   AND i.state = 'delivered' AND i.redemption_status = 'unfulfilled' AND i.status_wanted IS NULL
 		 ORDER BY i.received_at, i.id`
-	args := []any{auctionID}
+	args := []any{streamerID, auctionID}
 	if limit > 0 {
-		q += ` LIMIT $2`
+		q += ` LIMIT $3`
 		args = append(args, limit)
 	}
 	rows, err := s.opts.Pool.Query(ctx, q, args...)
@@ -427,8 +431,9 @@ func (s *Service) openRows(ctx context.Context, auctionID string, limit int) ([]
 	if limit > 0 && len(out) == limit {
 		if err := s.opts.Pool.QueryRow(ctx, `
 			SELECT count(*) FROM inbox
-			 WHERE auction_id = $1 AND state = 'delivered' AND redemption_status = 'unfulfilled' AND status_wanted IS NULL`,
-			auctionID).Scan(&total); err != nil {
+			 WHERE streamer_id = $1 AND auction_id = $2
+			   AND state = 'delivered' AND redemption_status = 'unfulfilled' AND status_wanted IS NULL`,
+			streamerID, auctionID).Scan(&total); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -455,7 +460,7 @@ func (h *Handlers) Preview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, total, err := h.s.openRows(r.Context(), auctionID, 0)
+	rows, total, err := h.s.openRows(r.Context(), uid, auctionID, 0)
 	if err != nil {
 		h.unavailable(w, r, "preview", err)
 		return
@@ -548,7 +553,7 @@ func (h *Handlers) Settle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rows, _, err := h.s.openRows(r.Context(), auctionID, SettleLimit)
+	rows, _, err := h.s.openRows(r.Context(), uid, auctionID, SettleLimit)
 	if err != nil {
 		h.unavailable(w, r, "settle", err)
 		return
@@ -561,25 +566,32 @@ func (h *Handlers) Settle(w http.ResponseWriter, r *http.Request) {
 			refund = append(refund, row.id)
 		}
 	}
+	// Both statuses in one transaction: a failure leaves nothing half done behind a 503 (M3
+	// review L6).
 	var res dto.SettleResult
-	accepted, err := h.s.want(r.Context(), uid, accept, dto.StatusFulfilled)
-	if err != nil {
-		h.unavailable(w, r, "settle", err)
-		return
-	}
-	refunded, err := h.s.want(r.Context(), uid, refund, dto.StatusCanceled)
-	if err != nil {
-		h.unavailable(w, r, "settle", err)
-		return
-	}
-	res.Accepted, res.Refunded = len(accepted), len(refunded)
-	_, res.Remaining, err = h.s.openRows(r.Context(), auctionID, 1)
+	err = db.InTx(r.Context(), h.s.opts.Pool, func(tx pgx.Tx) error {
+		accepted, err := h.s.want(r.Context(), tx, uid, accept, dto.StatusFulfilled)
+		if err != nil {
+			return err
+		}
+		refunded, err := h.s.want(r.Context(), tx, uid, refund, dto.StatusCanceled)
+		if err != nil {
+			return err
+		}
+		res.Accepted, res.Refunded = len(accepted), len(refunded)
+		return nil
+	})
 	if err != nil {
 		h.unavailable(w, r, "settle", err)
 		return
 	}
 	if res.Accepted+res.Refunded > 0 {
 		h.s.RedemptionsWanted(uid)
+	}
+	_, res.Remaining, err = h.s.openRows(r.Context(), uid, auctionID, 1)
+	if err != nil {
+		h.unavailable(w, r, "settle", err)
+		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, res)
 }

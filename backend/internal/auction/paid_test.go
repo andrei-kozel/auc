@@ -111,11 +111,17 @@ func TestReceiveBidRejections(t *testing.T) {
 			t.Errorf("%s: rejected receive changed the state", c.name)
 		}
 	}
+	// M3 review L5: the bound is in characters, like the inbox column: 128 non-ASCII
+	// characters (256 bytes) are accepted.
+	if _, err := h.try(twitch, ReceiveBidCommand(bad(func(in *IncomingBid) { in.InboxID = "wide"; in.ExternalID = strings.Repeat("é", 128) }))); err != nil {
+		t.Fatalf("128-character external id: %v", err)
+	}
 	h.ent = Entitlements{MaxBids: h.state.BidCount}
 	wantLimit(t, h, ReceiveBidCommand(incoming("over", 10, "")), LimitBids)
 
 	h.ent = Entitlements{}
 	h.do(streamer, DeletePendingBid{BidID: "dup", PaidBids: PaidAccept})
+	h.do(streamer, DeletePendingBid{BidID: "wide", PaidBids: PaidAccept})
 	h.do(streamer, EndAuction{})
 	if _, err := h.try(twitch, ReceiveBidCommand(incoming("late", 10, ""))); CodeOf(err) != CodeEnded {
 		t.Fatalf("after the end: err = %v, want ended", err)

@@ -311,11 +311,16 @@ func TestOnAuctionOpenAfterReloads(t *testing.T) {
 
 func TestNotifierCoalescesInOrderAndDrainsOnClose(t *testing.T) {
 	var (
-		mu   sync.Mutex
-		got  []string
-		gate = make(chan struct{})
+		mu      sync.Mutex
+		got     []string
+		gate    = make(chan struct{})
+		entered = make(chan struct{}, 1)
 	)
 	n := newNotifier(func(s, a string, open bool) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
 		<-gate
 		mu.Lock()
 		got = append(got, s+"/"+a+map[bool]string{true: "/open", false: "/closed"}[open])
@@ -326,7 +331,7 @@ func TestNotifierCoalescesInOrderAndDrainsOnClose(t *testing.T) {
 		mu.Unlock()
 	})
 	n.open("s1", "a1", true) // taken by the goroutine, which waits at the gate
-	time.Sleep(20 * time.Millisecond)
+	<-entered
 	n.open("s2", "a2", true)
 	n.open("s1", "a1", false)
 	n.open("s2", "a2", false) // replaces s2's pending signal

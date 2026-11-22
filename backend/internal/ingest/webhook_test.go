@@ -97,6 +97,28 @@ func TestWebhookChallengeIsByteExact(t *testing.T) {
 	if len(f.events.verified) != 2 || f.events.verified[0] != "sub-9" {
 		t.Fatalf("Verified calls = %v", f.events.verified)
 	}
+	if f.events.verifiedUnbounded != 0 {
+		t.Fatalf("%d challenges handled without the webhook timeout (M3 review L10)", f.events.verifiedUnbounded)
+	}
+}
+
+// M3 review M3: oversized bodies count against the IP like forgeries, so a flood of them is
+// refused before anything is read.
+func TestWebhookOversizedBodiesCountAsFailures(t *testing.T) {
+	f := newFixture(t)
+	big := []byte(strings.Repeat("x", 64<<10+1))
+	for i := range 20 {
+		if rec := f.send(big, req{ip: "203.0.113.7"}); rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("oversized %d: %d, want 413", i+1, rec.Code)
+		}
+	}
+	if rec := f.send(big, req{ip: "203.0.113.7"}); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("after 20 oversized bodies: %d, want 429", rec.Code)
+	}
+	b := body(t, eventsub.TypeRedemptionAdd, redemption("r-1", "Alice", "hi", 100, ourReward))
+	if rec := f.send(b, req{ip: "203.0.113.8"}); rec.Code != http.StatusNoContent {
+		t.Fatalf("another IP: %d", rec.Code)
+	}
 }
 
 func TestWebhookDispatchesConnectionEvents(t *testing.T) {

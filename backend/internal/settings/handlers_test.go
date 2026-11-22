@@ -65,6 +65,7 @@ func TestHandlerRejectsBadInputWith400(t *testing.T) {
 	for name, mod := range map[string]func(*dto.Settings){
 		// M1 review M16: streamer_settings.version is int4; this was a 503 from pgx.
 		"version above int4": func(s *dto.Settings) { s.Version = math.MaxInt32 + 1 },
+		"no room for +1":     func(s *dto.Settings) { s.Version = math.MaxInt32 },
 		"negative version":   func(s *dto.Settings) { s.Version = -1 },
 		// M1 review H7.2/H7.3: the auction refuses these type labels, so settings must too.
 		"NUL in type name":    func(s *dto.Settings) { s.AuctionTypes = []dto.CustomAuctionType{{ID: "a", Name: "a\x00b"}} },

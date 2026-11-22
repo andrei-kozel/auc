@@ -87,10 +87,15 @@ type lastSpin struct {
 	Earlier []string `json:"earlier,omitempty"`
 }
 
-// checkVersion refuses versions the integer column cannot hold.
-func checkVersion(v int) error {
-	if v < 0 || v > math.MaxInt32 {
-		return fmt.Errorf("%w: version must be between 0 and %d", ErrBadRequest, math.MaxInt32)
+// checkVersion refuses versions the integer column cannot hold; a save also needs room for
+// its +1 (maxVersion - 1), so it answers 400 instead of failing in the database.
+func checkVersion(v int, saves bool) error {
+	limit := math.MaxInt32
+	if saves {
+		limit--
+	}
+	if v < 0 || v > limit {
+		return fmt.Errorf("%w: version must be between 0 and %d", ErrBadRequest, limit)
 	}
 	return nil
 }
@@ -168,7 +173,7 @@ func (s *Store) Get(ctx context.Context, streamerID string) (dto.OwnWheel, error
 // list had expired. Errors: *auction.Error (CodeInvalid), *ConflictError, ErrHandleRequired,
 // ErrBadRequest.
 func (s *Store) Put(ctx context.Context, streamerID string, in dto.OwnWheelWrite) (dto.OwnWheel, error) {
-	if err := checkVersion(in.Version); err != nil {
+	if err := checkVersion(in.Version, true); err != nil {
 		return dto.OwnWheel{}, err
 	}
 	items, err := auction.ValidateWheelItems(in.Items)
@@ -230,7 +235,7 @@ func (s *Store) Spin(ctx context.Context, streamerID string, req dto.OwnSpinRequ
 	if !clientSpinIDPattern.MatchString(req.ClientSpinID) {
 		return SpinResult{}, fmt.Errorf("%w: clientSpinId must match [A-Za-z0-9_-]{1,64}", ErrBadRequest)
 	}
-	if err := checkVersion(req.Version); err != nil {
+	if err := checkVersion(req.Version, false); err != nil {
 		return SpinResult{}, err
 	}
 	var out SpinResult
@@ -296,12 +301,28 @@ func (s *Store) Spin(ctx context.Context, streamerID string, req dto.OwnSpinRequ
 // WipeExpired removes the items and the spin of every list whose expiry has passed (the
 // daily wheel.expire job) and returns how many it wiped. The rows keep their versions. A
 // list revived by a concurrent PUT is re-checked after its lock and left alone.
+// It works in batches of wipeBatch rows, so one run never holds many row locks or writes a
+// huge transaction (M3 review nit).
 func (s *Store) WipeExpired(ctx context.Context) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE wheel_lists SET items = '[]', item_count = 0, last_spin = NULL
-		 WHERE expires_at <= $1 AND (item_count > 0 OR last_spin IS NOT NULL)`, s.now())
-	if err != nil {
-		return 0, fmt.Errorf("wheel: wipe expired lists: %w", err)
+	now := s.now()
+	var total int64
+	for {
+		tag, err := s.pool.Exec(ctx, `
+			UPDATE wheel_lists SET items = '[]', item_count = 0, last_spin = NULL
+			 WHERE streamer_id IN (
+			       SELECT streamer_id FROM wheel_lists
+			        WHERE expires_at <= $1 AND (item_count > 0 OR last_spin IS NOT NULL)
+			        LIMIT $2 FOR UPDATE SKIP LOCKED)
+			   AND expires_at <= $1 AND (item_count > 0 OR last_spin IS NOT NULL)`, now, wipeBatch)
+		if err != nil {
+			return total, fmt.Errorf("wheel: wipe expired lists: %w", err)
+		}
+		total += tag.RowsAffected()
+		if tag.RowsAffected() < wipeBatch {
+			return total, nil
+		}
 	}
-	return tag.RowsAffected(), nil
 }
+
+// wipeBatch is the number of lists WipeExpired wipes per statement (a variable for tests).
+var wipeBatch int64 = 1_000

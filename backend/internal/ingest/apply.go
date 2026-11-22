@@ -147,55 +147,56 @@ func (s *Service) apply(ctx context.Context, connectionID string) error {
 // (needs_reauth: rows keep status_wanted until the streamer reconnects).
 func (s *Service) applyChunk(ctx context.Context, connectionID string, chunk []wantedRow) (stop bool, err error) {
 	wanted, rewardID := chunk[0].wanted, chunk[0].rewardID
-	ext := make([]string, len(chunk))
-	byExt := make(map[string]wantedRow, len(chunk))
-	for i, r := range chunk {
-		ext[i] = r.externalID
-		byExt[r.externalID] = r
-	}
 	if rewardID == "" {
 		return false, s.settle(ctx, chunk, func(wantedRow) (string, string) { return "", errNotOnTwitch })
 	}
-	changed, err := s.opts.Twitch.UpdateRedemptionStatus(ctx, connectionID, rewardID, ext, wanted)
-	var rejected *twitch.Rejected
-	switch {
-	case errors.Is(err, twitch.ErrNotFound):
+	changed, err := s.opts.Twitch.UpdateRedemptionStatus(ctx, connectionID, rewardID, externalIDs(chunk), wanted)
+	if errors.Is(err, twitch.ErrNotFound) {
 		// Ambiguous: the reward is gone, or none of the ids exist (D: Twitch answers 404 to
 		// both). Re-read the ids; only a reward we no longer know on Twitch counts as deleted.
 		return s.applyNotFound(ctx, connectionID, chunk)
-	case errors.Is(err, twitch.ErrNotManageable):
-		return false, s.settle(ctx, chunk, func(wantedRow) (string, string) { return "", errNotManageable })
-	case errors.Is(err, twitch.ErrNeedsReauth):
-		if _, err := s.opts.Pool.Exec(ctx, `UPDATE inbox SET status_error = $2 WHERE connection_id = $1 AND status_wanted IS NOT NULL`,
-			connectionID, errNeedsReauth); err != nil {
-			return true, fmt.Errorf("ingest: apply: mark needs_reauth: %w", err)
-		}
-		s.m.updates.WithLabelValues(wanted, "needs_reauth").Inc()
-		return true, nil
-	case errors.As(err, &rejected):
-		s.log.WarnContext(ctx, "ingest: Twitch rejected a redemption update", "connection_id", connectionID, "status", rejected.Status, "message", rejected.Message)
-		return false, s.settle(ctx, chunk, func(wantedRow) (string, string) { return "", errRejected })
-	case err != nil:
-		return true, err // unavailable, rate limited, context: the worker snoozes
 	}
-	var omitted []string
-	for _, e := range ext {
-		if _, ok := changed[e]; !ok {
-			omitted = append(omitted, e)
+	if err != nil {
+		return s.twitchFailed(ctx, connectionID, chunk, err)
+	}
+	// What Twitch changed is written before anything else is asked, so a failing read below
+	// cannot lose it (M3 review M6).
+	var done, omitted []wantedRow
+	for _, r := range chunk {
+		if _, ok := changed[r.externalID]; ok {
+			done = append(done, r)
+		} else {
+			omitted = append(omitted, r)
 		}
 	}
-	// Ids Twitch did not change were settled elsewhere (or are unknown): learn their status.
-	actual := map[string]string{}
-	if len(omitted) > 0 {
-		actual, err = s.opts.Twitch.GetRedemptions(ctx, connectionID, rewardID, omitted)
-		if err != nil && !errors.Is(err, twitch.ErrNotFound) {
+	if len(done) > 0 {
+		if err := s.settle(ctx, done, func(r wantedRow) (string, string) { return changed[r.externalID], "" }); err != nil {
 			return true, err
 		}
 	}
-	return false, s.settle(ctx, chunk, func(r wantedRow) (string, string) {
-		if st, ok := changed[r.externalID]; ok {
-			return st, ""
-		}
+	if len(omitted) == 0 {
+		return false, nil
+	}
+	// Ids Twitch did not change were settled elsewhere (or are unknown): learn their status.
+	actual, err := s.opts.Twitch.GetRedemptions(ctx, connectionID, rewardID, externalIDs(omitted))
+	if err != nil && !errors.Is(err, twitch.ErrNotFound) {
+		return s.twitchFailed(ctx, connectionID, omitted, err)
+	}
+	return false, s.settle(ctx, omitted, fromActual(actual))
+}
+
+func externalIDs(rows []wantedRow) []string {
+	ext := make([]string, len(rows))
+	for i, r := range rows {
+		ext[i] = r.externalID
+	}
+	return ext
+}
+
+// fromActual is the outcome of rows whose status was read from Twitch (absent: unknown to
+// Twitch).
+func fromActual(actual map[string]string) func(wantedRow) (string, string) {
+	return func(r wantedRow) (string, string) {
 		st, ok := actual[r.externalID]
 		switch {
 		case !ok:
@@ -206,7 +207,30 @@ func (s *Service) applyChunk(ctx context.Context, connectionID string, chunk []w
 			return st, errSettledOnTwitch
 		}
 		return st, ""
-	})
+	}
+}
+
+// twitchFailed handles an error of an update or a read of the chunk's redemptions the same
+// way for both calls (M3 review M6): needs_reauth stops the run with the connection's rows
+// marked; not manageable and rejected settle the chunk with that error; anything else
+// (unavailable, rate limited, context) is returned for the worker to snooze.
+func (s *Service) twitchFailed(ctx context.Context, connectionID string, chunk []wantedRow, err error) (stop bool, _ error) {
+	var rejected *twitch.Rejected
+	switch {
+	case errors.Is(err, twitch.ErrNotManageable):
+		return false, s.settle(ctx, chunk, func(wantedRow) (string, string) { return "", errNotManageable })
+	case errors.Is(err, twitch.ErrNeedsReauth):
+		if _, err := s.opts.Pool.Exec(ctx, `UPDATE inbox SET status_error = $2 WHERE connection_id = $1 AND status_wanted IS NOT NULL`,
+			connectionID, errNeedsReauth); err != nil {
+			return true, fmt.Errorf("ingest: apply: mark needs_reauth: %w", err)
+		}
+		s.m.updates.WithLabelValues(chunk[0].wanted, "needs_reauth").Inc()
+		return true, nil
+	case errors.As(err, &rejected):
+		s.log.WarnContext(ctx, "ingest: Twitch rejected a redemption call", "connection_id", connectionID, "status", rejected.Status, "message", rejected.Message)
+		return false, s.settle(ctx, chunk, func(wantedRow) (string, string) { return "", errRejected })
+	}
+	return true, err
 }
 
 // applyNotFound resolves a 404 from Update Redemption Status. If the ids can be read, the
@@ -216,27 +240,12 @@ func (s *Service) applyChunk(ctx context.Context, connectionID string, chunk []w
 // the ids are unknown to Twitch.
 func (s *Service) applyNotFound(ctx context.Context, connectionID string, chunk []wantedRow) (bool, error) {
 	rewardID := chunk[0].rewardID
-	ext := make([]string, len(chunk))
-	for i, r := range chunk {
-		ext[i] = r.externalID
-	}
-	actual, err := s.opts.Twitch.GetRedemptions(ctx, connectionID, rewardID, ext)
+	actual, err := s.opts.Twitch.GetRedemptions(ctx, connectionID, rewardID, externalIDs(chunk))
 	switch {
 	case err == nil:
-		return false, s.settle(ctx, chunk, func(r wantedRow) (string, string) {
-			st, ok := actual[r.externalID]
-			switch {
-			case !ok:
-				return "", errNotOnTwitch
-			case st == dto.StatusUnfulfilled:
-				return "", errUnchanged
-			case st != r.wanted:
-				return st, errSettledOnTwitch
-			}
-			return st, ""
-		})
+		return false, s.settle(ctx, chunk, fromActual(actual))
 	case !errors.Is(err, twitch.ErrNotFound):
-		return true, err
+		return s.twitchFailed(ctx, connectionID, chunk, err)
 	}
 	var present bool
 	if err := s.opts.Pool.QueryRow(ctx, `
@@ -292,12 +301,16 @@ func (w *sweepWorker) Work(ctx context.Context, _ *river.Job[SweepArgs]) error {
 }
 
 // sweep enqueues redemptions.apply for every connection (of one streamer, or of all with
-// streamerID "") that has wanted statuses, and ends the wanted statuses of rows whose
-// connection is gone (they can no longer be applied: needs_reauth, m3-design §5.7).
+// streamerID "") that has wanted statuses and can call Twitch. Rows of a connection without
+// tokens (needs_reauth) wait for the reconnect: they are marked needs_reauth once, here,
+// instead of running a job for them every minute (M3 review M7). Rows whose connection is
+// gone can no longer be applied: their wanted statuses end (needs_reauth, m3-design §5.7).
+// Streamers whose rows changed are told.
 func (s *Service) sweep(ctx context.Context, streamerID string) error {
 	rows, err := s.opts.Pool.Query(ctx, `
-		SELECT DISTINCT connection_id::text FROM inbox
-		 WHERE status_wanted IS NOT NULL AND connection_id IS NOT NULL AND ($1 = '' OR streamer_id::text = $1)`, streamerID)
+		SELECT DISTINCT i.connection_id::text FROM inbox i
+		  JOIN integration_connections c ON c.id = i.connection_id
+		 WHERE i.status_wanted IS NOT NULL AND c.access_token IS NOT NULL AND ($1 = '' OR i.streamer_id::text = $1)`, streamerID)
 	if err != nil {
 		return fmt.Errorf("ingest: sweep: %w", err)
 	}
@@ -314,14 +327,43 @@ func (s *Service) sweep(ctx context.Context, streamerID string) error {
 			return fmt.Errorf("ingest: sweep: insert: %w", err)
 		}
 	}
-	tag, err := s.opts.Pool.Exec(ctx, `
-		UPDATE inbox SET status_wanted = NULL, status_error = $2, status_updated_at = now()
-		 WHERE status_wanted IS NOT NULL AND connection_id IS NULL AND ($1 = '' OR streamer_id::text = $1)`, streamerID, errNeedsReauth)
-	if err != nil {
+	changed := map[string]bool{}
+	collect := func(rows pgx.Rows, err error) error {
+		if err != nil {
+			return err
+		}
+		var streamer, wanted string
+		_, err = pgx.ForEachRow(rows, []any{&streamer, &wanted}, func() error {
+			changed[streamer] = true
+			s.m.updates.WithLabelValues(wanted, "needs_reauth").Inc()
+			return nil
+		})
+		return err
+	}
+	if err := collect(s.opts.Pool.Query(ctx, `
+		UPDATE inbox i SET status_error = $2
+		  FROM integration_connections c
+		 WHERE c.id = i.connection_id AND c.access_token IS NULL
+		   AND i.status_wanted IS NOT NULL AND i.status_error IS DISTINCT FROM $2
+		   AND ($1 = '' OR i.streamer_id::text = $1)
+		RETURNING i.streamer_id::text, i.status_wanted`, streamerID, errNeedsReauth)); err != nil {
+		return fmt.Errorf("ingest: sweep: needs_reauth: %w", err)
+	}
+	if err := collect(s.opts.Pool.Query(ctx, `
+		WITH o AS (
+			SELECT id, status_wanted FROM inbox
+			 WHERE status_wanted IS NOT NULL AND connection_id IS NULL AND ($1 = '' OR streamer_id::text = $1)
+			   FOR UPDATE)
+		UPDATE inbox i SET status_wanted = NULL, status_error = $2, status_updated_at = now()
+		  FROM o WHERE i.id = o.id
+		RETURNING i.streamer_id::text, o.status_wanted`, streamerID, errNeedsReauth)); err != nil {
 		return fmt.Errorf("ingest: sweep: orphans: %w", err)
 	}
-	if tag.RowsAffected() > 0 && streamerID != "" {
-		s.changed(streamerID)
+	// The periodic sweep tells every streamer whose rows it changed (Run tells its own).
+	for id := range changed {
+		if id != streamerID {
+			s.changed(id)
+		}
 	}
 	return nil
 }

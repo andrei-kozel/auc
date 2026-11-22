@@ -71,17 +71,21 @@ func (l *IPLimiter) Allow(ip netip.Addr, now time.Time) (bool, time.Duration) {
 	return true, 0
 }
 
-// makeRoomLocked frees one slot when the table is full, so a flood of new addresses cannot
-// lock out every later client until the janitor runs. It looks at a bounded sample of
-// entries (map order is random) and drops the idle ones, or else the least recently seen.
-// An evicted client starts again with a full bucket, which errs towards letting people in.
-func (l *IPLimiter) makeRoomLocked(now time.Time) {
-	var oldestKey netip.Prefix
+// makeRoomLocked frees one slot when the table is full (see makeRoom).
+func (l *IPLimiter) makeRoomLocked(now time.Time) { makeRoom(l.buckets, now, l.idleTTL) }
+
+// makeRoom frees one slot of a full bucket table, so a flood of new keys cannot lock out
+// every later client until the janitor runs (or grow the table without bound). It looks at a
+// bounded sample of entries (map order is random) and drops the idle ones, or else the least
+// recently seen. An evicted client starts again with a full bucket, which errs towards
+// letting people in.
+func makeRoom[K comparable](buckets map[K]*bucket, now time.Time, idle time.Duration) {
+	var oldestKey K
 	var oldest time.Time
 	evicted, found, seen := false, false, 0
-	for k, b := range l.buckets {
-		if now.Sub(b.lastSeen) > l.idleTTL {
-			delete(l.buckets, k)
+	for k, b := range buckets {
+		if now.Sub(b.lastSeen) > idle {
+			delete(buckets, k)
 			evicted = true
 		} else if !found || b.lastSeen.Before(oldest) {
 			oldestKey, oldest, found = k, b.lastSeen, true
@@ -91,7 +95,7 @@ func (l *IPLimiter) makeRoomLocked(now time.Time) {
 		}
 	}
 	if !evicted && found {
-		delete(l.buckets, oldestKey)
+		delete(buckets, oldestKey)
 	}
 }
 

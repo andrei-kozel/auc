@@ -216,7 +216,7 @@ func load(lookup lookupFunc) (Config, error) {
 		e.fail("TWITCH_EVENTSUB_CALLBACK_URL", errors.New("must be an http(s) URL without credentials, query or fragment"))
 	}
 	if u, err := url.Parse(cfg.TwitchAPIURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
 		e.fail("TWITCH_API_URL", errors.New("must be an http(s) URL without credentials, query or fragment"))
 	}
 
@@ -280,8 +280,10 @@ func (c Config) validateProd(e *envReader) {
 			e.fail("ALLOWED_ORIGINS", fmt.Errorf("%q must be https in prod", o))
 		}
 	}
-	if c.Has(RoleAPI) && (c.TwitchClientID == "" || c.TwitchClientSecret == "") {
-		e.fail("TWITCH_CLIENT_ID", errors.New("TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET are required for the api role in prod"))
+	// The worker role calls Twitch too (subscriptions, rewards, redemption statuses): without
+	// the credentials its Twitch jobs would be dropped as done (M3 review M5).
+	if (c.Has(RoleAPI) || c.Has(RoleWorker)) && (c.TwitchClientID == "" || c.TwitchClientSecret == "") {
+		e.fail("TWITCH_CLIENT_ID", errors.New("TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET are required for the api and worker roles in prod"))
 	}
 	if c.TwitchIssuer != DefaultTwitchIssuer {
 		e.fail("TWITCH_ISSUER", errors.New("may only be overridden in dev"))
