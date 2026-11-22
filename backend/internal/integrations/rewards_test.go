@@ -238,10 +238,8 @@ func TestTimerBindingAndListening(t *testing.T) {
 	go e.svc.Run(ctx)
 
 	e.svc.SetOpen(e.ctx, e.userID, true)
-	waitFor(t, "open written", func() bool { return e.conn().Open })
-	if e.jobs("twitch.rewards.apply") == 0 {
-		t.Fatal("no apply job")
-	}
+	// The flag and its apply job commit in one transaction.
+	waitFor(t, "open written with its apply job", func() bool { return e.conn().Open && e.jobs("twitch.rewards.apply") > 0 })
 	patches := e.fake.CountCalls(http.MethodPatch, "/helix/channel_points/custom_rewards")
 	if err := e.svc.ApplyRewards(e.ctx, c.ID, false); err != nil {
 		t.Fatal(err)

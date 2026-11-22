@@ -16,6 +16,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"auc/backend/internal/platform/crypto"
+	"auc/backend/internal/platform/db"
 	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/twitch"
 )
@@ -208,16 +209,20 @@ func (s *Service) Run(ctx context.Context) {
 func (s *Service) writeOpen(ctx context.Context, streamerID string, open bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	var connID string
-	err := s.opts.Pool.QueryRow(ctx, `UPDATE integration_connections SET open = $2, updated_at = now()
-		WHERE streamer_id = $1 AND provider = 'twitch' AND open <> $2 RETURNING id::text`, streamerID, open).Scan(&connID)
-	if err != nil {
+	// The flag and its apply job commit together: if the insert failed after the UPDATE had
+	// committed, the retry would find nothing to change and the job would be lost.
+	return db.InTx(ctx, s.opts.Pool, func(tx pgx.Tx) error {
+		var connID string
+		err := tx.QueryRow(ctx, `UPDATE integration_connections SET open = $2, updated_at = now()
+			WHERE streamer_id = $1 AND provider = 'twitch' AND open <> $2 RETURNING id::text`, streamerID, open).Scan(&connID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // not connected, or no change
 		}
-		return err
-	}
-	return s.enqueueApply(ctx, nil, connID)
+		if err != nil {
+			return err
+		}
+		return s.enqueueApply(ctx, tx, connID)
+	})
 }
 
 // ---------------------------------------------------------------------------------------
