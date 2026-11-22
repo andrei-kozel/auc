@@ -297,3 +297,89 @@ func TestCenterImageURLSchemeIsStoredLowercase(t *testing.T) {
 		t.Fatalf("URL = %q, want %q", got, want)
 	}
 }
+
+// M3: the bids section (m3-design §7.2): defaults, validation, storage and a PUT without it.
+func TestBidsSettings(t *testing.T) {
+	d := Defaults()
+	if d.Bids.AutoAdd != dto.AutoAddWhenMatches || d.Bids.NameFrom != dto.NameFromMessage {
+		t.Fatalf("bids defaults = %+v", d.Bids)
+	}
+	for _, c := range []struct {
+		bids dto.BidsSettings
+		want string
+	}{
+		{dto.BidsSettings{AutoAdd: "always", NameFrom: "username"}, ""},
+		{dto.BidsSettings{AutoAdd: "never", NameFrom: "message"}, ""},
+		{dto.BidsSettings{AutoAdd: "", NameFrom: "message"}, "bids.autoAdd"},
+		{dto.BidsSettings{AutoAdd: "Always", NameFrom: "message"}, "bids.autoAdd"},
+		{dto.BidsSettings{AutoAdd: "never", NameFrom: "nick"}, "bids.nameFrom"},
+	} {
+		s := Defaults()
+		s.Bids = c.bids
+		err := Validate(&s)
+		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%+v: err = %v, want %q", c.bids, err, c.want)
+		}
+	}
+}
+
+func TestBidsSettingsStoredAndKeptWhenMissing(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	st := NewStore(pool)
+	user := uuid.Must(uuid.NewV7()).String()
+	for _, q := range []string{`INSERT INTO users (id) VALUES ($1)`, `INSERT INTO streamers (user_id, handle) VALUES ($1, 'keep_bids')`} {
+		if _, err := pool.Exec(ctx, q, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &Handler{Logger: slog.New(slog.DiscardHandler), Store: st}
+	put := func(v any, drop ...string) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(v)
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		for _, k := range drop {
+			delete(m, k)
+		}
+		raw, _ = json.Marshal(m)
+		req := httptest.NewRequestWithContext(auth.WithUser(ctx, auth.User{ID: user}), "PUT", "/api/v1/settings", strings.NewReader(string(raw)))
+		rec := httptest.NewRecorder()
+		h.Put(rec, req)
+		return rec
+	}
+	s := Defaults()
+	s.Bids = dto.BidsSettings{AutoAdd: dto.AutoAddAlways, NameFrom: dto.NameFromUsername}
+	s.Wheel.Dividing = 3
+	if rec := put(s); rec.Code != 200 {
+		t.Fatalf("full put: %d %s", rec.Code, rec.Body)
+	}
+	// A client from before M3 sends no bids section: the stored one stays.
+	s.Version, s.Timer.InitialMs = 1, 90_000
+	if rec := put(s, "bids"); rec.Code != 200 {
+		t.Fatalf("put without bids: %d %s", rec.Code, rec.Body)
+	}
+	got, err := st.Get(ctx, user)
+	if err != nil || got.Version != 2 || got.Timer.InitialMs != 90_000 || got.Bids != s.Bids || got.Wheel.Dividing != 3 {
+		t.Fatalf("after a put without bids = %+v, %v", got, err)
+	}
+	// Neither section: both stay.
+	s.Version = 2
+	if rec := put(s, "bids", "wheel"); rec.Code != 200 {
+		t.Fatalf("put without bids and wheel: %d %s", rec.Code, rec.Body)
+	}
+	if got, err = st.Get(ctx, user); err != nil || got.Bids != s.Bids || got.Wheel.Dividing != 3 {
+		t.Fatalf("after a put without both = %+v, %v", got, err)
+	}
+	// An invalid bids section is refused.
+	s.Version, s.Bids.AutoAdd = 3, "sometimes"
+	if rec := put(s); rec.Code != 400 || !strings.Contains(rec.Body.String(), "bids.autoAdd") {
+		t.Fatalf("invalid bids: %d %s", rec.Code, rec.Body)
+	}
+	// A row stored before M3 has no bids section: it reads the defaults.
+	if _, err := pool.Exec(ctx, `UPDATE streamer_settings SET settings = settings - 'bids' WHERE streamer_id = $1`, user); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = st.Get(ctx, user); err != nil || got.Bids != Defaults().Bids {
+		t.Fatalf("pre-M3 row bids = %+v, %v", got.Bids, err)
+	}
+}

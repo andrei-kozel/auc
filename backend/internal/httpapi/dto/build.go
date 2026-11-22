@@ -84,6 +84,7 @@ func NewBid(b auction.Bid, v PrivilegedView) Bid {
 		CreatedAt:     b.CreatedAt,
 		PlacedBy:      b.PlacedBy,
 		SplitGroupID:  b.SplitGroupID,
+		RedemptionID:  b.InboxID,
 	}
 	if v.Messages != nil {
 		out.Message = v.Messages(MessageKey(b))

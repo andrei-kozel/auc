@@ -10,6 +10,9 @@ type Settings struct {
 	Display      DisplaySettings     `json:"display"`
 	AuctionTypes []CustomAuctionType `json:"auctionTypes"` // ≤ 20
 	Wheel        WheelSettings       `json:"wheel"`
+	// Bids decides what happens to an integration's bid when it arrives (m3-design §2.2).
+	// A PUT without it keeps the stored section, as for Wheel.
+	Bids BidsSettings `json:"bids"`
 }
 
 // TimerSettings drive the auction timer. Durations are in milliseconds.
@@ -80,4 +83,25 @@ type CenterImage struct {
 	Kind    string `json:"kind"`              // none | builtin | url, default builtin
 	Builtin string `json:"builtin,omitempty"` // logo | star | crown | gift | trophy | dice, default logo
 	URL     string `json:"url,omitempty"`     // kind url: https, ≤ 2048 characters
+}
+
+// Auto-add strategies of BidsSettings.AutoAdd.
+const (
+	AutoAddAlways      = "always"      // join the lot with the same name, or create one
+	AutoAddWhenMatches = "whenMatches" // join the lot with the same name, else the queue
+	AutoAddNever       = "never"       // always the queue
+)
+
+// Name sources of BidsSettings.NameFrom.
+const (
+	NameFromMessage  = "message"  // the viewer's text
+	NameFromUsername = "username" // the viewer's display name
+)
+
+// BidsSettings are the intake rules for bids from integrations (docs/architecture/m3-design.md
+// §2.2, §7.2). Redemptions that arrive with no live auction are always refunded; there is no
+// setting for that.
+type BidsSettings struct {
+	AutoAdd  string `json:"autoAdd"`  // always | whenMatches | never, default whenMatches
+	NameFrom string `json:"nameFrom"` // message | username, default message
 }
