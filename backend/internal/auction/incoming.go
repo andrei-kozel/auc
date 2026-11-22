@@ -102,12 +102,14 @@ func CanceledOnTwitchCommand(inboxID string) Command { return twitchCanceled{Inb
 // donations cannot, so removing them always settles as accepted (m3-design §2.2 rule 5).
 func Refundable(src Source) bool { return src == SourceTwitch }
 
-// LotNameKey is the key two lot names match by: strings.TrimSpace, then strings.ToLower (per
-// rune, Unicode simple case mapping). It defines the key: the frontend's nameKey (derive.ts)
-// implements the same Go semantics, and testdata/namekey.json holds the shared vectors, which
-// include the cases where JavaScript's trim/toLowerCase would differ (U+0085 and U+FEFF
-// padding, 'İ', a word-final 'Σ').
-func LotNameKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+// LotNameKey is the key two lot names match by: trimmed of unicode.IsSpace runes and U+FEFF,
+// then lower-cased per rune (unicode.ToLower, as strings.ToLower). It defines the key: the
+// frontend's nameKey (derive.ts) implements the same rule, and testdata/namekey.json holds the
+// shared vectors, including the cases where JavaScript's trim/toLocaleLowerCase would differ
+// (U+0085 padding, 'İ', a word-final 'Σ').
+func LotNameKey(name string) string {
+	return strings.ToLower(strings.TrimFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }))
+}
 
 // CleanIncomingMessage sanitises provider text (I4: never rejected, a bad character must not
 // lose a payment): invalid UTF-8 becomes U+FFFD, CRLF and CR become LF, tabs become spaces,

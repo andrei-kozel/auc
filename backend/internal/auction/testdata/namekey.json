@@ -121,11 +121,11 @@
   },
   {
     "input": "﻿x",
-    "key": "﻿x"
+    "key": "x"
   },
   {
     "input": "x﻿",
-    "key": "x﻿"
+    "key": "x"
   },
   {
     "input": "İstanbul",

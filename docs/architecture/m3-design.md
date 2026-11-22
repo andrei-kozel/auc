@@ -84,7 +84,7 @@ type RedemptionRequest struct { InboxID string; Status RedemptionStatus }
 func ReceiveBidCommand(in IncomingBid) Command          // internal receiveBid, permission 0
 func RefundCommand(inboxIDs []string) Command           // internal refundBids, Delete+Refunds, 1..100 distinct ids
 func CanceledOnTwitchCommand(inboxID string) Command    // internal twitchCanceled, permission 0
-func LotNameKey(name string) string                     // strings.ToLower(strings.TrimSpace(name)) — defines the key
+func LotNameKey(name string) string                     // trim (unicode.IsSpace + U+FEFF), per-rune unicode.ToLower — defines the key
 func CleanIncomingMessage(raw string) string            // I4, see below
 func CleanIncomingNickname(display, login string) string
 type SettleFlags struct { Winner, First bool }
@@ -93,9 +93,9 @@ func SettleGroups(s Auction) map[string]SettleFlags     // inbox id → flags ov
 ```
 
 - `LotNameKey` defines the key; the frontend's `nameKey` (`derive.ts`) implements the same Go
-  semantics (Go's `unicode.IsSpace` set for trimming, per-rune simple lower-case), so the
-  "To {lot}" button and auto-add agree. JavaScript's `trim`/`toLowerCase` differ (U+0085, U+FEFF,
-  'İ', word-final 'Σ'), so the frontend does not use them. A writes
+  semantics (trim Go's `unicode.IsSpace` set plus U+FEFF, per-rune `unicode.ToLower`), so the
+  "To {lot}" button and auto-add agree. JavaScript's `trim`/`toLowerCase` differ (U+0085,
+  'İ', word-final 'Σ'), and are locale-dependent, so the frontend does not use them. A writes
   `backend/internal/auction/testdata/namekey.json` (`[{input, key}]`, keys from `LotNameKey`,
   regenerated with `go test ./internal/auction -run TestLotNameKeyVectors -update-namekey`), incl.
   Cyrillic, Greek, mixed Cyrillic/Latin, mixed case, space/tab/newline padding and exactly those

@@ -64,7 +64,7 @@ func TestLotNameKeyVectors(t *testing.T) {
 	}
 	// The cases where JavaScript's trim/toLowerCase differ are pinned here, so a change to
 	// LotNameKey that drifts towards either side is noticed.
-	for in, want := range map[string]string{"\u0085x": "x", "\uFEFFx": "\ufeffx", "İstanbul": "istanbul", "ΟΔΟΣ": "οδοσ"} {
+	for in, want := range map[string]string{"\u0085x": "x", "\uFEFFx": "x", "x\uFEFF ": "x", "İstanbul": "istanbul", "ΟΔΟΣ": "οδοσ"} {
 		if got := LotNameKey(in); got != want {
 			t.Errorf("LotNameKey(%q) = %q, want %q", in, got, want)
 		}
