@@ -1,0 +1,102 @@
+{
+  "name": "delete a queued redemption with Refund points",
+  "before": {
+    "seq": 3,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [],
+    "pending": [
+      {
+        "id": "id-0001",
+        "participantId": "p-viewer_one",
+        "nickname": "viewer_one",
+        "message": "silksong pls",
+        "amount": 300,
+        "source": "manual",
+        "fromQueue": true,
+        "createdAt": "2026-11-21T12:00:00Z",
+        "placedBy": ""
+      },
+      {
+        "id": "inbox-1",
+        "participantId": "p-twitch-twitch_viewer",
+        "nickname": "twitch_viewer",
+        "message": "elden ring",
+        "amount": 500,
+        "source": "twitch",
+        "fromQueue": true,
+        "createdAt": "2026-11-21T12:00:00Z",
+        "placedBy": "",
+        "redemptionId": "inbox-1"
+      }
+    ],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    },
+    "spin": null
+  },
+  "events": [
+    {
+      "seq": 4,
+      "type": "PaidBidsRemoved",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": [
+        {
+          "op": "bid.remove",
+          "bidId": "inbox-1"
+        }
+      ]
+    }
+  ],
+  "after": {
+    "seq": 4,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [],
+    "pending": [
+      {
+        "id": "id-0001",
+        "participantId": "p-viewer_one",
+        "nickname": "viewer_one",
+        "message": "silksong pls",
+        "amount": 300,
+        "source": "manual",
+        "fromQueue": true,
+        "createdAt": "2026-11-21T12:00:00Z",
+        "placedBy": ""
+      }
+    ],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    },
+    "spin": null
+  }
+}

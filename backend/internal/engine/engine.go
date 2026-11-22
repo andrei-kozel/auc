@@ -179,7 +179,8 @@ type Engine struct {
 	// selfParticipants caches each user's own manual participant: "streamerID/userID" → id.
 	selfParticipants sync.Map
 
-	hooks hooks // test seams; zero in production
+	hooks  hooks     // test seams; zero in production
+	notify *notifier // OnAuctionOpen and OnRedemptions, off the actors' goroutines
 }
 
 type versionedRules struct {
@@ -236,6 +237,7 @@ func New(pool *pgxpool.Pool, logger *slog.Logger, metrics *obs.Metrics, opts Opt
 		rules: map[string]versionedRules{},
 	}
 	e.quitCtx, e.quitCancel = context.WithCancel(context.Background())
+	e.notify = newNotifier(e.opts.OnAuctionOpen, e.opts.OnRedemptions)
 	e.leaseHealthy.Store(true)
 	return e
 }
@@ -360,6 +362,7 @@ func (e *Engine) Drain(ctx context.Context) error {
 	if err := waitGroup(ctx, &e.background); err != nil {
 		return fmt.Errorf("engine: drain: %w", err)
 	}
+	e.notify.close() // after the actors: their last signals are told
 	return nil
 }
 

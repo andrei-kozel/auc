@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,7 +70,81 @@ func tableWithQueueBids(m *mem) {
 	m.queue("viewer_two", "elden ring", 50)
 }
 
-var opsScenarios = []opsScenario{
+// receive delivers a paid bid as the Twitch integration would (Deliver), with the intake
+// rules set on m; the viewer's name and message are known to the view as after ingest.
+func (m *mem) receive(id, nick, msg string, amount int64) []dto.LiveEvent {
+	m.t.Helper()
+	pid := "p-twitch-" + nick
+	m.v.names[pid] = nick
+	m.actor = &auction.Actor{Kind: auction.ActorIntegration, ID: "0193a000-0000-7000-8000-0000000000c1"}
+	defer func() { m.actor = nil }()
+	evs, err := m.runCmd(auction.ReceiveBidCommand(auction.IncomingBid{
+		InboxID: id, ParticipantID: pid, Source: auction.SourceTwitch, ExternalID: "redemption-" + id,
+		Amount: amount, ReceivedAt: m.now, Nickname: nick, Message: msg,
+	}))
+	if err != nil {
+		m.t.Fatalf("receive %s: %v", id, err)
+	}
+	return evs
+}
+
+// paidTable is Silksong (manual 100, a placed queue entry of 300 and a placed redemption of
+// 500), Hades II (a redemption of 200), and viewer_two's queue entry.
+func paidTable(m *mem) {
+	tableWithQueueBids(m)
+	m.receive("inbox-1", "twitch_viewer", "silksong!", 500)
+	m.mustRun(auction.CmdQueuePlace, auction.PlacePendingBid{BidID: "inbox-1", LotID: m.lot("Silksong")})
+	m.receive("inbox-2", "other_viewer", "", 200)
+	m.mustRun(auction.CmdQueuePlace, auction.PlacePendingBid{BidID: "inbox-2", LotID: m.lot("Hades II")})
+}
+
+var paidScenarios = []opsScenario{
+	{"receive_queue", "a channel-point redemption arrives (auto-add never: queue)",
+		func(m *mem) { m.mustRun(auction.CmdLotAdd, auction.AddLot{Name: "Silksong", Amount: 100}) },
+		func(m *mem) []dto.LiveEvent { return m.receive("inbox-1", "twitch_viewer", "silksong pls", 500) }},
+	{"receive_auto_place", "a redemption joins the lot its message names (auto-add when matches)",
+		func(m *mem) {
+			m.mustRun(auction.CmdLotAdd, auction.AddLot{Name: "Silksong", Amount: 100})
+			m.intake = auction.IntakeRules{AutoAdd: auction.AutoAddWhenMatches, NameFrom: auction.NameFromMessage}
+		},
+		func(m *mem) []dto.LiveEvent { return m.receive("inbox-1", "twitch_viewer", "  SILKSONG ", 500) }},
+	{"receive_auto_create", "a redemption creates the lot its message names (auto-add always)",
+		func(m *mem) {
+			m.mustRun(auction.CmdLotAdd, auction.AddLot{Name: "Silksong", Amount: 100})
+			m.intake = auction.IntakeRules{AutoAdd: auction.AutoAddAlways, NameFrom: auction.NameFromMessage}
+		},
+		func(m *mem) []dto.LiveEvent { return m.receive("inbox-1", "twitch_viewer", "Hades II", 500) }},
+	{"queue_delete_paid_refund", "delete a queued redemption with Refund points",
+		func(m *mem) {
+			m.queue("viewer_one", "silksong pls", 300)
+			m.receive("inbox-1", "twitch_viewer", "elden ring", 500)
+		},
+		func(m *mem) []dto.LiveEvent {
+			return m.mustRun(auction.CmdQueueDelete, auction.DeletePendingBid{BidID: "inbox-1", PaidBids: auction.PaidRefund})
+		}},
+	{"bid_remove_split_part_accept", "remove one part of a split redemption without refund (all parts leave)",
+		func(m *mem) {
+			m.mustRun(auction.CmdLotAdd, auction.AddLot{Name: "Game A", Amount: 10})
+			m.mustRun(auction.CmdLotAdd, auction.AddLot{Name: "Game B"})
+			m.receive("inbox-1", "twitch_viewer", "30 Game A, 70 Game B", 100)
+			m.mustRun(auction.CmdQueueSplit, auction.SplitBid{BidID: "inbox-1", Parts: []auction.SplitPart{
+				{LotID: m.lot("Game A"), Amount: 30}, {LotID: m.lot("Game B"), Amount: 70}}})
+		},
+		func(m *mem) []dto.LiveEvent {
+			part := m.state.Lots[0].Bids[1].ID
+			return m.mustRun(auction.CmdBidRemove, auction.RemoveBid{LotID: m.lot("Game A"), BidID: part, PaidBids: auction.PaidAccept})
+		}},
+	{"lot_delete_paid_and_manual", "delete a lot with manual, queue and paid bids (Remove without refund)", paidTable,
+		func(m *mem) []dto.LiveEvent {
+			return m.mustRun(auction.CmdLotDelete, auction.DeleteLot{LotID: m.lot("Silksong"), PaidBids: auction.PaidAccept})
+		}},
+	{"clear_all_paid", "clear all with paid bids (Refund points)", paidTable,
+		func(m *mem) []dto.LiveEvent {
+			return m.mustRun(auction.CmdLotsClear, auction.ClearLots{PaidBids: auction.PaidRefund})
+		}},
+}
+
+var opsScenarios = append(slices.Clone(paidScenarios), []opsScenario{
 	{"add_lot_with_amount", "add lot with amount",
 		func(m *mem) { m.mustRun(auction.CmdLotAdd, auction.AddLot{Name: "Silksong", Amount: 100}) },
 		func(m *mem) []dto.LiveEvent {
@@ -238,7 +313,7 @@ var opsScenarios = []opsScenario{
 			}
 			return m.mustRun(auction.CmdLotMerge, auction.MergeLots{TargetLotID: m.lot("Target"), SourceLotIDs: sources})
 		}},
-}
+}...)
 
 // TestOpsFixtures writes (with -update) or checks the golden fixtures the frontend's
 // applyOps test reads. Run `go test ./internal/engine -run TestOpsFixtures -update`.

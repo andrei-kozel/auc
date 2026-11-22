@@ -192,3 +192,19 @@ func SettleGroups(s Auction) map[string]SettleFlags {
 	}
 	return out
 }
+
+// CommandInboxID returns the inbox id an internal command is about (receiveBid,
+// twitchCanceled), or "".
+func CommandInboxID(cmd Command) string {
+	switch c := cmd.(type) {
+	case receiveBid:
+		return c.In.InboxID
+	case twitchCanceled:
+		return c.InboxID
+	}
+	return ""
+}
+
+// CommandName is the name of a command for logs, metrics and rate limits: the wire type, the
+// internal command's name, or "undo" for undo inverses.
+func CommandName(cmd Command) string { return commandName(cmd) }
