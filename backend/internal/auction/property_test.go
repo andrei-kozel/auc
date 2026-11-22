@@ -166,8 +166,9 @@ func (g *generator) maybeInject() (Event, bool) {
 		return Event{}, false
 	}
 	g.paid++
-	b := Bid{ID: fmt.Sprintf("paid-%d", g.paid), ParticipantID: fmt.Sprint("p-viewer-", g.rng.IntN(4)),
-		Amount: int64(g.rng.IntN(900) + 1), Source: SourceTwitch, CreatedAt: g.h.now}
+	id := fmt.Sprintf("paid-%d", g.paid)
+	b := Bid{ID: id, InboxID: id, ParticipantID: fmt.Sprint("p-viewer-", g.rng.IntN(4)),
+		Amount: int64(g.rng.IntN(900) + 1), Source: SourceTwitch, CreatedAt: g.h.now, FromQueue: true}
 	g.h.inject(BidQueued{Bid: b, Index: len(g.h.state.Pending)})
 	return g.h.log[len(g.h.log)-1], true
 }
@@ -192,8 +193,19 @@ func (g *generator) maybePrepareSpin() {
 		_, _ = g.h.try(streamer, PauseTimer{})
 	}
 	for len(g.h.state.Pending) > 0 {
-		g.h.do(streamer, DeletePendingBid{BidID: g.h.state.Pending[0].ID})
+		g.h.do(streamer, DeletePendingBid{BidID: g.h.state.Pending[0].ID, PaidBids: g.decided()})
 	}
+}
+
+// paidChoice is a random paidBids value: mostly a choice, sometimes none (a stale client,
+// refused with paid_choice_required when paid bids are affected).
+func (g *generator) paidChoice() PaidChoice {
+	return []PaidChoice{"", PaidRefund, PaidAccept, PaidAccept}[g.rng.IntN(4)]
+}
+
+// decided is a random choice that is never empty.
+func (g *generator) decided() PaidChoice {
+	return []PaidChoice{PaidRefund, PaidAccept}[g.rng.IntN(2)]
 }
 
 // command returns a random command; it is often invalid in the current state, which the
@@ -214,7 +226,7 @@ func (g *generator) command() (Actor, Command) {
 		}
 	case 4:
 		if l, ok := g.pickLot(); ok {
-			return streamer, DeleteLot{LotID: l.ID}
+			return streamer, DeleteLot{LotID: l.ID, PaidBids: g.paidChoice()}
 		}
 	case 5, 6:
 		if l, ok := g.pickLot(); ok {
@@ -230,7 +242,7 @@ func (g *generator) command() (Actor, Command) {
 		}
 	case 9:
 		if l, ok := g.pickLot(); ok && len(l.Bids) > 0 {
-			return streamer, RemoveBid{LotID: l.ID, BidID: l.Bids[r.IntN(len(l.Bids))].ID}
+			return streamer, RemoveBid{LotID: l.ID, BidID: l.Bids[r.IntN(len(l.Bids))].ID, PaidBids: g.paidChoice()}
 		}
 	case 10, 11, 12:
 		return streamer, AddPendingBid{Nickname: fmt.Sprint(" Viewer  ", r.IntN(5)), Message: fmt.Sprint("msg ", r.IntN(3)), Amount: amount()}
@@ -246,7 +258,7 @@ func (g *generator) command() (Actor, Command) {
 		}
 	case 16:
 		if b, ok := g.pickPending(); ok {
-			return streamer, DeletePendingBid{BidID: b.ID}
+			return streamer, DeletePendingBid{BidID: b.ID, PaidBids: g.paidChoice()}
 		}
 	case 17:
 		if b, ok := g.pickPending(); ok {
@@ -273,7 +285,7 @@ func (g *generator) command() (Actor, Command) {
 		}
 	case 21:
 		if r.IntN(3) == 0 {
-			return streamer, ClearLots{}
+			return streamer, ClearLots{PaidBids: g.paidChoice()}
 		}
 	case 22:
 		if r.IntN(2) == 0 {
@@ -286,7 +298,7 @@ func (g *generator) command() (Actor, Command) {
 			}
 			mode := []ReplaceMode{ReplaceModeReplace, ReplaceModeAppend}[r.IntN(2)]
 			reason := []ReplaceReason{ReplaceReasonLoad, ReplaceReasonImport}[r.IntN(2)]
-			return streamer, ReplaceLots{Mode: mode, Reason: reason, SourceName: "Friday", Lots: lots}
+			return streamer, ReplaceLots{Mode: mode, Reason: reason, SourceName: "Friday", Lots: lots, PaidBids: g.paidChoice()}
 		}
 	case 23:
 		return streamer, []Command{StartTimer{}, PauseTimer{}, ResetTimer{}}[r.IntN(3)]
@@ -316,7 +328,7 @@ func (g *generator) command() (Actor, Command) {
 			return streamer, PauseTimer{}
 		}
 		if len(s.Pending) > 0 && r.IntN(5) > 0 {
-			return streamer, DeletePendingBid{BidID: s.Pending[0].ID}
+			return streamer, DeletePendingBid{BidID: s.Pending[0].ID, PaidBids: g.decided()}
 		}
 		return streamer, WheelSpin{}
 	case 32:
@@ -413,7 +425,7 @@ func randomCommandSeeds(t *testing.T, mu *sync.Mutex, spins, confirms map[Code]i
 			// other seed ends by the wheel: spin unless the latest spin is current, confirm.
 			if g.h.state.Status == StatusLive {
 				for len(g.h.state.Pending) > 0 {
-					g.h.do(streamer, DeletePendingBid{BidID: g.h.state.Pending[0].ID})
+					g.h.do(streamer, DeletePendingBid{BidID: g.h.state.Pending[0].ID, PaidBids: PaidAccept})
 				}
 				if seed%2 == 0 && len(AuctionSlots(g.h.state)) > 0 {
 					if g.h.state.Timer.State == TimerRunning {

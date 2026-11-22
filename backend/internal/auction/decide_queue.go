@@ -1,5 +1,7 @@
 package auction
 
+import "time"
+
 // Lot and pending-queue commands of M1-02 that are not in decide.go.
 
 func decideSetLotAmount(s *Auction, c SetLotAmount, ctx DecideContext) ([]Payload, error) {
@@ -98,10 +100,16 @@ func decideCreateLotFromBid(s *Auction, c CreateLotFromBid, ctx DecideContext) (
 	}, nil
 }
 
-func decideDeletePendingBid(s *Auction, c DeletePendingBid) ([]Payload, error) {
+func decideDeletePendingBid(s *Auction, c DeletePendingBid, ctx DecideContext) ([]Payload, error) {
+	if err := checkPaidChoice(c.PaidBids); err != nil {
+		return nil, err
+	}
 	j := s.PendingIndex(c.BidID)
 	if j < 0 {
 		return nil, errorf(CodeNotFound, "pending bid %s", c.BidID)
+	}
+	if isPaid(s.Pending[j]) {
+		return decidePaidSingle(s, s.Pending[j], c.PaidBids, ctx)
 	}
 	return []Payload{BidRemoved{Bid: cloneBid(s.Pending[j]), Index: j}}, nil
 }
@@ -156,8 +164,16 @@ func decideMoveBid(s *Auction, c moveBid) ([]Payload, error) {
 	return []Payload{BidMoved{BidID: b.ID, From: from, To: c.To, PlacedByFrom: b.PlacedBy, PlacedByTo: c.PlacedBy}}, nil
 }
 
-// textsOf returns the viewer messages cmd brings in (only queue.add in M1).
+// textsOf returns the viewer messages cmd brings in: queue.add, and receiveBid (the row
+// exists from ingest; the commit links it to the auction).
 func textsOf(cmd Command, events []Event, ctx DecideContext) []BidText {
+	if rb, ok := cmd.(receiveBid); ok {
+		if rb.In.Message == "" {
+			return nil
+		}
+		return []BidText{{BidID: rb.In.InboxID, ParticipantID: rb.In.ParticipantID, Message: rb.In.Message,
+			ReceivedAt: rb.In.ReceivedAt.UTC().Truncate(time.Microsecond)}}
+	}
 	c, ok := cmd.(AddPendingBid)
 	if !ok {
 		return nil

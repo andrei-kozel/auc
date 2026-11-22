@@ -6,14 +6,16 @@ import (
 	"testing"
 )
 
-// boardWithQueueBids builds lots with manual bids, a placed queue entry and a placed paid bid.
+// boardWithQueueBids builds lots with manual bids and two placed queue entries (of 300 and
+// 50). Paid bids no longer return to the queue (M3, paid_test.go covers them).
 func boardWithQueueBids(t *testing.T) *harness {
 	h := newHarness(t)
 	a := h.addLot("A", 100)
 	h.addLot("B", 0)
 	h.do(streamer, AddPendingBid{Nickname: "v", Message: "hi", Amount: 300})
 	h.do(streamer, PlacePendingBid{BidID: h.state.Pending[0].ID, LotID: a.ID})
-	h.inject(BidPlaced{LotID: a.ID, Bid: Bid{ID: "paid-1", ParticipantID: "p-x", Amount: 50, Source: SourceTwitch, CreatedAt: t0, PlacedBy: "auto"}})
+	h.do(streamer, AddPendingBid{Nickname: "x", Amount: 50})
+	h.do(streamer, PlacePendingBid{BidID: h.state.Pending[0].ID, LotID: a.ID})
 	h.do(streamer, LockLot{LotID: h.lotByName("B").ID, LockedBP: ptr(2000)})
 	h.do(streamer, PinLot{LotID: a.ID, Pinned: true})
 	h.do(streamer, AddPendingBid{Nickname: "w", Amount: 7}) // stays pending throughout
@@ -189,7 +191,7 @@ func TestUndoClearRefusedWhenQueueBidWasPlacedElsewhere(t *testing.T) {
 	h := boardWithQueueBids(t)
 	clear := h.do(streamer, ClearLots{})
 	c := h.addLot("C", 0)
-	h.do(streamer, PlacePendingBid{BidID: "paid-1", LotID: c.ID})
+	h.do(streamer, PlacePendingBid{BidID: pendingWithAmount(t, h, 50), LotID: c.ID})
 	_, err := h.undo(streamer, clear[0].Seq)
 	if dep, ok := err.(*DependentsError); !ok || len(dep.Seqs) != 1 {
 		t.Fatalf("err = %v, want the placement as a dependent", err)
@@ -246,8 +248,20 @@ func TestReturnedBidsAreNotPlacedByAnyone(t *testing.T) {
 		}
 	}
 	a := h.addLot("A", 0)
-	ev := h.do(streamer, PlacePendingBid{BidID: "paid-1", LotID: a.ID})
+	ev := h.do(streamer, PlacePendingBid{BidID: pendingWithAmount(t, h, 50), LotID: a.ID})
 	if m := ev[0].Payload.(BidMoved); m.PlacedByFrom != "" || m.PlacedByTo != streamer.ID {
 		t.Fatalf("moved = %+v", m)
 	}
+}
+
+// pendingWithAmount is the id of the pending bid with the given amount.
+func pendingWithAmount(t *testing.T, h *harness, amount int64) string {
+	t.Helper()
+	for _, b := range h.state.Pending {
+		if b.Amount == amount {
+			return b.ID
+		}
+	}
+	t.Fatalf("no pending bid of %d", amount)
+	return ""
 }

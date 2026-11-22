@@ -198,6 +198,11 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 		}
 		for _, cmd := range cmds {
 			events, err := decide(scratch, cmd, ctx, false)
+			if CodeOf(err) == CodePaidChoiceRequired {
+				// No inverse removes a paid bid (I6). Unreachable: a paid bid in a lot an undo
+				// deletes got there by a later move, a dependent undone first.
+				return nil, errorf(CodeConflict, "undoing event %d would remove paid bids", seq)
+			}
 			if err != nil {
 				return nil, err
 			}

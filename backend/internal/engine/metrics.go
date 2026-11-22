@@ -9,16 +9,18 @@ import (
 // engineMetrics are the engine's series (m1-design §4.10). No per-auction labels: the code
 // label of auc_commands_total is the bounded error-code set of §4.9.
 type engineMetrics struct {
-	actorsLive    prometheus.Gauge
-	mailboxDepth  prometheus.Histogram
-	batchSize     prometheus.Histogram
-	commitSeconds prometheus.Histogram
-	commands      *prometheus.CounterVec
-	leaseLost     prometheus.Counter
-	snapshots     prometheus.Counter
-	reloads       prometheus.Counter
-	brokenLoads   prometheus.Counter
-	spins         prometheus.Counter // auc_wheel_spins_total{wheel="auction"}
+	actorsLive     prometheus.Gauge
+	mailboxDepth   prometheus.Histogram
+	batchSize      prometheus.Histogram
+	commitSeconds  prometheus.Histogram
+	commands       *prometheus.CounterVec
+	leaseLost      prometheus.Counter
+	snapshots      prometheus.Counter
+	reloads        prometheus.Counter
+	brokenLoads    prometheus.Counter
+	spins          prometheus.Counter     // auc_wheel_spins_total{wheel="auction"}
+	deliveries     *prometheus.CounterVec // auc_deliveries_total{outcome}
+	inboxConflicts prometheus.Counter     // auc_inbox_conflicts_total
 }
 
 func newEngineMetrics(m *obs.Metrics) *engineMetrics {
@@ -57,10 +59,16 @@ func newEngineMetrics(m *obs.Metrics) *engineMetrics {
 		brokenLoads: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "auc_actor_broken_loads_total", Help: "Auctions whose stored state failed to replay or check.",
 		}),
+		deliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "auc_deliveries_total", Help: "Inbox rows handed to live auctions, by outcome (delivered, duplicate, limit, noAuction, error).",
+		}, []string{"outcome"}),
+		inboxConflicts: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "auc_inbox_conflicts_total", Help: "Batches rolled back because an inbox row they consumed was no longer pending.",
+		}),
 	}
 	em.spins = m.WheelSpin(obs.WheelAuction) // m nil: a private counter
 	reg.MustRegister(em.actorsLive, em.mailboxDepth, em.batchSize, em.commitSeconds, em.commands,
-		em.leaseLost, em.snapshots, em.reloads, em.brokenLoads)
+		em.leaseLost, em.snapshots, em.reloads, em.brokenLoads, em.deliveries, em.inboxConflicts)
 	return em
 }
 
