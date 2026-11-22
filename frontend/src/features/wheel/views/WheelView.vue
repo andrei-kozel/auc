@@ -21,6 +21,7 @@ import { useAuctionStore } from '@/features/auction/store'
 import { useCommand } from '@/features/auction/useCommand'
 import { commandErrorMessage } from '@/features/auction/commandErrors'
 import { useSettingsStore } from '@/features/settings/store'
+import { useSettleStore } from '@/features/redemptions/settle'
 import { OwnWheelSaveError, useOwnWheelStore } from '../store'
 import { isApiError } from '@/shared/api/http'
 import { CodeConflict } from '@/shared/api/generated/dto'
@@ -183,8 +184,16 @@ const winnerSlot = computed(() =>
 )
 /** The result dialog; closing it keeps the result on the page (reopen from the toolbar). */
 const resultOpen = ref(false)
+const settle = useSettleStore()
+/** The result waits behind the settle dialog, to open when it closes. */
+let resultAfterSettle = false
 watch(revealed, (now) => {
   if (!now) resultOpen.value = false
+})
+// The other wheel's result is not this one's (M3 review M19).
+watch(sourceModel, () => {
+  resultOpen.value = false
+  resultAfterSettle = false
 })
 const auctionLive = computed(() => auction.phase === 'live')
 const stale = computed(
@@ -301,10 +310,26 @@ watch(
 )
 
 // Confirmed (here or in another tab): show the result again, now saying the auction ended.
+// Only over the auction wheel, and never over the settle dialog (M3 review M19): one modal at
+// a time; the result follows once the redemptions are dealt with.
 watch(confirmedSpin, (now, before) => {
-  if (!now || before || !revealed.value) return
-  resultOpen.value = true
+  if (!now || before || !revealed.value || !isAuction.value) return
+  if (settle.open) resultAfterSettle = true
+  else resultOpen.value = true
 })
+watch(
+  () => settle.open,
+  (open) => {
+    if (open) {
+      if (resultOpen.value) resultAfterSettle = true
+      resultOpen.value = false
+      return
+    }
+    if (!resultAfterSettle) return
+    resultAfterSettle = false
+    if (revealed.value && isAuction.value) resultOpen.value = true
+  },
+)
 
 function openHistory() {
   if (auction.current) void router.push(`/history/${auction.current.id}`)

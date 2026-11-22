@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import { setRealtimeClient, emitWheelMessage } from '@/shared/api/ws'
-import { json, mockApi, type Handler } from '@/__tests__/fetchMock'
+import { deferred, json, mockApi, type Handler } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
 import type { AuctionState, LiveEvent, Settings, Spin } from '@/shared/api/contract'
 import { defaultSettings } from '@/features/settings/store'
@@ -18,6 +18,8 @@ import {
 import { commands, me, summaryOf } from '@/features/auction/__tests__/boardHarness'
 import WheelView from '../views/WheelView.vue'
 import { useOwnWheelStore } from '../store'
+import { useSettleStore } from '@/features/redemptions/settle'
+import { useAuctionStore } from '@/features/auction/store'
 import { useToast } from '@/shared/ui'
 
 const lots = [
@@ -369,6 +371,168 @@ describe('WheelView — review regressions', () => {
     expect(page().find('[data-test="wheel-confirm"]').exists()).toBe(false)
     expect(document.activeElement?.getAttribute('data-test')).toBe('wheel-winner-close')
     void wrapper
+  })
+
+  it('the queue refusal goes away once the queue it was about is worked through (M3 review L21)', async () => {
+    const spun = buildSpin(lots, 0, { seq: 9, startAtMs: T0_MS - 60_000 })
+    const initial = buildState({ seq: 10, lots, spin: spun })
+    const { wrapper, fake, state } = await mountWheel({
+      state: initial,
+      routes: {
+        [`POST /api/v1/auctions/${initial.auction.id}/commands`]: () =>
+          json(409, { code: 'queue_not_empty', message: 'x', count: 1 }),
+      },
+    })
+    await openResult(wrapper)
+    await page().find('[data-test="wheel-confirm"]').trigger('click')
+    await flushPromises()
+    await page().find('[data-test="wheel-confirm-submit"]').trigger('submit')
+    await flushPromises()
+    expect(page().find('[data-test="wheel-confirm-queue"]').exists()).toBe(true)
+    const queued = bid('q1', 5, { fromQueue: true })
+    const at = { at: T0, actor: { kind: 'streamer' as const } }
+    fake.events(state.auction.id, [
+      { seq: 11, type: 'BidQueued', ...at, ops: [{ op: 'bid.add', where: 'pending', bid: queued }] },
+    ])
+    await flushPromises()
+    expect(page().find('[data-test="wheel-confirm-queue"]').exists()).toBe(true)
+    fake.events(state.auction.id, [
+      { seq: 12, type: 'BidRejected', ...at, ops: [{ op: 'bid.remove', bidId: 'q1' }] },
+    ])
+    await flushPromises()
+    expect(page().find('[data-test="wheel-confirm-queue"]').exists()).toBe(false)
+  })
+
+  it('leaving the page while a confirm is out still offers to settle that auction (M3 review M25)', async () => {
+    const spun = buildSpin(lots, 0, { seq: 9, startAtMs: T0_MS - 60_000 })
+    const initial = buildState({ seq: 10, lots, spin: spun })
+    const answer = deferred<Response>()
+    const { wrapper, api } = await mountWheel({
+      state: initial,
+      routes: {
+        [`POST /api/v1/auctions/${initial.auction.id}/commands`]: () => answer.promise,
+        [`GET /api/v1/auctions/${initial.auction.id}/redemptions`]: () =>
+          json(200, {
+            auctionId: initial.auction.id,
+            count: 0,
+            limit: 10_000,
+            hasWinner: true,
+            groups: [],
+            modes: [],
+          }),
+      },
+    })
+    await openResult(wrapper)
+    await page().find('[data-test="wheel-confirm"]').trigger('click')
+    await flushPromises()
+    await page().find('[data-test="wheel-confirm-submit"]').trigger('submit')
+    await flushPromises()
+    useAuctionStore().leave() // back to the board: the wheel page leaves the auction
+    await flushPromises()
+    answer.resolve(json(200, { seq: 11, firstSeq: 11 }))
+    await flushPromises()
+    expect(api.requests.map((r) => `${r.method} ${r.url}`)).toContain(
+      `GET /api/v1/auctions/${initial.auction.id}/redemptions`,
+    )
+  })
+
+  describe('M3 review M19: one result dialog, for the wheel on screen', () => {
+    const endedBy = (state: AuctionState): LiveEvent => ({
+      seq: 11,
+      type: 'AuctionEnded',
+      at: T0,
+      actor: { kind: 'streamer' },
+      ops: [
+        {
+          op: 'auction',
+          auction: {
+            ...state.auction,
+            status: 'ended',
+            winner: {
+              lotId: 'l1',
+              lotName: 'Elden Ring',
+              total: 100,
+              effective: 100,
+              method: 'wheel',
+              poolTotal: 1000,
+              atOrBelow: 100,
+              spinSeq: 9,
+            },
+          },
+        },
+        { op: 'spin.current', current: false },
+      ],
+    })
+    const ownWithSpin = () =>
+      json(200, {
+        version: 1,
+        items: [{ name: 'Zed', amount: 3 }],
+        spin: {
+          ...buildSpin([{ id: '', name: 'Zed', effective: 3 }], 0),
+          id: 'own-done',
+          seq: undefined,
+          startAtMs: T0_MS - 60_000,
+        },
+      })
+
+    it('waits for the settle dialog to close before showing the confirmed result', async () => {
+      const spun = buildSpin(lots, 0, { seq: 9, startAtMs: T0_MS - 60_000 })
+      const { fake, state } = await mountWheel({
+        state: buildState({ seq: 10, lots, spin: spun }),
+      })
+      const settle = useSettleStore()
+      settle.open = true // offered right after the confirm
+      fake.events(state.auction.id, [endedBy(state)])
+      await flushPromises()
+      expect(page().find('[data-test="wheel-winner"]').exists()).toBe(false)
+      settle.open = false
+      await flushPromises()
+      expect(page().find('[data-test="wheel-winner"]').text()).toContain('Confirmed')
+    })
+
+    it('closes the result when the settle dialog opens over it', async () => {
+      const spun = buildSpin(lots, 0, { seq: 9, startAtMs: T0_MS - 60_000 })
+      const { fake, state } = await mountWheel({
+        state: buildState({ seq: 10, lots, spin: spun }),
+      })
+      fake.events(state.auction.id, [endedBy(state)])
+      await flushPromises()
+      expect(page().find('[data-test="wheel-winner"]').exists()).toBe(true)
+      const settle = useSettleStore()
+      settle.open = true
+      await flushPromises()
+      expect(page().find('[data-test="wheel-winner"]').exists()).toBe(false)
+      settle.open = false
+      await flushPromises()
+      expect(page().find('[data-test="wheel-winner"]').text()).toContain('Confirmed')
+    })
+
+    it('an auction confirmed in another tab does not open the own list result', async () => {
+      const spun = buildSpin(lots, 0, { seq: 9, startAtMs: T0_MS - 60_000 })
+      const { fake, state } = await mountWheel({
+        state: buildState({ seq: 10, lots, spin: spun }),
+        path: '/wheel?source=own',
+        routes: { 'GET /api/v1/wheel': ownWithSpin },
+      })
+      expect(page().find('[data-test="wheel-show-result"]').exists()).toBe(true)
+      fake.events(state.auction.id, [endedBy(state)])
+      await flushPromises()
+      expect(page().find('[data-test="wheel-winner"]').exists()).toBe(false)
+    })
+
+    it("switching wheels closes the other wheel's result", async () => {
+      const spun = buildSpin(lots, 0, { seq: 9, startAtMs: T0_MS - 60_000 })
+      const { wrapper, router } = await mountWheel({
+        state: buildState({ seq: 10, lots, spin: spun }),
+        path: '/wheel?source=own',
+        routes: { 'GET /api/v1/wheel': ownWithSpin },
+      })
+      await openResult(wrapper)
+      expect(page().find('[data-test="wheel-winner-name"]').text()).toBe('Zed')
+      await router.replace({ query: { source: 'auction' } })
+      await flushPromises()
+      expect(page().find('[data-test="wheel-winner"]').exists()).toBe(false)
+    })
   })
 
   it('does not announce an own result after the list changed mid-spin; the editor is read-only while spinning (M3)', async () => {
