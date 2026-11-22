@@ -262,6 +262,7 @@ func (s *Service) completeConnect(ctx context.Context, userID, code, verifier st
 		ok, err := s.withConnLock(ctx, prev.ID, 5*time.Second, func() error {
 			cur, err := s.connByID(ctx, s.opts.Pool, prev.ID)
 			var left []string
+			cleaned := false
 			switch {
 			case errors.Is(err, errNoConnection): // disconnected meanwhile: a first connect
 			case err != nil:
@@ -270,10 +271,14 @@ func (s *Service) completeConnect(ctx context.Context, userID, code, verifier st
 				tw, cancel := context.WithTimeout(context.WithoutCancel(ctx), disconnectBudget)
 				left = s.disconnectTwitch(tw, cur)
 				cancel()
+				cleaned = cur.hasTokens()
 			}
 			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			storeErr = s.storeConnection(sctx, userID, v, tok, left)
+			if storeErr != nil && cleaned {
+				s.dropRevokedGrant(context.WithoutCancel(ctx), prev.ID)
+			}
 			return nil
 		})
 		if err == nil && !ok {
@@ -294,6 +299,24 @@ func (s *Service) completeConnect(ctx context.Context, userID, code, verifier st
 	}
 	// The grant this one replaced is not revoked (see above); it expires unused.
 	return ""
+}
+
+// dropRevokedGrant marks a connection needs_reauth after a channel switch cleaned its old
+// channel up on Twitch (grant revoked, rewards hidden, subscriptions deleted) but could not
+// store the new one: the row must not go on showing the revoked grant as working (review
+// follow-up 12). The rows of what Twitch kept stay, so the next switch or disconnect retries
+// them.
+func (s *Service) dropRevokedGrant(ctx context.Context, connID string) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cur, err := s.connByID(ctx, s.opts.Pool, connID)
+	if err == nil {
+		// Guarded by the pair disconnectTwitch revoked (it re-read it at the end).
+		err = s.needsReauthIf(ctx, connID, codeTokenRevoked, cur.RefreshToken)
+	}
+	if err != nil && !errors.Is(err, errNoConnection) {
+		s.opts.Logger.ErrorContext(ctx, "twitch connect: mark the old channel needs_reauth", "err", err)
+	}
 }
 
 // isTwitchLogin reports whether twitchID is one of the Twitch accounts the user logs in

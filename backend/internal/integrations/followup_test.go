@@ -119,3 +119,50 @@ func TestAppSetupWaitUsesTheDatabaseClock(t *testing.T) {
 		t.Fatalf("a new job gave up waiting: %v", err)
 	}
 }
+
+// Follow-up 12: a channel switch that cleaned the old channel up on Twitch (grant revoked)
+// but could not store the new one leaves the connection needs_reauth, not showing the
+// revoked grant as working.
+func TestChannelSwitchStoreFailureNeedsReauth(t *testing.T) {
+	e := newEnv(t)
+	e.connect()
+	if _, err := e.pool.Exec(e.ctx, `INSERT INTO user_logins (provider, provider_user_id, user_id, display_name)
+		VALUES ('twitch', $1, $2, 'other')`, twitchtest.OtherUserID, e.userID); err != nil {
+		t.Fatal(err)
+	}
+	// The store of the new channel fails (the database refuses it).
+	if _, err := e.pool.Exec(e.ctx, `
+		CREATE FUNCTION fail_switch() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.provider_user_id <> OLD.provider_user_id THEN RAISE EXCEPTION 'injected'; END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER fail_switch BEFORE UPDATE ON integration_connections
+			FOR EACH ROW EXECUTE FUNCTION fail_switch();`); err != nil {
+		t.Fatal(err)
+	}
+	e.fake.SetChannelUser(twitchtest.OtherUserID)
+	if u := e.connectFlow(); u.Query().Get("twitch_error") != ConnectUnavailable {
+		t.Fatal(u)
+	}
+	got := e.conn()
+	if got.Status != StatusNeedsReauth || got.ErrorCode != codeTokenRevoked || got.hasTokens() {
+		t.Fatalf("status %s/%s, tokens %v", got.Status, got.ErrorCode, got.hasTokens())
+	}
+	if got.BroadcasterID != twitchtest.DefaultUserID {
+		t.Fatalf("channel %s", got.BroadcasterID)
+	}
+	if n := e.fake.UserTokens(twitchtest.DefaultUserID) + e.fake.UserTokens(twitchtest.OtherUserID); n != 0 {
+		t.Fatalf("%d live tokens", n)
+	}
+	// Reconnecting to the new channel works once the database does.
+	if _, err := e.pool.Exec(e.ctx, `DROP TRIGGER fail_switch ON integration_connections`); err != nil {
+		t.Fatal(err)
+	}
+	if u := e.connectFlow(); u.Query().Get("twitch") != "connected" {
+		t.Fatal(u)
+	}
+	if got := e.conn(); got.BroadcasterID != twitchtest.OtherUserID || !got.hasTokens() {
+		t.Fatalf("after reconnect: %s, tokens %v", got.BroadcasterID, got.hasTokens())
+	}
+}
