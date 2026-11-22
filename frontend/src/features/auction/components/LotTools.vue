@@ -8,6 +8,8 @@ import { CodeRateLimited } from '@/shared/api/generated/dto'
 import { commandErrorMessage } from '../commandErrors'
 import { useFormat } from '@/shared/i18n/format'
 import { useCommand } from '../useCommand'
+import { usePaidRemoval } from '../usePaidRemoval'
+import { affectedPaid } from '../paidBids'
 import { tableOf } from '../derive'
 import { downloadText, lotsFileName, toLotsFile } from '../lotsFile'
 import SavesDialog from './SavesDialog.vue'
@@ -19,6 +21,7 @@ const toast = useToast()
 const fmt = useFormat()
 const store = useAuctionStore()
 const clear = useCommand()
+const removal = usePaidRemoval(clear)
 
 const savesOpen = ref(false)
 const importOpen = ref(false)
@@ -59,13 +62,30 @@ function seqRange(first: number, last: number): number[] {
   return seqs
 }
 
+/** "Clear all": with channel-point bids in the lots the paid-bids dialog is the confirmation. */
+function askClear() {
+  if (affectedPaid(store.live, { kind: 'clear' }).count > 0) void clearAll()
+  else clearOpen.value = true
+}
+
 async function clearAll() {
   // The seqs below belong to this auction: an Undo must never reach another one.
   const auctionId = store.current?.id
-  const result = await clear.run('lots.clear', {})
+  const outcome = await removal.remove('lots.clear', {}, { kind: 'clear' }, { announce: false })
+  if (outcome.status === 'cancelled') {
+    clearOpen.value = false
+    return
+  }
   // A failure is shown by useCommand; keep the dialog so the user can retry or cancel.
-  if (!result) return
+  if (outcome.status !== 'done') return
   clearOpen.value = false
+  if (outcome.choice) {
+    // Paid bids went too: the clear can't be undone (m3-design §2.2), so no Undo is offered.
+    const message = [t('tableTools.cleared'), outcome.paidText].filter(Boolean).join(' ')
+    toast.show({ message, tone: 'success' })
+    return
+  }
+  const { result } = outcome
   if (!auctionId || result.firstSeq === 0) return
   offerUndo(auctionId, seqRange(result.firstSeq, result.seq))
 }
@@ -197,7 +217,7 @@ function waitThenOfferUndo(auctionId: string, seqs: number[], seconds: number) {
       icon-start="trash"
       :disabled="store.lotCount === 0"
       data-test="tools-clear"
-      @click="clearOpen = true"
+      @click="askClear"
     >
       {{ t('tableTools.clearAll') }}
     </AButton>

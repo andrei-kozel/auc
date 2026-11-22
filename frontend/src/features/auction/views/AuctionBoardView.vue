@@ -32,6 +32,7 @@ import MergeLotsDialog from '../components/MergeLotsDialog.vue'
 import SplitBidDialog from '../components/SplitBidDialog.vue'
 import EndAuctionDialog from '../components/EndAuctionDialog.vue'
 import LotTools from '../components/LotTools.vue'
+import PaidBidsDialog from '../components/PaidBidsDialog.vue'
 import { useCommand } from '../useCommand'
 import { useFormat } from '@/shared/i18n/format'
 import { commandErrorMessage } from '../commandErrors'
@@ -410,6 +411,8 @@ watch(
           :target="mergeLotId ? store.live.lots[mergeLotId] : undefined"
           :lots="store.orderedLots"
         />
+        <!-- Last, so it stacks above the dialogs it can be opened from (saves, import, bids). -->
+        <PaidBidsDialog />
       </template>
     </div>
 

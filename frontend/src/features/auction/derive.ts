@@ -69,9 +69,26 @@ export interface Contributor {
 
 const contributorCache = new WeakMap<Lot, Contributor[]>()
 
-/** Trimmed, lower-cased name: the key for exact-name matches. */
+/**
+ * What the key trims: Go's `unicode.IsSpace` plus U+FEFF, exactly as the Go `LotNameKey` does
+ * (`strings.TrimFunc(name, unicode.IsSpace || U+FEFF)`). JS `trim()` alone would miss U+0085.
+ */
+const keySpaceClass =
+  '[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]'
+const keySpace = new RegExp(`^${keySpaceClass}+|${keySpaceClass}+$`, 'g')
+
+/**
+ * Trimmed, lower-cased name: the key for exact-name matches. The twin of the Go `LotNameKey`
+ * (m3-design §2.1; shared vectors in backend/internal/auction/testdata/namekey.json), so the
+ * "To {lot}" button and the server's auto-add agree: the same trimmed characters, and
+ * per-character lower-casing like Go's `strings.ToLower` (no locale, no context: "Σ" is always
+ * "σ"; "İ" is "i").
+ */
 export function nameKey(name: string | undefined): string {
-  return (name ?? '').trim().toLocaleLowerCase()
+  const trimmed = (name ?? '').replace(keySpace, '')
+  let key = ''
+  for (const char of trimmed) key += char === '\u0130' ? 'i' : char.toLowerCase()
+  return key
 }
 
 /** Per-person sums of a lot's bids, largest first. Cached per lot object (lots are immutable). */

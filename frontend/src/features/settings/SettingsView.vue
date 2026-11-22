@@ -14,6 +14,10 @@ import AuctionTypesSection from './components/AuctionTypesSection.vue'
 import AppearanceSection from './components/AppearanceSection.vue'
 import HotkeysSection from './components/HotkeysSection.vue'
 import WheelSection from './components/WheelSection.vue'
+import BidsSection from './components/BidsSection.vue'
+import TwitchConnectCard from '@/features/integrations/components/TwitchConnectCard.vue'
+import RewardsEditor from '@/features/integrations/components/RewardsEditor.vue'
+import { useIntegrationsStore } from '@/features/integrations/store'
 import { useAuthStore } from '@/features/auth/store'
 import { RouterLink } from 'vue-router'
 
@@ -26,6 +30,7 @@ const fmt = useFormat()
 const toast = useToast()
 const store = useSettingsStore()
 const auth = useAuthStore()
+const integrations = useIntegrationsStore()
 
 const second = 1000
 const minute = 60 * second
@@ -87,6 +92,8 @@ const toc = computed(() => [
   { id: 'display', label: t('settings.display.title') },
   { id: 'types', label: t('auctionTypesSettings.title') },
   { id: 'wheel', label: t('wheelSettings.title') },
+  { id: 'bids', label: t('bidsSettings.title') },
+  { id: 'twitch', label: t('integrations.title') },
   { id: 'appearance', label: t('appearance.title') },
   { id: 'hotkeys', label: t('hotkeys.title') },
   { id: 'account', label: t('accountSettings.title') },
@@ -344,6 +351,11 @@ onBeforeUnmount(() => {
               />
             </section>
 
+            <section id="bids" class="settings__card" aria-labelledby="settings-bids">
+              <h2 id="settings-bids" class="settings__h2">{{ t('bidsSettings.title') }}</h2>
+              <BidsSection v-model="draft.bids" />
+            </section>
+
             <div
               v-if="dirty"
               class="settings__savebar"
@@ -359,6 +371,15 @@ onBeforeUnmount(() => {
               }}</AButton>
             </div>
           </template>
+
+          <!-- Not part of the settings draft: the connection and rewards save on their own. -->
+          <section id="twitch" class="settings__card" aria-labelledby="settings-twitch">
+            <h2 id="settings-twitch" class="settings__h2">{{ t('integrations.title') }}</h2>
+            <TwitchConnectCard />
+            <div v-if="integrations.connected" class="settings__rewards">
+              <RewardsEditor />
+            </div>
+          </section>
 
           <section id="appearance" class="settings__card" aria-labelledby="settings-appearance">
             <h2 id="settings-appearance" class="settings__h2">{{ t('appearance.title') }}</h2>
@@ -454,6 +475,12 @@ onBeforeUnmount(() => {
   font-family: var(--font-display);
   font-size: var(--font-size-3xl);
   font-weight: var(--font-weight-semibold);
+}
+
+.settings__rewards {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: var(--border-width) solid var(--color-border);
 }
 
 .settings__link {

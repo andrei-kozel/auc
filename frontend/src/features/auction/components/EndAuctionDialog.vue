@@ -9,6 +9,7 @@ import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { topLots } from '../derive'
 import { useSettingsStore } from '@/features/settings/store'
+import { useSettleStore } from '@/features/redemptions/settle'
 
 /**
  * Ends the auction (M1-08): by the top lot (on a tie, one of the tied lots) or without a
@@ -93,7 +94,13 @@ async function confirm() {
       },
     },
   )
-  if (result) open.value = false
+  if (result) {
+    open.value = false
+    // Open channel-point redemptions: offer to settle them now (M3-05).
+    const auctionId = store.current?.id
+    if (auctionId)
+      void useSettleStore().offer({ auctionId, winnerMethod: winnerLotId ? 'topBid' : 'none' })
+  }
   // After a conflict the user has now seen the current board: the next confirm may go through.
   else seenSeq.value = store.live?.seq
 }

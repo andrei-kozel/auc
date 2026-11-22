@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { AAvatar, AIcon, ALogo, type IconName } from '@/shared/ui'
 import { useAuthStore } from '@/features/auth/store'
+import ReauthBanner from '@/features/integrations/components/ReauthBanner.vue'
 
 /**
  * Page frame for signed-in pages: the navigation rail from the board design and a main area.
@@ -19,6 +20,7 @@ const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
   { to: '/', icon: 'gavel', key: 'nav.board', exact: true },
   { to: '/wheel', icon: 'target', key: 'nav.wheel' },
   { to: '/history', icon: 'clock', key: 'nav.history' },
+  { to: '/redemptions', icon: 'coins', key: 'nav.redemptions' },
 ]
 </script>
 
@@ -80,6 +82,9 @@ const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
       </ul>
     </nav>
     <main class="shell__main" :class="{ 'shell__main--wide': wide }">
+      <div class="shell__notices">
+        <ReauthBanner />
+      </div>
       <slot />
     </main>
   </div>
@@ -170,6 +175,10 @@ const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
   min-width: 0;
   max-width: var(--layout-max-width);
   margin: 0 auto;
+}
+
+.shell__notices:not(:empty) {
+  margin-bottom: var(--space-4);
 }
 
 .shell__main--wide {

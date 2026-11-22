@@ -5,6 +5,7 @@ import { AIconButton, AModal, ASourceBadge, useFocusRecovery } from '@/shared/ui
 import type { Bid, Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { useCommand } from '../useCommand'
+import { usePaidRemoval } from '../usePaidRemoval'
 import { CodeConflict } from '@/shared/api/generated/dto'
 import { sourceLabel } from '../sources'
 
@@ -17,7 +18,9 @@ const open = defineModel<boolean>('open', { default: false })
 
 const { t } = useI18n()
 const fmt = useFormat()
-const { run, busy } = useCommand()
+const command = useCommand()
+const { busy } = command
+const removal = usePaidRemoval(command)
 
 const content = ref<HTMLElement>()
 // A removed row takes its focused button with it: keep focus in the dialog (the next row's
@@ -35,9 +38,12 @@ const sum = computed(() => bids.value.reduce((s, b) => s + (b.amount ?? 0), 0))
 async function removeBid(bid: Bid) {
   if (busy.value) return
   if (!props.lot) return
-  await run(
+  const lotId = props.lot.id
+  // A channel-point bid (and all parts of a split one) asks Refund / Remove first (M3-05).
+  await removal.remove(
     'bid.remove',
-    { lotId: props.lot.id, bidId: bid.id },
+    { lotId, bidId: bid.id },
+    { kind: 'lotBid', lotId, bidId: bid.id },
     { errors: { [CodeConflict]: t('lotBids.removeNegative') } },
   )
 }
