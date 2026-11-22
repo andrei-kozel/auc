@@ -9,18 +9,40 @@ import (
 // paid bids and queue entries of removed lots go back to the queue, other manual bids are
 // discarded, and a loaded lot's amount becomes one manual bid by the loading user.
 
-func decideClearLots(s *Auction) ([]Payload, error) {
+func decideClearLots(s *Auction, c ClearLots, ctx DecideContext) ([]Payload, error) {
+	if err := checkPaidChoice(c.PaidBids); err != nil {
+		return nil, err
+	}
 	if len(s.Lots) == 0 {
 		return nil, nil
+	}
+	plan, outcome, err := paidInLots(s, allLots(s), c.PaidBids, ctx)
+	if err != nil {
+		return nil, err
 	}
 	p := LotsReplaced{Reason: ReplaceReasonClear, Removed: cloneLots(s.Lots), Added: []Lot{}}
 	for _, l := range s.Lots {
 		p.ReturnedBidIDs, p.DiscardedBidIDs = splitReturned(l.Bids, p.ReturnedBidIDs, p.DiscardedBidIDs)
 	}
-	return []Payload{p}, nil
+	if plan.empty() {
+		return []Payload{p}, nil
+	}
+	p.PaidRemoved = true
+	return withPaidRemoved(s, p, plan, outcome, ctx)
+}
+
+func allLots(s *Auction) map[string]bool {
+	out := make(map[string]bool, len(s.Lots))
+	for _, l := range s.Lots {
+		out[l.ID] = true
+	}
+	return out
 }
 
 func decideReplaceLots(s *Auction, c ReplaceLots, ctx DecideContext) ([]Payload, error) {
+	if err := checkPaidChoice(c.PaidBids); err != nil {
+		return nil, err
+	}
 	if c.Mode != ReplaceModeReplace && c.Mode != ReplaceModeAppend {
 		return nil, errorf(CodeInvalid, "mode must be replace or append")
 	}
@@ -50,6 +72,15 @@ func decideReplaceLots(s *Auction, c ReplaceLots, ctx DecideContext) ([]Payload,
 	if table.newBids > 0 && ctx.ActorParticipantID == "" {
 		return nil, errorf(CodeInvalid, "a manual bid needs the actor's participant")
 	}
+	var (
+		plan    *paidPlan
+		outcome PaidOutcome
+	)
+	if replace {
+		if plan, outcome, err = paidInLots(s, allLots(s), c.PaidBids, ctx); err != nil {
+			return nil, err
+		}
+	}
 
 	p := LotsReplaced{Reason: c.Reason, Removed: []Lot{}, Added: make([]Lot, 0, len(c.Lots))}
 	if replace {
@@ -73,7 +104,11 @@ func decideReplaceLots(s *Auction, c ReplaceLots, ctx DecideContext) ([]Payload,
 	}
 	// Like every cap check: only a load that adds bids is refused, so a table can still be
 	// cleared or reduced after a plan change left the auction above its cap (M1 review L24).
-	if limit, after := ctx.Entitlements.maxBids(), s.BidCount-len(p.DiscardedBidIDs)+table.newBids; after > limit && after > s.BidCount {
+	leaving := len(p.DiscardedBidIDs)
+	if !plan.empty() {
+		leaving += plan.count
+	}
+	if limit, after := ctx.Entitlements.maxBids(), s.BidCount-leaving+table.newBids; after > limit && after > s.BidCount {
 		return nil, limitError(LimitBids, "the auction would have more than %d bids", limit)
 	}
 	// Ids and the bid records are made only after every check passed. A total above
@@ -89,7 +124,11 @@ func decideReplaceLots(s *Auction, c ReplaceLots, ctx DecideContext) ([]Payload,
 		}
 		lot.Total = sl.Amount
 	}
-	return []Payload{p}, nil
+	if plan.empty() {
+		return []Payload{p}, nil
+	}
+	p.PaidRemoved = true
+	return withPaidRemoved(s, p, plan, outcome, ctx)
 }
 
 // bidChunks is the number of manual bids of at most MaxBidAmount that make up amount (0 for

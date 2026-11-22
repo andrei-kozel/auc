@@ -22,6 +22,15 @@ func TestMaxWorkersLeavesConnectionsForHTTP(t *testing.T) {
 	}
 }
 
+// M3 review M4: the inbox and twitch queues are sized from the pool too.
+func TestM3QueuesFollowThePool(t *testing.T) {
+	for pool, want := range map[int32][2]int{1: {2, 1}, 10: {5, 2}, 20: {10, 4}, 40: {20, 4}, 200: {20, 4}} {
+		if got := [2]int{inboxWorkers(pool), twitchWorkers(pool)}; got != want {
+			t.Errorf("pool %d: inbox, twitch = %v, want %v", pool, got, want)
+		}
+	}
+}
+
 // The daily wheel.expire job wipes own wheel lists past their expiry and keeps the rest.
 func TestWheelExpireDeletesExpiredLists(t *testing.T) {
 	pool := dbtest.New(t)
@@ -139,5 +148,81 @@ func TestWorkerRunsSessionCleanup(t *testing.T) {
 			t.Fatalf("%d sessions left; the cleanup (RunOnStart) did not run", n)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+type probeArgs struct{ N int }
+
+func (probeArgs) Kind() string { return "test.probe" }
+
+type probeWorker struct {
+	river.WorkerDefaults[probeArgs]
+	done chan int
+}
+
+func (w *probeWorker) Work(_ context.Context, j *river.Job[probeArgs]) error {
+	w.done <- j.Args.N
+	return nil
+}
+
+// M3: a process without the worker role inserts jobs in its own transaction with the
+// insert-only client; a worker process runs them, on the M3 queues too, with workers added
+// by Register (m3-design §6.3).
+func TestInsertOnlyClientAndRegisteredQueues(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler)
+	ins, err := NewInsertClient(pool, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, q := range []string{river.QueueDefault, QueueInbox, QueueTwitch} {
+		if _, err := ins.InsertTx(ctx, tx, probeArgs{N: i}, &river.InsertOpts{Queue: q}); err != nil {
+			t.Fatalf("insert into %s: %v", q, err)
+		}
+	}
+	// A rolled-back transaction leaves no job.
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tx, _ = pool.Begin(ctx)
+	if _, err := ins.InsertTx(ctx, tx, probeArgs{N: 99}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = tx.Rollback(ctx)
+
+	w := &probeWorker{done: make(chan int, 10)}
+	c, err := NewWorkerClient(Deps{Pool: pool, Logger: logger, AuthStore: auth.NewStore(pool),
+		WheelStore: wheel.NewStore(pool, wheel.Options{}), Inbox: true,
+		Register: []func(*river.Workers){func(ws *river.Workers) { river.AddWorker(ws, w) }}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if err := c.Start(runCtx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		stopCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		_ = c.Stop(stopCtx)
+	}()
+	got := map[int]bool{}
+	timeout := time.After(15 * time.Second)
+	for len(got) < 3 {
+		select {
+		case n := <-w.done:
+			if n == 99 {
+				t.Fatal("the job of a rolled-back transaction ran")
+			}
+			got[n] = true
+		case <-timeout:
+			t.Fatalf("ran %v of 3 jobs", got)
+		}
 	}
 }

@@ -16,7 +16,7 @@ This is the delivery plan for **auc** (working name). Each milestone is somethin
 | M0 | Foundations | Repo, CI, local dev, architecture, design system, Twitch login | — | ✅ |
 | M1 | Live auction core | One streamer runs an auction with manual bids, timer and top-bid winner | M0 | ✅ |
 | M2 | Wheel | Weighted wheel picks a winner, random drawn on the server | M1 | ✅ |
-| M3 | First integration | Twitch channel-point bids arrive in the queue with no browser open | M1 | ⬜ |
+| M3 | First integration | Twitch channel-point bids arrive in the queue with no browser open | M1 | ✅ |
 | M4 | Moderators | Invite links, permissions, event log, undo and rollback | M1 | ⬜ |
 | M5 | Public pages and admin | Public history and live board, streamer dashboard, admin area | M1, M3 | ⬜ |
 | M9 | Billing | Free and Pro plans through Paddle, enforced on the server | M5 | ⬜ |
@@ -115,17 +115,27 @@ M2, M3 and M4 can run in parallel once M1 is done. The first target is **M0–M3
 
 ## M3 — First integration (Twitch channel points)
 
-- [ ] M3-01 Twitch EventSub subscription for channel-point redemptions; tokens stored encrypted
-- [ ] M3-02 Reward management: create/update rewards ("prefix + cost"), bind rewards to the timer
-- [ ] M3-03 Idempotent ingestion by redemption id into the inbox; survives restarts
-- [ ] M3-04 Auto-add strategy (Always / When matches / Never); bid name from message or username
-- [ ] M3-05 Accept or refund redemptions (single and bulk: all, all except winner, all except first)
-- [ ] M3-06 Refund redemptions that arrive with no live auction (no holding; decided 2026-11-22)
-- [ ] M3-07 Integration status in the UI (active / paused / reconnecting / error)
+- [x] M3-01 Twitch EventSub subscription for channel-point redemptions; tokens stored encrypted
+- [x] M3-02 Reward management: create/update rewards ("prefix + cost"), bind rewards to the timer
+- [x] M3-03 Idempotent ingestion by redemption id into the inbox; survives restarts
+- [x] M3-04 Auto-add strategy (Always / When matches / Never); bid name from message or username
+- [x] M3-05 Accept or refund redemptions (single and bulk: all, all except winner, all except first)
+- [x] M3-06 Refund redemptions that arrive with no live auction (no holding; decided 2026-11-22)
+- [x] M3-07 Integration status in the UI (active / paused / reconnecting / error)
 
 **Done when:** a test redemption shows up within 2 s, and duplicate deliveries never double-count.
 
 Design: [`docs/architecture/m3-design.md`](docs/architecture/m3-design.md) (§11 product decisions, 2026-11-22).
+
+**Status (2026-11-22): done.** Built to [`docs/architecture/m3-design.md`](docs/architecture/m3-design.md) (§11 product decisions; §4–§6 record the changes made after review). Domain/engine, ingest/webhook, Twitch and frontend were reviewed independently; every High and Medium finding was fixed with a regression test. Browser QA against the real stack with a fake Twitch (`make dev-twitch`) passed all stories; a re-check after the fixes passed all 13 QA bugs and the *Done when*: p50 33 ms, p90 71 ms, max 764 ms from redemption to board; Send again, Resend, Burst 1,000 and SIGKILL mid-burst never double-count, and rows of a killed worker are delivered within about 30–45 s.
+- Product decisions: no holding — a redemption with no live auction, or over the 10,000-bid cap, is refunded at once (replaces ADR-0007's hold default); removing channel-point bids (one bid, a lot, clear, load/import replace) asks each time "Refund points" or "Remove without refund", neither undoable; not Affiliate → refused, nothing stored; default auto-add *When matches*; listening paused hides the rewards; default rewards "Auction" 100/500/1,000/5,000 bound to the timer; only the login account can be connected; end dialog opens with "Accept all" preselected.
+- Follow-ups:
+  - Check against real Twitch with an Affiliate channel and a public HTTPS callback: the full flow, and whether revoking a replaced grant cascades to the new one (m3-design §5.2).
+  - Low bugs from the QA re-check (`.worktrees/handover/m3-qa-recheck.md` is local only): QA-14 aborted integration requests log ERROR and answer 503; QA-15 the history page's refetches can hit the rate limit, and a 429 hides the banner; QA-16 focus lands outside the winner dialog after "End the auction" on `/wheel`.
+  - Queue order is not guaranteed to be arrival order under concurrent delivery (documented in m3-design).
+  - Stage 2: `integrations` / `redemptions` user messages are published in-process; they need the Valkey fan-out once there is more than one instance.
+  - The 12-month `bid_texts` retention job (ADR-0013) still doesn't exist (M5-10).
+  - `DB_MAX_CONNS` default is now 20; job workers and webhook in-flight scale from it.
 
 Notes from the M1 code review: paid bids must arrive with `source ≠ manual` and the integration actor (their arrival is never undoable — implemented); `/webhooks/` needs its own rate limiter after the EventSub signature check (m1-design §12.1).
 

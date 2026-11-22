@@ -28,6 +28,8 @@ type mem struct {
 	client dto.AuctionState
 	user   string
 	self   string // the user's manual participant
+	intake auction.IntakeRules
+	actor  *auction.Actor // nil: the streamer
 }
 
 func newMem(t testing.TB, ents auction.Entitlements) *mem {
@@ -60,9 +62,13 @@ func (m *mem) newID() string {
 }
 
 func (m *mem) ctx() auction.DecideContext {
+	actor := streamerActor(m.user)
+	if m.actor != nil {
+		actor = *m.actor
+	}
 	return auction.DecideContext{
-		Now: m.now, Actor: streamerActor(m.user), Rules: m.rules, ActorParticipantID: m.self,
-		Log: m.log, NewID: m.newID, Wheel: m.wheel, Random: m.random,
+		Now: m.now, Actor: actor, Rules: m.rules, ActorParticipantID: m.self,
+		Log: m.log, NewID: m.newID, Wheel: m.wheel, Random: m.random, Intake: m.intake,
 	}
 }
 

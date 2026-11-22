@@ -1,6 +1,6 @@
 /**
  * The streamer's server-side settings (M1 design §8.1): timer rules, auction display,
- * custom auction types and the wheel (M2 design §7.2). Loaded once, refetched when another tab or browser changes them (the
+ * custom auction types, the wheel (M2 design §7.2) and how bids arrive (M3 design §7.2). Loaded once, refetched when another tab or browser changes them (the
  * `settings` realtime message), saved with optimistic concurrency on `version`.
  */
 import { defineStore } from 'pinia'
@@ -35,6 +35,8 @@ export function defaultSettings(): Settings {
       dividing: 1,
       centerImage: { kind: 'builtin', builtin: 'logo' },
     },
+    // M3-04 (m3-design §7.2, decided): match a lot by name, else wait in the queue.
+    bids: { autoAdd: 'whenMatches', nameFrom: 'message' },
   }
 }
 

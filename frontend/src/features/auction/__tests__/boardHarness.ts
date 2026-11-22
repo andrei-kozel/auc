@@ -45,6 +45,8 @@ export async function mountBoard(
     settings?: Partial<Settings>
     routes?: Record<string, Handler>
     locale?: 'en' | 'ru'
+    /** Attach to the document (focus tests). */
+    attach?: boolean
   } = {},
 ) {
   const state = options.state ?? sampleState()
@@ -60,7 +62,11 @@ export async function mountBoard(
     },
     ...options.routes,
   })
-  const mounted = await mountView(AuctionBoardView, '/', { me, locale: options.locale })
+  const mounted = await mountView(AuctionBoardView, '/', {
+    me,
+    locale: options.locale,
+    attach: options.attach,
+  })
   mountedBoards.push(mounted.wrapper)
   await flushPromises()
   fake.snapshot(state.auction.id, state)

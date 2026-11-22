@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AIconButton, AInput, APopover } from '@/shared/ui'
 import type { Lot } from '@/shared/api/contract'
@@ -8,6 +8,8 @@ import { useSettingsStore } from '@/features/settings/store'
 import { useFormat } from '@/shared/i18n/format'
 import { CodeConflict } from '@/shared/api/generated/dto'
 import { checkAmount } from '../amountInput'
+import { paidCountOf } from '../paidBids'
+import { usePaidRemoval } from '../usePaidRemoval'
 
 /** Per-lot menu: add cost, set total, bids, merge, delete (M1-02, M1-06). */
 const props = defineProps<{ lot: Lot }>()
@@ -19,6 +21,8 @@ const settings = useSettingsStore()
 const addCost = useCommand()
 const setAmount = useCommand()
 const remove = useCommand()
+const removal = usePaidRemoval(remove)
+const menuButton = ref<InstanceType<typeof AIconButton>>()
 
 const open = ref(false)
 const cost = ref('')
@@ -60,11 +64,35 @@ async function submitTotal(close: () => void) {
 }
 
 async function deleteLot(close: () => void) {
+  const lotId = props.lot.id
+  // Channel-point bids in the lot: the paid-bids dialog is the confirmation (M3-05).
+  if (paidCountOf(props.lot) > 0) {
+    close()
+    // The dialog returns focus to what was focused when it opened: make that this row's menu
+    // button (not the menu item that is going away), so focus recovery of the lot table moves it
+    // to the next row once this one is deleted (review N5).
+    await nextTick()
+    ;(menuButton.value?.$el as HTMLElement | undefined)?.focus()
+    await removal.remove(
+      'lot.delete',
+      { lotId },
+      { kind: 'lot', lotId },
+      { lotName: props.lot.name },
+    )
+    return
+  }
   if (!confirming.value) {
     confirming.value = true
     return
   }
-  if (await remove.run('lot.delete', { lotId: props.lot.id })) close()
+  // A paid bid may have arrived since: the server then asks for the choice and the dialog opens.
+  const outcome = await removal.remove(
+    'lot.delete',
+    { lotId },
+    { kind: 'lot', lotId },
+    { lotName: props.lot.name },
+  )
+  if (outcome.status !== 'failed') close()
 }
 
 function pick(close: () => void, event: 'bids' | 'merge') {
@@ -83,6 +111,7 @@ function pick(close: () => void, event: 'bids' | 'merge') {
   >
     <template #trigger="{ toggle, triggerProps }">
       <AIconButton
+        ref="menuButton"
         icon="sliders"
         variant="ghost"
         size="sm"

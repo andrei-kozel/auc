@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { AAvatar, AIcon, ALogo, type IconName } from '@/shared/ui'
 import { useAuthStore } from '@/features/auth/store'
+import ReauthBanner from '@/features/integrations/components/ReauthBanner.vue'
 
 /**
  * Page frame for signed-in pages: the navigation rail from the board design and a main area.
@@ -19,6 +20,7 @@ const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
   { to: '/', icon: 'gavel', key: 'nav.board', exact: true },
   { to: '/wheel', icon: 'target', key: 'nav.wheel' },
   { to: '/history', icon: 'clock', key: 'nav.history' },
+  { to: '/redemptions', icon: 'coins', key: 'nav.redemptions' },
 ]
 </script>
 
@@ -80,6 +82,9 @@ const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
       </ul>
     </nav>
     <main class="shell__main" :class="{ 'shell__main--wide': wide }">
+      <div class="shell__notices">
+        <ReauthBanner />
+      </div>
       <slot />
     </main>
   </div>
@@ -172,6 +177,10 @@ const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
   margin: 0 auto;
 }
 
+.shell__notices:not(:empty) {
+  margin-bottom: var(--space-4);
+}
+
 .shell__main--wide {
   max-width: none;
 }
@@ -192,6 +201,31 @@ const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
 
   .shell__group {
     flex-direction: row;
+  }
+
+  /* In the column layout auto margins would stop main from stretching, so it grew to its
+     content (a wide table) and the page scrolled sideways (QA-6). Wide content scrolls inside
+     its own container instead. */
+  .shell__main {
+    width: 100%;
+    margin: 0;
+  }
+}
+
+/* The rail as a top bar: six destinations must fit 360 px (QA-6). */
+@media (max-width: 480px) {
+  .shell__rail {
+    gap: var(--space-2);
+    padding: var(--space-1-5) var(--space-2);
+  }
+
+  .shell__group {
+    gap: var(--space-1);
+  }
+
+  .shell__link {
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
   }
 }
 </style>

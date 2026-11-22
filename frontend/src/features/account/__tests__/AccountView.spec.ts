@@ -39,7 +39,9 @@ describe('AccountView', () => {
     const { wrapper, router, auth } = await mountView(AccountView, '/', { me })
     await wrapper.get(`[data-test="${button}"]`).trigger('click')
     await flushPromises()
-    expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([`POST ${path}`])
+    // The shell also loads the integration status (M3 reconnect banner); only writes matter here.
+    const writes = requests.filter((r) => r.method !== 'GET')
+    expect(writes.map((r) => `${r.method} ${r.url}`)).toEqual([`POST ${path}`])
     expect(auth.status).toBe('anonymous')
     expect(router.currentRoute.value.path).toBe('/login')
   })

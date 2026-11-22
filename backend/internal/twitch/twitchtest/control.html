@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fake Twitch</title>
+<style>
+  :root { color-scheme: light dark; --b: #8884; --accent: #9147ff; }
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; max-width: 1200px; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 20px 0 6px; }
+  .muted { opacity: .7; } .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
+  table { border-collapse: collapse; width: 100%; } td, th { border-bottom: 1px solid var(--b); padding: 3px 6px; text-align: left; vertical-align: top; }
+  th { font-weight: 600; } code { font-size: 12px; }
+  button { cursor: pointer; padding: 2px 8px; } input, select { padding: 2px 4px; }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: middle; }
+  #msg { position: sticky; top: 0; background: var(--accent); color: #fff; padding: 4px 8px; display: none; border-radius: 4px; }
+  .log { max-height: 320px; overflow: auto; font: 12px ui-monospace, monospace; }
+  .log div { border-bottom: 1px solid var(--b); white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+<div id="msg"></div>
+<h1>Fake Twitch</h1>
+<div class="muted">Development only. OAuth/OIDC at this origin, Helix under <code>/helix</code>, JSON control API under <code>/_control/</code>.</div>
+
+<h2>Accounts and consent</h2>
+<div class="row">
+  Login account <select id="loginUser"></select>
+  Channel authorised on connect <select id="channelUser"></select>
+  <label><input type="checkbox" id="affiliate"> channel is Affiliate</label>
+  Scopes granted <select id="scopes">
+    <option value="">as asked</option>
+    <option value="channel:read:redemptions">only channel:read:redemptions</option>
+    <option value="channel:manage:redemptions">only channel:manage:redemptions</option>
+  </select>
+  <button onclick="settings({denyNext:true})">Deny next consent</button>
+  <span id="denyState" class="muted"></span>
+</div>
+<div class="row">
+  <button onclick="act('revoke',{})">Revoke authorization</button>
+  <button onclick="act('fail-webhooks',{})">Fail webhooks</button>
+  <button onclick="act('expire-tokens',{})">Expire access tokens</button>
+</div>
+
+<h2>Rewards</h2>
+<div class="row">Viewer <input id="viewer" value="Viewer" size="12"> Text <input id="input" value="" size="24">
+  <label><input type="checkbox" id="force"> force (redeem paused/disabled)</label>
+  Burst <input id="burstN" type="number" value="20" min="1" max="1000" style="width:5em"></div>
+<table><thead><tr><th>Title</th><th>Cost</th><th>Colour</th><th>Enabled</th><th>Paused</th><th>Owner</th><th></th></tr></thead><tbody id="rewards"></tbody></table>
+<div class="row">Another app's reward: title <input id="foreignTitle" size="20"> cost <input id="foreignCost" type="number" value="100" style="width:7em">
+  <button onclick="act('create-foreign-reward',{title:val('foreignTitle'),cost:+val('foreignCost')})">Create</button></div>
+
+<h2>Redemptions <span class="muted">(newest first)</span></h2>
+<table><thead><tr><th>Time</th><th>Viewer</th><th>Reward</th><th>Text</th><th>Status</th><th></th></tr></thead><tbody id="redemptions"></tbody></table>
+
+<h2>EventSub subscriptions</h2>
+<table><thead><tr><th>Type</th><th>Condition</th><th>Status</th><th>Callback</th></tr></thead><tbody id="subs"></tbody></table>
+
+<h2>Helix and OAuth calls</h2>
+<div class="log" id="calls"></div>
+<h2>Webhook deliveries</h2>
+<div class="log" id="deliveries"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const val = id => $(id).value;
+let state = null;
+function flash(t) { const m = $('msg'); m.textContent = t; m.style.display = 'block'; clearTimeout(flash.t); flash.t = setTimeout(() => m.style.display = 'none', 3000); }
+async function act(path, body) {
+  const r = await fetch('/_control/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) flash(j.error || r.statusText); else flash(path + ' ok');
+  refresh();
+  return j;
+}
+function settings(b) { return act('settings', b); }
+function cell(tr, text) { const td = document.createElement('td'); td.textContent = text; tr.appendChild(td); return td; }
+function btn(td, label, fn) { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; td.appendChild(b); td.append(' '); }
+function fillSelect(sel, users, current, onchange) {
+  if (sel.dataset.filled !== String(users.length)) {
+    sel.replaceChildren(...users.map(u => { const o = document.createElement('option'); o.value = u.id; o.textContent = u.displayName + ' (' + u.id + ')'; return o; }));
+    sel.dataset.filled = String(users.length);
+    sel.onchange = onchange;
+  }
+  if (document.activeElement !== sel) sel.value = current;
+}
+async function refresh() {
+  state = await (await fetch('/_control/state')).json();
+  fillSelect($('loginUser'), state.users, state.loginUser, e => settings({loginUser: e.target.value}));
+  fillSelect($('channelUser'), state.users, state.channelUser, e => settings({channelUser: e.target.value}));
+  const ch = state.users.find(u => u.id === state.channelUser);
+  $('affiliate').checked = !!(ch && ch.affiliate);
+  $('affiliate').onchange = e => settings({affiliate: e.target.checked});
+  if (document.activeElement !== $('scopes')) $('scopes').value = (state.grantScopes || []).join(' ');
+  $('scopes').onchange = e => settings({scopes: e.target.value ? [e.target.value] : []});
+  $('denyState').textContent = state.denyNext ? 'next consent will be denied' : '';
+
+  const rw = $('rewards'); rw.replaceChildren();
+  for (const r of state.rewards || []) {
+    const tr = document.createElement('tr');
+    cell(tr, r.title); cell(tr, r.cost);
+    const c = cell(tr, ' ' + r.background_color); const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = r.background_color; c.prepend(sw);
+    cell(tr, r.is_enabled ? 'yes' : 'no (hidden)'); cell(tr, r.is_paused ? 'paused' : 'no');
+    cell(tr, r.owner_client_id === state.clientId ? 'this app' : 'another app');
+    const td = cell(tr, '');
+    btn(td, 'Redeem', () => act('redeem', {rewardId: r.id, userName: val('viewer'), userInput: val('input'), force: $('force').checked}));
+    btn(td, 'Burst', () => act('burst', {rewardId: r.id, count: +val('burstN'), userInput: val('input')}));
+    btn(td, 'Edit', () => {
+      const title = prompt('Title', r.title); if (title === null) return;
+      const cost = prompt('Cost', r.cost); if (cost === null) return;
+      const color = prompt('Colour (#RRGGBB)', r.background_color); if (color === null) return;
+      act('edit-reward', {rewardId: r.id, title, cost: +cost, color});
+    });
+    btn(td, r.is_paused ? 'Unpause' : 'Pause', () => act('edit-reward', {rewardId: r.id, isPaused: !r.is_paused}));
+    btn(td, 'Delete on Twitch', () => confirm('Delete "' + r.title + '" on Twitch?') && act('delete-reward', {rewardId: r.id}));
+    rw.appendChild(tr);
+  }
+  const rd = $('redemptions'); rd.replaceChildren();
+  for (const x of state.redemptions || []) {
+    const tr = document.createElement('tr');
+    cell(tr, new Date(x.redeemed_at).toLocaleTimeString()); cell(tr, x.user_name); cell(tr, x.reward_title + ' (' + x.cost + ')');
+    cell(tr, x.user_input); cell(tr, x.status);
+    const td = cell(tr, '');
+    btn(td, 'Send again', () => act('send-again', {redemptionId: x.id}));
+    btn(td, 'Resend', () => act('resend', {redemptionId: x.id}));
+    if (x.status === 'UNFULFILLED') {
+      btn(td, 'Cancel on Twitch', () => act('cancel', {redemptionId: x.id}));
+      btn(td, 'Accept on Twitch', () => act('accept', {redemptionId: x.id}));
+    }
+    rd.appendChild(tr);
+  }
+  const sb = $('subs'); sb.replaceChildren();
+  for (const s of state.subscriptions || []) {
+    const tr = document.createElement('tr');
+    cell(tr, s.type); cell(tr, JSON.stringify(s.condition)); cell(tr, s.status); cell(tr, s.transport.callback);
+    sb.appendChild(tr);
+  }
+  const log = await (await fetch('/_control/log')).json();
+  const render = (el, items, fmt) => { el.replaceChildren(...items.slice(-300).reverse().map(i => { const d = document.createElement('div'); d.textContent = fmt(i); return d; })); };
+  render($('calls'), log.calls || [], c => new Date(c.at).toLocaleTimeString() + '  ' + c.status + '  ' + c.method + ' ' + c.path + (c.query ? '?' + c.query : '') + (c.body ? '\n    ' + c.body : ''));
+  render($('deliveries'), log.deliveries || [], d => new Date(d.at).toLocaleTimeString() + '  ' + (d.status || 'ERR') + '  ' + d.type + ' ' + d.subType + '  ' + d.messageId + (d.error ? '  ' + d.error : ''));
+}
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>

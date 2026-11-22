@@ -187,7 +187,8 @@ export interface ErrorBody {
   limit?: string;
   /**
    * Count is the number of pending bids that block ending the auction or spinning the
-   * wheel (queue_not_empty).
+   * wheel (queue_not_empty), of paid redemptions a removal affects (paid_choice_required),
+   * or of unsettled redemptions that block a disconnect (unsettled_redemptions).
    */
   count?: number /* int */;
 }
@@ -308,6 +309,22 @@ export const CodeSaveNameTaken = "save_name_taken"; // 409
  */
 export const CodeSaveReadonly = "save_readonly"; // 403: autosave and safety slots
 /**
+ * Integrations and redemptions (docs/architecture/m3-design.md §7.2).
+ */
+export const CodeNotConnected = "not_connected"; // 409: no Twitch connection
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeUnsettledRedemptions = "unsettled_redemptions"; // 409, with Count: disconnect without force
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeNotEnded = "not_ended"; // 409: settling redemptions of a live auction
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodePaidChoiceRequired = "paid_choice_required"; // 409, with Count: say refund or accept for the paid bids
+/**
  * Limit names in ErrorBody.Limit.
  */
 export const LimitBids = "bids";
@@ -326,6 +343,123 @@ export interface Health {
   status: string; // ok, ready, draining, unavailable
   version: string;
   instance?: string;
+}
+
+//////////
+// source: integrations.go
+
+/**
+ * Integration statuses.
+ */
+export const IntegrationActive = "active"; // tokens valid, subscriptions enabled, listening
+/**
+ * Integration statuses.
+ */
+export const IntegrationPaused = "paused"; // listening switched off; rewards hidden
+/**
+ * Integration statuses.
+ */
+export const IntegrationReconnecting = "reconnecting"; // setting up, resubscribing, or Twitch failing transiently
+/**
+ * Integration statuses.
+ */
+export const IntegrationError = "error"; // persistent failure, see ErrorCode
+/**
+ * Integration statuses.
+ */
+export const IntegrationNeedsReauth = "needs_reauth"; // token revoked or invalid, or scopes missing
+/**
+ * ProviderTwitch is the provider of Twitch channel points.
+ */
+export const ProviderTwitch = "twitch";
+/**
+ * Integration is one provider connection. A provider that is not connected has only
+ * Provider, Connected=false, Listening and Version.
+ */
+export interface Integration {
+  provider: string; // twitch
+  connected: boolean;
+  status?: string; // active|paused|reconnecting|error|needs_reauth
+  errorCode?: string; // see m3-design §5.3
+  login?: string; // the channel login
+  listening: boolean;
+  version: number /* int */;
+  unsettled: number /* int */; // open redemptions of ended auctions
+  connectedAt?: string /* RFC 3339 */;
+}
+/**
+ * IntegrationList is GET /api/v1/integrations: always one twitch item.
+ */
+export interface IntegrationList {
+  items: Integration[];
+}
+/**
+ * ListeningRequest is PUT /api/v1/integrations/twitch/listening.
+ */
+export interface ListeningRequest {
+  listening: boolean;
+}
+/**
+ * Twitch reward states.
+ */
+export const RewardPending = "pending"; // not yet applied on Twitch
+/**
+ * Twitch reward states.
+ */
+export const RewardOK = "ok"; // matches Twitch
+/**
+ * Twitch reward states.
+ */
+export const RewardError = "error"; // Twitch refused it, see ErrorCode
+/**
+ * Twitch reward states.
+ */
+export const RewardMissing = "missing"; // deleted on Twitch; Save recreates it
+/**
+ * Twitch reward states.
+ */
+export const RewardRetiring = "retiring"; // removed from the set, disabled until its redemptions are settled
+/**
+ * TwitchRewards is the reward set (GET/PUT /api/v1/integrations/twitch/rewards).
+ */
+export interface TwitchRewards {
+  version: number /* int */;
+  prefix: string;
+  inputRequired: boolean;
+  prompt: string;
+  bindToTimer: boolean;
+  rewards: TwitchReward[];
+}
+/**
+ * TwitchReward is one reward of the set as last applied to Twitch.
+ */
+export interface TwitchReward {
+  cost: number /* int64 */;
+  color: string; // #RRGGBB
+  title: string;
+  state: string; // pending|ok|error|missing|retiring
+  errorCode?: string;
+  enabled: boolean; // as last seen on Twitch
+  paused: boolean;
+}
+/**
+ * TwitchRewardsWrite is the body of PUT /api/v1/integrations/twitch/rewards. Version is the
+ * version the client read; a stale one is a 409 conflict with the current one in Seq.
+ */
+export interface TwitchRewardsWrite {
+  version: number /* int */;
+  prefix: string;
+  inputRequired: boolean;
+  prompt: string;
+  bindToTimer: boolean;
+  rewards: TwitchRewardSpec[]; // 1..20, order = position
+}
+/**
+ * TwitchRewardSpec is one reward of a TwitchRewardsWrite.
+ */
+export interface TwitchRewardSpec {
+  cost: number /* int64 */; // 1..10⁹, distinct
+  color: string; // #RRGGBB
 }
 
 //////////
@@ -445,6 +579,11 @@ export interface Bid {
   createdAt: string /* RFC 3339 */;
   placedBy: string; // "auto" or a user id
   splitGroupId?: string;
+  /**
+   * RedemptionID is the inbox id of a paid bid, on every part of a split bid: the parts of
+   * one redemption leave the auction together (docs/architecture/m3-design.md §2.2).
+   */
+  redemptionId?: string;
 }
 /**
  * LiveEvent is one committed event as ops. A WebSocket `events` frame carries the events of
@@ -536,6 +675,218 @@ export interface Op {
   state?: AuctionState; // reset
   spin?: Spin; // spin
   current?: boolean; // spin.current
+}
+
+//////////
+// source: redemptions.go
+
+/**
+ * Inbox row states (Redemption.State).
+ */
+export const RedemptionPending = "pending"; // not yet delivered
+/**
+ * Inbox row states (Redemption.State).
+ */
+export const RedemptionDelivered = "delivered"; // a bid of an auction
+/**
+ * Inbox row states (Redemption.State).
+ */
+export const RedemptionDropped = "dropped"; // never reached an auction; refunded, see Reason
+/**
+ * Reasons of a dropped row (Redemption.Reason).
+ */
+export const DropNoAuction = "no_auction"; // no live auction when it arrived
+/**
+ * Reasons of a dropped row (Redemption.Reason).
+ */
+export const DropCap = "cap"; // the auction was at its bid cap
+/**
+ * Reasons of a dropped row (Redemption.Reason).
+ */
+export const DropCanceled = "canceled"; // canceled on Twitch before delivery
+/**
+ * Reasons of a dropped row (Redemption.Reason).
+ */
+export const DropRejected = "rejected"; // the auction refused it for good (e.g. a bid with that id exists)
+/**
+ * Redemption statuses at the provider (Redemption.Status, Redemption.Wanted).
+ */
+export const StatusUnfulfilled = "unfulfilled";
+/**
+ * Redemption statuses at the provider (Redemption.Status, Redemption.Wanted).
+ */
+export const StatusFulfilled = "fulfilled"; // accepted: the points stay spent
+/**
+ * Redemption statuses at the provider (Redemption.Status, Redemption.Wanted).
+ */
+export const StatusCanceled = "canceled"; // refunded
+/**
+ * Redemption statuses at the provider (Redemption.Status, Redemption.Wanted).
+ */
+export const StatusUnknown = "unknown";
+/**
+ * Redemption is one incoming paid bid.
+ */
+export interface Redemption {
+  id: string; // inbox id = the bid's id
+  source: string;
+  nickname: string;
+  message?: string;
+  amount: number /* int64 */;
+  receivedAt: string /* RFC 3339 */;
+  state: string; // pending|delivered|dropped
+  reason?: string; // dropped: no_auction|cap|canceled|rejected
+  auctionId?: string;
+  auctionName?: string;
+  status: string; // unfulfilled|fulfilled|canceled|unknown
+  wanted?: string; // fulfilled|canceled: a change in progress
+  statusError?: string;
+}
+/**
+ * Views of GET /api/v1/redemptions.
+ */
+export const RedemptionViewUnsettled = "unsettled"; // delivered to an ended auction, unfulfilled, nothing in progress
+/**
+ * Views of GET /api/v1/redemptions.
+ */
+export const RedemptionViewRecent = "recent"; // every row, newest first
+/**
+ * RedemptionList is a page of GET /api/v1/redemptions (≤ 50 rows, keyset by NextCursor).
+ */
+export interface RedemptionList {
+  items: Redemption[];
+  nextCursor?: string;
+  unsettled: number /* int */;
+}
+/**
+ * Redemption actions.
+ */
+export const RedemptionAccept = "accept";
+/**
+ * Redemption actions.
+ */
+export const RedemptionRefund = "refund";
+/**
+ * RedemptionAction is POST /api/v1/redemptions/actions.
+ */
+export interface RedemptionAction {
+  action: string; // accept|refund
+  ids: string[]; // 1..500 inbox ids
+}
+/**
+ * Reasons a row of a RedemptionAction was skipped.
+ */
+export const SkipNotFound = "not_found";
+/**
+ * Reasons a row of a RedemptionAction was skipped.
+ */
+export const SkipSettled = "settled";
+/**
+ * Reasons a row of a RedemptionAction was skipped.
+ */
+export const SkipInProgress = "in_progress";
+/**
+ * Reasons a row of a RedemptionAction was skipped.
+ */
+export const SkipLiveAuction = "live_auction"; // accept a bid of the live auction: it is accepted at the end
+/**
+ * Reasons a row of a RedemptionAction was skipped.
+ */
+export const SkipFailed = "failed"; // a live refund failed part way, see RedemptionActionResult.Error
+/**
+ * RedemptionActionResult counts what a RedemptionAction changed. Error is set when a refund
+ * of live bids failed part way: the response is still 200 with what was committed, and the
+ * ids that were not refunded are skipped with reason failed. It is an ErrorBody code.
+ */
+export interface RedemptionActionResult {
+  accepted: number /* int */;
+  refunded: number /* int */;
+  skipped: RedemptionSkip[];
+  error?: string;
+}
+/**
+ * RedemptionSkip is a row a RedemptionAction did not change.
+ */
+export interface RedemptionSkip {
+  id: string;
+  reason: string; // not_found|settled|in_progress|live_auction|failed
+}
+/**
+ * Settle groups of a SettlePreview.
+ */
+export const SettleGroupWinner = "winner"; // a part in the winner lot
+/**
+ * Settle groups of a SettlePreview.
+ */
+export const SettleGroupFirst = "first"; // a part in a lot with the top effective total, not the winner
+/**
+ * Settle groups of a SettlePreview.
+ */
+export const SettleGroupOther = "other";
+/**
+ * SettlePreview is GET /api/v1/auctions/{id}/redemptions: the open redemptions of an ended
+ * auction, grouped for the end dialog. Count is all open rows; at most Limit are settled per
+ * request. Modes has one entry per settle mode with exactly what it would accept and refund.
+ */
+export interface SettlePreview {
+  auctionId: string;
+  count: number /* int */;
+  limit: number /* int */;
+  hasWinner: boolean;
+  groups: SettleGroupSummary[];
+  modes: SettleModeSummary[];
+}
+/**
+ * SettleModeSummary is what one settle mode would do to all Count rows, computed from the
+ * same per-redemption flags as the settle request (split parts included).
+ * refundAllExceptWinner is refused when HasWinner is false.
+ */
+export interface SettleModeSummary {
+  mode: string;
+  accepted: number /* int */;
+  acceptedAmount: number /* int64 */;
+  refunded: number /* int */;
+  refundedAmount: number /* int64 */;
+}
+/**
+ * SettleGroupSummary is one group of a SettlePreview.
+ */
+export interface SettleGroupSummary {
+  group: string; // winner|first|other
+  count: number /* int */;
+  amount: number /* int64 */;
+  topNickname?: string;
+  topAmount?: number /* int64 */;
+}
+/**
+ * Settle modes.
+ */
+export const SettleAcceptAll = "acceptAll";
+/**
+ * Settle modes.
+ */
+export const SettleRefundAll = "refundAll";
+/**
+ * Settle modes.
+ */
+export const SettleRefundAllExceptWinner = "refundAllExceptWinner"; // 400 when the auction ended without a winner
+/**
+ * Settle modes.
+ */
+export const SettleRefundAllExceptFirst = "refundAllExceptFirst";
+/**
+ * SettleRequest is POST /api/v1/auctions/{id}/redemptions/settle.
+ */
+export interface SettleRequest {
+  mode: string; // acceptAll|refundAll|refundAllExceptWinner|refundAllExceptFirst
+}
+/**
+ * SettleResult counts what a settle request changed; Remaining rows need another request.
+ */
+export interface SettleResult {
+  accepted: number /* int */;
+  refunded: number /* int */;
+  remaining: number /* int */;
 }
 
 //////////
@@ -631,6 +982,11 @@ export interface Settings {
   display: DisplaySettings;
   auctionTypes: CustomAuctionType[]; // ≤ 20
   wheel: WheelSettings;
+  /**
+   * Bids decides what happens to an integration's bid when it arrives (m3-design §2.2).
+   * A PUT without it keeps the stored section, as for Wheel.
+   */
+  bids: BidsSettings;
 }
 /**
  * TimerSettings drive the auction timer. Durations are in milliseconds.
@@ -715,6 +1071,35 @@ export interface CenterImage {
   kind: string; // none | builtin | url, default builtin
   builtin?: string; // logo | star | crown | gift | trophy | dice, default logo
   url?: string; // kind url: https, ≤ 2048 characters
+}
+/**
+ * Auto-add strategies of BidsSettings.AutoAdd.
+ */
+export const AutoAddAlways = "always"; // join the lot with the same name, or create one
+/**
+ * Auto-add strategies of BidsSettings.AutoAdd.
+ */
+export const AutoAddWhenMatches = "whenMatches"; // join the lot with the same name, else the queue
+/**
+ * Auto-add strategies of BidsSettings.AutoAdd.
+ */
+export const AutoAddNever = "never"; // always the queue
+/**
+ * Name sources of BidsSettings.NameFrom.
+ */
+export const NameFromMessage = "message"; // the viewer's text
+/**
+ * Name sources of BidsSettings.NameFrom.
+ */
+export const NameFromUsername = "username"; // the viewer's display name
+/**
+ * BidsSettings are the intake rules for bids from integrations (docs/architecture/m3-design.md
+ * §2.2, §7.2). Redemptions that arrive with no live auction are always refunded; there is no
+ * setting for that.
+ */
+export interface BidsSettings {
+  autoAdd: string; // always | whenMatches | never, default whenMatches
+  nameFrom: string; // message | username, default message
 }
 
 //////////

@@ -8,6 +8,7 @@ import { CodeQueueNotEmpty } from '@/shared/api/generated/dto'
 import { CodeSpinStale, type Spin } from '@/shared/api/contract'
 import { useAuctionStore } from '@/features/auction/store'
 import { useCommand } from '@/features/auction/useCommand'
+import { useSettleStore } from '@/features/redemptions/settle'
 import { percentOf } from '../model'
 
 /**
@@ -69,6 +70,9 @@ async function confirm() {
   if (!result) return
   open.value = false
   toast.show({ message: t('confirmWinner.done', { name: props.name }), tone: 'success' })
+  // Open channel-point redemptions: offer to settle them now (M3-05).
+  const auctionId = store.current?.id
+  if (auctionId) void useSettleStore().offer({ auctionId })
 }
 
 function respin() {

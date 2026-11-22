@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
-import { ABanner, AButton, AChip, ASkeleton, ATable, ATd, ATh, ATr } from '@/shared/ui'
+import { ABanner, AButton, AChip, ASkeleton, ATable, ATd, ATh, ATr, useToast } from '@/shared/ui'
 import { api, isApiError } from '@/shared/api/http'
 import { CodeAuctionNotFound, type AuctionState, type Lot } from '@/shared/api/contract'
 import { CodeNotFound } from '@/shared/api/generated/dto'
@@ -15,6 +15,10 @@ import { auctionTypeLabel, chipType, lotTypeLabel } from '@/features/auction/auc
 import { chanceOf, sumEffective, tableOf, visibleLots } from '@/features/auction/derive'
 import { downloadText, lotsFileName, toLotsFile } from '@/features/auction/lotsFile'
 import { winnerChances } from './winnerFacts'
+import { getRealtimeClient, onRedemptions } from '@/shared/api/ws'
+import { createReloader } from '@/shared/lib/reloader'
+import { redemptionsApi } from '@/features/redemptions/api'
+import { useSettleStore } from '@/features/redemptions/settle'
 
 /** /history/:id — the final, read-only table of one auction (M1-08). */
 const props = defineProps<{ id: string }>()
@@ -86,7 +90,61 @@ watch(
   { immediate: true },
 )
 
+// ── open channel-point redemptions of this auction (M3-05: "N unsettled → Settle") ──
+const unsettled = ref(0)
+const settle = useSettleStore()
+const toast = useToast()
+
+/** Ended auctions only; one request in flight, throttled for message bursts (review M4, L1). */
+const unsettledLoader = createReloader(
+  async () => {
+    const id = props.id
+    if (meta.value?.status !== 'ended' || meta.value.id !== id) return { id, count: 0 }
+    try {
+      return { id, count: (await redemptionsApi.preview(id)).count }
+    } catch {
+      // Unknown (offline, no Twitch history): show nothing rather than a guess.
+      return { id, count: 0 }
+    }
+  },
+  ({ id, count }) => {
+    if (props.id === id) unsettled.value = count
+  },
+)
+
+watch(
+  () => [meta.value?.id, meta.value?.status],
+  () => void unsettledLoader.load().catch(() => {}),
+)
+
+// The settle dialog closed (settled, or dismissed): the count may have changed.
+watch(
+  () => settle.open,
+  (open, was) => {
+    if (was && !open) void unsettledLoader.load().catch(() => {})
+  },
+)
+
+async function openSettle() {
+  const anything = await settle.show({ auctionId: props.id })
+  if (!anything) {
+    unsettled.value = 0
+    toast.show({ message: t('settleRedemptions.nothingLeft'), tone: 'success' })
+  }
+}
+
+/** `redemptions` messages arrive over the socket: hold it while this page is open. */
+let stopRedemptions: (() => void) | undefined
+let releaseSocket: (() => void) | undefined
+onMounted(() => {
+  releaseSocket = getRealtimeClient().hold()
+  stopRedemptions = onRedemptions(() => unsettledLoader.schedule())
+})
+
 onBeforeUnmount(() => {
+  stopRedemptions?.()
+  releaseSocket?.()
+  unsettledLoader.dispose()
   request?.abort()
   request = undefined
 })
@@ -198,6 +256,17 @@ function chanceText(lot: Lot): string {
               }}</span>
             </template>
             <template v-else-if="!hideAmounts"> · {{ t('history.chanceUnknown') }}</template>
+          </template>
+        </ABanner>
+
+        <ABanner v-if="unsettled > 0" tone="warning" icon="coins" data-test="result-unsettled">
+          <span class="a-num">{{
+            t('settleRedemptions.historyBanner', { n: fmt.num(unsettled) }, unsettled)
+          }}</span>
+          <template #actions>
+            <AButton variant="secondary" size="sm" data-test="result-settle" @click="openSettle">{{
+              t('settleRedemptions.historySettle')
+            }}</AButton>
           </template>
         </ABanner>
 

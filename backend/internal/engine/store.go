@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"auc/backend/internal/auction"
+	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/db"
 )
 
@@ -388,7 +389,34 @@ type commitBatch struct {
 	Summary                         *auction.Summary // set when the row changed
 	Autosave                        *autosave        // set when a Decision asked for it
 	Final                           *auction.Auction // set when the batch ended the auction
+	Consumed                        []consumedRow    // inbox rows this batch delivered (I1)
+	Redemptions                     []redemptionWrite
+	Result                          *commitResult // filled by a successful commit
 }
+
+// commitResult is what a commit reports back besides success.
+type commitResult struct {
+	Skipped map[string]string // redemption requests not applied as asked: inbox id → dto.Skip* reason
+}
+
+// consumedRow is an inbox row a batch delivered and the seq of its BidQueued.
+type consumedRow struct {
+	ID  string
+	Seq int64
+}
+
+// redemptionWrite is a Decision.Redemptions entry with the user who asked for it ("" for
+// none, e.g. the integration).
+type redemptionWrite struct {
+	InboxID string
+	Status  auction.RedemptionStatus
+	UserID  string
+	env     *envelope // the command that asked, for skipped requests
+}
+
+// errInboxConflict: an inbox row this batch would consume is no longer pending (a stale or
+// repeated delivery raced it); the batch is rolled back (m3-design §4.3).
+var errInboxConflict = errors.New("engine: inbox row already consumed")
 
 type autosave struct {
 	ID, Name, Type, TypeLabel string
@@ -409,20 +437,34 @@ func (s *store) commit(ctx context.Context, b commitBatch) error {
 		if err != nil {
 			return err
 		}
-		if err := insertEvents(ctx, tx, b.AuctionID, b.Events); err != nil {
-			if db.IsUniqueViolation(err, "") {
-				return errFenced // the (auction_id, seq) key: someone else wrote this seq
+		if len(b.Events) > 0 {
+			if err := insertEvents(ctx, tx, b.AuctionID, b.Events); err != nil {
+				if db.IsUniqueViolation(err, "") {
+					return errFenced // the (auction_id, seq) key: someone else wrote this seq
+				}
+				return err
 			}
+		}
+		if err := consumeInbox(ctx, tx, b); err != nil {
 			return err
 		}
+		// A delivered bid's text exists from ingest (auction_id NULL): the commit links it to
+		// the auction, once (m3-design §4.3).
 		for _, t := range b.Texts {
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO bid_texts (bid_id, streamer_id, auction_id, participant_id, message, received_at, expires_at)
 				VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $6::timestamptz + $7::interval)
-				ON CONFLICT (bid_id) DO NOTHING`,
+				ON CONFLICT (bid_id) DO UPDATE SET auction_id = EXCLUDED.auction_id WHERE bid_texts.auction_id IS NULL`,
 				t.BidID, b.StreamerID, b.AuctionID, t.ParticipantID, t.Message, t.ReceivedAt, textRetention); err != nil {
 				return fmt.Errorf("insert bid text: %w", err)
 			}
+		}
+		skipped, err := settleRedemptions(ctx, tx, b)
+		if err != nil {
+			return err
+		}
+		if b.Result != nil {
+			b.Result.Skipped = skipped
 		}
 		if b.Summary != nil {
 			if err := updateSummary(ctx, tx, *b.Summary); err != nil {
@@ -466,6 +508,119 @@ func (s *store) commit(ctx context.Context, b commitBatch) error {
 		}
 		return nil
 	})
+}
+
+// consumeInbox marks the inbox rows the batch delivered (I1). Every row must still be
+// pending for this streamer; a short count rolls the whole batch back (errInboxConflict).
+func consumeInbox(ctx context.Context, tx pgx.Tx, b commitBatch) error {
+	if len(b.Consumed) == 0 {
+		return nil
+	}
+	ids := make([]string, len(b.Consumed))
+	seqs := make([]int64, len(b.Consumed))
+	for i, c := range b.Consumed {
+		ids[i], seqs[i] = c.ID, c.Seq
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE inbox SET state = 'delivered', auction_id = $1, consumed_seq = c.seq, delivered_at = now()
+		  FROM unnest($2::uuid[], $3::bigint[]) AS c(id, seq)
+		 WHERE inbox.id = c.id AND inbox.streamer_id = $4 AND inbox.state = 'pending'`,
+		b.AuctionID, ids, seqs, b.StreamerID)
+	if err != nil {
+		return fmt.Errorf("consume inbox: %w", err)
+	}
+	if tag.RowsAffected() != int64(len(ids)) {
+		return errInboxConflict
+	}
+	return nil
+}
+
+// settleRedemptions writes the provider statuses the batch asks for (refund → canceled,
+// remove without refund → fulfilled). It is not count-guarded: a bid leaves the auction even
+// when its redemption cannot be settled as asked (m3-design §4.3). A row is written only when
+// it was delivered to this auction and no other status is wanted for it yet: a refund never
+// overrides an earlier "remove without refund" whose provider call is still pending, and never
+// touches rows of another auction. A redemption already settled at the provider keeps its
+// wanted status and is marked settled_on_twitch; "unknown" (not yet learned) is settled like
+// an open one. Requests that were not applied as asked are returned with the reason the
+// redemptions page shows (dto.SkipNotFound, dto.SkipInProgress, dto.SkipSettled).
+func settleRedemptions(ctx context.Context, tx pgx.Tx, b commitBatch) (map[string]string, error) {
+	if len(b.Redemptions) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, len(b.Redemptions))
+	statuses := make([]string, len(b.Redemptions))
+	users := make([]*string, len(b.Redemptions))
+	for i, r := range b.Redemptions {
+		ids[i], statuses[i], users[i] = r.InboxID, string(r.Status), nullIfEmpty(r.UserID)
+	}
+	rows, err := tx.Query(ctx, `
+		UPDATE inbox SET
+		       status_wanted       = CASE WHEN redemption_status IN ('unfulfilled', 'unknown') THEN r.status ELSE status_wanted END,
+		       status_error        = CASE WHEN redemption_status IN ('unfulfilled', 'unknown') OR redemption_status = r.status
+		                                  THEN status_error ELSE 'settled_on_twitch' END,
+		       status_requested_by = r.requested_by, status_requested_at = now()
+		  FROM unnest($1::uuid[], $2::text[], $3::uuid[]) AS r(id, status, requested_by)
+		 WHERE inbox.id = r.id AND inbox.streamer_id = $4 AND inbox.auction_id = $5 AND inbox.state = 'delivered'
+		   AND (inbox.status_wanted IS NULL OR inbox.status_wanted = r.status)
+		RETURNING inbox.id::text, inbox.redemption_status`,
+		ids, statuses, users, b.StreamerID, b.AuctionID)
+	if err != nil {
+		return nil, fmt.Errorf("settle redemptions: %w", err)
+	}
+	written := map[string]string{} // id → redemption_status
+	var id, status string
+	if _, err := pgx.ForEachRow(rows, []any{&id, &status}, func() error { written[id] = status; return nil }); err != nil {
+		return nil, fmt.Errorf("settle redemptions: %w", err)
+	}
+	skipped := map[string]string{}
+	var missing []string
+	for _, id := range ids {
+		st, ok := written[id]
+		switch {
+		case !ok:
+			missing = append(missing, id)
+		case st != "unfulfilled" && st != "unknown":
+			skipped[id] = dto.SkipSettled
+		}
+	}
+	if len(missing) == 0 {
+		return skipped, nil
+	}
+	// Why the others were not written: another auction, not delivered, or unknown → not
+	// found; another status already wanted → in progress.
+	for _, id := range missing {
+		skipped[id] = dto.SkipNotFound
+	}
+	rows, err = tx.Query(ctx, `SELECT id::text FROM inbox
+		 WHERE id = ANY($1::uuid[]) AND streamer_id = $2 AND auction_id = $3 AND state = 'delivered'`,
+		missing, b.StreamerID, b.AuctionID)
+	if err != nil {
+		return nil, fmt.Errorf("settle redemptions: %w", err)
+	}
+	if _, err := pgx.ForEachRow(rows, []any{&id}, func() error { skipped[id] = dto.SkipInProgress; return nil }); err != nil {
+		return nil, fmt.Errorf("settle redemptions: %w", err)
+	}
+	return skipped, nil
+}
+
+// consumedInbox returns the inbox rows an auction consumed and the seq of each one's
+// BidQueued, for the actor's duplicate check (m3-design §4.2).
+func (s *store) consumedInbox(ctx context.Context, auctionID string) (map[string]int64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id::text, consumed_seq FROM inbox WHERE auction_id = $1 AND consumed_seq IS NOT NULL`, auctionID)
+	if err != nil {
+		return nil, fmt.Errorf("engine: load consumed inbox rows: %w", err)
+	}
+	out := map[string]int64{}
+	var (
+		id  string
+		seq int64
+	)
+	_, err = pgx.ForEachRow(rows, []any{&id, &seq}, func() error { out[id] = seq; return nil })
+	if err != nil {
+		return nil, fmt.Errorf("engine: load consumed inbox rows: %w", err)
+	}
+	return out, nil
 }
 
 func updateSummary(ctx context.Context, tx pgx.Tx, s auction.Summary) error {

@@ -48,8 +48,21 @@ const (
 	DefaultMaxLotsPerAuction = 2_000
 )
 
+// DefaultDBMaxConns is the pool size per process (DB_MAX_CONNS).
+const DefaultDBMaxConns = 20
+
 // DefaultTwitchIssuer is Twitch's OpenID Connect issuer.
 const DefaultTwitchIssuer = "https://id.twitch.tv/oauth2"
+
+// DefaultTwitchAPIURL is Twitch's Helix API.
+const DefaultTwitchAPIURL = "https://api.twitch.tv/helix"
+
+// DevEventSubSecret is the development EventSub secret (the fake Twitch uses it too).
+// Refused in prod.
+const DevEventSubSecret = "auc-dev-eventsub-secret"
+
+// EventSubPath is where Twitch delivers EventSub webhooks (docs/architecture/m3-design.md §6.1).
+const EventSubPath = "/webhooks/twitch"
 
 // Config holds runtime settings. Zero values are never used directly; Load fills defaults.
 type Config struct {
@@ -98,6 +111,18 @@ type Config struct {
 	// TwitchPKCE adds PKCE to the code flow (ADR-0011). Twitch does not document PKCE, but
 	// a real login with it on succeeded on 2026-11-21; the switch stays in case that changes.
 	TwitchPKCE bool
+
+	// Twitch channel points (docs/architecture/m3-design.md §7.4). The OAuth endpoints of the
+	// connect flow are derived from TwitchIssuer ({issuer}/authorize, /token, /validate,
+	// /revoke).
+	//
+	// TwitchEventSubSecrets verify EventSub webhooks: each is tried; the first signs new
+	// subscriptions. Rotation = prepend a new one, resubscribe, drop the old one.
+	TwitchEventSubSecrets []string
+	// TwitchEventSubCallbackURL is the webhook callback given to Twitch; in prod https on
+	// port 443 with path /webhooks/twitch.
+	TwitchEventSubCallbackURL string
+	TwitchAPIURL              string
 }
 
 // Has reports whether the process runs the given role.
@@ -143,6 +168,7 @@ func load(lookup lookupFunc) (Config, error) {
 		TwitchClientSecret: e.str("TWITCH_CLIENT_SECRET", ""),
 		TwitchIssuer:       e.str("TWITCH_ISSUER", DefaultTwitchIssuer),
 		TwitchPKCE:         e.bool("TWITCH_PKCE", true),
+		TwitchAPIURL:       strings.TrimSuffix(e.str("TWITCH_API_URL", DefaultTwitchAPIURL), "/"),
 	}
 
 	switch cfg.Env {
@@ -178,6 +204,17 @@ func load(lookup lookupFunc) (Config, error) {
 	}
 	cfg.TrustedProxies = parsePrefixes(e, e.str("TRUSTED_PROXY_CIDRS", ""))
 
+	cfg.TwitchEventSubSecrets = parseEventSubSecrets(e, e.str("TWITCH_EVENTSUB_SECRET", DevEventSubSecret))
+	cfg.TwitchEventSubCallbackURL = e.str("TWITCH_EVENTSUB_CALLBACK_URL", base.String()+EventSubPath)
+	if u, err := url.Parse(cfg.TwitchEventSubCallbackURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		e.fail("TWITCH_EVENTSUB_CALLBACK_URL", errors.New("must be an http(s) URL without credentials, query or fragment"))
+	}
+	if u, err := url.Parse(cfg.TwitchAPIURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		e.fail("TWITCH_API_URL", errors.New("must be an http(s) URL without credentials, query or fragment"))
+	}
+
 	if cfg.WSMaxConns <= 0 {
 		e.fail("WS_MAX_CONNS", errors.New("must be positive"))
 	}
@@ -194,7 +231,9 @@ func load(lookup lookupFunc) (Config, error) {
 		e.fail("MAX_LOTS_PER_AUCTION", fmt.Errorf("must be between 1 and %d", DefaultMaxLotsPerAuction))
 	}
 	// Checked before the int32 conversion, so a huge value cannot wrap to a valid one.
-	if n := e.int("DB_MAX_CONNS", 10); n <= 0 || n > math.MaxInt32 {
+	// 20 since M3: the inbox and twitch job queues, the webhook and the engine share it
+	// (each sized from it: inbox workers half, twitch a fifth, webhook in-flight half).
+	if n := e.int("DB_MAX_CONNS", DefaultDBMaxConns); n <= 0 || n > math.MaxInt32 {
 		e.fail("DB_MAX_CONNS", fmt.Errorf("must be between 1 and %d", math.MaxInt32))
 	} else {
 		cfg.DBMaxConns = int32(n)
@@ -241,6 +280,41 @@ func (c Config) validateProd(e *envReader) {
 	if c.TwitchIssuer != DefaultTwitchIssuer {
 		e.fail("TWITCH_ISSUER", errors.New("may only be overridden in dev"))
 	}
+	if c.TwitchAPIURL != DefaultTwitchAPIURL {
+		e.fail("TWITCH_API_URL", errors.New("may only be overridden in dev"))
+	}
+	// The api role verifies with it; the worker role signs new subscriptions with it.
+	if (c.Has(RoleAPI) || c.Has(RoleWorker)) && slices.Contains(c.TwitchEventSubSecrets, DevEventSubSecret) {
+		e.fail("TWITCH_EVENTSUB_SECRET", errors.New("required for the api and worker roles in prod; the development default is not allowed"))
+	}
+	// Twitch calls back only on https port 443 (m3-design §5).
+	if u, err := url.Parse(c.TwitchEventSubCallbackURL); err == nil &&
+		(u.Scheme != "https" || (u.Port() != "" && u.Port() != "443") || u.Path != EventSubPath) {
+		e.fail("TWITCH_EVENTSUB_CALLBACK_URL", fmt.Errorf("must be https on port 443 with path %s in prod", EventSubPath))
+	}
+}
+
+// parseEventSubSecrets splits the comma list of EventSub secrets; each must be 10..100
+// printable ASCII characters (Twitch's rule), and the values are never echoed in errors.
+func parseEventSubSecrets(e envReader, raw string) []string {
+	var out []string
+	for i, part := range strings.Split(raw, ",") {
+		s := strings.TrimSpace(part)
+		ok := len(s) >= 10 && len(s) <= 100
+		for _, c := range []byte(s) {
+			if c < 0x21 || c > 0x7e {
+				ok = false
+			}
+		}
+		if !ok {
+			e.fail("TWITCH_EVENTSUB_SECRET", fmt.Errorf("secret %d must be 10 to 100 printable ASCII characters without spaces", i+1))
+			continue
+		}
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // requireVerifiedTLS fails closed unless every host the driver may connect to (the primary

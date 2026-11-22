@@ -113,20 +113,20 @@ import type * as cmd from './generated/commands'
 export interface CommandPayloads {
   'lot.add': cmd.AddLot
   'lot.rename': cmd.RenameLot
-  'lot.delete': cmd.DeleteLot
+  'lot.delete': cmd.DeleteLot & PaidBidsField
   'lot.addCost': cmd.AddCost
   'lot.setAmount': cmd.SetLotAmount
   'lot.pin': cmd.PinLot
   'lot.lock': cmd.LockLot
   'lot.merge': cmd.MergeLots
-  'lots.clear': cmd.ClearLots
-  'lots.replace': cmd.ReplaceLots & { mode: 'replace' | 'append' }
-  'bid.remove': cmd.RemoveBid
+  'lots.clear': cmd.ClearLots & PaidBidsField
+  'lots.replace': cmd.ReplaceLots & { mode: 'replace' | 'append' } & PaidBidsField
+  'bid.remove': cmd.RemoveBid & PaidBidsField
   'queue.add': cmd.AddPendingBid
   'queue.place': cmd.PlacePendingBid
   'queue.createLot': cmd.CreateLotFromBid
   'queue.split': cmd.SplitBid
-  'queue.delete': cmd.DeletePendingBid
+  'queue.delete': cmd.DeletePendingBid & PaidBidsField
   'timer.start': cmd.StartTimer
   'timer.pause': cmd.PauseTimer
   'timer.reset': cmd.ResetTimer
@@ -170,3 +170,72 @@ export const BuiltinAuctionTypes = [
   'other',
 ] as const
 export type BuiltinAuctionType = (typeof BuiltinAuctionTypes)[number]
+
+// ── M3 Twitch channel points (m3-design §7) ─────────────────────────────────────────────
+
+export type {
+  BidsSettings,
+  Integration,
+  IntegrationList,
+  ListeningRequest,
+  Redemption,
+  RedemptionAction,
+  RedemptionActionResult,
+  RedemptionList,
+  RedemptionSkip,
+  SettleGroupSummary,
+  SettleModeSummary,
+  SettlePreview,
+  SettleRequest,
+  SettleResult,
+  TwitchReward,
+  TwitchRewards,
+  TwitchRewardSpec,
+  TwitchRewardsWrite,
+} from './generated/dto'
+export {
+  CodeNotConnected,
+  CodeNotEnded,
+  CodePaidChoiceRequired,
+  CodeUnsettledRedemptions,
+} from './generated/dto'
+export { MsgIntegrations, MsgRedemptions } from './generated/realtime'
+
+/**
+ * What happens to channel-point bids a removal takes out of the auction (§2.2): `refund`
+ * returns the points (redemptions CANCELED), `accept` removes without refund (FULFILLED).
+ * Narrowed from the generated `string`.
+ */
+export type PaidChoice = 'refund' | 'accept'
+
+/** The `paidBids` field of the five removal commands, narrowed to the two wire values. */
+export interface PaidBidsField {
+  paidBids?: PaidChoice
+}
+
+export type AutoAdd = 'always' | 'whenMatches' | 'never'
+export type NameFrom = 'message' | 'username'
+export const AutoAddModes: readonly AutoAdd[] = ['always', 'whenMatches', 'never']
+export const NameFromModes: readonly NameFrom[] = ['message', 'username']
+
+export type IntegrationStatus = 'active' | 'paused' | 'reconnecting' | 'error' | 'needs_reauth'
+export type TwitchRewardState = 'pending' | 'ok' | 'error' | 'missing' | 'retiring'
+export type RedemptionView = 'unsettled' | 'recent'
+export type RedemptionActionKind = 'accept' | 'refund'
+
+export type SettleMode =
+  'acceptAll' | 'refundAll' | 'refundAllExceptWinner' | 'refundAllExceptFirst'
+export const SettleModes: readonly SettleMode[] = [
+  'acceptAll',
+  'refundAll',
+  'refundAllExceptWinner',
+  'refundAllExceptFirst',
+]
+export type SettleGroup = 'winner' | 'first' | 'other'
+
+/** Reward set rules (§5.4); the server checks them again. */
+export const MaxRewardTitleLength = 45
+export const MaxRewardPrefixLength = 30
+export const MaxRewardPromptLength = 200
+export const MaxRewards = 20
+export const MaxRewardCost = 1_000_000_000

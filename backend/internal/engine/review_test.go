@@ -341,12 +341,12 @@ func TestTimerRulesVersions(t *testing.T) {
 	h := newHarness(t)
 	e := h.engine("inst-1")
 	id := h.create(e, "Rules", "games")
-	e.SettingsChanged(h.user, 5, auction.TimerRules{InitialMs: 50_000}, auction.WheelRules{}) // before any actor exists
+	e.SettingsChanged(h.user, 5, auction.TimerRules{InitialMs: 50_000}, auction.WheelRules{}, auction.IntakeRules{}) // before any actor exists
 	h.submit(e, id, cmdReq(auction.CmdTimerReset, auction.ResetTimer{}))
 	if ms := h.state(e, id).Timer.RemainingMs; ms != 50_000 {
 		t.Fatalf("actor started after the change: initial %d", ms)
 	}
-	e.SettingsChanged(h.user, 4, auction.TimerRules{InitialMs: 40_000}, auction.WheelRules{}) // stale, delivered late
+	e.SettingsChanged(h.user, 4, auction.TimerRules{InitialMs: 40_000}, auction.WheelRules{}, auction.IntakeRules{}) // stale, delivered late
 	h.submit(e, id, cmdReq(auction.CmdTimerSet, auction.SetTime{RemainingMs: 1000}))
 	h.submit(e, id, cmdReq(auction.CmdTimerReset, auction.ResetTimer{}))
 	if ms := h.state(e, id).Timer.RemainingMs; ms != 50_000 {
@@ -448,7 +448,7 @@ func TestDrainWithCommandsInFlight(t *testing.T) {
 func TestRenewalFailureMakesCommandsUnavailable(t *testing.T) {
 	h := newHarness(t)
 	var failing atomic.Bool
-	e := h.engineHooks("inst-1", hooks{renew: func() error {
+	e := h.engineHooks("inst-1", hooks{renew: func(context.Context) error {
 		if failing.Load() {
 			return errors.New("injected: database unreachable")
 		}

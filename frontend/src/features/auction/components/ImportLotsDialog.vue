@@ -17,6 +17,7 @@ import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
+import { usePaidRemoval } from '../usePaidRemoval'
 import { saveErrorMessage } from '../commandErrors'
 import { savesApi } from '../saves'
 import {
@@ -42,6 +43,7 @@ const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
 const command = useCommand()
+const removal = usePaidRemoval(command)
 const hideAmounts = computed(() => useSettingsStore().effectiveHideAmounts)
 
 type Source = 'file' | 'list' | 'csv'
@@ -272,11 +274,17 @@ async function runImport() {
     lots: lots.value,
     ...(sourceName ? { sourceName } : {}),
   }
-  if (await command.run('lots.replace', payload)) {
-    toast.show({
-      message: t('importLots.imported', { lots: fmt.count('lots', count) }),
-      tone: 'success',
-    })
+  // Replacing the table takes its channel-point bids out: the paid-bids dialog asks first.
+  const outcome =
+    payload.mode === 'replace'
+      ? await removal.remove('lots.replace', payload, { kind: 'replace' }, { announce: false })
+      : await command
+          .run('lots.replace', payload)
+          .then((result) => (result ? { status: 'done' as const } : { status: 'failed' as const }))
+  if (outcome.status === 'done') {
+    const imported = t('importLots.imported', { lots: fmt.count('lots', count) })
+    const paidText = 'paidText' in outcome ? outcome.paidText : undefined
+    toast.show({ message: [imported, paidText].filter(Boolean).join(' '), tone: 'success' })
     open.value = false
   }
 }

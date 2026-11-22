@@ -1,7 +1,8 @@
 # M3 "First integration (Twitch channel points)" — binding design
 
 Status: binding for M3 · Date: 2026-11-22 (revised the same day for the product owner's §11
-decisions) · Stories: `ROADMAP.md` §M3 (M3-01…M3-07; M3-06 reworded, §1)
+decisions, and for the event order of paid removals, `ErrStillCounted` and `LotNameKey` vectors
+agreed during implementation) · Stories: `ROADMAP.md` §M3 (M3-01…M3-07; M3-06 reworded, §1)
 Builds on: [`m1-design.md`](m1-design.md) incl. §12/§12.1, [`m2-design.md`](m2-design.md), ADR-0003/0004/
 0007/0011/0012/0013, `SPEC.md` "Integrations", "Bid data model", "Ending the auction".
 Revised ADRs: 0004, 0007 ("Revised 2026-11-22 (M3)" notes). Also updated: `README.md` §2,
@@ -45,8 +46,10 @@ Rules carried over: R1–R5 (M1), W1–W3 (M2). New rules:
   about Twitch.
 - **I6** A paid bid leaves the auction only through `PaidBidsRemoved`: refunded or removed without
   refund (accepted), as the streamer chooses each time, or canceled on Twitch. It is immediate and
-  not undoable, and a command that emits it cannot be undone as a whole. Split, merge and moves
-  keep paid bids in the auction, and no inverse command ever removes one.
+  not undoable, and a command that emits it cannot be undone as a whole. Every paid record a
+  `LotDeleted`/`LotsReplaced` holds is taken out by the `PaidBidsRemoved` of the same command
+  (§2.2 rule 4). Split, merge and moves keep paid bids in the auction, and no inverse command ever
+  removes one.
 
 ---
 
@@ -81,7 +84,7 @@ type RedemptionRequest struct { InboxID string; Status RedemptionStatus }
 func ReceiveBidCommand(in IncomingBid) Command          // internal receiveBid, permission 0
 func RefundCommand(inboxIDs []string) Command           // internal refundBids, Delete+Refunds, 1..100 distinct ids
 func CanceledOnTwitchCommand(inboxID string) Command    // internal twitchCanceled, permission 0
-func LotNameKey(name string) string                     // strings.ToLower(strings.TrimSpace(name))
+func LotNameKey(name string) string                     // trim (unicode.IsSpace + U+FEFF), per-rune unicode.ToLower — defines the key
 func CleanIncomingMessage(raw string) string            // I4, see below
 func CleanIncomingNickname(display, login string) string
 type SettleFlags struct { Winner, First bool }
@@ -89,9 +92,14 @@ func SettleGroups(s Auction) map[string]SettleFlags     // inbox id → flags ov
 // + PaidChoice, Refundable (§2.2); CodePaidChoiceRequired Code = "paid_choice_required"
 ```
 
-- `LotNameKey` is the Go twin of the frontend's `nameKey` (`derive.ts`: trim + lower-case), so the
-  "To {lot}" button and auto-add agree. A writes `testdata/namekey.json` (input, key) with ≥ 20
-  cases incl. Cyrillic, mixed case and surrounding spaces; C's test reads the same file.
+- `LotNameKey` defines the key; the frontend's `nameKey` (`derive.ts`) implements the same Go
+  semantics (trim Go's `unicode.IsSpace` set plus U+FEFF, per-rune `unicode.ToLower`), so the
+  "To {lot}" button and auto-add agree. JavaScript's `trim`/`toLowerCase` differ (U+0085,
+  'İ', word-final 'Σ'), and are locale-dependent, so the frontend does not use them. A writes
+  `backend/internal/auction/testdata/namekey.json` (`[{input, key}]`, keys from `LotNameKey`,
+  regenerated with `go test ./internal/auction -run TestLotNameKeyVectors -update-namekey`), incl.
+  Cyrillic, Greek, mixed Cyrillic/Latin, mixed case, space/tab/newline padding and exactly those
+  differing cases; C's test reads the same file.
 - `CleanIncomingMessage`: invalid UTF-8 → U+FFFD; CRLF/CR → LF, tab → space; every other control
   character and bidi override/isolate removed; trimmed; cut to `MaxMessageLength` runes. Never errors.
 - `CleanIncomingNickname`: `NormalizeNickname(display)` if it succeeds, else of `login`, else
@@ -137,13 +145,19 @@ Rules, in order:
    (`forbidden`). "Remove without refund" needs nothing extra.
 3. Lot totals must stay ≥ 0 after removing parts that sit in surviving lots (`conflict`, "lower
    the lot's manual correction first"); parts in lots the command deletes do not count.
-4. Events: first one **`PaidBidsRemoved`** (§2.3) with `outcome = paidBids` taking every affected
-   record out, then the command's usual events on what is left (`LotDeleted`, `LotsReplaced` —
-   these now hold manual bids only; manual queue entries still return to the queue, other manual
-   bids are discarded, as in M1). Those follow-up events carry `paidRemoved: true`, which makes
-   them **not invertible**: the whole command can't be undone, manual bids included.
-   `Decision.Redemptions` = every affected redemption with `canceled` (refund) or `fulfilled`
-   (accept). `queue.delete`/`bid.remove` of a paid bid emit only `PaidBidsRemoved`.
+4. Events (revised during implementation, agreed by the lead): `lot.delete`, `lots.clear` and
+   `lots.replace` first emit their usual event (`LotDeleted`, `LotsReplaced`) with
+   **`paidRemoved: true`**, holding the full lots as before: manual queue entries return to the
+   queue, other manual bids are discarded, as in M1, and the paid records of the deleted lots are
+   listed in `returnedBidIds`, so they pass through the queue. Then one **`PaidBidsRemoved`**
+   (§2.3) with `outcome = paidBids` takes every affected record out: those from the queue
+   (`lotId:""`) and the parts in surviving lots. In this order every state between the two
+   events is valid: a deleted lot `[paid 100, manual −50]` is never left at −50, which `Apply`
+   and `Check` refuse. `paidRemoved` makes the first event **not invertible**: the whole command
+   can't be undone, manual bids included. `Decision.Redemptions` = every affected redemption with
+   `canceled` (refund) or `fulfilled` (accept). `queue.delete`/`bid.remove` of a paid bid emit only
+   `PaidBidsRemoved`. A command may pass through a state above the bid cap between its events
+   (paid records in the queue while a load adds its lots); caps hold per command, as for undo.
 5. A paid record whose source is not `Refundable` is always settled as `accept` even under
    `refund` (none exist in M3; it keeps the design open for money donations, where the UI offers
    only "Remove").
@@ -190,14 +204,17 @@ else's" and needs Undo others (the streamer has it).
 | Event | Status | Payload | Touches | Apply | Invert |
 | --- | --- | --- | --- | --- | --- |
 | `PaidBidsRemoved` | NEW, **not undoable, not final** | `{outcome:"refund"\|"accept"\|"twitch", redemptions:[{inboxId, removed:[{lotId, bid, index}]}]}` (`lotId:""` = pending; `index` = position at removal, in removal order) | every removed bid + its lot | remove each in order (verify id at index), `BidCount -= Σ len(removed)` | — (`CodeNotInvertible`; no `eventPermission` entry) |
-| `LotDeleted`, `LotsReplaced` | **extended** | + `paidRemoved: true` (omitempty) when the same command emitted `PaidBidsRemoved` | unchanged | unchanged | `CodeNotInvertible` when `paidRemoved`; else unchanged |
+| `LotDeleted`, `LotsReplaced` | **extended** | + `paidRemoved: true` (omitempty) when the same command emits `PaidBidsRemoved` next; the paid records of their removed lots are in `returnedBidIds` | unchanged | unchanged (returned paid records go to the end of the queue, where `PaidBidsRemoved` takes them) | `CodeNotInvertible` when `paidRemoved`; else unchanged |
 
 `PaidBidsRemoved` touches its bids and lots, so undoing an earlier event of those bids (e.g. the
 auto `BidMoved`) finds it as a dependent and is refused with `not_invertible` — a removed paid bid
 never comes back. It is not final and blocks nothing else. M4 rollback must keep it applied.
 `BidRemoved` is produced for manual bids only. `Check`/property test (I6): no `BidRemoved` of a
-paid bid is ever decided, no `LotDeleted`/`LotsReplaced` ever holds a paid record, and no `Invert`
-result removes a paid bid.
+paid bid is ever decided; a `LotDeleted`/`LotsReplaced` that holds a paid record has `paidRemoved`
+and the `PaidBidsRemoved` of the same command takes that record out (none ever discards one); no
+`Invert` result removes a paid bid (an inverse never carries `paidBids`, so it is refused, and
+`DecideUndo` reports that as `conflict`); and per redemption, Σ of its records in the auction +
+Σ of its records in `PaidBidsRemoved` events = what was paid, after every step.
 
 ### 2.4 Settle groups (pure, for the end dialog)
 
@@ -280,7 +297,8 @@ CREATE UNIQUE INDEX twitch_rewards_twitch_id_key ON twitch_rewards (twitch_rewar
 
 -- Every incoming payment (ADR-0007). The message is in bid_texts (bid_id = inbox.id); raw is the
 -- provider event for debugging, nulled after 14 days. 'dropped' rows never reached an auction and
--- were refunded (no live auction, over the bid cap, or canceled on Twitch before delivery).
+-- were refunded (no live auction, over the bid cap, canceled on Twitch before delivery, or
+-- rejected by the auction for good).
 CREATE TABLE inbox (
     id                  uuid PRIMARY KEY,               -- UUIDv7; the delivered bid's id
     streamer_id         uuid NOT NULL REFERENCES streamers (user_id) ON DELETE CASCADE,
@@ -297,7 +315,7 @@ CREATE TABLE inbox (
     raw                 jsonb,
     state               text NOT NULL DEFAULT 'pending' CONSTRAINT inbox_state_check
                         CHECK (state IN ('pending','delivered','dropped')),
-    reason              text CONSTRAINT inbox_reason_check CHECK (reason IN ('no_auction','cap','canceled')),
+    reason              text CONSTRAINT inbox_reason_check CHECK (reason IN ('no_auction','cap','canceled','rejected')),
     auction_id          uuid,
     consumed_seq        bigint,
     delivered_at        timestamptz,
@@ -324,6 +342,11 @@ CREATE INDEX inbox_wanted_idx ON inbox (connection_id) WHERE status_wanted IS NO
 CREATE INDEX inbox_reward_open_idx ON inbox (connection_id, reward_id) WHERE redemption_status = 'unfulfilled';
 CREATE INDEX inbox_recent_idx ON inbox (streamer_id, received_at DESC, id DESC);
 CREATE INDEX inbox_raw_idx ON inbox (created_at) WHERE raw IS NOT NULL;
+-- connection_id ON DELETE SET NULL: a disconnect must not scan the whole table.
+CREATE INDEX inbox_connection_idx ON inbox (connection_id) WHERE connection_id IS NOT NULL;
+-- The unsettled count of the redemptions page and the top bar (m3-design §6.6).
+CREATE INDEX inbox_unsettled_idx ON inbox (streamer_id, auction_id)
+    WHERE state = 'delivered' AND redemption_status = 'unfulfilled' AND status_wanted IS NULL;
 
 -- +goose Down
 DROP TABLE inbox;
@@ -345,13 +368,23 @@ DROP TABLE integration_connections;
 type DeliverOutcome string // "delivered" | "duplicate" | "limit" | "noAuction"
 type DeliverResult struct { Outcome DeliverOutcome; AuctionID string; Seq int64 }
 
-// Deliver hands one inbox row to the streamer's live auction (I1). Transient failures return
-// ErrUnavailable / ErrBusy; the caller retries.
+// Deliver hands one inbox row to the streamer's live auction (I1). noAuction only when the
+// streamer has no live auction. Every transient or internal failure (incl. attempts running out
+// while an auction is live) returns ErrUnavailable / ErrBusy, never noAuction; the caller retries.
 func (e *Engine) Deliver(ctx context.Context, streamerID, connectionID string, in auction.IncomingBid) (DeliverResult, error)
 // SubmitCommand runs an internal command as the user (permissions as Submit), idempotent by clientCmdID.
+// Ids of a RefundCommand the commit did not refund come back as *RedemptionsSkippedError{Skipped
+// []dto.RedemptionSkip} with the committed result (success with a warning, never retried):
+// not_found (not delivered to this auction), in_progress (another status already wanted, e.g. a
+// pending "remove without refund"), settled (already settled at Twitch).
 func (e *Engine) SubmitCommand(ctx context.Context, userID, auctionID, clientCmdID string, cmd auction.Command) (dto.CommandResult, error)
-// SubmitIntegration runs an internal command as the integration actor of connectionID.
+// SubmitIntegration runs an internal command (twitchCanceled) as the integration actor of
+// connectionID in the streamer's live auction; no live auction → domain error ended. When records
+// of the redemption stay (a lot would go negative), it returns the committed result together
+// with ErrStillCounted: success with a warning, the result is valid, the caller must not retry.
+// No records of the id at all → success with no events.
 func (e *Engine) SubmitIntegration(ctx context.Context, streamerID, connectionID string, cmd auction.Command) (dto.CommandResult, error)
+var ErrStillCounted error // "engine: some bids of the redemption stay in the auction"
 // RedemptionGroups returns SettleGroups of the auction's state (live or final) and its winner.
 func (e *Engine) RedemptionGroups(ctx context.Context, userID, auctionID string) (map[string]auction.SettleFlags, *auction.Winner, error)
 func (e *Engine) SettingsChanged(streamerID string, version int, timer auction.TimerRules, wheel auction.WheelRules, intake auction.IntakeRules) // CHANGED
@@ -388,12 +421,14 @@ RETURNING inbox.id;
 --   ON CONFLICT (bid_id) DO UPDATE SET auction_id = EXCLUDED.auction_id WHERE bid_texts.auction_id IS NULL
 -- Decision.Redemptions (refund → canceled, remove without refund → fulfilled): never rolls back
 UPDATE inbox SET
-       status_wanted       = CASE WHEN redemption_status = 'unfulfilled' THEN r.status ELSE status_wanted END,
-       status_error        = CASE WHEN redemption_status = 'unfulfilled' OR redemption_status = r.status
+       status_wanted       = CASE WHEN redemption_status IN ('unfulfilled','unknown') THEN r.status ELSE status_wanted END,
+       status_error        = CASE WHEN redemption_status IN ('unfulfilled','unknown') OR redemption_status = r.status
                                   THEN status_error ELSE 'settled_on_twitch' END,
-       status_requested_by = $user, status_requested_at = now()
-  FROM unnest($5::uuid[], $6::text[]) AS r(id, status)
- WHERE inbox.id = r.id AND inbox.streamer_id = $4;
+       status_requested_by = r.requested_by, status_requested_at = now()
+  FROM unnest($5::uuid[], $6::text[], $7::uuid[]) AS r(id, status, requested_by)
+ WHERE inbox.id = r.id AND inbox.streamer_id = $4 AND inbox.auction_id = $1 AND inbox.state = 'delivered'
+   AND (inbox.status_wanted IS NULL OR inbox.status_wanted = r.status)
+RETURNING inbox.id, inbox.redemption_status;
 ```
 
 - A short count on the **consume** update → `errInboxConflict`: the batch is rolled back and handled
@@ -401,10 +436,18 @@ UPDATE inbox SET
   repeated job races a consumed row; the retry finds the new state.
 - The **settle** update is not count-guarded: the bid leaves the auction even if the redemption was
   already settled on Twitch out of band (a different status → `status_error settled_on_twitch`,
-  shown on the redemptions page). A removal never gets stuck, so it can never block ending.
+  shown on the redemptions page). A removal never gets stuck, so it can never block ending. It
+  writes only rows delivered to this auction whose wanted status is unset or the same (engine
+  review M1): a refund never overrides a pending "remove without refund" (two tabs) and never
+  touches another auction's rows. `unknown` is settled like `unfulfilled` (L2). Requests not
+  applied as asked are reported to `SubmitCommand` callers (`RedemptionsSkippedError`) and
+  logged for board commands.
 - A batch with no events but `Decision.Redemptions` (`refundBids` of bids already gone) still
   commits (fencing check + the inbox update).
 - After commit: `a.inbox` updated; `OnRedemptions` if any; `OnAuctionOpen` if `open` changed.
+  Also after every reload (a commit reported as failed may have landed, incl. an end), and
+  `open=false` when an actor that was open stops ended or broken (a drained or fenced one leaves
+  it to the next owner, which tells it on activation).
 
 ### 4.4 Rules and metrics
 
@@ -473,39 +516,84 @@ Login scopes stay `openid` only. Connect asks for `channel:read:redemptions chan
    `"auc/connect-state/v1:twitch:" + userID`, 10 min, `{state, verifier, returnTo, exp}`; 302 to
    `{TWITCH_ISSUER}/authorize?response_type=code&client_id&redirect_uri={PUBLIC_BASE_URL}/api/v1/integrations/twitch/callback&scope=…&state&force_verify=true`
    (+ PKCE when `TWITCH_PKCE`).
-2. `GET /api/v1/integrations/twitch/callback`: clear cookie; `error=access_denied` → `twitch_error=cancelled`;
-   state must match and the cookie must open with **this session's** user id; exchange the code
+2. `GET /api/v1/integrations/twitch/callback`: the cookie must open with **this session's** user
+   id and `state` must match — checked first, also for `?error=` (a forged link neither shows
+   "cancelled" nor clears the cookie); then clear the cookie; `error=access_denied` →
+   `twitch_error=cancelled`; exchange the code
    (`{issuer}/token`, `client_secret_post`); `GET {issuer}/validate`.
-3. Checks (decided, §11): `validate.user_id` equals the user's Twitch login id (`user_logins`), else
+3. Checks (decided, §11): `validate.user_id` is one of the user's Twitch logins (`user_logins`), else
    `wrong_account`; both scopes granted, else `missing_scopes`; Affiliate/Partner:
    `GET /helix/channel_points/custom_rewards?broadcaster_id=…` → 403 means not Affiliate →
-   `not_affiliate`. On any failed check **nothing is stored** and the token is revoked.
+   `not_affiliate`. On any failed check **nothing is stored** and the new grant is revoked —
+   except while the streamer already has a connection to that channel: whether revoking one
+   grant can reach the user's other grant of our client is undocumented, so a working
+   connection is never risked (the refused grant expires unused). For the same reason a
+   reconnect does not revoke the grant it replaces. Connecting a different channel (a user
+   with several Twitch logins) first cleans the old channel up on Twitch as §5.7 does.
 4. One transaction: upsert `integration_connections` (status `reconnecting`, tokens sealed with AAD
    `"auc/integration-token/v1:" + id + ":access"|":refresh"`, default `config` §5.4 on first
-   connect) + River `twitch.setup{connectionId}`. Plan gate: none in M3 (Free includes channel
+   connect; `INSERT … ON CONFLICT DO NOTHING`, then update, so two tabs end with one row) + River
+   `twitch.setup{connectionId, backfill}` (always with backfill: rewards left on Twitch by an
+   earlier connection are adopted by title, and their open redemptions must come in). Plan gate: none in M3 (Free includes channel
    points); M9-04 adds the check inside this transaction.
 5. 303 to `returnTo` with `?twitch=connected` or `?twitch_error=<code>`. Codes are never Twitch's
    raw text. Never log codes, tokens or the query string.
 
 `twitch.setup`: ensure the four subscriptions (§5.3), sync rewards (§5.4), apply binding (§5.5),
 then status `active` (or `paused` if `listening=false`). Idempotent; rerun by "Check again".
+Failed subscriptions created before the job are recreated; one that fails during the job, or
+verification still pending 2 min after the job was created, ends it with `error`
+`callback_unreachable` (River snoozes do not count attempts, so a snooze loop must end by
+itself). Reconcile retries `callback_unreachable` hourly, other errors every pass, and never
+moves `error` back to `reconnecting` by itself; "Check again" does, and retries at once.
+Twitch unreachable (network, 5xx) in a setup or a reward sync → an `active`/`paused` connection
+becomes `reconnecting` (and a setup is queued); 10 min later `error/twitch_unavailable`.
+Reconcile's per-connection pass runs before its Twitch calls, so this happens during an outage
+too. "Check again", a (re)connect and reconcile make a setup job waiting in retry backoff run
+now (`JobRetry`) instead of being dropped as a duplicate, so a retry is never more than one
+reconcile pass away.
 
 ### 5.3 Tokens, subscriptions, status
 
-- **User token:** `tokens.Get(ctx, connID)`: valid for > 5 min → use; else in a transaction
-  `SELECT … FOR UPDATE` the row, re-check, refresh at `{issuer}/token`, store the new pair
-  (refresh tokens may rotate), commit. One refresh per connection at a time across instances.
-  Proactive refresh at 80 % of `expires_in`; on Helix 401 refresh once and retry. Refresh 400/401
-  → tokens NULL, status `needs_reauth`, `error_code token_revoked`.
+- **User token:** `tokens.Get(ctx, connID)`: valid for > 5 min → use; else take the session
+  advisory lock `auc/twitch-token:<id>` (no transaction or row lock across the Twitch call),
+  re-read, refresh at `{issuer}/token`, store the new pair with `WHERE refresh_token = <the one
+  refreshed>` (a reconnect's newer grant is never overwritten). The call and the write run on a
+  context detached from the caller's: a rotated pair is stored even if the caller gives up. One
+  refresh per connection at a time across instances; a waiter holds a pooled connection idle
+  (≤ 15 s).
+  Proactive refresh: the hourly `twitch.validate` refreshes a token with < 75 min left (the issue
+  time is not stored, so not "80 % of `expires_in`"); together with the 5-min rule on use a
+  token never runs out. On Helix 401 refresh once and retry. Only a refresh answered 400
+  "Invalid refresh token" (or `invalid_grant`) → tokens NULL (guarded the same way), status
+  `needs_reauth`, `error_code token_revoked`; any other 4xx is our misconfiguration and is
+  retried, never a reason to drop every streamer's grant.
 - **App token:** in memory per process (single-flight), refreshed before expiry or on 401.
 - **Hourly validation:** periodic `twitch.validate` (1 h) validates the app token and every
-  connection with tokens (spread over the hour); 401 → refresh → `needs_reauth` on failure.
+  connection with tokens (≤ 100 ms apart, within the 5-min job timeout); 401 → refresh →
+  `needs_reauth` on failure.
 - **Subscriptions per connection** (v1, condition `{broadcaster_user_id}`, webhook transport with
   `TWITCH_EVENTSUB_CALLBACK_URL` and the first secret): `…custom_reward_redemption.add`,
   `…custom_reward_redemption.update`, `…custom_reward.update`, `…custom_reward.remove`. App-wide,
   once: `user.authorization.revoke {client_id}` (periodic `twitch.app_setup`, run on start). 202 →
-  row `webhook_callback_verification_pending`; the challenge marks it `enabled`. 409 → adopt the id
-  in `message`. 4 per connected streamer, all free (`capacity.md` updated).
+  row `webhook_callback_verification_pending`; the challenge marks it `enabled`. 409 → adopt the
+  existing subscription: its id from `message` if it holds one (not documented, not relied on),
+  else found by listing `type` and matching condition and callback (not found → retry shortly).
+  4 per connected streamer, all free (`capacity.md` updated).
+- **Secret rotation** (`TWITCH_EVENTSUB_SECRET`: prepend the new secret, wait, drop the old one).
+  Twitch never returns a subscription's secret, so the callback we register is
+  `TWITCH_EVENTSUB_CALLBACK_URL/<key id>` (e.g. `https://host/webhooks/twitch/1a2b3c4d`), the key
+  id being 8 hex digits of SHA-256("auc/eventsub-key-id/v1:" + signing secret); the router mounts
+  `POST /webhooks/twitch/{key}` on the same chain as `POST /webhooks/twitch` and ignores the
+  value. Ours = the bare base, `base/<one segment>`, or an earlier `base?k=…`; every one of ours
+  but the current callback counts as "another key id". Setup and `twitch.app_setup` keep only
+  our subscriptions on the current callback, create missing ones first and then delete ours on
+  another key id (duplicate deliveries meanwhile dedupe in the inbox). `twitch.reconcile` lists
+  our enabled subscriptions on another key id, schedules `twitch.setup` (with backfill) per
+  connection and `twitch.app_setup`, and sets `auc_twitch_stale_subscriptions`. **Drop the old
+  secret only when that gauge is 0** (about one reconcile period after the deploy).
+  Subscriptions on another deployment's callback (same client id) are never touched: two
+  deployments may share a client id, but one per client id is the supported setup.
 - **Revocation** (message or reconcile): `authorization_revoked`/`user_removed` and
   `user.authorization.revoke` → tokens NULL, `needs_reauth`; `notification_failures_exceeded`/
   `version_removed`/`webhook_callback_verification_failed` → `reconnecting`, resubscribe, then
@@ -513,7 +601,12 @@ then status `active` (or `paused` if `listening=false`). Idempotent; rerun by "C
   pages) for each of our rewards → B's `ingest.Insert` (idempotent; a backfilled redemption is
   routed like any other, so with no live auction it is refunded).
 - **Reconcile** (periodic `twitch.reconcile`, 10 min): list app subscriptions with
-  `status=` each non-enabled status, act as above; retry `reconnecting` connections; compare
+  `status=` each non-enabled status and act only on ours known in `twitch_subscriptions` (a
+  stale entry listed after a reconnect must not touch the new grant): verification failed →
+  `error/callback_unreachable`; `authorization_revoked`/`user_removed` → validate the current
+  token (not Twitch's list) — a dead grant then becomes `needs_reauth`; the rest as above. Ours
+  are deleted at Twitch, others' never. Reset a stale `open` (no live auction) only on rows
+  unchanged since found; retry `reconnecting` connections; compare
   `GET custom_rewards?only_manageable_rewards=true` with our rows (§5.4). A connection
   `reconnecting` for more than 10 min → `error` with `twitch_unavailable` (still retried).
 - **Status** (stored; `version` +1 and WS `integrations` on every change):
@@ -535,7 +628,7 @@ position). Defaults (decided): prefix `Auction`, rewards 100 / 500 / 1,000 / 5,0
 
 | Rule | Value |
 | --- | --- |
-| Title | `prefix + " " + cost` (plain digits), 1..45 runes; prefix 1..30 runes, `CleanText` rules |
+| Title | `prefix + " " + cost` (plain digits), 1..45 runes; prefix 1..30 runes, `CleanText` rules. With prefix ≤ 30 and cost ≤ 10⁹ a title is ≤ 41, so a save never hits `title_too_long`; a longer prefix is 400 `invalid` |
 | Rewards in our set | 1..20, distinct costs 1..10⁹; colour `#RRGGBB` (stored upper-case) |
 | Prompt | ≤ 200 runes (our cap; Twitch documents none), required when `inputRequired` |
 | Fixed Twitch fields | `should_redemptions_skip_request_queue=false` (refunds need UNFULFILLED), no cooldown/limits |
@@ -547,8 +640,17 @@ remove → respond with every row's state. Budget 15 s; rows not reached stay `p
 `twitch.rewards.apply` job finishes them.
 
 **Removing a reward** with open (UNFULFILLED, unsettled) redemptions would let Twitch auto-accept
-them, so it is disabled (`is_enabled=false`), marked `retiring`, and deleted by
-`twitch.rewards.apply` once `ingest.OpenCount(conn, rewardID) == 0`.
+them, so it is disabled (`is_enabled=false`), marked `retiring`, and deleted by a full
+`twitch.rewards.apply` (a save, reconcile) only when **both** `ingest.OpenCount(conn, rewardID)
+== 0` **and** Twitch lists no UNFULFILLED redemption of it (`GET …/redemptions?status=UNFULFILLED`):
+our inbox alone misses redemptions whose webhook never arrived. Ones Twitch lists are ingested
+(`Ingest.Insert`, then delivered or refunded like any other) and the reward stays retiring.
+
+**Budget:** the synchronous part of `PUT /rewards` is 9 s including the lock wait (the server's
+write timeout is 15 s); rows not reached are answered `pending` and a full `twitch.rewards.apply`
+finishes them. **Binding first:** every reward on Twitch follows §5.5 whatever its state — a
+reward whose last full update was refused (e.g. AutoMod on the prompt, a title collision) gets a
+flags-only PATCH.
 
 **Twitch-side changes:** `reward.update` adopts title/cost/colour/flags into the row (Twitch wins;
 the next save re-titles it); `reward.remove` → `missing` ("deleted on Twitch — Save to recreate").
@@ -564,8 +666,12 @@ Twitch's message is logged, not shown), `twitch_unavailable` (5xx/429/network, r
 Desired flags per reward: `listening=false` → `is_enabled=false` (hidden, decided); else
 `is_enabled=true` and `is_paused = bindToTimer && !open`. `open` is written by `OnAuctionOpen`
 (§4.1) through `integrations.SetOpen(streamerID, open)` (UPDATE + enqueue).
-`twitch.rewards.apply{connectionId}` PATCHes only rewards whose stored flags differ, then re-reads
-`open`/`listening` and repeats until stable (≤ 5 rounds). Expected lag from timer start to
+`twitch.rewards.apply{connectionId, seq}` PATCHes only rewards whose stored flags differ, then
+re-reads `open`/`listening` and repeats until stable (≤ 5 rounds). River's unique options must
+include `running`, so "unique while not yet running" is not possible: each change enqueues a job
+with its own `seq` (unix ns of the change; identical args dedupe), and setup, reward sync and
+disconnect of one connection are serialised across instances by a session advisory lock on the
+connection id. Expected lag from timer start to
 redeemable: ≈ 1 s. With binding on, a redemption with no live auction can only come from this lag
 or a pause racing a viewer; with binding off it is any redemption between auctions — both are
 refunded (§6.3).
@@ -582,10 +688,17 @@ Metrics: `auc_twitch_requests_total{endpoint, class}`, `auc_twitch_token_refresh
 ### 5.7 Disconnect
 
 `DELETE /api/v1/integrations/twitch`: unsettled redemptions (open in ended auctions, or in the live
-auction) > 0 and no `?force=true` → 409 `unsettled_redemptions` with `count`. Otherwise: delete our
-EventSub subscriptions; delete rewards without open redemptions, disable the rest; revoke both
-tokens (best effort); delete the row (inbox rows keep `connection_id NULL`). Failures are left to a
-`twitch.cleanup{subscriptionIds, rewardIds}` job (ids only, no personal data). With `force`, open
+auction) > 0 and no `?force=true` → 409 `unsettled_redemptions` with `count`. Otherwise, under the
+connection lock (busy for 5 s → 503 `busy`, nothing changed), in this order: hide every reward
+(`is_enabled=false`), so none can be redeemed unseen; delete our EventSub subscriptions; delete
+the rewards that neither our inbox nor Twitch shows with an UNFULFILLED redemption (the rest stay
+hidden — deleting them would fulfil those redemptions); revoke both tokens (best effort); delete
+the row (inbox rows keep `connection_id NULL`), still under the lock so no queued job runs
+against a half-removed connection. Subscriptions that
+could not be deleted are left to a `twitch.cleanup{subscriptionIds}` job (ids only, app token).
+Rewards cannot be cleaned up later (the user token is revoked): any left on Twitch (disabled with
+open redemptions, or Twitch down) are ours and manageable, so the next connect adopts them by
+title instead of creating duplicates. With `force`, open
 redemptions stay unfulfilled; paid bids in a live auction stay and can no longer be refunded
 (refunds then end with `status_error needs_reauth`).
 
@@ -647,7 +760,7 @@ separate in-process wake-up path** (one path to test).
 
 | Job | Args | Does |
 | --- | --- | --- |
-| `inbox.deliver` | `{inboxId}` | row not `pending` → done. Read nickname/message (participants, bid_texts), `engine.Deliver`. `delivered`/`duplicate` → done. `noAuction` → `dropped/no_auction` + `status_wanted canceled` (decided: no holding). `limit` → `dropped/cap` + `canceled` (decided). Both guarded by `WHERE state='pending'`, then `redemptions.apply` and a `redemptions` message. `ErrUnavailable`/`ErrBusy`/context → `river.JobSnooze(1s)` |
+| `inbox.deliver` | `{inboxId}` | row not `pending` → done. Read nickname/message (participants, bid_texts), `engine.Deliver`. `delivered`/`duplicate` → done. `noAuction` → `dropped/no_auction` + `status_wanted canceled` (decided: no holding). `limit` → `dropped/cap` + `canceled` (decided). A final engine rejection (`invalid`/`conflict`, e.g. a bid with that id already exists) → `dropped/rejected` + `canceled`, so a row never stays pending forever. All guarded by `WHERE state='pending'`, then `redemptions.apply` and a `redemptions` message. `ErrUnavailable`/`ErrBusy`/context → `river.JobSnooze(1s)` |
 | `inbox.recover` | periodic 1 min | `pending` rows older than 30 s without a live job → `inbox.deliver` (crash between webhook commit and job start cannot happen with `InsertTx`, but a discarded job can) |
 | `inbox.cancel` | `{inboxId}` | §6.5 |
 | `inbox.cleanup` | periodic 24 h | `raw = NULL` after 14 days |
@@ -667,6 +780,16 @@ the milliseconds before an auction is created, or after `AuctionEnded`, is refun
 gets the points back; nothing waits, so nothing can block the next auction. A redemption arriving
 just before an end is in the queue and makes `auction.end` answer `queue_not_empty` (M1 rule).
 
+**Order (decided 2026-11-22, QA-10): arrival order is not guaranteed.** The queue holds paid
+bids in the order their deliveries commit, and an auto-placed bid joins its lot in that order.
+Redemptions that arrive within tens of milliseconds of each other can commit in a different
+order than `redeemed_at`, because Twitch does not order webhook deliveries (at least once, no
+sequence across messages or subscriptions) and `inbox.deliver` jobs run in parallel. Each paid
+bid's `createdAt` is Twitch's `redeemed_at`, so the true time is always shown. Serialising
+deliveries per streamer would not restore Twitch's order and would cost throughput, so it is
+not done. "Oldest first" in the queue is the commit order (m1 §6.3: the queue is in arrival
+order at the server).
+
 ### 6.4 Exactly once
 
 | Duplicate source | Stopped by |
@@ -682,8 +805,10 @@ just before an end is in the queue and makes `auction.end` answer `queue_not_emp
 `redemption.update` (status `fulfilled`/`canceled`): set `redemption_status`, clear a matching
 `status_wanted`. `canceled` on a row that is `delivered` to a **live** auction → `inbox.cancel` →
 `engine.SubmitIntegration(twitchCanceled{id})` → the bid leaves the auction (a refunded payment must
-not count). Parts that would make a lot negative (a manual negative correction) stay and the row
-gets `status_error still_counted`, listed on the redemptions page. A `pending` row →
+not count). Parts that would make a lot negative (a manual negative correction) stay:
+`SubmitIntegration` then returns `engine.ErrStillCounted` with the committed result, and B sets
+`status_error still_counted` (listed on the redemptions page) and finishes the job — it is not a
+failure and is never retried. A `pending` row →
 `dropped/canceled`. Ended auctions are not changed.
 
 ### 6.6 Refunds and accepts (M3-05)
@@ -818,7 +943,7 @@ type Redemption struct {
     Amount      int64     `json:"amount"`
     ReceivedAt  time.Time `json:"receivedAt"`
     State       string    `json:"state"`            // pending|delivered|dropped
-    Reason      string    `json:"reason,omitempty"` // dropped: no_auction|cap|canceled
+    Reason      string    `json:"reason,omitempty"` // dropped: no_auction|cap|canceled|rejected
     AuctionID   string    `json:"auctionId,omitempty"`
     AuctionName string    `json:"auctionName,omitempty"`
     Status      string    `json:"status"`           // unfulfilled|fulfilled|canceled|unknown
@@ -827,10 +952,15 @@ type Redemption struct {
 }
 type RedemptionList struct { Items []Redemption `json:"items"`; NextCursor string `json:"nextCursor,omitempty"`; Unsettled int `json:"unsettled"` }
 type RedemptionAction struct { Action string `json:"action"`; IDs []string `json:"ids"` } // accept|refund; 1..500
-type RedemptionActionResult struct { Accepted int `json:"accepted"`; Refunded int `json:"refunded"`; Skipped []RedemptionSkip `json:"skipped"` }
-type RedemptionSkip struct { ID string `json:"id"`; Reason string `json:"reason"` } // not_found|settled|in_progress|live_auction
-type SettlePreview struct { AuctionID string `json:"auctionId"`; Count int `json:"count"`; Limit int `json:"limit"`; HasWinner bool `json:"hasWinner"`; Groups []SettleGroupSummary `json:"groups"` }
+// Error: set when a refund of live bids failed part way (200 with what was committed; the ids
+// of the failed and later chunks are skipped with reason failed); the code is an ErrorBody code
+type RedemptionActionResult struct { Accepted int `json:"accepted"`; Refunded int `json:"refunded"`; Skipped []RedemptionSkip `json:"skipped"`; Error string `json:"error,omitempty"` }
+type RedemptionSkip struct { ID string `json:"id"`; Reason string `json:"reason"` } // not_found|settled|in_progress|live_auction|failed
+type SettlePreview struct { AuctionID string `json:"auctionId"`; Count int `json:"count"`; Limit int `json:"limit"`; HasWinner bool `json:"hasWinner"`; Groups []SettleGroupSummary `json:"groups"`; Modes []SettleModeSummary `json:"modes"` }
 type SettleGroupSummary struct { Group string `json:"group"`; Count int `json:"count"`; Amount int64 `json:"amount"`; TopNickname string `json:"topNickname,omitempty"`; TopAmount int64 `json:"topAmount,omitempty"` } // winner|first|other
+// one per settle mode (in SettleRequest order), from the same per-redemption flags the settle
+// request uses, over all Count rows; refundAllExceptWinner is refused (400) when !HasWinner
+type SettleModeSummary struct { Mode string `json:"mode"`; Accepted int `json:"accepted"`; AcceptedAmount int64 `json:"acceptedAmount"`; Refunded int `json:"refunded"`; RefundedAmount int64 `json:"refundedAmount"` }
 type SettleRequest struct { Mode string `json:"mode"` } // acceptAll|refundAll|refundAllExceptWinner|refundAllExceptFirst
 type SettleResult struct { Accepted int `json:"accepted"`; Refunded int `json:"refunded"`; Remaining int `json:"remaining"` }
 ```

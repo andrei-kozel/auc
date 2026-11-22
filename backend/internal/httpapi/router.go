@@ -5,7 +5,8 @@
 //	/api/public/...        anonymous, cacheable at Cloudflare, strict rate limit, never cookies
 //	/api/v1/...            session cookie, CSRF origin check, no-store
 //	/ws                    privileged WebSocket (auth before upgrade)
-//	/webhooks/...          provider-signed, no cookies (Twitch in M3, Paddle in M9)
+//	/webhooks/...          provider-signed, no cookies (Twitch in M3, Paddle in M9); Twitch has
+//	                       its own chain, the rest keep the public limiter
 //	/internal/...          owner forwarding; separate private listener + shared secret
 //
 // The admin API (/admin/api, own hostname) arrives with M5-08.
@@ -56,6 +57,13 @@ type Deps struct {
 	Settings *settings.Handler
 	// Wheel serves the own wheel list (M2); nil leaves it unmounted.
 	Wheel *wheel.Handler
+	// Integrations, Redemptions and TwitchWebhook serve the M3 routes (m3-design §7.1); nil
+	// leaves each unmounted. RouteLimits are their per-user limits; the caller runs the
+	// janitors (nil: fresh limits without janitors, for tests).
+	Integrations  IntegrationHandlers
+	Redemptions   RedemptionHandlers
+	TwitchWebhook http.Handler
+	RouteLimits   *RouteLimits
 }
 
 // NewRouter returns the public HTTP handler.
@@ -168,6 +176,8 @@ func NewRouter(d Deps) http.Handler {
 		big.Handle("PUT /api/v1/wheel", user(http.HandlerFunc(d.Wheel.Put)))
 		root.Handle("PUT /api/v1/wheel", chainWithBody(httpx.InnerRoute(big), d.Sessions.Attach, bigBody))
 	}
+
+	mountIntegrations(root, v1, d)
 
 	if d.WS != nil {
 		root.Handle("GET /ws", httpx.Chain(d.WS, rateLimit(d.APILimiter)))

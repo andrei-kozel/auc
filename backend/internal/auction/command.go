@@ -255,10 +255,19 @@ var wireNames = func() map[reflect.Type]string {
 	return out
 }()
 
-// commandName is the wire type of cmd for messages; internal commands are undo inverses.
+// commandName is the wire type of cmd for messages; the other internal commands are undo
+// inverses.
 func commandName(cmd Command) string {
 	if name, ok := wireNames[reflect.TypeOf(cmd)]; ok {
 		return name
+	}
+	switch cmd.(type) {
+	case receiveBid:
+		return "receiveBid"
+	case refundBids:
+		return "refundBids"
+	case twitchCanceled:
+		return "twitchCanceled"
 	}
 	return "undo"
 }

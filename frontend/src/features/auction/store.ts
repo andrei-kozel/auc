@@ -113,6 +113,11 @@ export const useAuctionStore = defineStore('auction', () => {
   const spin = computed(() => live.value?.spin ?? null)
   /** The auction timer (changes only on timer ops). */
   const timer = computed(() => live.value?.timer)
+  /**
+   * May this user refund channel points (the Refunds permission, m3-design §2.2)? The streamer
+   * always may; moderators get it per grant in M4.
+   */
+  const canRefund = computed(() => true)
 
   function lotById(lotId: string): Lot | undefined {
     return lotsById.value?.[lotId]
@@ -333,6 +338,7 @@ export const useAuctionStore = defineStore('auction', () => {
     meta,
     spin,
     timer,
+    canRefund,
     chance,
     contributors,
     visibleLots,

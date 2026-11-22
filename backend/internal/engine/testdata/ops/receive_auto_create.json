@@ -1,0 +1,218 @@
+{
+  "name": "a redemption creates the lot its message names (auto-add always)",
+  "before": {
+    "seq": 3,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "Silksong",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 100,
+        "effective": 100,
+        "bids": [
+          {
+            "id": "id-0002",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 100,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    },
+    "spin": null
+  },
+  "events": [
+    {
+      "seq": 4,
+      "type": "BidQueued",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "integration",
+        "id": "0193a000-0000-7000-8000-0000000000c1"
+      },
+      "ops": [
+        {
+          "op": "bid.add",
+          "where": "pending",
+          "index": 0,
+          "bid": {
+            "id": "inbox-1",
+            "participantId": "p-twitch-twitch_viewer",
+            "nickname": "twitch_viewer",
+            "message": "Hades II",
+            "amount": 500,
+            "source": "twitch",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "",
+            "redemptionId": "inbox-1"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 5,
+      "type": "LotAdded",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "integration",
+        "id": "0193a000-0000-7000-8000-0000000000c1"
+      },
+      "ops": [
+        {
+          "op": "lot.add",
+          "lot": {
+            "id": "id-0003",
+            "number": 2,
+            "name": "Hades II",
+            "type": "games",
+            "links": [],
+            "pinned": false,
+            "total": 0,
+            "effective": 0,
+            "bids": []
+          },
+          "index": 1
+        }
+      ]
+    },
+    {
+      "seq": 6,
+      "type": "BidMoved",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "integration",
+        "id": "0193a000-0000-7000-8000-0000000000c1"
+      },
+      "ops": [
+        {
+          "op": "bid.remove",
+          "bidId": "inbox-1"
+        },
+        {
+          "op": "bid.add",
+          "where": "id-0003",
+          "index": 0,
+          "bid": {
+            "id": "inbox-1",
+            "participantId": "p-twitch-twitch_viewer",
+            "nickname": "twitch_viewer",
+            "message": "Hades II",
+            "amount": 500,
+            "source": "twitch",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "auto",
+            "redemptionId": "inbox-1"
+          }
+        },
+        {
+          "op": "lot.update",
+          "header": {
+            "id": "id-0003",
+            "number": 2,
+            "name": "Hades II",
+            "type": "games",
+            "links": [],
+            "pinned": false,
+            "total": 500,
+            "effective": 500
+          }
+        }
+      ]
+    }
+  ],
+  "after": {
+    "seq": 6,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "Silksong",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 100,
+        "effective": 100,
+        "bids": [
+          {
+            "id": "id-0002",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "amount": 100,
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      },
+      {
+        "id": "id-0003",
+        "number": 2,
+        "name": "Hades II",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 500,
+        "effective": 500,
+        "bids": [
+          {
+            "id": "inbox-1",
+            "participantId": "p-twitch-twitch_viewer",
+            "nickname": "twitch_viewer",
+            "message": "Hades II",
+            "amount": 500,
+            "source": "twitch",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "auto",
+            "redemptionId": "inbox-1"
+          }
+        ]
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    },
+    "spin": null
+  }
+}

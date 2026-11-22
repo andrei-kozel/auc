@@ -73,8 +73,15 @@ type Options struct {
 	// every tab of the streamer can follow (the app sends a realtime `auction` message).
 	// It must not block.
 	OnAuctionChange func(streamerID, auctionID, status string)
-	NewID           func() string
-	Now             func() time.Time
+	// OnAuctionOpen is told whether the streamer's auction is open for redemptions (live with
+	// a running timer), after a commit that changed it and after an activation (m3-design
+	// §4.1). It runs off the actor's critical path and must not block.
+	OnAuctionOpen func(streamerID, auctionID string, open bool)
+	// OnRedemptions is told after a commit that asked for redemption statuses
+	// (Decision.Redemptions), so the redemptions job can run. It must not block.
+	OnRedemptions func(streamerID string)
+	NewID         func() string
+	Now           func() time.Time
 	// Random draws wheel tickets and durations: uniform in [0, n). Default
 	// auction.RandomFrom(crypto/rand.Reader); tests inject a seeded one (m2-design W1).
 	Random func(n int64) (int64, error)
@@ -172,13 +179,15 @@ type Engine struct {
 	// selfParticipants caches each user's own manual participant: "streamerID/userID" → id.
 	selfParticipants sync.Map
 
-	hooks hooks // test seams; zero in production
+	hooks  hooks     // test seams; zero in production
+	notify *notifier // OnAuctionOpen and OnRedemptions, off the actors' goroutines
 }
 
 type versionedRules struct {
 	version int
 	rules   auction.TimerRules
 	wheel   auction.WheelRules
+	intake  auction.IntakeRules
 	at      time.Time // when it arrived, for sweepCaches
 }
 
@@ -208,7 +217,7 @@ func (e *Engine) sweepCaches(now time.Time) {
 // hooks let tests inject failures into the database paths.
 type hooks struct {
 	commit func(ctx context.Context, b commitBatch, real func(context.Context, commitBatch) error) error
-	renew  func() error
+	renew  func(ctx context.Context) error // runs inside the renewal's deadline, before the query
 	load   func() error
 }
 
@@ -228,6 +237,7 @@ func New(pool *pgxpool.Pool, logger *slog.Logger, metrics *obs.Metrics, opts Opt
 		rules: map[string]versionedRules{},
 	}
 	e.quitCtx, e.quitCancel = context.WithCancel(context.Background())
+	e.notify = newNotifier(e.opts.OnAuctionOpen, e.opts.OnRedemptions)
 	e.leaseHealthy.Store(true)
 	return e
 }
@@ -257,7 +267,7 @@ func (e *Engine) renewLoop(ctx context.Context) {
 	t := time.NewTicker(e.opts.RenewEvery)
 	defer t.Stop()
 	lastOK := time.Now()
-	unhealthyAfter := e.opts.LeaseTTL - min(3*time.Second, e.opts.LeaseTTL/3)
+	unhealthyAfter := e.unhealthyAfter()
 	for {
 		select {
 		case <-ctx.Done():
@@ -282,14 +292,14 @@ func (e *Engine) renewLoop(ctx context.Context) {
 			held map[string]int64
 			err  error
 		)
+		rctx, cancel := context.WithDeadline(ctx, e.renewDeadline(lastOK))
 		if e.hooks.renew != nil {
-			err = e.hooks.renew()
+			err = e.hooks.renew(rctx)
 		}
 		if err == nil {
-			rctx, cancel := context.WithTimeout(ctx, e.opts.RenewEvery)
 			held, err = e.st.renewLeases(rctx, e.opts.InstanceID, ids, epochs, e.opts.LeaseTTL)
-			cancel()
 		}
+		cancel()
 		if err != nil {
 			e.logger.Warn("engine: lease renewal failed", "err", err, "actors", len(ids))
 			if time.Since(lastOK) > unhealthyAfter {
@@ -313,6 +323,27 @@ func (e *Engine) renewLoop(ctx context.Context) {
 	}
 }
 
+// unhealthyAfter is how long renewals may fail before commands answer unavailable: a margin
+// before the leases expire (m1-design §4.6).
+func (e *Engine) unhealthyAfter() time.Duration {
+	return e.opts.LeaseTTL - min(3*time.Second, e.opts.LeaseTTL/3)
+}
+
+// renewDeadline bounds one renewal. A slow database must not fail a renewal while the leases
+// are still well within their validity: the query may run until the health budget since the
+// last success is used up (lastOK + unhealthyAfter), and at least one RenewEvery. It used to
+// be RenewEvery alone, so a single response slower than the tick (common under -race on a
+// loaded test database, where RenewEvery is 500 ms) failed renewals back to back and made
+// commands answer unavailable although every lease was valid. A late renewal never revives an
+// expired lease: the UPDATE checks expires_at > now() itself.
+func (e *Engine) renewDeadline(lastOK time.Time) time.Time {
+	d := lastOK.Add(e.unhealthyAfter())
+	if floor := time.Now().Add(e.opts.RenewEvery); d.Before(floor) {
+		d = floor
+	}
+	return d
+}
+
 func (e *Engine) liveActors() []*actor {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -326,7 +357,14 @@ func (e *Engine) liveActors() []*actor {
 // Drain stops activations (and waits for the ones in flight), lets every actor finish its
 // batch, write a snapshot and release its lease, and waits for them (ADR-0010 step 3,
 // m1-design §4.8).
-func (e *Engine) Drain(ctx context.Context) error {
+func (e *Engine) Drain(ctx context.Context) (err error) {
+	// The hooks goroutine stops last, after the actors (their last signals are told), and
+	// also when Drain gives up early; it never waits past ctx.
+	defer func() {
+		if cerr := e.notify.close(ctx); cerr != nil && err == nil {
+			err = fmt.Errorf("engine: drain: hooks: %w", cerr)
+		}
+	}()
 	e.mu.Lock()
 	e.draining = true
 	e.drainFlag.Store(true)
@@ -368,11 +406,11 @@ func waitGroup(ctx context.Context, wg *sync.WaitGroup) error {
 
 // --- settings -----------------------------------------------------------------------------
 
-// SettingsChanged hands new timer and wheel rules (settings version) to the streamer's live
-// actor. Older versions than the actor already has are ignored; an actor that registers
-// later picks the newest version up when it starts (review finding 8).
-func (e *Engine) SettingsChanged(streamerID string, version int, timer auction.TimerRules, wheel auction.WheelRules) {
-	r := versionedRules{version: version, rules: timer, wheel: wheel, at: time.Now()}
+// SettingsChanged hands new timer, wheel and intake rules (settings version) to the
+// streamer's live actor. Older versions than the actor already has are ignored; an actor that
+// registers later picks the newest version up when it starts (review finding 8).
+func (e *Engine) SettingsChanged(streamerID string, version int, timer auction.TimerRules, wheel auction.WheelRules, intake auction.IntakeRules) {
+	r := versionedRules{version: version, rules: timer, wheel: wheel, intake: intake, at: time.Now()}
 	e.rulesMu.Lock()
 	if cur, ok := e.rules[streamerID]; !ok || version > cur.version {
 		e.rules[streamerID] = r
