@@ -261,8 +261,11 @@ func (c *Client) CreateSubscription(ctx context.Context, typ, version string, co
 			return eventsub.Subscription{}, lerr
 		}
 		for _, s := range subs {
+			// Twitch keeps failed and revoked subscriptions listed: only a live one of this
+			// version is the duplicate.
 			if s.Condition.BroadcasterUserID == cond.BroadcasterUserID && s.Condition.ClientID == cond.ClientID &&
-				s.Condition.RewardID == cond.RewardID && s.Transport.Callback == callback {
+				s.Condition.RewardID == cond.RewardID && s.Transport.Callback == callback && s.Version == version &&
+				(s.Status == eventsub.StatusEnabled || s.Status == eventsub.StatusVerificationPending) {
 				return s, err
 			}
 		}

@@ -102,9 +102,16 @@ func New(cfg Config) *Client {
 	if cfg.Sleep == nil {
 		cfg.Sleep = sleepCtx
 	}
-	hc := cfg.HTTPClient
-	if hc == nil {
-		hc = &http.Client{Timeout: requestTimeout}
+	// Twitch never redirects an API or OAuth call: a redirect is answered as it is (and then
+	// fails as an unexpected status) instead of being followed with our headers. A copy, so a
+	// caller's client is not changed.
+	hc := &http.Client{Timeout: requestTimeout}
+	if cfg.HTTPClient != nil {
+		cp := *cfg.HTTPClient
+		hc = &cp
+	}
+	if hc.CheckRedirect == nil {
+		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	return &Client{cfg: cfg, hc: hc, buckets: map[string]bucket{}}
 }
@@ -191,9 +198,9 @@ func readError(resp *http.Response, body []byte) string {
 		}
 		return e.Error
 	}
-	s := strings.TrimSpace(string(body))
-	if len(s) > 200 {
-		s = s[:200]
+	s := strings.ToValidUTF8(strings.TrimSpace(string(body)), "\uFFFD")
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200])
 	}
 	if s == "" {
 		s = resp.Status
@@ -245,6 +252,13 @@ func statusClass(status int, err error) string {
 // send performs one HTTP request and reads the whole body. A network error or timeout is
 // ErrUnavailable.
 func (c *Client) send(ctx context.Context, endpoint string, req *http.Request) (*http.Response, []byte, error) {
+	if c.hc.Timeout <= 0 {
+		// A caller's client without a timeout: still never wait on Twitch forever (the app
+		// token fetch runs on a context without a deadline).
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, requestTimeout)
+		defer cancel()
+	}
 	resp, err := c.hc.Do(req.WithContext(ctx))
 	if err != nil {
 		c.cfg.Metrics.Requests.WithLabelValues(endpoint, "error").Inc()
@@ -321,7 +335,7 @@ func (c *Client) tokenRequest(ctx context.Context, form url.Values) (Token, erro
 			// a reason to drop a streamer's grant. Callers retry; the message is logged.
 			return Token{}, &apiError{kind: ErrUnavailable, status: resp.StatusCode, message: msg}
 		}
-		return Token{}, classify(resp.StatusCode, msg, nil, time.Time{})
+		return Token{}, classify(resp.StatusCode, msg, nil, c.resetOf(resp.Header))
 	}
 	var t Token
 	if err := json.Unmarshal(body, &t); err != nil || t.AccessToken == "" {
@@ -390,7 +404,7 @@ func (c *Client) Validate(ctx context.Context, accessToken string) (Validation, 
 		return Validation{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Validation{}, classify(resp.StatusCode, readError(resp, body), nil, time.Time{})
+		return Validation{}, classify(resp.StatusCode, readError(resp, body), nil, c.resetOf(resp.Header))
 	}
 	var v Validation
 	if err := json.Unmarshal(body, &v); err != nil {
@@ -412,7 +426,20 @@ func (c *Client) Revoke(ctx context.Context, token string) error {
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusBadRequest {
 		return nil
 	}
-	return classify(resp.StatusCode, readError(resp, body), nil, time.Time{})
+	return classify(resp.StatusCode, readError(resp, body), nil, c.resetOf(resp.Header))
+}
+
+// resetOf is when a rate-limited OAuth call may be retried: Ratelimit-Reset (unix seconds) or
+// Retry-After (seconds), else in a second.
+func (c *Client) resetOf(h http.Header) time.Time {
+	now := c.cfg.Now()
+	if v, err := strconv.ParseInt(h.Get("Ratelimit-Reset"), 10, 64); err == nil && v > 0 {
+		return time.Unix(v, 0)
+	}
+	if v, err := strconv.Atoi(h.Get("Retry-After")); err == nil && v > 0 {
+		return now.Add(time.Duration(v) * time.Second)
+	}
+	return now.Add(time.Second)
 }
 
 // appToken returns the app access token, fetching it once for concurrent callers.
