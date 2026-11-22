@@ -69,4 +69,139 @@ describe('createReloader (M3 review M2, L1, L2)', () => {
     await expect(loader.load()).rejects.toThrow('down')
     expect(onError).toHaveBeenCalledTimes(1)
   })
+
+  describe('M3 review M16', () => {
+    it('a burst during slow requests waits out the throttle instead of running back to back', async () => {
+      vi.useFakeTimers()
+      const starts: number[] = []
+      const t0 = Date.now()
+      const loader = createReloader(
+        () => {
+          starts.push(Date.now() - t0)
+          return new Promise<number>((resolve) => setTimeout(() => resolve(1), 100))
+        },
+        () => {},
+      )
+      for (let i = 0; i < 200; i++) {
+        loader.schedule()
+        await vi.advanceTimersByTimeAsync(10) // 200 messages over 2 s, each request takes 100 ms
+      }
+      await vi.advanceTimersByTimeAsync(1000)
+      for (let i = 1; i < starts.length; i++)
+        expect(starts[i]! - starts[i - 1]!).toBeGreaterThanOrEqual(500)
+      expect(starts.length).toBeGreaterThanOrEqual(4)
+      expect(starts.length).toBeLessThanOrEqual(6)
+      loader.dispose()
+    })
+
+    it('an explicit load during a request still runs right after it (not throttled)', async () => {
+      const answers = [deferred<number>(), deferred<number>()]
+      let calls = 0
+      const loader = createReloader(
+        () => answers[calls++]!.promise,
+        () => {},
+      )
+      const first = loader.load()
+      loader.schedule()
+      const second = loader.load()
+      answers[0]!.resolve(1)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(calls).toBe(2)
+      answers[1]!.resolve(2)
+      await Promise.all([first, second])
+    })
+
+    it('neither onError nor the caller sees the failure of an invalidated request', async () => {
+      const answer = deferred<number>()
+      const onError = vi.fn<(error: unknown) => void>()
+      const loader = createReloader(() => answer.promise, () => {}, onError)
+      const load = loader.load()
+      loader.invalidate()
+      answer.reject(new Error('401'))
+      await expect(load).resolves.toBeUndefined()
+      expect(onError).not.toHaveBeenCalled()
+    })
+
+    it('nothing applies or reports after dispose(), and load() then does nothing', async () => {
+      const answer = deferred<number>()
+      const apply = vi.fn<(value: number) => void>()
+      const onError = vi.fn<(error: unknown) => void>()
+      let calls = 0
+      const loader = createReloader(
+        () => {
+          calls++
+          return answer.promise
+        },
+        apply,
+        onError,
+      )
+      const load = loader.load()
+      loader.dispose()
+      answer.reject(new Error('gone'))
+      await expect(load).resolves.toBeUndefined()
+      expect(onError).not.toHaveBeenCalled()
+      await loader.load()
+      loader.schedule()
+      expect(calls).toBe(1)
+      expect(apply).not.toHaveBeenCalled()
+    })
+
+    it('cancel() drops a pending throttled request (logout) and the queued rerun', async () => {
+      vi.useFakeTimers()
+      let calls = 0
+      const loader = createReloader(
+        async () => ++calls,
+        () => {},
+      )
+      loader.schedule() // leading
+      await vi.advanceTimersByTimeAsync(0)
+      loader.schedule() // trailing, in 500 ms
+      expect(calls).toBe(1)
+      loader.cancel()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(calls).toBe(1)
+      // Still usable afterwards (the next account).
+      await loader.load()
+      expect(calls).toBe(2)
+    })
+
+    it('cancel() during a request drops its answer and the reruns queued behind it', async () => {
+      const answer = deferred<number>()
+      const apply = vi.fn<(value: number) => void>()
+      let calls = 0
+      const loader = createReloader(
+        () => {
+          calls++
+          return answer.promise
+        },
+        apply,
+      )
+      const load = loader.load()
+      void loader.load() // queues a rerun
+      loader.schedule()
+      loader.cancel()
+      answer.resolve(1)
+      await load
+      expect(calls).toBe(1)
+      expect(apply).not.toHaveBeenCalled()
+    })
+
+    it('load() replaces a pending scheduled request', async () => {
+      vi.useFakeTimers()
+      let calls = 0
+      const loader = createReloader(
+        async () => ++calls,
+        () => {},
+      )
+      loader.schedule()
+      await vi.advanceTimersByTimeAsync(0)
+      loader.schedule() // timer
+      await loader.load()
+      expect(calls).toBe(2)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(calls).toBe(2)
+      loader.dispose()
+    })
+  })
 })
