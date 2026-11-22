@@ -160,8 +160,9 @@ func (s *Service) applyChunk(ctx context.Context, connectionID string, chunk []w
 	var rejected *twitch.Rejected
 	switch {
 	case errors.Is(err, twitch.ErrNotFound):
-		// The reward was deleted: Twitch fulfils its unfulfilled redemptions.
-		return false, s.settle(ctx, chunk, func(wantedRow) (string, string) { return dto.StatusFulfilled, errRewardDeleted })
+		// Ambiguous: the reward is gone, or none of the ids exist (D: Twitch answers 404 to
+		// both). Re-read the ids; only a reward we no longer know on Twitch counts as deleted.
+		return s.applyNotFound(ctx, connectionID, chunk)
 	case errors.Is(err, twitch.ErrNotManageable):
 		return false, s.settle(ctx, chunk, func(wantedRow) (string, string) { return "", errNotManageable })
 	case errors.Is(err, twitch.ErrNeedsReauth):
@@ -206,6 +207,48 @@ func (s *Service) applyChunk(ctx context.Context, connectionID string, chunk []w
 		}
 		return st, ""
 	})
+}
+
+// applyNotFound resolves a 404 from Update Redemption Status. If the ids can be read, the
+// reward exists: each id gets its real status (absent ones are unknown to Twitch). If they
+// cannot (404 again), the reward is deleted when our twitch_rewards row says so (deleted on
+// Twitch, or no longer ours) — Twitch fulfils a deleted reward's open redemptions; otherwise
+// the ids are unknown to Twitch.
+func (s *Service) applyNotFound(ctx context.Context, connectionID string, chunk []wantedRow) (bool, error) {
+	rewardID := chunk[0].rewardID
+	ext := make([]string, len(chunk))
+	for i, r := range chunk {
+		ext[i] = r.externalID
+	}
+	actual, err := s.opts.Twitch.GetRedemptions(ctx, connectionID, rewardID, ext)
+	switch {
+	case err == nil:
+		return false, s.settle(ctx, chunk, func(r wantedRow) (string, string) {
+			st, ok := actual[r.externalID]
+			switch {
+			case !ok:
+				return "", errNotOnTwitch
+			case st == dto.StatusUnfulfilled:
+				return "", errUnchanged
+			case st != r.wanted:
+				return st, errSettledOnTwitch
+			}
+			return st, ""
+		})
+	case !errors.Is(err, twitch.ErrNotFound):
+		return true, err
+	}
+	var present bool
+	if err := s.opts.Pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM twitch_rewards
+		                WHERE connection_id = $1 AND twitch_reward_id = $2 AND state <> 'missing')`,
+		connectionID, rewardID).Scan(&present); err != nil {
+		return true, fmt.Errorf("ingest: apply: check reward: %w", err)
+	}
+	if present {
+		return false, s.settle(ctx, chunk, func(wantedRow) (string, string) { return "", errNotOnTwitch })
+	}
+	return false, s.settle(ctx, chunk, func(wantedRow) (string, string) { return dto.StatusFulfilled, errRewardDeleted })
 }
 
 // settle writes the outcome of a chunk: status (empty = unchanged) and status_error (empty =

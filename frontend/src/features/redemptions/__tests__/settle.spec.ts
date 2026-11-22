@@ -23,6 +23,25 @@ function preview(overrides: Partial<SettlePreview> = {}): SettlePreview {
       { group: 'first', count: 1, amount: 500, topNickname: 'viewer_one', topAmount: 500 },
       { group: 'other', count: 3, amount: 700, topNickname: 'pixel_pete', topAmount: 400 },
     ],
+    // As the server computes them (exact, from the settle flags).
+    modes: [
+      { mode: 'acceptAll', accepted: 6, acceptedAmount: 2700, refunded: 0, refundedAmount: 0 },
+      { mode: 'refundAll', accepted: 0, acceptedAmount: 0, refunded: 6, refundedAmount: 2700 },
+      {
+        mode: 'refundAllExceptWinner',
+        accepted: 2,
+        acceptedAmount: 1500,
+        refunded: 4,
+        refundedAmount: 1200,
+      },
+      {
+        mode: 'refundAllExceptFirst',
+        accepted: 3,
+        acceptedAmount: 2000,
+        refunded: 3,
+        refundedAmount: 700,
+      },
+    ],
     ...overrides,
   }
 }
@@ -43,56 +62,15 @@ afterEach(() => {
 })
 
 describe('settle modes (m3-design §6.6)', () => {
-  it('derives accept/refund totals from the groups', () => {
-    const p = preview()
-    expect(modeTotals(p, 'acceptAll')).toEqual({
-      accepted: 6,
-      acceptedAmount: 2700,
-      refunded: 0,
-      refundedAmount: 0,
-      approx: false,
-    })
-    expect(modeTotals(p, 'refundAll')).toMatchObject({ accepted: 0, refunded: 6 })
-    expect(modeTotals(p, 'refundAllExceptWinner')).toMatchObject({
-      accepted: 2,
-      acceptedAmount: 1500,
-      refunded: 4,
-      refundedAmount: 1200,
-    })
-  })
-
-  it('"except first" counts the winner as first after a top-bid end, else marks it approximate', () => {
-    expect(modeTotals(preview(), 'refundAllExceptFirst', 'topBid')).toMatchObject({
+  it('takes each mode’s totals from the server’s preview', () => {
+    expect(modeTotals(preview(), 'refundAllExceptFirst')).toEqual({
+      mode: 'refundAllExceptFirst',
       accepted: 3,
+      acceptedAmount: 2000,
       refunded: 3,
-      approx: false,
+      refundedAmount: 700,
     })
-    expect(modeTotals(preview(), 'refundAllExceptFirst', 'wheel')).toMatchObject({
-      accepted: 1,
-      refunded: 5,
-      approx: true,
-    })
-  })
-
-  it('uses exact per-mode totals when the server sends them', () => {
-    const p = preview({
-      modes: [
-        {
-          mode: 'refundAllExceptFirst',
-          accepted: 2,
-          acceptedAmount: 900,
-          refunded: 4,
-          refundedAmount: 1800,
-        },
-      ],
-    })
-    expect(modeTotals(p, 'refundAllExceptFirst', 'wheel')).toEqual({
-      accepted: 2,
-      acceptedAmount: 900,
-      refunded: 4,
-      refundedAmount: 1800,
-      approx: false,
-    })
+    expect(modeTotals(preview({ modes: [] }), 'acceptAll')).toBeUndefined()
   })
 })
 
@@ -120,10 +98,10 @@ describe('SettleRedemptionsDialog (M3-05)', () => {
       'GET /api/v1/auctions/auc-1/redemptions': () => json(200, preview({ count, groups: [] })),
     })
     const store = useSettleStore()
-    await store.offer({ auctionId: 'auc-1', winnerMethod: 'topBid' })
+    await store.offer({ auctionId: 'auc-1' })
     expect(store.open).toBe(false)
     count = 6
-    await store.offer({ auctionId: 'auc-1', winnerMethod: 'topBid' })
+    await store.offer({ auctionId: 'auc-1' })
     expect(store.open).toBe(true)
   })
 
@@ -131,7 +109,7 @@ describe('SettleRedemptionsDialog (M3-05)', () => {
     await mountDialog({
       'GET /api/v1/auctions/auc-1/redemptions': () => json(200, preview()),
     })
-    await useSettleStore().offer({ auctionId: 'auc-1', winnerMethod: 'topBid' })
+    await useSettleStore().offer({ auctionId: 'auc-1' })
     await flushPromises()
     const checked = page().get<HTMLInputElement>('[data-test="settle-mode-acceptAll"] input')
     expect(checked.element.checked).toBe(true)
@@ -161,7 +139,7 @@ describe('SettleRedemptionsDialog (M3-05)', () => {
           preview({ hasWinner: false, groups: [{ group: 'other', count: 2, amount: 300 }] }),
         ),
     })
-    await useSettleStore().offer({ auctionId: 'auc-1', winnerMethod: 'none' })
+    await useSettleStore().offer({ auctionId: 'auc-1' })
     await flushPromises()
     const input = page().get<HTMLInputElement>(
       '[data-test="settle-mode-refundAllExceptWinner"] input',
@@ -183,7 +161,7 @@ describe('SettleRedemptionsDialog (M3-05)', () => {
       },
     })
     const store = useSettleStore()
-    await store.offer({ auctionId: 'auc-1', winnerMethod: 'topBid' })
+    await store.offer({ auctionId: 'auc-1' })
     await flushPromises()
     await page().get('[data-test="settle-mode-refundAllExceptFirst"] input').setValue(true)
     await page().get('[data-test="settle-submit"]').trigger('submit')

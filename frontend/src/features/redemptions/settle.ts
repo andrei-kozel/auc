@@ -8,80 +8,23 @@ import { defineStore } from 'pinia'
 import { onScopeDispose, ref, shallowRef } from 'vue'
 import { onRedemptions } from '@/shared/api/ws'
 import type {
-  SettleGroupSummary,
   SettleMode,
+  SettleModeSummary,
   SettlePreview,
   SettleResult,
 } from '@/shared/api/contract'
 import { redemptionsApi } from './api'
 
-export interface ModeTotals {
-  accepted: number
-  acceptedAmount: number
-  refunded: number
-  refundedAmount: number
-  /** The preview cannot say exactly (no per-mode totals; see `modeTotals`). */
-  approx: boolean
-}
-
-const emptyGroup = { count: 0, amount: 0 }
-
-function group(preview: SettlePreview, name: string): Pick<SettleGroupSummary, 'count' | 'amount'> {
-  return preview.groups.find((g) => g.group === name) ?? emptyGroup
-}
-
-/**
- * What a mode accepts and refunds. Exact when the server sends per-mode totals (`modes`, proposed
- * to §7.2). From the groups alone, "refund all except first" is exact only when the winner lot is
- * a first lot (an end by top bid); otherwise winner-group redemptions may or may not be first.
- */
+/** What a mode would accept and refund, exactly as the server computes it (`modes`). */
 export function modeTotals(
   preview: SettlePreview,
   mode: SettleMode,
-  winnerMethod?: string,
-): ModeTotals {
-  const exact = preview.modes?.find((m) => m.mode === mode)
-  if (exact)
-    return {
-      accepted: exact.accepted,
-      acceptedAmount: exact.acceptedAmount,
-      refunded: exact.refunded,
-      refundedAmount: exact.refundedAmount,
-      approx: false,
-    }
-  const winner = group(preview, 'winner')
-  const first = group(preview, 'first')
-  const other = group(preview, 'other')
-  const all = {
-    count: winner.count + first.count + other.count,
-    amount: winner.amount + first.amount + other.amount,
-  }
-  const split = (accept: { count: number; amount: number }, approx = false): ModeTotals => ({
-    accepted: accept.count,
-    acceptedAmount: accept.amount,
-    refunded: all.count - accept.count,
-    refundedAmount: all.amount - accept.amount,
-    approx,
-  })
-  switch (mode) {
-    case 'acceptAll':
-      return split(all)
-    case 'refundAll':
-      return split(emptyGroup)
-    case 'refundAllExceptWinner':
-      return split(winner)
-    case 'refundAllExceptFirst': {
-      if (winnerMethod === 'topBid')
-        return split({ count: first.count + winner.count, amount: first.amount + winner.amount })
-      return split(first, winner.count > 0)
-    }
-  }
+): SettleModeSummary | undefined {
+  return preview.modes.find((m) => m.mode === mode)
 }
 
 export interface SettleTarget {
   auctionId: string
-  /** How the auction ended (`topBid`, `wheel`, `none`), if known. */
-  winnerMethod?: string
 }
 
 export const useSettleStore = defineStore('settleRedemptions', () => {

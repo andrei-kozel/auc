@@ -25,6 +25,7 @@ const preview = (count: number): SettlePreview => ({
   limit: 9999,
   hasWinner: true,
   groups: [{ group: 'winner', count, amount: 100 * count }],
+  modes: [],
 })
 
 afterEach(() => {
@@ -49,7 +50,7 @@ describe('settle entry points (M3-05)', () => {
     await flushPromises()
     const settle = useSettleStore()
     expect(settle.open).toBe(true)
-    expect(settle.target).toEqual({ auctionId: 'auc-1', winnerMethod: 'topBid' })
+    expect(settle.target).toEqual({ auctionId: 'auc-1' })
     expect(settle.preview?.count).toBe(3)
   })
 
@@ -98,7 +99,7 @@ describe('settle entry points (M3-05)', () => {
     await flushPromises()
     const settle = useSettleStore()
     expect(settle.open).toBe(true)
-    expect(settle.target).toEqual({ auctionId: 'auc-1', winnerMethod: 'wheel' })
+    expect(settle.target).toEqual({ auctionId: 'auc-1' })
     wrapper.unmount()
   })
 })
