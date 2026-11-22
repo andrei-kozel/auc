@@ -41,8 +41,14 @@ const failure = ref('')
 /** The error may go away by itself (network, server busy): offer Retry. */
 const retryable = ref(false)
 
+/** Largest first, ranked; with Hide amounts by number and unranked, as order is a standing (H8). */
 const lots = computed<Lot[]>(() =>
-  state.value ? visibleLots(state.value.lots, { pinning: false, lotSort: 'amount' }) : [],
+  state.value
+    ? visibleLots(state.value.lots, {
+        pinning: false,
+        lotSort: hideAmounts.value ? 'number' : 'amount',
+      })
+    : [],
 )
 const sum = computed(() => sumEffective(lots.value))
 const meta = computed(() => state.value?.auction)
@@ -291,7 +297,7 @@ function chanceText(lot: Lot): string {
           >
             <thead>
               <tr>
-                <ATh width="64px">{{ t('history.colRank') }}</ATh>
+                <ATh v-if="!hideAmounts" width="64px">{{ t('history.colRank') }}</ATh>
                 <ATh width="56px">{{ t('lots.colNumber') }}</ATh>
                 <ATh>{{ t('lots.colLot') }}</ATh>
                 <ATh width="110px">{{ t('lots.colType') }}</ATh>
@@ -306,7 +312,9 @@ function chanceText(lot: Lot): string {
                 :highlighted="winner?.lotId === lot.id"
                 data-test="result-lot"
               >
-                <ATd muted numeric>{{ index + 1 }}</ATd>
+                <ATd v-if="!hideAmounts" muted numeric data-test="result-rank">{{
+                  index + 1
+                }}</ATd>
                 <ATd muted numeric>#{{ lot.number }}</ATd>
                 <ATd class="result__name">{{ lot.name }}</ATd>
                 <ATd

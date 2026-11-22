@@ -7,7 +7,8 @@ import { percentOf, type WheelModel } from '../model'
 /**
  * Who is on the wheel (design "3 · Wheel", "Lots in the wheel"), largest first: chance, a bar
  * relative to the leader and the points. With *Hide amounts* the chances, bars and points are
- * hidden: they reveal the standings (M1 §12).
+ * hidden, and the rows keep the wheel's own order instead: they reveal the standings (M1 §12,
+ * M3 review H8).
  */
 const props = defineProps<{
   model: WheelModel
@@ -31,7 +32,7 @@ const rows = computed(() => {
       chance: percentOf(slot.weight, total),
       bar: top > 0 ? (slot.weight / top) * 100 : 0,
     }))
-    .sort((a, b) => b.chance - a.chance || a.index - b.index)
+    .sort((a, b) => (props.hidden ? 0 : b.chance - a.chance) || a.index - b.index)
 })
 
 const totalLabel = computed(() =>

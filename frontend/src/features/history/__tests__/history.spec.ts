@@ -133,6 +133,7 @@ describe('history', () => {
     const rows = wrapper.findAll('[data-test="result-lot"]').map((r) => r.text())
     expect(rows[0]).toContain('B')
     expect(rows[0]).toContain('75.00%')
+    expect(wrapper.findAll('[data-test="result-rank"]').map((n) => n.text())).toEqual(['1', '2'])
   })
 
   it('shows both chances of a wheel winner on the result page', async () => {
@@ -365,6 +366,13 @@ describe('history', () => {
         '•••••',
       ])
       expect(wrapper.text()).not.toMatch(/100|300|400|25\.00|75\.00/)
+      // Order and rank are standings too (M3 review H8): by number, unranked.
+      expect(wrapper.findAll('[data-test="result-lot"]').map((r) => r.text())).toEqual([
+        expect.stringContaining('A'),
+        expect.stringContaining('B'),
+      ])
+      expect(wrapper.findAll('[data-test="result-lot"]')[0]?.text()).toContain('#1')
+      expect(wrapper.find('[data-test="result-rank"]').exists()).toBe(false)
     })
 
     it('keeps amounts masked while the settings are unknown', async () => {

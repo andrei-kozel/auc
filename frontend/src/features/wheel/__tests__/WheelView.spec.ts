@@ -26,6 +26,10 @@ const lots = [
   lot('l3', 3, 'Frieren', [bid('b3', 700)]),
 ]
 
+/** Participant names in the sidebar, top to bottom. */
+const slotNames = (wrapper: { findAll: (s: string) => { text: () => string }[] }) =>
+  wrapper.findAll('[data-test="wheel-slots"] .slots__name').map((n) => n.text())
+
 let clock = T0_MS
 const mounted: { unmount: () => void }[] = []
 
@@ -191,6 +195,12 @@ describe('WheelView — auction wheel', () => {
     expect(wrapper.find('[data-test="wheel-announcer"]').text()).toBe('')
   })
 
+  it('lists the participants largest first without Hide amounts', async () => {
+    const spun = buildSpin(lots, 0, { seq: 9, startAtMs: T0_MS - 60_000 })
+    const { wrapper } = await mountWheel({ state: buildState({ seq: 10, lots, spin: spun }) })
+    expect(slotNames(wrapper)).toEqual(['Frieren', 'Hades II', 'Elden Ring'])
+  })
+
   it('hides chances with Hide amounts', async () => {
     const spun = buildSpin(lots, 0, { seq: 9, startAtMs: T0_MS - 60_000 })
     const { wrapper } = await mountWheel({
@@ -199,6 +209,8 @@ describe('WheelView — auction wheel', () => {
     })
     expect(wrapper.find('[data-test="wheel-slots"]').text()).not.toContain('%')
     expect(wrapper.find('[data-test="wheel-slots"]').text()).not.toContain('pts')
+    // The order is a standing too (M3 review H8): the wheel's own order, not largest first.
+    expect(slotNames(wrapper)).toEqual(['Elden Ring', 'Hades II', 'Frieren'])
     await openResult(wrapper)
     expect(page().find('[data-test="wheel-winner-chance"]').text()).toBe('•••••')
     expect(page().find('[data-test="wheel-winner-points"]').exists()).toBe(false)
