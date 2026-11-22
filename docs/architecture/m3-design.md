@@ -829,8 +829,11 @@ type RedemptionList struct { Items []Redemption `json:"items"`; NextCursor strin
 type RedemptionAction struct { Action string `json:"action"`; IDs []string `json:"ids"` } // accept|refund; 1..500
 type RedemptionActionResult struct { Accepted int `json:"accepted"`; Refunded int `json:"refunded"`; Skipped []RedemptionSkip `json:"skipped"` }
 type RedemptionSkip struct { ID string `json:"id"`; Reason string `json:"reason"` } // not_found|settled|in_progress|live_auction
-type SettlePreview struct { AuctionID string `json:"auctionId"`; Count int `json:"count"`; Limit int `json:"limit"`; HasWinner bool `json:"hasWinner"`; Groups []SettleGroupSummary `json:"groups"` }
+type SettlePreview struct { AuctionID string `json:"auctionId"`; Count int `json:"count"`; Limit int `json:"limit"`; HasWinner bool `json:"hasWinner"`; Groups []SettleGroupSummary `json:"groups"`; Modes []SettleModeSummary `json:"modes"` }
 type SettleGroupSummary struct { Group string `json:"group"`; Count int `json:"count"`; Amount int64 `json:"amount"`; TopNickname string `json:"topNickname,omitempty"`; TopAmount int64 `json:"topAmount,omitempty"` } // winner|first|other
+// one per settle mode (in SettleRequest order), from the same per-redemption flags the settle
+// request uses, over all Count rows; refundAllExceptWinner is refused (400) when !HasWinner
+type SettleModeSummary struct { Mode string `json:"mode"`; Accepted int `json:"accepted"`; AcceptedAmount int64 `json:"acceptedAmount"`; Refunded int `json:"refunded"`; RefundedAmount int64 `json:"refundedAmount"` }
 type SettleRequest struct { Mode string `json:"mode"` } // acceptAll|refundAll|refundAllExceptWinner|refundAllExceptFirst
 type SettleResult struct { Accepted int `json:"accepted"`; Refunded int `json:"refunded"`; Remaining int `json:"remaining"` }
 ```

@@ -444,7 +444,34 @@ func (h *Handlers) Preview(w http.ResponseWriter, r *http.Request) {
 	for _, name := range []string{dto.SettleGroupWinner, dto.SettleGroupFirst, dto.SettleGroupOther} {
 		out.Groups = append(out.Groups, *groups[name])
 	}
+	for _, mode := range dto.SettleModes {
+		m := dto.SettleModeSummary{Mode: mode}
+		for _, row := range rows {
+			if settleAccepts(mode, flags[row.id]) {
+				m.Accepted++
+				m.AcceptedAmount += row.amount
+			} else {
+				m.Refunded++
+				m.RefundedAmount += row.amount
+			}
+		}
+		out.Modes = append(out.Modes, m)
+	}
 	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+// settleAccepts reports whether a settle mode accepts (true) or refunds a redemption with
+// these flags (m3-design §6.6). Preview and Settle share it so the preview is exact.
+func settleAccepts(mode string, f auction.SettleFlags) bool {
+	switch mode {
+	case dto.SettleAcceptAll:
+		return true
+	case dto.SettleRefundAllExceptWinner:
+		return f.Winner
+	case dto.SettleRefundAllExceptFirst:
+		return f.First
+	}
+	return false
 }
 
 // Settle handles POST /api/v1/auctions/{id}/redemptions/settle {mode} → dto.SettleResult.
@@ -489,16 +516,7 @@ func (h *Handlers) Settle(w http.ResponseWriter, r *http.Request) {
 	}
 	var accept, refund []string
 	for _, row := range rows {
-		keep := false
-		switch body.Mode {
-		case dto.SettleAcceptAll:
-			keep = true
-		case dto.SettleRefundAllExceptWinner:
-			keep = flags[row.id].Winner
-		case dto.SettleRefundAllExceptFirst:
-			keep = flags[row.id].First
-		}
-		if keep {
+		if settleAccepts(body.Mode, flags[row.id]) {
 			accept = append(accept, row.id)
 		} else {
 			refund = append(refund, row.id)

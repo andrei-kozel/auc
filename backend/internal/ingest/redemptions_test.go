@@ -284,6 +284,22 @@ func TestSettleModes(t *testing.T) {
 			p.Groups[2].Count != 2 || p.Groups[2].Amount != 120 || p.Groups[2].TopAmount != 70 || p.Groups[2].TopNickname == "" {
 			t.Fatalf("preview = %+v", p)
 		}
+		// Modes: exact counts and amounts per mode (w1 is winner and first, first is first).
+		wantModes := map[string][4]int64{
+			"acceptAll":             {4, 920, 0, 0},
+			"refundAll":             {0, 0, 4, 920},
+			"refundAllExceptWinner": {1, 500, 3, 420},
+			"refundAllExceptFirst":  {2, 800, 2, 120},
+		}
+		if len(p.Modes) != 4 {
+			t.Fatalf("modes = %+v", p.Modes)
+		}
+		for _, m := range p.Modes {
+			w := wantModes[m.Mode]
+			if [4]int64{int64(m.Accepted), m.AcceptedAmount, int64(m.Refunded), m.RefundedAmount} != w {
+				t.Errorf("mode %s = %+v, want %v", m.Mode, m, w)
+			}
+		}
 		var res dto.SettleResult
 		if code := f.do("POST", "/api/v1/auctions/"+ended+"/redemptions/settle", h.Settle, dto.SettleRequest{Mode: mode}, &res); code != 200 {
 			t.Fatalf("%s: %d", mode, code)
