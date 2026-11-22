@@ -20,15 +20,20 @@ import (
 const stuckAfter = 10 * time.Minute
 
 // withConnLock runs fn while holding a session advisory lock for the connection, so the
-// reward sync and setup of one connection never run concurrently (across instances). It
-// waits up to wait; ok is false when the lock stayed busy.
+// reward sync, setup and disconnect of one connection never run concurrently (across
+// instances). It waits up to wait; ok is false when the lock stayed busy.
 func (s *Service) withConnLock(ctx context.Context, connID string, wait time.Duration, fn func() error) (bool, error) {
+	return s.withLock(ctx, "auc/twitch-connection:"+connID, wait, fn)
+}
+
+// withLock runs fn holding the session advisory lock named key (on a pooled connection, no
+// transaction). Waiting respects ctx; the unlock does not.
+func (s *Service) withLock(ctx context.Context, key string, wait time.Duration, fn func() error) (bool, error) {
 	c, err := s.opts.Pool.Acquire(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer c.Release()
-	key := "auc/twitch-connection:" + connID
 	deadline := s.now().Add(wait)
 	for {
 		var got bool
@@ -44,12 +49,11 @@ func (s *Service) withConnLock(ctx context.Context, connID string, wait time.Dur
 		select {
 		case <-ctx.Done():
 			return false, ctx.Err()
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(50 * time.Millisecond):
 		}
 	}
 	defer func() {
-		// Unlock on a context that outlives a cancelled job; if it fails the connection is
-		// destroyed, which releases the lock too.
+		// If the unlock fails the connection is destroyed, which releases the lock too.
 		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if _, err := c.Exec(uctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key); err != nil {

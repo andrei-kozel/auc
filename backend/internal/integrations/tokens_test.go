@@ -1,6 +1,8 @@
 package integrations
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"sync"
@@ -299,5 +301,75 @@ func TestSecretRotationResubscribes(t *testing.T) {
 	}
 	if n := e.jobs("twitch.setup") + e.jobs("twitch.app_setup"); n != 0 {
 		t.Fatalf("%d jobs after the rotation", n)
+	}
+}
+
+// Only Twitch's "Invalid refresh token" drops a grant; any other /token error is ours (a
+// misconfiguration) and keeps the tokens.
+func TestRefreshKeepsTokensOnOtherErrors(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+		e.fake.FailNext(http.MethodPost, "/token refresh_token", status, 1)
+		cur, _, _ := e.svc.tokens.AccessToken(e.ctx, c.ID)
+		_, err := e.svc.tokens.ForceRefresh(e.ctx, c.ID, cur)
+		if err == nil || errors.Is(err, twitch.ErrNeedsReauth) {
+			t.Fatalf("%d: err = %v", status, err)
+		}
+		if got := e.conn(); !got.hasTokens() || got.Status != StatusActive {
+			t.Fatalf("%d: tokens dropped (%s)", status, got.Status)
+		}
+	}
+	// The grant still works.
+	cur, _, _ := e.svc.tokens.AccessToken(e.ctx, c.ID)
+	if _, err := e.svc.tokens.ForceRefresh(e.ctx, c.ID, cur); err != nil {
+		t.Fatal(err)
+	}
+	// A guarded needs_reauth does nothing when the row holds another grant.
+	if err := e.svc.needsReauthIf(e.ctx, c.ID, codeTokenRevoked, []byte("another grant")); err != nil {
+		t.Fatal(err)
+	}
+	if !e.conn().hasTokens() {
+		t.Fatal("guarded needs_reauth dropped a newer grant")
+	}
+}
+
+// cancelAfterToken cancels the caller's context once Twitch has answered a refresh: the
+// rotated pair must still be stored.
+type cancelAfterToken struct {
+	next   http.RoundTripper
+	cancel func()
+}
+
+func (c cancelAfterToken) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := c.next.RoundTrip(r)
+	if r.URL.Path == "/token" {
+		c.cancel()
+	}
+	return resp, err
+}
+
+func TestCancelledRefreshKeepsTheRotatedPair(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	ctx, cancel := context.WithCancel(e.ctx)
+	defer cancel()
+	e.opts.HTTPClient = &http.Client{Transport: cancelAfterToken{next: http.DefaultTransport, cancel: cancel}}
+	svc := e.newService(e.svc.jobs)
+	before := e.conn().RefreshToken
+	cur, _, _ := svc.tokens.AccessToken(e.ctx, c.ID)
+	_, _ = svc.tokens.ForceRefresh(ctx, c.ID, cur)
+	if ctx.Err() == nil {
+		t.Fatal("the caller's context was not cancelled")
+	}
+	after := e.conn()
+	if bytes.Equal(after.RefreshToken, before) || !after.hasTokens() {
+		t.Fatal("rotated pair lost")
+	}
+	// The stored pair is the live one (the fake killed the old refresh token).
+	e.svc.tokens.forget(c.ID)
+	cur, _, _ = e.svc.tokens.AccessToken(e.ctx, c.ID)
+	if _, err := e.svc.tokens.ForceRefresh(e.ctx, c.ID, cur); err != nil {
+		t.Fatalf("stored pair does not refresh: %v", err)
 	}
 }

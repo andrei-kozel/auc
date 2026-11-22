@@ -203,13 +203,20 @@ func (s *Service) setStatus(ctx context.Context, connID, status, code string) er
 
 // needsReauth drops the tokens and marks the connection needs_reauth.
 func (s *Service) needsReauth(ctx context.Context, connID, code string) error {
+	return s.needsReauthIf(ctx, connID, code, nil)
+}
+
+// needsReauthIf is needsReauth guarded by the stored sealed refresh token: with sealed set,
+// nothing changes if the row holds another grant (a reconnect replaced the one that failed).
+func (s *Service) needsReauthIf(ctx context.Context, connID, code string, sealed []byte) error {
 	var streamerID, broadcasterID string
 	var version int
 	err := s.opts.Pool.QueryRow(ctx, `UPDATE integration_connections
 		SET access_token = NULL, refresh_token = NULL, access_expires_at = NULL, status = 'needs_reauth',
 		    error_code = $2, version = version + 1, updated_at = now(),
 		    status_since = CASE WHEN status = 'needs_reauth' THEN status_since ELSE now() END
-		WHERE id = $1 RETURNING streamer_id::text, provider_user_id, version`, connID, code).Scan(&streamerID, &broadcasterID, &version)
+		WHERE id = $1 AND ($3::bytea IS NULL OR refresh_token = $3)
+		RETURNING streamer_id::text, provider_user_id, version`, connID, code, sealed).Scan(&streamerID, &broadcasterID, &version)
 	if db.IsNoRows(err) {
 		return nil
 	}
