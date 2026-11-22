@@ -82,7 +82,7 @@ func (s *Service) disconnectTwitch(ctx context.Context, c conn) []string {
 	// Subscriptions Twitch has but we lost track of.
 	if subs, err := s.client.ListSubscriptions(ctx, twitch.SubscriptionFilter{UserID: c.BroadcasterID}); err == nil {
 		for _, sub := range subs {
-			if sub.Transport.Callback == s.opts.EventSubCallbackURL {
+			if s.ourCallback(sub.Transport.Callback) {
 				if err := s.client.DeleteSubscription(ctx, sub.ID); err != nil {
 					left = append(left, sub.ID)
 				}

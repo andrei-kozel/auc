@@ -536,7 +536,19 @@ then status `active` (or `paused` if `listening=false`). Idempotent; rerun by "C
   once: `user.authorization.revoke {client_id}` (periodic `twitch.app_setup`, run on start). 202 →
   row `webhook_callback_verification_pending`; the challenge marks it `enabled`. 409 → adopt the
   existing subscription: its id from `message` if it holds one (not documented, not relied on),
-  else found by listing `type` and matching condition and callback. 4 per connected streamer, all free (`capacity.md` updated).
+  else found by listing `type` and matching condition and callback.
+- **Secret rotation** (`TWITCH_EVENTSUB_SECRET`: prepend the new secret, wait, drop the old one).
+  Twitch never returns a subscription's secret, so the callback we register is
+  `TWITCH_EVENTSUB_CALLBACK_URL?k=<key id>`, the key id being 8 hex digits of
+  SHA-256("auc/eventsub-key-id/v1:" + signing secret); the receiver ignores the query. Setup
+  and `twitch.app_setup` keep only our subscriptions on the current callback, create missing
+  ones first and then delete ours on another key id (duplicate deliveries meanwhile dedupe in the
+  inbox). `twitch.reconcile` lists our enabled subscriptions on an older key id, schedules
+  `twitch.setup` (with backfill) per connection and `twitch.app_setup`, and sets
+  `auc_twitch_stale_subscriptions`. **Drop the old secret only when that gauge is 0** (about one
+  reconcile period after the deploy). Subscriptions on another deployment's callback (same client
+  id) are never touched. Twitch accepting a query string in the callback is assumed, not yet
+  checked against real Twitch. 4 per connected streamer, all free (`capacity.md` updated).
 - **Revocation** (message or reconcile): `authorization_revoked`/`user_removed` and
   `user.authorization.revoke` → tokens NULL, `needs_reauth`; `notification_failures_exceeded`/
   `version_removed`/`webhook_callback_verification_failed` → `reconnecting`, resubscribe, then

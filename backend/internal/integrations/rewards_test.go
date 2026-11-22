@@ -489,6 +489,28 @@ func TestRateLimits(t *testing.T) {
 	if codes[2] != http.StatusOK || codes[3] != http.StatusTooManyRequests {
 		t.Fatalf("rewards PUT statuses %v", codes)
 	}
+	e.svc.checkLimit = httpx.NewKeyLimiter(10*time.Second, 1)
+	e.svc.listeningLimit = httpx.NewKeyLimiter(2*time.Second, 3)
+	send := func(method, path, body string) int {
+		req, _ := http.NewRequest(method, e.srv.URL+path, bytes.NewReader([]byte(body)))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if a, b := send(http.MethodPost, "/api/v1/integrations/twitch/check", ""), send(http.MethodPost, "/api/v1/integrations/twitch/check", ""); a != http.StatusAccepted || b != http.StatusTooManyRequests {
+		t.Fatalf("check statuses %d %d", a, b)
+	}
+	codes = nil
+	for range 4 {
+		codes = append(codes, send(http.MethodPut, "/api/v1/integrations/twitch/listening", `{"listening":true}`))
+	}
+	if codes[2] != http.StatusOK || codes[3] != http.StatusTooManyRequests {
+		t.Fatalf("listening statuses %v", codes)
+	}
 	b := e.browser()
 	for i := range 6 {
 		resp := e.get(b, e.srv.URL+"/api/v1/integrations/twitch/connect")

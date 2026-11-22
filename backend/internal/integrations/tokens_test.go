@@ -235,3 +235,69 @@ func TestSetupCallbackUnreachable(t *testing.T) {
 		t.Fatalf("status %s %s", got.Status, got.ErrorCode)
 	}
 }
+
+// Secret rotation (m3-design §5.3): with a new secret prepended, reconcile finds our
+// subscriptions signed with the old one and the setups replace them — new ones first — so the
+// old secret can then be dropped.
+func TestSecretRotationResubscribes(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	if err := e.svc.AppSetup(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	oldCallback := e.svc.callback
+	// Another deployment's subscription on the same client is never touched.
+	foreign := "http://elsewhere.test/webhooks/twitch"
+	if _, err := e.svc.client.CreateSubscription(e.ctx, eventsub.TypeRedemptionAdd, "1",
+		eventsub.Condition{BroadcasterUserID: twitchtest.DefaultUserID}, foreign, "elsewhere-secret"); err != nil {
+		t.Fatal(err)
+	}
+
+	e.opts.EventSubSecrets = []string{"the-new-secret-0001", testSecret}
+	e.svc = e.newService(e.svc.jobs)
+	if e.svc.callback == oldCallback || !e.svc.ourCallback(oldCallback) {
+		t.Fatalf("callbacks %q / %q", oldCallback, e.svc.callback)
+	}
+	if err := e.svc.Reconcile(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM river_job WHERE kind = 'twitch.setup' AND state = 'available' AND (args->>'backfill')::boolean`); n != 1 {
+		t.Fatalf("%d setup jobs", n)
+	}
+	if e.jobs("twitch.app_setup") == 0 {
+		t.Fatal("app-wide subscription not rescheduled")
+	}
+	if err := e.svc.Setup(e.ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.AppSetup(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	ours, others := 0, 0
+	for _, s := range e.fake.Subscriptions() {
+		switch s.Transport.Callback {
+		case e.svc.callback:
+			ours++
+		case foreign:
+			others++
+		default:
+			t.Fatalf("subscription left on %q: %+v", s.Transport.Callback, s)
+		}
+	}
+	if ours != 5 || others != 1 {
+		t.Fatalf("ours %d, others %d", ours, others)
+	}
+	if e.conn().Status != StatusActive {
+		t.Fatal("not active after the rotation")
+	}
+	// Nothing stale is left: another reconcile schedules no setup.
+	if _, err := e.pool.Exec(e.ctx, `DELETE FROM river_job`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.resubscribeStale(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.jobs("twitch.setup") + e.jobs("twitch.app_setup"); n != 0 {
+		t.Fatalf("%d jobs after the rotation", n)
+	}
+}
