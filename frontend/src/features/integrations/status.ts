@@ -43,6 +43,8 @@ const knownErrors = new Set([
   'failed',
   'unavailable',
   'handle_required',
+  'rate_limited',
+  'not_configured',
   'token_revoked',
   'subscription_failed',
   'callback_unreachable',

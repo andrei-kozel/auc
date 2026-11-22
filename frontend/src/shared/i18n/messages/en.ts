@@ -961,6 +961,8 @@ const en = {
     failed: 'Connecting to Twitch didn’t work. Try again.',
     unavailable: 'Twitch isn’t answering right now. Try connecting again in a few minutes.',
     handle_required: 'Pick your public handle first (Account), then connect channel points.',
+    rate_limited: 'Too many connection attempts. Wait a minute and try again.',
+    not_configured: 'Twitch channel points aren’t set up on this server yet. Ask the site admin.',
     token_revoked: 'Access to your channel was revoked on Twitch.',
     subscription_failed: 'Twitch refused to send redemptions to {app}.',
     callback_unreachable: 'Twitch can’t reach {app} to deliver redemptions.',

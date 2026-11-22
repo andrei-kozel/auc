@@ -14,6 +14,8 @@ const callbackCodes = [
   'missing_scopes',
   'not_affiliate',
   'handle_required',
+  'rate_limited',
+  'not_configured',
 ]
 const connectionCodes = [
   'token_revoked',
