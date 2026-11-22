@@ -285,9 +285,11 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 	}
 	if mode&syncFull == 0 {
 		for _, r := range rows {
-			// Anything but a flag change needs the full pass.
-			if r.TwitchID == "" && r.State != rewardMissing && r.State != rewardError || r.State == rewardPending ||
-				r.State == rewardRetiring || r.Enabled == nil || r.Paused == nil {
+			// Only a reward still to be created needs the full pass; flags of every other
+			// reward on Twitch (also errored and retiring ones) are applied directly, so a
+			// timer start is one PATCH per reward. Retiring rewards are deleted by full passes
+			// (save, reconcile).
+			if r.TwitchID == "" && (r.State == rewardPending || r.State == rewardError && r.ErrorCode == rewardUnavailable) {
 				mode |= syncFull
 				break
 			}
@@ -372,8 +374,10 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 		if r.State == rewardRetiring {
 			deleted, err := s.retire(ctx, c, *r, onTwitch, u)
 			if err != nil {
-				if retryable(err) {
-					retry = true
+				if code, again := rewardErrorCode(err); code != "" {
+					// One reward's refusal must not stop the others; it is retried later.
+					s.opts.Logger.WarnContext(ctx, "integrations: retire reward", "code", code, "message", twitch.Message(err))
+					retry = retry || again
 					continue
 				}
 				return err
@@ -423,6 +427,12 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 		}
 		if taken(all, r.Title, r.TwitchID) {
 			s.setRewardError(ctx, r.ID, rewardTitleTaken)
+			r.State = rewardError
+			again, err := s.patchFlags(ctx, c, *r, &t, u)
+			if err != nil {
+				return err
+			}
+			retry = retry || again
 			continue
 		}
 		patch, needed := s.diff(c, *r, t)
@@ -445,6 +455,16 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 			if code, again := rewardErrorCode(err); code != "" {
 				s.setRewardError(ctx, r.ID, code)
 				retry = retry || again
+				if !again {
+					// The rest was refused (e.g. AutoMod on the prompt): the binding still
+					// applies, with a flags-only PATCH.
+					r.State = rewardError
+					fAgain, err := s.patchFlags(ctx, c, *r, &t, u)
+					if err != nil {
+						return err
+					}
+					retry = retry || fAgain
+				}
 				continue
 			}
 			return err
@@ -565,49 +585,64 @@ func (s *Service) diff(c conn, r reward, t twitch.Reward) (twitch.RewardFields, 
 	return p, needed
 }
 
-// applyFlags is the fast path of the binding: PATCH only rewards whose stored flags differ
-// from the desired ones.
+// applyFlags is the fast path of the binding: PATCH the flags of every reward on Twitch
+// whose stored flags differ from the desired ones, whatever its state (a reward whose last
+// full update failed must still follow the timer and the listening switch).
 func (s *Service) applyFlags(ctx context.Context, c conn, rows []reward, u *twitch.User) error {
 	retry := false
 	for _, r := range rows {
-		if r.TwitchID == "" || r.State != rewardOK {
+		if r.TwitchID == "" || r.State == rewardMissing {
 			continue
 		}
-		enabled, paused := desiredFlags(c, r)
-		if r.Enabled != nil && *r.Enabled == enabled && r.Paused != nil && *r.Paused == paused {
-			continue
-		}
-		var p twitch.RewardFields
-		if r.Enabled == nil || *r.Enabled != enabled {
-			p.IsEnabled = twitch.Ptr(enabled)
-		}
-		if r.Paused == nil || *r.Paused != paused {
-			p.IsPaused = twitch.Ptr(paused)
-		}
-		updated, err := u.UpdateCustomReward(ctx, r.TwitchID, p)
+		again, err := s.patchFlags(ctx, c, r, nil, u)
 		if err != nil {
-			if errors.Is(err, twitch.ErrNotFound) {
-				r.TwitchID, r.State, r.ErrorCode = "", rewardMissing, rewardDeletedOnTwitch
-				if err := s.saveReward(ctx, r, nil); err != nil {
-					return err
-				}
-				continue
-			}
-			if code, again := rewardErrorCode(err); code != "" {
-				s.setRewardError(ctx, r.ID, code)
-				retry = retry || again
-				continue
-			}
 			return err
 		}
-		if err := s.saveReward(ctx, r, &updated); err != nil {
-			return err
-		}
+		retry = retry || again
 	}
 	if retry {
 		return errRewardsRetry
 	}
 	return nil
+}
+
+// patchFlags PATCHes is_enabled/is_paused of one reward to the binding when they differ from
+// seen (as Twitch has them) or, without seen, from the stored flags. It keeps the row's state
+// and error code (only the flags are written). again: retry later.
+func (s *Service) patchFlags(ctx context.Context, c conn, r reward, seen *twitch.Reward, u *twitch.User) (again bool, err error) {
+	enabled, paused := desiredFlags(c, r)
+	curEnabled, curPaused := r.Enabled, r.Paused
+	if seen != nil {
+		curEnabled, curPaused = &seen.IsEnabled, &seen.IsPaused
+	}
+	var p twitch.RewardFields
+	if curEnabled == nil || *curEnabled != enabled {
+		p.IsEnabled = twitch.Ptr(enabled)
+	}
+	if curPaused == nil || *curPaused != paused {
+		p.IsPaused = twitch.Ptr(paused)
+	}
+	if p.IsEnabled == nil && p.IsPaused == nil {
+		return false, nil
+	}
+	updated, err := u.UpdateCustomReward(ctx, r.TwitchID, p)
+	switch {
+	case errors.Is(err, twitch.ErrNotFound):
+		r.TwitchID, r.State, r.ErrorCode = "", rewardMissing, rewardDeletedOnTwitch
+		return false, s.saveReward(ctx, r, nil)
+	case err != nil:
+		code, again := rewardErrorCode(err)
+		if code == "" {
+			return false, err
+		}
+		if r.State != rewardRetiring {
+			s.setRewardError(ctx, r.ID, code)
+		}
+		return again, nil
+	}
+	_, err = s.opts.Pool.Exec(ctx, `UPDATE twitch_rewards SET is_enabled = $2, is_paused = $3, synced_at = now(),
+		updated_at = now() WHERE id = $1`, r.ID, updated.IsEnabled, updated.IsPaused)
+	return false, err
 }
 
 // retire deletes a retiring reward only when nothing of it is UNFULFILLED: deleting a reward

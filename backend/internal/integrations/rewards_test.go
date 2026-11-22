@@ -556,3 +556,49 @@ func TestRetireChecksTwitchForOpenRedemptions(t *testing.T) {
 		t.Fatal("settled retiring reward not deleted")
 	}
 }
+
+// A reward whose last full update was refused still follows the binding and the listening
+// switch (review M2), with one PATCH per reward on a timer change.
+func TestErroredRewardFollowsTheBinding(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	cur := e.getRewards()
+	w := write(cur, dto.TwitchRewardSpec{Cost: 100, Color: "#9147FF"}, dto.TwitchRewardSpec{Cost: 500, Color: "#9147FF"},
+		dto.TwitchRewardSpec{Cost: 1000, Color: "#9147FF"}, dto.TwitchRewardSpec{Cost: 5000, Color: "#9147FF"})
+	w.Prompt = "A new prompt"
+	e.fake.FailNext(http.MethodPatch, "/helix/channel_points/custom_rewards", http.StatusBadRequest, 1)
+	status, got, _ := e.putRewards(w)
+	if status != http.StatusOK || byCost(got.Rewards)[100].ErrorCode != rewardRejected {
+		t.Fatalf("PUT: %+v", got)
+	}
+	if _, err := e.pool.Exec(e.ctx, `UPDATE integration_connections SET open = true WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	patches := e.fake.CountCalls(http.MethodPatch, "/helix/channel_points/custom_rewards")
+	gets := e.fake.CountCalls(http.MethodGet, "/helix/channel_points/custom_rewards")
+	if err := e.svc.ApplyRewards(e.ctx, c.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	for title, r := range e.fakeRewards() {
+		if r.IsPaused {
+			t.Fatalf("%s still paused while open", title)
+		}
+	}
+	if e.fake.CountCalls(http.MethodGet, "/helix/channel_points/custom_rewards") != gets {
+		t.Fatal("the timer change read every reward")
+	}
+	if n := e.fake.CountCalls(http.MethodPatch, "/helix/channel_points/custom_rewards") - patches; n > 4 {
+		t.Fatalf("%d PATCHes", n)
+	}
+	if err := e.svc.SetListening(e.ctx, e.userID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.ApplyRewards(e.ctx, c.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	for title, r := range e.fakeRewards() {
+		if r.IsEnabled {
+			t.Fatalf("%s visible while not listening", title)
+		}
+	}
+}
