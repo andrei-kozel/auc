@@ -43,15 +43,17 @@ func (DeliverArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{Queue: jobs.QueueInbox, MaxAttempts: 25, UniqueOpts: uniqueWhileQueued}
 }
 
-// RecoverArgs re-enqueues delivery of pending rows whose job was lost (discarded).
+// RecoverArgs delivers pending rows whose job was lost: discarded, or stuck as running in a
+// process that died (River rescues those only after RescueStuckJobsAfter). It runs on the
+// inbox queue because it delivers itself (it needs the engine).
 type RecoverArgs struct{}
 
 // Kind implements river.JobArgs.
 func (RecoverArgs) Kind() string { return "inbox.recover" }
 
-// InsertOpts makes the periodic job unique per period.
+// InsertOpts puts the periodic job on the inbox queue, unique per period.
 func (RecoverArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{UniqueOpts: river.UniqueOpts{ByPeriod: 30 * time.Second}}
+	return river.InsertOpts{Queue: jobs.QueueInbox, UniqueOpts: river.UniqueOpts{ByPeriod: recoverEvery - time.Second}}
 }
 
 // CancelArgs removes the bids of a redemption canceled on Twitch from the live auction
@@ -81,9 +83,10 @@ func (CleanupArgs) InsertOpts() river.InsertOpts {
 
 // Timing of the inbox jobs (m3-design §6.3).
 const (
-	recoverEvery   = time.Minute
-	recoverAfter   = 30 * time.Second // a pending row older than this has lost its job
-	recoverBatch   = 1_000
+	recoverEvery   = 15 * time.Second
+	recoverAfter   = 30 * time.Second // > the deliver Timeout: a pending row this old has lost its job, or waits for the engine
+	recoverBatch   = 200
+	recoverBudget  = 30 * time.Second // inline deliveries per run
 	cleanupEvery   = 24 * time.Hour
 	rawRetention   = 14 * 24 * time.Hour
 	cleanupBatch   = 5_000
@@ -265,9 +268,12 @@ func (w *recoverWorker) Work(ctx context.Context, _ *river.Job[RecoverArgs]) err
 	return w.s.recoverPending(ctx)
 }
 
-// recoverPending enqueues inbox.deliver for pending rows older than recoverAfter. A row whose
-// job still waits or runs is skipped by the job's uniqueness; a row whose job was discarded
-// gets a new one. It also updates the inbox lag gauge.
+// recoverPending handles pending rows older than recoverAfter (QA-1). A row whose job was
+// discarded gets a new one. A row whose job still exists — waiting for the engine, or stuck
+// as running in a process that was killed, which keeps the job's uniqueness slot — is
+// delivered here directly: a duplicate delivery is harmless (the engine consumes a row once,
+// guarded in the commit), so every committed row reaches its auction within about
+// recoverAfter + recoverEvery of a crash. It also updates the inbox lag gauge.
 func (s *Service) recoverPending(ctx context.Context) error {
 	var oldest *time.Time
 	if err := s.opts.Pool.QueryRow(ctx, `SELECT min(created_at) FROM inbox WHERE state = 'pending'`).Scan(&oldest); err != nil {
@@ -300,14 +306,26 @@ func (s *Service) recoverPending(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("ingest: recover: insert: %w", err)
 	}
-	n := 0
-	for _, r := range res {
+	var requeued, inline, delivered int
+	budget, cancel := context.WithTimeout(ctx, recoverBudget)
+	defer cancel()
+	for i, r := range res {
 		if !r.UniqueSkippedAsDuplicate {
-			n++
+			requeued++
+			continue
 		}
+		if s.engine == nil || budget.Err() != nil {
+			continue
+		}
+		inline++
+		if err := s.deliver(budget, ids[i]); err != nil {
+			s.log.WarnContext(ctx, "ingest: recover: delivery failed; tried again next run", "inbox_id", ids[i], "err", err)
+			continue
+		}
+		delivered++
 	}
-	if n > 0 {
-		s.log.WarnContext(ctx, "ingest: re-enqueued deliveries of pending inbox rows", "count", n)
+	if requeued+inline > 0 {
+		s.log.WarnContext(ctx, "ingest: recovered pending inbox rows", "requeued", requeued, "tried", inline, "done", delivered)
 	}
 	return nil
 }
