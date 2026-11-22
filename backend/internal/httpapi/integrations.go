@@ -17,7 +17,7 @@ import (
 // integrations.Handler, engineer D). Every method is mounted behind the session middleware
 // and the CSRF origin check; all but Connect and Callback also behind auth.RequireUser.
 // Connect and Callback are top-level navigations: without a session they redirect to /login
-// themselves. The router applies the per-user limits of §7.1 (connect 5/min; rewards PUT
+// themselves. The handlers apply their own per-user limits (connect 5/min; rewards PUT
 // burst 3, then 1 per 2 s).
 type IntegrationHandlers interface {
 	List(w http.ResponseWriter, r *http.Request)         // GET    /api/v1/integrations
@@ -42,10 +42,9 @@ type RedemptionHandlers interface {
 // webhookMaxBody is the body limit of POST /webhooks/twitch (m3-design §6.1).
 const webhookMaxBody = 64 << 10
 
-// RouteLimits are the per-user limits of the M3 routes (m3-design §7.1), in memory.
+// RouteLimits are the per-user limits of the redemptions routes (m3-design §7.1), in
+// memory. The integration handlers apply their own.
 type RouteLimits struct {
-	Connect *httpx.KeyLimiter // 5 per minute
-	Rewards *httpx.KeyLimiter // PUT: burst 3, then 1 per 2 s
 	Actions *httpx.KeyLimiter // 2 per second, burst 10
 	Settle  *httpx.KeyLimiter // 1 per 5 s per user and auction
 }
@@ -53,8 +52,6 @@ type RouteLimits struct {
 // NewRouteLimits returns the limits of m3-design §7.1.
 func NewRouteLimits() *RouteLimits {
 	return &RouteLimits{
-		Connect: httpx.NewKeyLimiter(12*time.Second, 5),
-		Rewards: httpx.NewKeyLimiter(2*time.Second, 3),
 		Actions: httpx.NewKeyLimiter(500*time.Millisecond, 10),
 		Settle:  httpx.NewKeyLimiter(5*time.Second, 1),
 	}
@@ -62,7 +59,7 @@ func NewRouteLimits() *RouteLimits {
 
 // Run evicts idle buckets until ctx is done.
 func (l *RouteLimits) Run(ctx context.Context) {
-	for _, k := range []*httpx.KeyLimiter{l.Connect, l.Rewards, l.Actions, l.Settle} {
+	for _, k := range []*httpx.KeyLimiter{l.Actions, l.Settle} {
 		go k.Run(ctx)
 	}
 }
@@ -96,15 +93,13 @@ func mountIntegrations(root, v1 *http.ServeMux, d Deps) {
 	user := auth.RequireUser
 	if h := d.Integrations; h != nil {
 		v1.Handle("GET /api/v1/integrations", user(http.HandlerFunc(h.List)))
-		// No RequireUser: without a session the handler redirects to /login (perUser lets it
-		// through unlimited, as nothing is keyed).
-		v1.Handle("GET /api/v1/integrations/twitch/connect", perUser(limits.Connect, "", http.HandlerFunc(h.Connect)))
+		v1.Handle("GET /api/v1/integrations/twitch/connect", http.HandlerFunc(h.Connect))
 		v1.Handle("GET /api/v1/integrations/twitch/callback", http.HandlerFunc(h.Callback))
 		v1.Handle("PUT /api/v1/integrations/twitch/listening", user(http.HandlerFunc(h.PutListening)))
 		v1.Handle("POST /api/v1/integrations/twitch/check", user(http.HandlerFunc(h.Check)))
 		v1.Handle("DELETE /api/v1/integrations/twitch", user(http.HandlerFunc(h.Disconnect)))
 		v1.Handle("GET /api/v1/integrations/twitch/rewards", user(http.HandlerFunc(h.GetRewards)))
-		v1.Handle("PUT /api/v1/integrations/twitch/rewards", user(perUser(limits.Rewards, "", http.HandlerFunc(h.PutRewards))))
+		v1.Handle("PUT /api/v1/integrations/twitch/rewards", user(http.HandlerFunc(h.PutRewards)))
 	}
 	if h := d.Redemptions; h != nil {
 		v1.Handle("GET /api/v1/redemptions", user(http.HandlerFunc(h.List)))
