@@ -95,9 +95,31 @@ func TestApplyErrors(t *testing.T) {
 		f.twitch.add(ext, ourReward, "unfulfilled")
 		return id
 	}
-	// 404: the reward was deleted, Twitch fulfilled its redemptions.
+	// 404 with the reward still ours on Twitch: the ids are unknown, not a deleted reward.
+	f.exec(`INSERT INTO twitch_rewards (id, connection_id, cost, color, title, position, twitch_reward_id, state)
+		VALUES (gen_random_uuid(), $1, 100, '#9147FF', 'Auction 100', 0, $2, 'ok')`, f.connID, ourReward)
+	stray, _ := f.addRow(row{auctionID: ended, wanted: "canceled"}) // unknown to Twitch
+	if err := f.svc.apply(f.ctx, f.connID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, st, w, se := f.inbox(stray); st != "unfulfilled" || w != "" || se != errNotOnTwitch {
+		t.Fatalf("404 for unknown ids: %s %q %q", st, w, se)
+	}
+	// The same when the re-read answers 404 too (real Twitch may): our row says the reward
+	// is still there, so it is not "deleted".
+	stray2, _ := f.addRow(row{auctionID: ended, wanted: "canceled"})
+	f.twitch.getErr = twitch.ErrNotFound
+	if err := f.svc.apply(f.ctx, f.connID); err != nil {
+		t.Fatal(err)
+	}
+	f.twitch.getErr = nil
+	if _, _, st, w, se := f.inbox(stray2); st != "unfulfilled" || w != "" || se != errNotOnTwitch {
+		t.Fatalf("404 twice, reward present: %s %q %q", st, w, se)
+	}
+	// 404 and the reward is gone on Twitch (our row says deleted): Twitch fulfilled them.
 	id := add()
 	f.twitch.missing[ourReward] = true
+	f.exec(`UPDATE twitch_rewards SET state = 'missing', twitch_reward_id = NULL WHERE connection_id = $1`, f.connID)
 	if err := f.svc.apply(f.ctx, f.connID); err != nil {
 		t.Fatal(err)
 	}
