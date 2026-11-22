@@ -1,0 +1,362 @@
+package ingest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"auc/backend/internal/auction"
+	"auc/backend/internal/engine"
+	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/realtime"
+	"auc/backend/internal/twitch/eventsub"
+)
+
+// End-to-end with the real engine and River (m3-design §10.2, B): signed webhook → inbox →
+// inbox.deliver → engine commit → the subscriber's `events` frame.
+
+// frames records bid.add ops of a subscription with their arrival time.
+type frames struct {
+	mu   sync.Mutex
+	seen map[string]time.Time // bid id → first time seen
+	adds map[string]int       // bid id → bid.add ops seen
+}
+
+func (s *frames) Enqueue(msg []byte) {
+	now := time.Now()
+	var m realtime.ServerMessage
+	if json.Unmarshal(msg, &m) != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	add := func(b *dto.Bid) {
+		if _, ok := s.seen[b.ID]; !ok {
+			s.seen[b.ID] = now
+		}
+		s.adds[b.ID]++
+	}
+	for _, ev := range m.Events {
+		for _, op := range ev.Ops {
+			if op.Op == dto.OpBidAdd && op.Bid != nil && op.Where == dto.WherePending {
+				add(op.Bid)
+			}
+		}
+	}
+}
+
+func (s *frames) at(id string) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.seen[id]
+	return t, ok
+}
+
+// liveSetup is a fixture with a real engine, a running worker and a live auction.
+func liveSetup(t *testing.T, f *fixture, instance string, mod ...func(*engine.Options)) *engine.Engine {
+	t.Helper()
+	opts := engine.Options{InstanceID: instance, CheckInvariants: true, OnRedemptions: f.svc.RedemptionsWanted,
+		LeaseTTL: 2 * time.Second, RenewEvery: 500 * time.Millisecond, AcquireRetry: 300 * time.Millisecond}
+	for _, m := range mod {
+		m(&opts)
+	}
+	eng := engine.New(f.pool, slog.New(slog.DiscardHandler), nil, opts)
+	ctx, cancel := context.WithCancel(f.ctx)
+	eng.Start(ctx)
+	t.Cleanup(func() {
+		d, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		_ = eng.Drain(d)
+		cancel()
+	})
+	f.svc.SetEngine(eng)
+	go f.svc.Run(ctx)
+	f.exec(`INSERT INTO user_logins (provider, provider_user_id, user_id, display_name) VALUES ('twitch', $1::text, $1::uuid, 'Streamer')
+		ON CONFLICT DO NOTHING`, f.streamer)
+	return eng
+}
+
+func createAuction(t *testing.T, f *fixture, eng *engine.Engine) string {
+	t.Helper()
+	sum, err := eng.Create(f.ctx, f.streamer, dto.CreateAuctionRequest{Name: "Live", Type: "games"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sum.ID
+}
+
+// skipUntilDeliver skips while the engine's Deliver is the interface stub (engineer A).
+// TODO(M3): remove once m3 has the engine implementation.
+func skipUntilDeliver(t *testing.T, eng *engine.Engine) {
+	t.Helper()
+	_, err := eng.Deliver(context.Background(), "00000000-0000-7000-8000-000000000000", "", auction.IncomingBid{})
+	var de *auction.Error
+	if errors.As(err, &de) && de.Msg == "not implemented" {
+		t.Skip("engine.Deliver is not implemented yet")
+	}
+}
+
+func (f *fixture) inboxID(external string) string {
+	f.t.Helper()
+	var id string
+	if err := f.pool.QueryRow(f.ctx, `SELECT id::text FROM inbox WHERE external_id = $1`, external).Scan(&id); err != nil {
+		f.t.Fatalf("inbox row of %s: %v", external, err)
+	}
+	return id
+}
+
+func waitFor(t *testing.T, d time.Duration, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The 2-second target and exactly-once under resends: 50 redemptions, each sent three times
+// (the same message id, then a new one), every bid in the subscriber's frames within 2 s and
+// exactly once.
+func TestLiveDeliveryWithinTwoSecondsExactlyOnce(t *testing.T) {
+	f := newFixture(t)
+	eng := liveSetup(t, f, "inst-1")
+	skipUntilDeliver(t, eng)
+	f.runWorker()
+	auctionID := createAuction(t, f, eng)
+	sub := &frames{seen: map[string]time.Time{}, adds: map[string]int{}}
+	cancel, err := eng.Subscribe(f.ctx, realtime.Principal{UserID: f.streamer}, auctionID, 0, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+
+	const n = 50
+	sent := map[string]time.Time{}
+	for i := range n {
+		ext := fmt.Sprintf("r-%03d", i)
+		b := body(t, eventsub.TypeRedemptionAdd, redemption(ext, fmt.Sprintf("Viewer%d", i), "Lot", 100, ourReward))
+		start := time.Now()
+		for j, msgID := range []string{"m-" + ext, "m-" + ext, "m2-" + ext} {
+			if rec := sendTo(f.server, b, req{msgID: msgID}, time.Now()); rec.Code != 204 {
+				t.Fatalf("%s send %d: %d", ext, j, rec.Code)
+			}
+		}
+		sent[f.inboxID(ext)] = start
+		time.Sleep(20 * time.Millisecond)
+	}
+	waitFor(t, 10*time.Second, "every bid in the frames", func() bool {
+		for id := range sent {
+			if _, ok := sub.at(id); !ok {
+				return false
+			}
+		}
+		return true
+	})
+	var lat []time.Duration
+	for id, at := range sent {
+		seen, _ := sub.at(id)
+		d := seen.Sub(at)
+		lat = append(lat, d)
+		if d >= 2*time.Second {
+			t.Errorf("redemption %s took %v", id, d)
+		}
+	}
+	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+	t.Logf("webhook → events frame: p50 %v, p99 %v, max %v", lat[len(lat)/2], lat[len(lat)*99/100], lat[len(lat)-1])
+
+	time.Sleep(300 * time.Millisecond) // any late duplicate would arrive now
+	sub.mu.Lock()
+	for id, c := range sub.adds {
+		if c != 1 {
+			t.Errorf("bid %s added %d times", id, c)
+		}
+	}
+	sub.mu.Unlock()
+	st, err := eng.State(f.ctx, f.streamer, auctionID)
+	if err != nil || len(st.Pending) != n {
+		t.Fatalf("pending = %d, %v", len(st.Pending), err)
+	}
+	if n := f.count(`SELECT count(*) FROM inbox WHERE state = 'delivered' AND auction_id = $1`, auctionID); n != 50 {
+		t.Fatalf("%d delivered rows", n)
+	}
+	if v, err := eng.Verify(f.ctx, f.streamer, auctionID); err != nil || !v.OK {
+		t.Fatalf("verify: %+v %v", v, err)
+	}
+	if metricValue(f.svc.m.delivery) < 0 {
+		t.Fatal("no delivery histogram")
+	}
+}
+
+// A restart between the webhook's commit and the delivery: the job waits in the table and is
+// delivered once when a worker starts; repeated and concurrent runs of the job (recover,
+// retries, a crash after the commit) add nothing.
+func TestLiveRestartAndRepeatedJobsDeliverOnce(t *testing.T) {
+	f := newFixture(t)
+	eng := liveSetup(t, f, "inst-1")
+	skipUntilDeliver(t, eng)
+	auctionID := createAuction(t, f, eng)
+	for i := range 5 {
+		if rec := f.send(body(t, eventsub.TypeRedemptionAdd, redemption(fmt.Sprintf("r-%d", i), "V", "", 100, ourReward)), req{}); rec.Code != 204 {
+			t.Fatal(rec.Code)
+		}
+	}
+	// "Restart": no worker ran yet; the rows are pending with their jobs.
+	if n := f.count(`SELECT count(*) FROM inbox WHERE state = 'pending'`); n != 5 {
+		t.Fatalf("%d pending", n)
+	}
+	id := f.inboxID("r-0")
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			for {
+				err := f.svc.deliver(f.ctx, id)
+				if err == nil || !transient(err) {
+					return
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		})
+	}
+	wg.Wait()
+	f.runWorker()
+	waitFor(t, 10*time.Second, "all delivered", func() bool {
+		return f.count(`SELECT count(*) FROM inbox WHERE state = 'delivered'`) == 5
+	})
+	st, err := eng.State(f.ctx, f.streamer, auctionID)
+	if err != nil || len(st.Pending) != 5 {
+		t.Fatalf("pending bids = %d, %v", len(st.Pending), err)
+	}
+	ids := make([]string, len(st.Pending))
+	for i, b := range st.Pending {
+		ids[i] = b.ID
+	}
+	slices.Sort(ids)
+	if len(slices.Compact(ids)) != 5 {
+		t.Fatalf("duplicate bids: %v", ids)
+	}
+	// Running a finished job again changes nothing.
+	if err := f.svc.deliver(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := eng.State(f.ctx, f.streamer, auctionID); len(st.Pending) != 5 {
+		t.Fatalf("pending after a repeated job = %d", len(st.Pending))
+	}
+}
+
+// Two app instances on one database, both receiving the same redemptions (resends land on
+// either): exactly one bid each.
+func TestLiveTwoInstancesExactlyOnce(t *testing.T) {
+	f1 := newFixture(t)
+	eng1 := liveSetup(t, f1, "inst-1")
+	skipUntilDeliver(t, eng1)
+	f2 := f1.secondInstance(t)
+	liveSetup(t, f2, "inst-2")
+	f1.runWorker()
+	f2.runWorker()
+	auctionID := createAuction(t, f1, eng1)
+
+	const n = 20
+	var wg sync.WaitGroup
+	for i := range n {
+		ext := fmt.Sprintf("r-%02d", i)
+		b := body(t, eventsub.TypeRedemptionAdd, redemption(ext, "V", "", 100, ourReward))
+		for j, h := range []*fixture{f1, f2, f1, f2} {
+			wg.Go(func() {
+				if rec := sendTo(h.server, b, req{msgID: fmt.Sprintf("%s-%d", ext, j%3)}, time.Now()); rec.Code != 204 {
+					t.Errorf("%s via instance %d: %d", ext, j%2+1, rec.Code)
+				}
+			})
+		}
+	}
+	wg.Wait()
+	waitFor(t, 20*time.Second, "all delivered", func() bool {
+		return f1.count(`SELECT count(*) FROM inbox WHERE state = 'delivered'`) == n
+	})
+	if c := f1.count(`SELECT count(*) FROM inbox`); c != n {
+		t.Fatalf("%d inbox rows, want %d", c, n)
+	}
+	st, err := eng1.State(f1.ctx, f1.streamer, auctionID)
+	if err != nil {
+		// The other instance may own the lease now.
+		t.Logf("state via instance 1: %v", err)
+	}
+	if err == nil && len(st.Pending) != n {
+		t.Fatalf("pending bids = %d, want %d", len(st.Pending), n)
+	}
+	var events int
+	if err := f1.pool.QueryRow(f1.ctx, `SELECT count(*) FROM auction_events WHERE auction_id = $1 AND type = 'BidQueued'`, auctionID).Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if events != n {
+		t.Fatalf("%d BidQueued events, want %d", events, n)
+	}
+}
+
+// secondInstance is another Service and webhook on the same database and connection.
+func (f *fixture) secondInstance(t *testing.T) *fixture {
+	t.Helper()
+	g := &fixture{t: t, ctx: f.ctx, pool: f.pool, streamer: f.streamer, connID: f.connID, dir: f.dir,
+		events: f.events, eng: f.eng, twitch: f.twitch}
+	g.now.Store(f.now.Load())
+	svc, err := New(Options{Pool: f.pool, Logger: slog.New(slog.DiscardHandler), Directory: f.dir, Twitch: f.twitch,
+		OnRedemptions: func(string) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetJobs(f.svc.jobs)
+	g.svc = svc
+	g.hook = NewWebhook(WebhookOptions{Logger: slog.New(slog.DiscardHandler), Secrets: []string{testSecret}, Ingest: svc, Events: f.events})
+	g.server = wrapServer(g.hook)
+	return g
+}
+
+// §11: no live auction → dropped and one CANCELED call; over the bid cap → the same.
+func TestLiveNoAuctionAndCapAreRefunded(t *testing.T) {
+	f := newFixture(t)
+	eng := liveSetup(t, f, "inst-1", func(o *engine.Options) { o.Entitlements = auction.Entitlements{MaxBids: 2, MaxLots: 10} })
+	skipUntilDeliver(t, eng)
+	f.runWorker()
+	send := func(ext string) {
+		f.twitch.add(ext, ourReward, "unfulfilled")
+		if rec := f.send(body(t, eventsub.TypeRedemptionAdd, redemption(ext, "V", "", 100, ourReward)), req{}); rec.Code != 204 {
+			t.Fatal(rec.Code)
+		}
+	}
+	send("early")
+	waitFor(t, 10*time.Second, "refund without an auction", func() bool {
+		_, reason, status, _, _ := f.inbox(f.inboxID("early"))
+		return reason == "no_auction" && status == "canceled"
+	})
+	auctionID := createAuction(t, f, eng)
+	for _, ext := range []string{"a", "b", "c"} {
+		send(ext)
+	}
+	waitFor(t, 10*time.Second, "refund over the cap", func() bool {
+		_, reason, status, _, _ := f.inbox(f.inboxID("c"))
+		return reason == "cap" && status == "canceled"
+	})
+	if st, _ := eng.State(f.ctx, f.streamer, auctionID); len(st.Pending) != 2 {
+		t.Fatalf("pending = %d, want 2", len(st.Pending))
+	}
+	f.twitch.mu.Lock()
+	defer f.twitch.mu.Unlock()
+	cancels := 0
+	for _, c := range f.twitch.calls {
+		if strings.HasPrefix(c, "update") && strings.HasSuffix(c, " canceled") {
+			cancels++
+		}
+	}
+	if cancels != 2 || f.twitch.status["early"] != "canceled" || f.twitch.status["c"] != "canceled" || f.twitch.status["a"] != "unfulfilled" {
+		t.Fatalf("Twitch calls %v, statuses %v", f.twitch.calls, f.twitch.status)
+	}
+}

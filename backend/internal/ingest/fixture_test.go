@@ -198,7 +198,7 @@ func newFixtureOn(t *testing.T, pool *pgxpool.Pool) *fixture {
 	f.svc = svc
 	f.hook = NewWebhook(WebhookOptions{Logger: slog.New(slog.DiscardHandler), Secrets: []string{testSecret, testSecret2},
 		Ingest: svc, Events: f.events, Now: func() time.Time { return *f.now.Load() }})
-	f.server = httpx.Chain(http.MaxBytesHandler(f.hook, 64<<10), httpx.RealIP(slog.New(slog.DiscardHandler), nil, ""))
+	f.server = wrapServer(f.hook)
 	return f
 }
 
@@ -462,4 +462,9 @@ func metricValue(m prometheus.Metric) float64 {
 		return c.GetValue()
 	}
 	return d.GetGauge().GetValue()
+}
+
+// wrapServer is the router's chain around the webhook: client IP and the 64 KiB limit.
+func wrapServer(h http.Handler) http.Handler {
+	return httpx.Chain(http.MaxBytesHandler(h, 64<<10), httpx.RealIP(slog.New(slog.DiscardHandler), nil, ""))
 }
