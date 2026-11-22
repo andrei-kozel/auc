@@ -74,12 +74,47 @@ func (w *wheelExpireWorker) Work(ctx context.Context, _ *river.Job[WheelExpireAr
 	return nil
 }
 
+// Queues besides River's default (docs/architecture/m3-design.md §6.3).
+const (
+	// QueueInbox delivers inbox rows to live auctions. Its workers need the auction engine,
+	// so it runs only in a process with both the api and worker roles (Stage 1 runs all
+	// roles in one process).
+	QueueInbox = "inbox"
+	// QueueTwitch calls the Twitch API (setup, reward sync, redemption updates).
+	QueueTwitch = "twitch"
+)
+
+// Worker counts of the M3 queues (m3-design §6.3).
+const (
+	inboxMaxWorkers  = 20
+	twitchMaxWorkers = 4
+)
+
 // Deps are what the workers need.
 type Deps struct {
 	Pool       *pgxpool.Pool
 	Logger     *slog.Logger
 	AuthStore  *auth.Store
 	WheelStore *wheel.Store
+	// Inbox runs QueueInbox in this process (api and worker roles together).
+	Inbox bool
+	// Register adds the workers of other packages (ingest, integrations). Every kind that
+	// can be inserted must have a worker in every worker process, even one that does not run
+	// its queue, so registrations do not depend on the roles.
+	Register []func(*river.Workers)
+	// Periodic adds the periodic jobs of other packages.
+	Periodic []*river.PeriodicJob
+}
+
+// NewInsertClient returns a River client that only inserts jobs (no queues, never started):
+// a process without the worker role uses it to insert jobs in its own transactions, e.g. the
+// webhook's inbox insert (m3-design §6.3).
+func NewInsertClient(pool *pgxpool.Pool, logger *slog.Logger) (*river.Client[pgx.Tx], error) {
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Logger: logger})
+	if err != nil {
+		return nil, fmt.Errorf("jobs: new insert client: %w", err)
+	}
+	return client, nil
 }
 
 // NewWorkerClient returns a River client that runs jobs and periodic schedules.
@@ -87,13 +122,23 @@ func NewWorkerClient(d Deps) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &sessionCleanupWorker{store: d.AuthStore, logger: d.Logger})
 	river.AddWorker(workers, &wheelExpireWorker{store: d.WheelStore, logger: d.Logger})
+	for _, register := range d.Register {
+		register(workers)
+	}
 
+	queues := map[string]river.QueueConfig{
+		river.QueueDefault: {MaxWorkers: maxWorkers(d.Pool.Config().MaxConns)},
+		QueueTwitch:        {MaxWorkers: twitchMaxWorkers},
+	}
+	if d.Inbox {
+		queues[QueueInbox] = river.QueueConfig{MaxWorkers: inboxMaxWorkers}
+	}
 	client, err := river.NewClient(riverpgxv5.New(d.Pool), &river.Config{
 		Logger:     d.Logger,
-		Queues:     map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: maxWorkers(d.Pool.Config().MaxConns)}},
+		Queues:     queues,
 		Workers:    workers,
 		JobTimeout: 5 * time.Minute,
-		PeriodicJobs: []*river.PeriodicJob{
+		PeriodicJobs: append([]*river.PeriodicJob{
 			river.NewPeriodicJob(
 				river.PeriodicInterval(6*time.Hour),
 				func() (river.JobArgs, *river.InsertOpts) { return SessionCleanupArgs{}, nil },
@@ -104,7 +149,7 @@ func NewWorkerClient(d Deps) (*river.Client[pgx.Tx], error) {
 				func() (river.JobArgs, *river.InsertOpts) { return WheelExpireArgs{}, nil },
 				&river.PeriodicJobOpts{ID: "wheel.expire", RunOnStart: true},
 			),
-		},
+		}, d.Periodic...),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("jobs: new client: %w", err)
