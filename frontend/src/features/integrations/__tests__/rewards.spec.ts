@@ -79,16 +79,23 @@ describe('reward set rules (M3-02, m3-design §5.4)', () => {
     const prefixKey = (prefix: string) => validateDraft(draft({ prefix })).prefix?.key
     const promptKey = (prompt: string) => validateDraft(draft({ prompt })).prompt?.key
     // Prefix: control characters (C0, DEL, C1) and bidi overrides/isolates, as CleanText.
-    for (const bad of ['Auc\ttion', 'Auc\u0000', 'Auc\u007f', 'Auc\u0085x', 'A\u202eB', 'A\u2068B'])
-      expect(prefixKey(bad), JSON.stringify(bad)).toBe('twitchRewards.invalidChars')
+    const badPrefixes = [
+      'Auc\ttion',
+      'Auc\u0000',
+      'Auc\u007f',
+      'Auc\u0085x',
+      'A\u202eB',
+      'A\u2068B',
+    ]
+    expect(badPrefixes.map(prefixKey)).toEqual(badPrefixes.map(() => 'twitchRewards.invalidChars'))
     // Only invisible format characters: empty to the server.
     expect(prefixKey('\u200b\u200d')).toBe('twitchRewards.prefixRequired')
     // Fine: surrounding spaces are trimmed, a joiner inside an emoji is a format character.
     expect(prefixKey('  Auction  ')).toBeUndefined()
     expect(prefixKey('👩\u200d💻 Auction')).toBeUndefined()
     // Prompt: C0 and DEL only; the server takes bidi characters and C1 there.
-    for (const bad of ['Write\nthe lot', 'Write\tthe lot', 'Lot\u007f'])
-      expect(promptKey(bad), JSON.stringify(bad)).toBe('twitchRewards.invalidChars')
+    const badPrompts = ['Write\nthe lot', 'Write\tthe lot', 'Lot\u007f']
+    expect(badPrompts.map(promptKey)).toEqual(badPrompts.map(() => 'twitchRewards.invalidChars'))
     expect(promptKey('Lot \u202eB')).toBeUndefined()
     expect(promptKey('  Write the lot  ')).toBeUndefined()
     // Even when no message is required, the prompt is checked (the server always checks it).

@@ -121,7 +121,7 @@ describe('createReloader (M3 review M2, L1, L2)', () => {
       for (let i = 1; i < starts.length; i++)
         expect(starts[i]! - ends[i - 1]!).toBeGreaterThanOrEqual(500)
       // The last message (at about 4 s) is still covered by a request that started after it.
-      expect(starts.at(-1)!).toBeGreaterThanOrEqual(3990)
+      expect(starts[starts.length - 1]!).toBeGreaterThanOrEqual(3990)
       loader.dispose()
     })
 

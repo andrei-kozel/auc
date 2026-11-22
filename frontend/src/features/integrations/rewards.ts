@@ -59,7 +59,13 @@ export interface DraftProblems {
  */
 const prefixRefused = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u
 /** In the prompt the server refuses only C0 and DEL (`validateSet`). */
-const promptRefused = /[\u0000-\u001f\u007f]/
+function promptRefused(text: string): boolean {
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
 /** Invisible format characters (Cf): a prefix of only these is empty to the server. */
 const formatChars = /\p{Cf}/gu
 
@@ -148,9 +154,8 @@ export function validateDraft(draft: RewardDraft): DraftProblems {
     problems.prefix = { key: 'twitchRewards.tooLong', params: { max: MaxRewardPrefixLength } }
 
   const prompt = draft.prompt.trim()
-  if (promptRefused.test(prompt)) problems.prompt = { key: 'twitchRewards.invalidChars' }
-  else if (draft.inputRequired && !prompt)
-    problems.prompt = { key: 'twitchRewards.promptRequired' }
+  if (promptRefused(prompt)) problems.prompt = { key: 'twitchRewards.invalidChars' }
+  else if (draft.inputRequired && !prompt) problems.prompt = { key: 'twitchRewards.promptRequired' }
   else if (runeLength(prompt) > MaxRewardPromptLength)
     problems.prompt = { key: 'twitchRewards.tooLong', params: { max: MaxRewardPromptLength } }
 
