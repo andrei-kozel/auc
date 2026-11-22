@@ -426,3 +426,71 @@ func TestLiveRefundAfterRemoveWithoutRefundIsInProgress(t *testing.T) {
 		t.Fatalf("after the refund attempt: %s %q, want the accept still wanted", status, wanted)
 	}
 }
+
+// QA-1: a process killed while its inbox.deliver jobs were running leaves them "running"
+// (they keep their uniqueness slot until River rescues them much later). inbox.recover
+// delivers those rows itself, each exactly once.
+func TestLiveRecoverDeliversRowsOfAKilledWorker(t *testing.T) {
+	f := newFixture(t)
+	eng := liveSetup(t, f, "inst-1")
+	auctionID := createAuction(t, f, eng)
+	for i := range 3 {
+		if rec := f.send(body(t, eventsub.TypeRedemptionAdd, redemption(fmt.Sprintf("k-%d", i), "V", "", 100, ourReward)), req{}); rec.Code != 204 {
+			t.Fatal(rec.Code)
+		}
+	}
+	// The dead process had fetched the jobs; the rows were stored over 30 s ago.
+	f.exec(`UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now() - interval '40 seconds',
+		attempted_by = ARRAY['killed-worker'] WHERE kind = 'inbox.deliver'`)
+	f.exec(`UPDATE inbox SET created_at = now() - interval '40 seconds'`)
+	start := time.Now()
+	f.runWorker() // inbox.recover runs on start
+	waitFor(t, 15*time.Second, "rows of the killed worker delivered", func() bool {
+		return f.count(`SELECT count(*) FROM inbox WHERE state = 'delivered'`) == 3
+	})
+	t.Logf("recovered in %v", time.Since(start))
+	if n := f.count(`SELECT count(*) FROM auction_events WHERE auction_id = $1 AND type = 'BidQueued'`, auctionID); n != 3 {
+		t.Fatalf("%d BidQueued events, want 3", n)
+	}
+	// A second run changes nothing.
+	if err := f.svc.recoverPending(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := eng.State(f.ctx, f.streamer, auctionID); len(st.Pending) != 3 {
+		t.Fatalf("pending = %d", len(st.Pending))
+	}
+}
+
+// QA (Medium): a steady trickle of redemptions, each sent after the previous one arrived,
+// must not wait for River's poll. With River's default fetch timing about 40 % took ~1 s
+// (an insert inside the notify cooldown after the woken fetch ran waited for the 1 s poll).
+func TestLiveSequentialDeliveriesDoNotWaitForThePoll(t *testing.T) {
+	f := newFixture(t)
+	eng := liveSetup(t, f, "inst-1")
+	c := f.runWorker()
+	f.svc.SetJobs(c) // as in the app: one client inserts and works
+	auctionID := createAuction(t, f, eng)
+	sub := &frames{seen: map[string]time.Time{}, adds: map[string]int{}}
+	cancel, err := eng.Subscribe(f.ctx, realtime.Principal{UserID: f.streamer}, auctionID, 0, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	var lat []time.Duration
+	for i := range 60 {
+		ext := fmt.Sprintf("s-%03d", i)
+		start := time.Now()
+		if rec := f.send(body(t, eventsub.TypeRedemptionAdd, redemption(ext, "V", "", 100, ourReward)), req{}); rec.Code != 204 {
+			t.Fatal(rec.Code)
+		}
+		id := f.inboxID(ext)
+		waitFor(t, 5*time.Second, "delivered", func() bool { _, ok := sub.at(id); return ok })
+		seen, _ := sub.at(id)
+		lat = append(lat, seen.Sub(start))
+	}
+	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+	t.Logf("sequential: p50 %v, p90 %v, max %v", lat[30], lat[54], lat[59])
+	if lat[54] > 600*time.Millisecond {
+		t.Fatalf("p90 %v: deliveries wait for the fetch poll", lat[54])
+	}
+}

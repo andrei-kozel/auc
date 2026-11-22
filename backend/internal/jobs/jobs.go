@@ -84,6 +84,17 @@ const (
 	QueueTwitch = "twitch"
 )
 
+// Fetch timing (M3 QA: delivery within 2 s, p50 ~100 ms, ~40 % at ~1 s). An inserting
+// client sends at most one LISTEN/NOTIFY wake-up per queue per FetchCooldown; an insert
+// that commits inside that window after the woken fetch already ran waits for the next poll.
+// River's defaults (100 ms, 1 s) made a steady trickle of redemptions wait about a second
+// every other time. A short cooldown makes the skipped window small and the poll bounds the
+// rest; a poll is one cheap indexed query per queue.
+const (
+	fetchCooldown     = 5 * time.Millisecond
+	fetchPollInterval = 200 * time.Millisecond
+)
+
 // Upper bounds of the M3 queues' workers (m3-design §6.3); the pool size lowers them.
 const (
 	inboxMaxWorkers  = 20
@@ -110,7 +121,7 @@ type Deps struct {
 // a process without the worker role uses it to insert jobs in its own transactions, e.g. the
 // webhook's inbox insert (m3-design §6.3).
 func NewInsertClient(pool *pgxpool.Pool, logger *slog.Logger) (*river.Client[pgx.Tx], error) {
-	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Logger: logger})
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Logger: logger, FetchCooldown: fetchCooldown})
 	if err != nil {
 		return nil, fmt.Errorf("jobs: new insert client: %w", err)
 	}
@@ -139,6 +150,11 @@ func NewWorkerClient(d Deps) (*river.Client[pgx.Tx], error) {
 		Queues:     queues,
 		Workers:    workers,
 		JobTimeout: 5 * time.Minute,
+		// A job left running by a killed process is retried after this (River's default is
+		// 1 h). It must exceed every job's timeout: JobTimeout and redemptions.apply's 10 min.
+		RescueStuckJobsAfter: 15 * time.Minute,
+		FetchCooldown:        fetchCooldown,
+		FetchPollInterval:    fetchPollInterval,
 		PeriodicJobs: append([]*river.PeriodicJob{
 			river.NewPeriodicJob(
 				river.PeriodicInterval(6*time.Hour),
