@@ -79,7 +79,13 @@ type env struct {
 // server that attaches that user to every request (X-Test-User: none removes it).
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, ctx: context.Background(), pool: dbtest.New(t), fake: twitchtest.New(t, twitchtest.Options{AutoVerify: true}),
+	return newEnvWith(t, twitchtest.Options{AutoVerify: true})
+}
+
+// newEnvWith is newEnv with the fake's options.
+func newEnvWith(t *testing.T, fo twitchtest.Options) *env {
+	t.Helper()
+	e := &env{t: t, ctx: context.Background(), pool: dbtest.New(t), fake: twitchtest.New(t, fo),
 		ingest: &fakeIngest{inserted: map[string]eventsub.RedemptionEvent{}, open: map[string]int{}}}
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	t.Cleanup(sink.Close)

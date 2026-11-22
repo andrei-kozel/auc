@@ -581,6 +581,11 @@ func (s *Service) resubscribeStale(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return s.resubscribeStaleIn(ctx, subs)
+}
+
+// resubscribeStaleIn is resubscribeStale over subs, Twitch's enabled subscriptions.
+func (s *Service) resubscribeStaleIn(ctx context.Context, subs []eventsub.Subscription) error {
 	stale := 0
 	conns := map[string]bool{}
 	app := false
@@ -637,14 +642,14 @@ func (s *Service) Verified(ctx context.Context, subscriptionID string) error {
 // twitch_subscriptions on one of our callbacks counts (review H3): a late revocation of one a
 // reconnect or a rotation has replaced must not touch the connection.
 func (s *Service) Revoked(ctx context.Context, sub eventsub.Subscription) error {
+	if sub.Transport.Callback != "" && !s.ourCallback(sub.Transport.Callback) {
+		return nil // another deployment's (same client id)
+	}
 	if sub.Type == eventsub.TypeAuthorizationRevoke {
-		if s.jobs == nil || !s.ourCallback(sub.Transport.Callback) {
+		if s.jobs == nil {
 			return nil
 		}
 		return s.enqueue(ctx, nil, AppSetupArgs{}) // our app-wide subscription: make it again
-	}
-	if sub.Transport.Callback != "" && !s.ourCallback(sub.Transport.Callback) {
-		return nil
 	}
 	var connID string
 	err := s.opts.Pool.QueryRow(ctx, `DELETE FROM twitch_subscriptions WHERE id = $1 RETURNING connection_id::text`, sub.ID).Scan(&connID)
@@ -815,21 +820,26 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			return err
 		}
 	}
+	// Connections that lost their tokens but show another status: needs_reauth (review H3).
+	if err := s.repairTokenless(ctx, ""); err != nil {
+		return err
+	}
 	// Per connection first (database only): it must run while Twitch is down too, so that
-	// failing syncs show in the status (QA-2).
-	rows, err := s.opts.Pool.Query(ctx, `SELECT id::text, status, COALESCE(error_code, ''), status_since
+	// failing syncs show in the status (QA-2). Read before Twitch's subscriptions are listed:
+	// a connection active by then has its subscriptions enabled.
+	rows, err := s.opts.Pool.Query(ctx, `SELECT id::text, status, COALESCE(error_code, ''), status_since, provider_user_id
 		FROM integration_connections WHERE provider = 'twitch' AND access_token IS NOT NULL`)
 	if err != nil {
 		return err
 	}
 	type item struct {
-		id, status, code string
-		since            time.Time
+		id, status, code, broadcaster string
+		since                         time.Time
 	}
 	var items []item
 	for rows.Next() {
 		var it item
-		if err := rows.Scan(&it.id, &it.status, &it.code, &it.since); err != nil {
+		if err := rows.Scan(&it.id, &it.status, &it.code, &it.since, &it.broadcaster); err != nil {
 			rows.Close()
 			return err
 		}
@@ -839,14 +849,23 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	listening := map[string]string{} // active or paused connection id → broadcaster id
 	for _, it := range items {
 		var err error
 		switch it.status {
 		case StatusError:
 			// An unreachable callback is a configuration problem: retried hourly (and by
 			// "Check again"), not every pass; the status stays error until a setup succeeds.
-			if it.code == codeCallbackUnreachable && s.now().Sub(it.since) < time.Hour {
-				continue
+			if it.code == codeCallbackUnreachable {
+				if s.now().Sub(it.since) < time.Hour {
+					continue
+				}
+				// A failed retry leaves status and code as they are, so status_since is moved
+				// here: for this code it is the last retry (review M13).
+				if _, err := s.opts.Pool.Exec(ctx, `UPDATE integration_connections SET status_since = now()
+					WHERE id = $1 AND status = 'error' AND error_code = 'callback_unreachable'`, it.id); err != nil {
+					return err
+				}
 			}
 			err = s.enqueueSetupNow(ctx, nil, it.id, true)
 		case StatusReconnecting:
@@ -857,6 +876,9 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			// A full reward sync adopts edits we missed and deletes retiring rewards whose
 			// redemptions are settled.
 			err = s.enqueueApplyFull(ctx, it.id)
+			if it.status == StatusActive || it.status == StatusPaused {
+				listening[it.id] = it.broadcaster
+			}
 		}
 		if err != nil {
 			return err
@@ -880,8 +902,49 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			}
 		}
 	}
-	if err := s.resubscribeStale(ctx); err != nil {
+	enabled, err := s.client.ListSubscriptions(ctx, twitch.SubscriptionFilter{Status: eventsub.StatusEnabled})
+	if err != nil {
 		return s.jobResult(ctx, err)
+	}
+	if err := s.resubscribeStaleIn(ctx, enabled); err != nil {
+		return s.jobResult(ctx, err)
+	}
+	return s.resubscribeMissing(ctx, listening, enabled)
+}
+
+// resubscribeMissing finds active or paused connections (id → broadcaster) that lack an
+// enabled subscription of ours for one of the four types — gone at Twitch without a
+// revocation reaching us, so no redemption would arrive while the card says "Listening" —
+// and resubscribes them (review M13); likewise the app-wide revoke subscription.
+func (s *Service) resubscribeMissing(ctx context.Context, conns map[string]string, enabled []eventsub.Subscription) error {
+	have := map[string]map[string]bool{} // broadcaster → types
+	app := false
+	for _, sub := range enabled {
+		if !s.ourCallback(sub.Transport.Callback) {
+			continue
+		}
+		if sub.Type == eventsub.TypeAuthorizationRevoke {
+			app = app || sub.Condition.ClientID == s.opts.ClientID
+			continue
+		}
+		b := sub.Condition.BroadcasterUserID
+		if have[b] == nil {
+			have[b] = map[string]bool{}
+		}
+		have[b][sub.Type] = true
+	}
+	for id, b := range conns {
+		for _, typ := range eventsub.ConnectionTypes {
+			if !have[b][typ] {
+				if err := s.resubscribe(ctx, id, "subscription missing"); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+	if !app && s.opts.EventSubCallbackURL != "" && s.jobs != nil {
+		return s.enqueue(ctx, nil, AppSetupArgs{})
 	}
 	return nil
 }

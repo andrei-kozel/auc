@@ -77,7 +77,7 @@ func (h *Handler) Connect(w http.ResponseWriter, r *http.Request) {
 		returnTo = defaultReturnTo
 	}
 	returnTo = auth.SafeReturnTo(returnTo)
-	if ok, _ := s.connectLimit.Allow(u.ID, time.Now()); !ok {
+	if ok, _ := s.connectLimit.Allow(u.ID, s.now()); !ok {
 		redirectResult(w, r, returnTo, ConnectRateLimited) // a top-level navigation: no JSON 429
 		return
 	}
@@ -256,24 +256,39 @@ func (s *Service) completeConnect(ctx context.Context, userID, code, verifier st
 	// the old channel up on Twitch first, as a disconnect would (rewards hidden or deleted,
 	// subscriptions deleted, old grant revoked).
 	if prev, err := s.connByStreamer(ctx, s.opts.Pool, userID); err == nil && prev.BroadcasterID != v.UserID {
-		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
-		defer cancel()
-		var left []string
+		// The new channel is stored under the same lock as the old one's cleanup, so no job
+		// runs against the half-switched connection (review M8).
+		var storeErr error
 		ok, err := s.withConnLock(ctx, prev.ID, 5*time.Second, func() error {
-			cur, err := s.connByID(work, s.opts.Pool, prev.ID)
-			if err == nil {
-				left = s.disconnectTwitch(work, cur)
+			cur, err := s.connByID(ctx, s.opts.Pool, prev.ID)
+			var left []string
+			switch {
+			case errors.Is(err, errNoConnection): // disconnected meanwhile: a first connect
+			case err != nil:
+				return err
+			default:
+				tw, cancel := context.WithTimeout(context.WithoutCancel(ctx), disconnectBudget)
+				left = s.disconnectTwitch(tw, cur)
+				cancel()
 			}
-			return err
+			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			storeErr = s.storeConnection(sctx, userID, v, tok, left)
+			return nil
 		})
-		if err != nil || !ok {
+		if err == nil && !ok {
+			err = errBusy
+		}
+		if err == nil {
+			err = storeErr
+		}
+		if err != nil {
+			s.opts.Logger.ErrorContext(ctx, "twitch connect: switch channel", "err", err)
 			return refuse(ConnectUnavailable)
 		}
-		if len(left) > 0 && s.jobs != nil {
-			_ = s.enqueue(work, nil, CleanupArgs{SubscriptionIDs: left})
-		}
+		return ""
 	}
-	if err := s.storeConnection(ctx, userID, v, tok); err != nil {
+	if err := s.storeConnection(ctx, userID, v, tok, nil); err != nil {
 		s.opts.Logger.ErrorContext(ctx, "twitch connect: store", "err", err)
 		return refuse(ConnectUnavailable)
 	}
@@ -297,9 +312,10 @@ func (s *Service) isTwitchLogin(ctx context.Context, userID, twitchID string) (b
 // default reward set on first connect, and enqueues twitch.setup (with backfill: rewards
 // left on Twitch by an earlier connection are adopted, and their open redemptions must come
 // in) in the same transaction. Two concurrent first connects end in one row: the INSERT
-// does nothing on conflict and the second one updates.
-func (s *Service) storeConnection(ctx context.Context, userID string, v twitch.Validation, tok twitch.Token) error {
-	var connID string
+// does nothing on conflict and the second one updates. left are subscriptions of a replaced
+// channel the caller could not delete (twitch.cleanup, same transaction).
+func (s *Service) storeConnection(ctx context.Context, userID string, v twitch.Validation, tok twitch.Token, left []string) error {
+	var connID, oldBroadcaster string
 	var version int
 	err := db.InTx(ctx, s.opts.Pool, func(tx pgx.Tx) error {
 		expires := s.now().Add(time.Duration(tok.ExpiresIn) * time.Second)
@@ -335,7 +351,7 @@ func (s *Service) storeConnection(ctx context.Context, userID string, v twitch.V
 		if err != nil {
 			return err // errNoConnection: the channel is another streamer's
 		}
-		connID = prev.ID
+		connID, oldBroadcaster = prev.ID, prev.BroadcasterID
 		access, refresh = seal(connID)
 		err = tx.QueryRow(ctx, `UPDATE integration_connections SET provider_user_id = $2, provider_login = $3,
 			scopes = $4, access_token = $5, refresh_token = $6, access_expires_at = $7, validated_at = now(),
@@ -345,15 +361,20 @@ func (s *Service) storeConnection(ctx context.Context, userID string, v twitch.V
 			return err
 		}
 		if prev.BroadcasterID != v.UserID {
-			// The old channel was cleaned up on Twitch by the caller; its rows go.
+			// The old channel was cleaned up on Twitch by the caller; its rows go. Retiring
+			// rewards were removed from the set and are not recreated on the new channel: they
+			// are deleted before the rest becomes pending (review M8).
+			if _, err := tx.Exec(ctx, `DELETE FROM twitch_rewards WHERE connection_id = $1 AND state = 'retiring'`, connID); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `UPDATE twitch_rewards SET twitch_reward_id = NULL, state = 'pending',
 				error_code = NULL, is_enabled = NULL, is_paused = NULL WHERE connection_id = $1`, connID); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `DELETE FROM twitch_rewards WHERE connection_id = $1 AND state = 'retiring'`, connID); err != nil {
+			if _, err := tx.Exec(ctx, `DELETE FROM twitch_subscriptions WHERE connection_id = $1`, connID); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `DELETE FROM twitch_subscriptions WHERE connection_id = $1`, connID); err != nil {
+			if err := s.enqueueCleanup(ctx, tx, left); err != nil {
 				return err
 			}
 		}
@@ -364,6 +385,9 @@ func (s *Service) storeConnection(ctx context.Context, userID string, v twitch.V
 	}
 	s.tokens.forget(connID)
 	s.forgetBroadcaster(v.UserID)
+	if oldBroadcaster != "" && oldBroadcaster != v.UserID {
+		s.forgetBroadcaster(oldBroadcaster) // its webhooks must no longer resolve to this connection
+	}
 	s.notify(userID, version)
 	return nil
 }

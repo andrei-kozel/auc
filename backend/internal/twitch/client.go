@@ -72,7 +72,7 @@ type Client struct {
 	appMu    sync.Mutex
 	appTok   string
 	appExp   time.Time
-	appFetch chan struct{} // closed when the running app-token fetch ends
+	appFetch *appFetch // the running app-token fetch, if any
 
 	rlMu    sync.Mutex
 	buckets map[string]bucket // "app" or "user:<id>" → last seen limits
@@ -442,46 +442,57 @@ func (c *Client) resetOf(h http.Header) time.Time {
 	return now.Add(time.Second)
 }
 
-// appToken returns the app access token, fetching it once for concurrent callers.
+// appToken returns the app access token, fetching it once for concurrent callers. The fetch
+// runs on its own (it serves every waiter, so no caller's cancellation stops it, and it is
+// bounded by the request timeout); each caller waits only as long as its own context allows.
 func (c *Client) appToken(ctx context.Context) (string, error) {
-	for {
-		c.appMu.Lock()
-		if c.appTok != "" && c.cfg.Now().Before(c.appExp) {
-			t := c.appTok
-			c.appMu.Unlock()
-			return t, nil
-		}
-		if c.appFetch == nil {
-			done := make(chan struct{})
-			c.appFetch = done
-			c.appMu.Unlock()
-			t, err := c.tokenRequest(context.WithoutCancel(ctx), url.Values{"grant_type": {"client_credentials"}})
-			c.appMu.Lock()
-			if err == nil {
-				life := time.Duration(t.ExpiresIn) * time.Second
-				// Renew well before expiry (at 80 %, and at least a minute early).
-				c.appTok, c.appExp = t.AccessToken, c.cfg.Now().Add(appTokenTTL(life))
-			}
-			c.appFetch = nil
-			close(done)
-			c.appMu.Unlock()
-			if err != nil {
-				if errors.Is(err, ErrNeedsReauth) {
-					// Bad client credentials: not a user problem.
-					return "", fmt.Errorf("%w: app token refused: %s", ErrUnavailable, Message(err))
-				}
-				return "", err
-			}
-			return t.AccessToken, nil
-		}
-		done := c.appFetch
+	c.appMu.Lock()
+	if c.appTok != "" && c.cfg.Now().Before(c.appExp) {
+		t := c.appTok
 		c.appMu.Unlock()
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
+		return t, nil
 	}
+	f := c.appFetch
+	if f == nil {
+		f = &appFetch{done: make(chan struct{})}
+		c.appFetch = f
+		go c.fetchAppToken(context.WithoutCancel(ctx), f)
+	}
+	c.appMu.Unlock()
+	select {
+	case <-f.done:
+		return f.tok, f.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// appFetch is one app-token fetch; tok and err are set before done is closed.
+type appFetch struct {
+	done chan struct{}
+	tok  string
+	err  error
+}
+
+func (c *Client) fetchAppToken(ctx context.Context, f *appFetch) {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	t, err := c.tokenRequest(ctx, url.Values{"grant_type": {"client_credentials"}})
+	if errors.Is(err, ErrNeedsReauth) {
+		// Bad client credentials: not a user problem.
+		err = fmt.Errorf("%w: app token refused: %s", ErrUnavailable, Message(err))
+	}
+	c.appMu.Lock()
+	if err == nil {
+		life := time.Duration(t.ExpiresIn) * time.Second
+		// Renew well before expiry (at 80 %, and at least a minute early).
+		c.appTok, c.appExp = t.AccessToken, c.cfg.Now().Add(appTokenTTL(life))
+		f.tok = t.AccessToken
+	}
+	f.err = err
+	c.appFetch = nil
+	c.appMu.Unlock()
+	close(f.done)
 }
 
 // appTokenTTL is how long an app token is used: 80 % of its life and at least a minute
