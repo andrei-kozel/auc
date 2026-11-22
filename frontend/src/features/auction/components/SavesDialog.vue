@@ -15,6 +15,7 @@ import { useFormat } from '@/shared/i18n/format'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
+import { usePaidRemoval } from '../usePaidRemoval'
 import { saveErrorMessage } from '../commandErrors'
 import { savesApi } from '../saves'
 import { downloadText, lotsFileName, toLotsFile } from '../lotsFile'
@@ -31,6 +32,7 @@ const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
 const load = useCommand()
+const removal = usePaidRemoval(load)
 /** Blind auction: totals of saves (the autosave holds the live table) are masked too. */
 const hideAmounts = computed(() => useSettingsStore().effectiveHideAmounts)
 
@@ -157,14 +159,27 @@ async function loadSave(save: SaveSummary, mode: 'replace' | 'append') {
   busy.value = save.id
   try {
     const full = await savesApi.get(save.id)
-    const result = await load.run('lots.replace', {
+    const payload = {
       mode,
-      reason: 'load',
+      reason: 'load' as const,
       sourceName: save.name,
       lots: full.lots ?? [],
-    })
-    if (result) {
-      toast.show({ message: t('saves.loaded', { name: save.name }), tone: 'success' })
+    }
+    // Replacing the table takes its channel-point bids out: the paid-bids dialog asks first.
+    const outcome =
+      mode === 'replace'
+        ? await removal.remove('lots.replace', payload, { kind: 'replace' }, { announce: false })
+        : await load
+            .run('lots.replace', payload)
+            .then((result) =>
+              result
+                ? ({ status: 'done', result, count: 0 } as const)
+                : ({ status: 'failed' } as const),
+            )
+    if (outcome.status === 'done') {
+      const loaded = t('saves.loaded', { name: save.name })
+      const paidText = 'paidText' in outcome ? outcome.paidText : undefined
+      toast.show({ message: [loaded, paidText].filter(Boolean).join(' '), tone: 'success' })
       open.value = false
     }
   } catch (error) {

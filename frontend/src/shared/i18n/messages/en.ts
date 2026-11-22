@@ -1068,7 +1068,7 @@ const en = {
     accepted: '{n} bid removed without refund. | {n} bids removed without refund.',
     forbidden: 'You’re not allowed to refund points. Remove without refund instead.',
     negative: 'A lot’s total would go below zero. Lower that lot’s manual correction first.',
-    badge: 'Channel points',
+    lotMark: 'Has channel-point bids',
   },
   settleRedemptions: {
     title: 'Settle channel points',

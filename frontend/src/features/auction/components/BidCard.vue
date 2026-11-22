@@ -7,6 +7,7 @@ import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import { nameKey } from '../derive'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
+import { usePaidRemoval } from '../usePaidRemoval'
 import { sourceLabel } from '../sources'
 import { BidDragType } from '../amountInput'
 import { draggingBid } from '../dragState'
@@ -20,7 +21,9 @@ const emit = defineEmits<{ split: [bid: Bid] }>()
 const { t } = useI18n()
 const fmt = useFormat()
 const toast = useToast()
-const { run, busy } = useCommand()
+const command = useCommand()
+const { run, busy } = command
+const removal = usePaidRemoval(command)
 
 const amount = computed(() => fmt.num(props.bid.amount ?? 0))
 const store = useAuctionStore()
@@ -63,7 +66,9 @@ function createLot(name: string) {
 }
 
 function remove() {
-  void run('queue.delete', { bidId: props.bid.id })
+  // A channel-point bid asks Refund / Remove first (M3-05); a manual one goes as before.
+  const bidId = props.bid.id
+  void removal.remove('queue.delete', { bidId }, { kind: 'queueBid', bidId })
 }
 
 function onDragStart(event: DragEvent) {

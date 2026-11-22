@@ -32,6 +32,8 @@ export function useCommand() {
       errors?: Record<string, string>
       /** Called with the error before the toast (e.g. to update the dialog). */
       onError?: (error: unknown) => void
+      /** Error codes the caller handles itself: no toast (e.g. paid_choice_required). */
+      quiet?: readonly string[]
     } = {},
   ): Promise<CommandResult | undefined> {
     pending.value += 1
@@ -50,6 +52,7 @@ export function useCommand() {
       if (options.signal?.aborted || (error instanceof DOMException && error.name === 'AbortError'))
         return undefined
       options.onError?.(error)
+      if (isApiError(error) && options.quiet?.includes(error.code)) return undefined
       const specific = isApiError(error) ? options.errors?.[error.code] : undefined
       const sessionEnded = isUnauthorized(error)
       toast.show({

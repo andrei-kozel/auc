@@ -5,6 +5,7 @@ import { AChip, AIcon, AIconButton, AInput, ATd, ATr } from '@/shared/ui'
 import { MaxLotNameLength, type Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { contributorsOf } from '../derive'
+import { paidCountOf } from '../paidBids'
 import { useCommand } from '../useCommand'
 import { chipType, lotTypeLabel } from '../auctionTypes'
 import { useAuctionStore } from '../store'
@@ -65,6 +66,8 @@ watch(
 const dropping = ref(false)
 
 const contributors = computed(() => contributorsOf(props.lot))
+/** Channel-point bids in this lot (M3-05): removing the lot asks about them. */
+const hasPaid = computed(() => paidCountOf(props.lot) > 0)
 const store = useAuctionStore()
 const typeText = computed(() => lotTypeLabel(props.lot.type, store.meta, t))
 // Hidden amounts also hide chances: they reveal the standings (QA BUG-12).
@@ -182,6 +185,14 @@ function onDrop(event: DragEvent) {
           @dblclick="startRename"
           >{{ lot.name }}</span
         >
+        <span
+          v-if="hasPaid"
+          class="lot-row__paid"
+          :title="t('paidBids.lotMark')"
+          data-test="lot-paid"
+        >
+          <AIcon name="coins" :size="14" :label="t('paidBids.lotMark')" />
+        </span>
         <AIconButton
           v-if="!readonly"
           ref="renameTrigger"
@@ -281,6 +292,12 @@ function onDrop(event: DragEvent) {
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
+}
+
+.lot-row__paid {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-accent-2);
 }
 
 .lot-row__leader {
