@@ -82,7 +82,7 @@ func TestProdRefusesDevDefaults(t *testing.T) {
 	if err == nil {
 		t.Fatal("prod started with development defaults")
 	}
-	for _, key := range []string{"DATABASE_URL", "ENCRYPTION_KEY", "PUBLIC_BASE_URL", "TWITCH_CLIENT_ID"} {
+	for _, key := range []string{"DATABASE_URL", "ENCRYPTION_KEY", "PUBLIC_BASE_URL", "TWITCH_CLIENT_ID", "TWITCH_EVENTSUB_SECRET"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("prod error does not mention %s: %v", key, err)
 		}
@@ -91,15 +91,19 @@ func TestProdRefusesDevDefaults(t *testing.T) {
 
 func TestProdAcceptsCompleteConfig(t *testing.T) {
 	cfg, err := load(lookupFrom(map[string]string{
-		"ENV":                  "prod",
-		"DATABASE_URL":         "postgres://auc_app:x@db.internal:5432/auc?sslmode=verify-full",
-		"ENCRYPTION_KEY":       "k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-		"PUBLIC_BASE_URL":      "https://auc.example",
-		"TWITCH_CLIENT_ID":     "id",
-		"TWITCH_CLIENT_SECRET": "secret",
+		"ENV":                    "prod",
+		"DATABASE_URL":           "postgres://auc_app:x@db.internal:5432/auc?sslmode=verify-full",
+		"ENCRYPTION_KEY":         "k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		"PUBLIC_BASE_URL":        "https://auc.example",
+		"TWITCH_CLIENT_ID":       "id",
+		"TWITCH_CLIENT_SECRET":   "secret",
+		"TWITCH_EVENTSUB_SECRET": "prod-eventsub-secret-1",
 	}))
 	if err != nil {
 		t.Fatalf("load: %v", err)
+	}
+	if cfg.TwitchEventSubCallbackURL != "https://auc.example/webhooks/twitch" {
+		t.Errorf("TwitchEventSubCallbackURL = %q", cfg.TwitchEventSubCallbackURL)
 	}
 	if !cfg.SecureCookies() || cfg.DrainDelay != 3*time.Second {
 		t.Errorf("SecureCookies=%v DrainDelay=%v, want true and 3s", cfg.SecureCookies(), cfg.DrainDelay)
@@ -143,12 +147,13 @@ func TestAuctionLimits(t *testing.T) {
 
 func prodEnv(over map[string]string) map[string]string {
 	m := map[string]string{
-		"ENV":                  "prod",
-		"DATABASE_URL":         "postgres://auc_app:x@db.internal:5432/auc?sslmode=verify-full",
-		"ENCRYPTION_KEY":       "k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-		"PUBLIC_BASE_URL":      "https://auc.example",
-		"TWITCH_CLIENT_ID":     "id",
-		"TWITCH_CLIENT_SECRET": "secret",
+		"ENV":                    "prod",
+		"DATABASE_URL":           "postgres://auc_app:x@db.internal:5432/auc?sslmode=verify-full",
+		"ENCRYPTION_KEY":         "k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		"PUBLIC_BASE_URL":        "https://auc.example",
+		"TWITCH_CLIENT_ID":       "id",
+		"TWITCH_CLIENT_SECRET":   "secret",
+		"TWITCH_EVENTSUB_SECRET": "prod-eventsub-secret-1",
 	}
 	for k, v := range over {
 		m[k] = v
@@ -199,9 +204,12 @@ func TestProdDatabaseErrorHidesPassword(t *testing.T) {
 
 func TestProdRefusals(t *testing.T) {
 	for key, over := range map[string]map[string]string{
-		"TWITCH_ISSUER":   {"TWITCH_ISSUER": "http://127.0.0.1:9999"},
-		"ALLOWED_ORIGINS": {"ALLOWED_ORIGINS": "https://auc.example,http://auc.example"},
-		"PUBLIC_BASE_URL": {"PUBLIC_BASE_URL": "http://auc.example"},
+		"TWITCH_ISSUER":                {"TWITCH_ISSUER": "http://127.0.0.1:9999"},
+		"ALLOWED_ORIGINS":              {"ALLOWED_ORIGINS": "https://auc.example,http://auc.example"},
+		"PUBLIC_BASE_URL":              {"PUBLIC_BASE_URL": "http://auc.example"},
+		"TWITCH_API_URL":               {"TWITCH_API_URL": "http://127.0.0.1:5556/helix"},
+		"TWITCH_EVENTSUB_SECRET":       {"TWITCH_EVENTSUB_SECRET": "new-secret-123," + DevEventSubSecret},
+		"TWITCH_EVENTSUB_CALLBACK_URL": {"TWITCH_EVENTSUB_CALLBACK_URL": "https://auc.example:8443/webhooks/twitch"},
 	} {
 		_, err := load(lookupFrom(prodEnv(over)))
 		if err == nil || !strings.Contains(err.Error(), key) {
@@ -253,5 +261,49 @@ func TestLoadRefusesBadShutdownOriginsAndPoolSize(t *testing.T) {
 	cfg, err := load(lookupFrom(map[string]string{"SHUTDOWN_TIMEOUT": "10s", "DRAIN_DELAY": "3s", "DB_MAX_CONNS": "2"}))
 	if err != nil || cfg.DBMaxConns != 2 || cfg.DrainDelay != 3*time.Second {
 		t.Fatalf("valid values: %+v, %v", cfg, err)
+	}
+}
+
+// M3: the EventSub secrets, callback and API URL (m3-design §7.4).
+func TestTwitchChannelPointsConfig(t *testing.T) {
+	cfg, err := load(lookupFrom(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.TwitchEventSubSecrets) != 1 || cfg.TwitchEventSubSecrets[0] != DevEventSubSecret {
+		t.Errorf("dev secrets = %v", cfg.TwitchEventSubSecrets)
+	}
+	if cfg.TwitchEventSubCallbackURL != "http://localhost:5173/webhooks/twitch" || cfg.TwitchAPIURL != DefaultTwitchAPIURL {
+		t.Errorf("callback %q, api %q", cfg.TwitchEventSubCallbackURL, cfg.TwitchAPIURL)
+	}
+	cfg, err = load(lookupFrom(map[string]string{
+		"TWITCH_EVENTSUB_SECRET":       " new-secret-123 , old-secret-456 ",
+		"TWITCH_EVENTSUB_CALLBACK_URL": "http://localhost:8080/webhooks/twitch",
+		"TWITCH_API_URL":               "http://127.0.0.1:5556/helix/",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(cfg.TwitchEventSubSecrets, " ") != "new-secret-123 old-secret-456" {
+		t.Errorf("secrets = %v", cfg.TwitchEventSubSecrets)
+	}
+	if cfg.TwitchAPIURL != "http://127.0.0.1:5556/helix" {
+		t.Errorf("api = %q", cfg.TwitchAPIURL)
+	}
+	for _, bad := range []string{"short", strings.Repeat("x", 101), "has space inside", "ok-secret-123,", "ok-secret-123,caf\u00e9-secret"} {
+		_, err := load(lookupFrom(map[string]string{"TWITCH_EVENTSUB_SECRET": bad}))
+		if err == nil || !strings.Contains(err.Error(), "TWITCH_EVENTSUB_SECRET") {
+			t.Errorf("secret %q: err = %v", bad, err)
+		} else if strings.Contains(err.Error(), bad) && bad != "" {
+			t.Errorf("error echoes the secret: %v", err)
+		}
+	}
+	_, err = load(lookupFrom(map[string]string{"TWITCH_EVENTSUB_CALLBACK_URL": "ftp://x/webhooks/twitch"}))
+	if err == nil || !strings.Contains(err.Error(), "TWITCH_EVENTSUB_CALLBACK_URL") {
+		t.Errorf("bad callback: err = %v", err)
+	}
+	// A worker-only prod process needs no EventSub secret.
+	if _, err := load(lookupFrom(prodEnv(map[string]string{"ROLES": "worker", "TWITCH_EVENTSUB_SECRET": ""}))); err != nil {
+		t.Errorf("worker-only prod: %v", err)
 	}
 }

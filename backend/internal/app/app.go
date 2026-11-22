@@ -48,6 +48,8 @@ type App struct {
 	hub    *realtime.Hub
 	engine *engine.Engine
 	worker *river.Client[pgx.Tx]
+	// river inserts jobs: the worker client with the worker role, else an insert-only one.
+	river *river.Client[pgx.Tx]
 	// startWorker starts the worker (worker.Start); a seam for tests.
 	startWorker func(context.Context) error
 	servers     []*namedServer
@@ -108,21 +110,33 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	bgCtx, bgCancel := context.WithCancel(context.WithoutCancel(ctx))
 	a.bgCancel = bgCancel
 
+	// The River client exists before the API: handlers insert jobs in their own transactions
+	// (the webhook's inbox insert, m3-design §6.3). Workers start only in Serve, after the
+	// API has filled in what they need.
+	if cfg.Has(config.RoleWorker) {
+		w, err := jobs.NewWorkerClient(jobs.Deps{Pool: pool, Logger: logger, AuthStore: authStore,
+			WheelStore: wheel.NewStore(pool, wheel.Options{}),
+			// Inbox delivery needs the engine, which only the api role builds.
+			Inbox: cfg.Has(config.RoleAPI)})
+		if err != nil {
+			a.closeAll()
+			return nil, err
+		}
+		a.worker, a.river = w, w
+		a.startWorker = w.Start
+	} else {
+		c, err := jobs.NewInsertClient(pool, logger)
+		if err != nil {
+			a.closeAll()
+			return nil, err
+		}
+		a.river = c
+	}
 	if cfg.Has(config.RoleAPI) {
 		if err := a.buildAPI(bgCtx, authStore, keyring); err != nil {
 			a.closeAll()
 			return nil, err
 		}
-	}
-	if cfg.Has(config.RoleWorker) {
-		w, err := jobs.NewWorkerClient(jobs.Deps{Pool: pool, Logger: logger, AuthStore: authStore,
-			WheelStore: wheel.NewStore(pool, wheel.Options{})})
-		if err != nil {
-			a.closeAll()
-			return nil, err
-		}
-		a.worker = w
-		a.startWorker = w.Start
 	}
 	if cfg.Has(config.RoleIngest) {
 		// Integration listeners (Twitch EventSub first) arrive with M3 (ADR-0007).
@@ -227,7 +241,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	settingsHandler := &settings.Handler{
 		Logger: a.logger, Store: settingsStore,
 		OnChange: func(userID string, s dto.Settings) {
-			eng.SettingsChanged(userID, s.Version, settings.TimerRules(s), settings.WheelRules(s))
+			eng.SettingsChanged(userID, s.Version, settings.TimerRules(s), settings.WheelRules(s), auction.IntakeRules{}) // B: settings.IntakeRules(s)
 			hub.PublishUser(userID, realtime.ServerMessage{Type: realtime.MsgSettings, Version: s.Version})
 		},
 	}
@@ -240,11 +254,15 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		})
 	go wheelHandler.Run(bgCtx)
 
+	routeLimits := httpapi.NewRouteLimits()
+	routeLimits.Run(bgCtx)
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Logger: a.logger, Config: cfg, Pool: a.pool, Auth: authHandler, Sessions: sessions,
 		WS: hub, Metrics: a.metrics, Draining: a.draining.Load,
 		PublicLimiter: publicLimiter, APILimiter: apiLimiter,
 		Engine: eng, Saves: saves.NewStore(a.pool, newID), Settings: settingsHandler, Wheel: wheelHandler,
+		RouteLimits: routeLimits,
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {

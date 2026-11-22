@@ -23,6 +23,12 @@ const (
 	// MsgWheel: the user's own wheel list changed (version > local → refetch it) and/or a new
 	// own spin was drawn (spin.id ≠ local → play it). Sent to all the user's sockets.
 	MsgWheel = "wheel"
+	// MsgIntegrations: an integration's status, listening or counts changed (version = the
+	// connection's version): refetch GET /api/v1/integrations (and the rewards on /settings).
+	MsgIntegrations = "integrations"
+	// MsgRedemptions: unsettled redemptions or their statuses changed: refetch open lists and
+	// previews (docs/architecture/m3-design.md §7.3).
+	MsgRedemptions = "redemptions"
 )
 
 // Error codes in `error` messages.
@@ -66,7 +72,7 @@ type ServerMessage struct {
 	State *dto.AuctionState `json:"state,omitempty"`
 	// events: apply each in order; seq ≤ last seen → skip, a gap → resubscribe without afterSeq
 	Events []dto.LiveEvent `json:"events,omitempty"`
-	// settings; wheel (the own list's version)
+	// settings; wheel (the own list's version); integrations (the connection's version)
 	Version int `json:"version,omitempty"`
 	// wheel: a new own spin
 	Spin *dto.Spin `json:"spin,omitempty"`

@@ -97,7 +97,7 @@ func TestPublicLotSettings(t *testing.T) {
 
 func TestPrivilegedAmountsNeedPermission(t *testing.T) {
 	without := marshal(t, NewLot(sampleLot(), 1500, PrivilegedView{Names: names}))
-	for _, banned := range []string{`"amount"`, "originalAmount", "EUR", "inbox-secret", "ext-secret", "redemption-secret"} {
+	for _, banned := range []string{`"amount"`, "originalAmount", "EUR", "ext-secret", "redemption-secret"} {
 		if strings.Contains(without, banned) {
 			t.Errorf("privileged lot without View amounts contains %q: %s", banned, without)
 		}
@@ -126,7 +126,9 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		v    any
 		want string
 	}{
-		"Bid":          {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId"},
+		// redemptionId (M3) is the inbox id, the same as the bid id or split group id; it lets
+		// the client compute which bids a removal takes out (m3-design §7.2).
+		"Bid":          {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId redemptionId"},
 		"LotHeader":    {LotHeader{}, "id number name type links pinned lockedBp total effective"},
 		"Lot":          {Lot{}, "LotHeader bids"},
 		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits spin"},
@@ -148,6 +150,12 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"CenterImage":    {CenterImage{}, "kind builtin url"},
 		"PublicLot":      {PublicLot{}, "number name type links total contributors"},
 		"SaveSummary":    {SaveSummary{}, "id kind name auctionType typeLabel lotCount total createdAt updatedAt"},
+		// M3, account audience (the streamer only).
+		"BidsSettings":       {BidsSettings{}, "autoAdd nameFrom"},
+		"Integration":        {Integration{}, "provider connected status errorCode login listening version unsettled connectedAt"},
+		"TwitchReward":       {TwitchReward{}, "cost color title state errorCode enabled paused"},
+		"Redemption":         {Redemption{}, "id source nickname message amount receivedAt state reason auctionId auctionName status wanted statusError"},
+		"SettleGroupSummary": {SettleGroupSummary{}, "group count amount topNickname topAmount"},
 	}
 	for name, c := range cases {
 		typ := reflect.TypeOf(c.v)
@@ -165,17 +173,20 @@ func TestDTOFieldAllowlists(t *testing.T) {
 	}
 }
 
-// TestLiveDTOsCarryNoSourceSecrets: inbox ids, external ids and enrichment never reach a
-// privileged lot or bid, with or without View amounts.
+// TestLiveDTOsCarryNoSourceSecrets: external ids and enrichment never reach a privileged lot
+// or bid, with or without View amounts. The inbox id is shown only as redemptionId (M3).
 func TestLiveDTOsCarryNoSourceSecrets(t *testing.T) {
 	lot := sampleLot()
 	lot.Bids[0].Enrichment = &auction.Enrichment{Title: "enrichment-secret"}
 	for _, v := range []PrivilegedView{{Names: names}, {ViewAmounts: true, Names: names}} {
 		out := marshal(t, LiveEvent{Ops: []Op{{Op: OpLotAdd, Lot: ptr(NewLot(lot, 1500, v))}}})
-		for _, banned := range []string{"inbox-secret", "ext-secret", "redemption-secret", "enrichment-secret", "inboxId", "externalId"} {
+		for _, banned := range []string{"ext-secret", "redemption-secret", "enrichment-secret", "inboxId", "externalId"} {
 			if strings.Contains(out, banned) {
 				t.Errorf("live event (%+v) contains %q: %s", v.ViewAmounts, banned, out)
 			}
+		}
+		if !strings.Contains(out, `"redemptionId":"inbox-secret"`) || strings.Count(out, "redemptionId") != 1 {
+			t.Errorf("live event (%+v): redemptionId only on the paid bid: %s", v.ViewAmounts, out)
 		}
 	}
 }

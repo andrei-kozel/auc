@@ -24,7 +24,8 @@ type ErrorBody struct {
 	// Limit names the limit that was reached: bids, lots or saves (limit).
 	Limit string `json:"limit,omitempty"`
 	// Count is the number of pending bids that block ending the auction or spinning the
-	// wheel (queue_not_empty).
+	// wheel (queue_not_empty), of paid redemptions a removal affects (paid_choice_required),
+	// or of unsettled redemptions that block a disconnect (unsettled_redemptions).
 	Count *int `json:"count,omitempty"`
 }
 
@@ -65,6 +66,12 @@ const (
 	// Saves (§8.2).
 	CodeSaveNameTaken = "save_name_taken" // 409
 	CodeSaveReadonly  = "save_readonly"   // 403: autosave and safety slots
+
+	// Integrations and redemptions (docs/architecture/m3-design.md §7.2).
+	CodeNotConnected         = "not_connected"         // 409: no Twitch connection
+	CodeUnsettledRedemptions = "unsettled_redemptions" // 409, with Count: disconnect without force
+	CodeNotEnded             = "not_ended"             // 409: settling redemptions of a live auction
+	CodePaidChoiceRequired   = "paid_choice_required"  // 409, with Count: say refund or accept for the paid bids
 )
 
 // Limit names in ErrorBody.Limit.

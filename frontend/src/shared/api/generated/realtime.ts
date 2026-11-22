@@ -42,6 +42,16 @@ export const MsgAuction = "auction"; // one of the user's auctions was created o
  */
 export const MsgWheel = "wheel";
 /**
+ * MsgIntegrations: an integration's status, listening or counts changed (version = the
+ * connection's version): refetch GET /api/v1/integrations (and the rewards on /settings).
+ */
+export const MsgIntegrations = "integrations";
+/**
+ * MsgRedemptions: unsettled redemptions or their statuses changed: refetch open lists and
+ * previews (docs/architecture/m3-design.md §7.3).
+ */
+export const MsgRedemptions = "redemptions";
+/**
  * Error codes in `error` messages.
  */
 export const ErrCodeBadRequest = "bad_request";
@@ -121,7 +131,7 @@ export interface ServerMessage {
    */
   events?: dto.LiveEvent[];
   /**
-   * settings; wheel (the own list's version)
+   * settings; wheel (the own list's version); integrations (the connection's version)
    */
   version?: number /* int */;
   /**
