@@ -1,7 +1,8 @@
 # M3 "First integration (Twitch channel points)" — binding design
 
 Status: binding for M3 · Date: 2026-11-22 (revised the same day for the product owner's §11
-decisions) · Stories: `ROADMAP.md` §M3 (M3-01…M3-07; M3-06 reworded, §1)
+decisions, and for the event order of paid removals, `ErrStillCounted` and `LotNameKey` vectors
+agreed during implementation) · Stories: `ROADMAP.md` §M3 (M3-01…M3-07; M3-06 reworded, §1)
 Builds on: [`m1-design.md`](m1-design.md) incl. §12/§12.1, [`m2-design.md`](m2-design.md), ADR-0003/0004/
 0007/0011/0012/0013, `SPEC.md` "Integrations", "Bid data model", "Ending the auction".
 Revised ADRs: 0004, 0007 ("Revised 2026-11-22 (M3)" notes). Also updated: `README.md` §2,
@@ -45,8 +46,10 @@ Rules carried over: R1–R5 (M1), W1–W3 (M2). New rules:
   about Twitch.
 - **I6** A paid bid leaves the auction only through `PaidBidsRemoved`: refunded or removed without
   refund (accepted), as the streamer chooses each time, or canceled on Twitch. It is immediate and
-  not undoable, and a command that emits it cannot be undone as a whole. Split, merge and moves
-  keep paid bids in the auction, and no inverse command ever removes one.
+  not undoable, and a command that emits it cannot be undone as a whole. Every paid record a
+  `LotDeleted`/`LotsReplaced` holds is taken out by the `PaidBidsRemoved` of the same command
+  (§2.2 rule 4). Split, merge and moves keep paid bids in the auction, and no inverse command ever
+  removes one.
 
 ---
 
@@ -81,7 +84,7 @@ type RedemptionRequest struct { InboxID string; Status RedemptionStatus }
 func ReceiveBidCommand(in IncomingBid) Command          // internal receiveBid, permission 0
 func RefundCommand(inboxIDs []string) Command           // internal refundBids, Delete+Refunds, 1..100 distinct ids
 func CanceledOnTwitchCommand(inboxID string) Command    // internal twitchCanceled, permission 0
-func LotNameKey(name string) string                     // strings.ToLower(strings.TrimSpace(name))
+func LotNameKey(name string) string                     // strings.ToLower(strings.TrimSpace(name)) — defines the key
 func CleanIncomingMessage(raw string) string            // I4, see below
 func CleanIncomingNickname(display, login string) string
 type SettleFlags struct { Winner, First bool }
@@ -89,9 +92,14 @@ func SettleGroups(s Auction) map[string]SettleFlags     // inbox id → flags ov
 // + PaidChoice, Refundable (§2.2); CodePaidChoiceRequired Code = "paid_choice_required"
 ```
 
-- `LotNameKey` is the Go twin of the frontend's `nameKey` (`derive.ts`: trim + lower-case), so the
-  "To {lot}" button and auto-add agree. A writes `testdata/namekey.json` (input, key) with ≥ 20
-  cases incl. Cyrillic, mixed case and surrounding spaces; C's test reads the same file.
+- `LotNameKey` defines the key; the frontend's `nameKey` (`derive.ts`) implements the same Go
+  semantics (Go's `unicode.IsSpace` set for trimming, per-rune simple lower-case), so the
+  "To {lot}" button and auto-add agree. JavaScript's `trim`/`toLowerCase` differ (U+0085, U+FEFF,
+  'İ', word-final 'Σ'), so the frontend does not use them. A writes
+  `backend/internal/auction/testdata/namekey.json` (`[{input, key}]`, keys from `LotNameKey`,
+  regenerated with `go test ./internal/auction -run TestLotNameKeyVectors -update-namekey`), incl.
+  Cyrillic, Greek, mixed Cyrillic/Latin, mixed case, space/tab/newline padding and exactly those
+  differing cases; C's test reads the same file.
 - `CleanIncomingMessage`: invalid UTF-8 → U+FFFD; CRLF/CR → LF, tab → space; every other control
   character and bidi override/isolate removed; trimmed; cut to `MaxMessageLength` runes. Never errors.
 - `CleanIncomingNickname`: `NormalizeNickname(display)` if it succeeds, else of `login`, else
@@ -137,13 +145,19 @@ Rules, in order:
    (`forbidden`). "Remove without refund" needs nothing extra.
 3. Lot totals must stay ≥ 0 after removing parts that sit in surviving lots (`conflict`, "lower
    the lot's manual correction first"); parts in lots the command deletes do not count.
-4. Events: first one **`PaidBidsRemoved`** (§2.3) with `outcome = paidBids` taking every affected
-   record out, then the command's usual events on what is left (`LotDeleted`, `LotsReplaced` —
-   these now hold manual bids only; manual queue entries still return to the queue, other manual
-   bids are discarded, as in M1). Those follow-up events carry `paidRemoved: true`, which makes
-   them **not invertible**: the whole command can't be undone, manual bids included.
-   `Decision.Redemptions` = every affected redemption with `canceled` (refund) or `fulfilled`
-   (accept). `queue.delete`/`bid.remove` of a paid bid emit only `PaidBidsRemoved`.
+4. Events (revised during implementation, agreed by the lead): `lot.delete`, `lots.clear` and
+   `lots.replace` first emit their usual event (`LotDeleted`, `LotsReplaced`) with
+   **`paidRemoved: true`**, holding the full lots as before: manual queue entries return to the
+   queue, other manual bids are discarded, as in M1, and the paid records of the deleted lots are
+   listed in `returnedBidIds`, so they pass through the queue. Then one **`PaidBidsRemoved`**
+   (§2.3) with `outcome = paidBids` takes every affected record out: those from the queue
+   (`lotId:""`) and the parts in surviving lots. In this order every state between the two
+   events is valid: a deleted lot `[paid 100, manual −50]` is never left at −50, which `Apply`
+   and `Check` refuse. `paidRemoved` makes the first event **not invertible**: the whole command
+   can't be undone, manual bids included. `Decision.Redemptions` = every affected redemption with
+   `canceled` (refund) or `fulfilled` (accept). `queue.delete`/`bid.remove` of a paid bid emit only
+   `PaidBidsRemoved`. A command may pass through a state above the bid cap between its events
+   (paid records in the queue while a load adds its lots); caps hold per command, as for undo.
 5. A paid record whose source is not `Refundable` is always settled as `accept` even under
    `refund` (none exist in M3; it keeps the design open for money donations, where the UI offers
    only "Remove").
@@ -190,14 +204,17 @@ else's" and needs Undo others (the streamer has it).
 | Event | Status | Payload | Touches | Apply | Invert |
 | --- | --- | --- | --- | --- | --- |
 | `PaidBidsRemoved` | NEW, **not undoable, not final** | `{outcome:"refund"\|"accept"\|"twitch", redemptions:[{inboxId, removed:[{lotId, bid, index}]}]}` (`lotId:""` = pending; `index` = position at removal, in removal order) | every removed bid + its lot | remove each in order (verify id at index), `BidCount -= Σ len(removed)` | — (`CodeNotInvertible`; no `eventPermission` entry) |
-| `LotDeleted`, `LotsReplaced` | **extended** | + `paidRemoved: true` (omitempty) when the same command emitted `PaidBidsRemoved` | unchanged | unchanged | `CodeNotInvertible` when `paidRemoved`; else unchanged |
+| `LotDeleted`, `LotsReplaced` | **extended** | + `paidRemoved: true` (omitempty) when the same command emits `PaidBidsRemoved` next; the paid records of their removed lots are in `returnedBidIds` | unchanged | unchanged (returned paid records go to the end of the queue, where `PaidBidsRemoved` takes them) | `CodeNotInvertible` when `paidRemoved`; else unchanged |
 
 `PaidBidsRemoved` touches its bids and lots, so undoing an earlier event of those bids (e.g. the
 auto `BidMoved`) finds it as a dependent and is refused with `not_invertible` — a removed paid bid
 never comes back. It is not final and blocks nothing else. M4 rollback must keep it applied.
 `BidRemoved` is produced for manual bids only. `Check`/property test (I6): no `BidRemoved` of a
-paid bid is ever decided, no `LotDeleted`/`LotsReplaced` ever holds a paid record, and no `Invert`
-result removes a paid bid.
+paid bid is ever decided; a `LotDeleted`/`LotsReplaced` that holds a paid record has `paidRemoved`
+and the `PaidBidsRemoved` of the same command takes that record out (none ever discards one); no
+`Invert` result removes a paid bid (an inverse never carries `paidBids`, so it is refused, and
+`DecideUndo` reports that as `conflict`); and per redemption, Σ of its records in the auction +
+Σ of its records in `PaidBidsRemoved` events = what was paid, after every step.
 
 ### 2.4 Settle groups (pure, for the end dialog)
 
@@ -350,8 +367,13 @@ type DeliverResult struct { Outcome DeliverOutcome; AuctionID string; Seq int64 
 func (e *Engine) Deliver(ctx context.Context, streamerID, connectionID string, in auction.IncomingBid) (DeliverResult, error)
 // SubmitCommand runs an internal command as the user (permissions as Submit), idempotent by clientCmdID.
 func (e *Engine) SubmitCommand(ctx context.Context, userID, auctionID, clientCmdID string, cmd auction.Command) (dto.CommandResult, error)
-// SubmitIntegration runs an internal command as the integration actor of connectionID.
+// SubmitIntegration runs an internal command (twitchCanceled) as the integration actor of
+// connectionID in the streamer's live auction; no live auction → domain error ended. When records
+// of the redemption stay (a lot would go negative), it returns the committed result together
+// with ErrStillCounted: success with a warning, the result is valid, the caller must not retry.
+// No records of the id at all → success with no events.
 func (e *Engine) SubmitIntegration(ctx context.Context, streamerID, connectionID string, cmd auction.Command) (dto.CommandResult, error)
+var ErrStillCounted error // "engine: some bids of the redemption stay in the auction"
 // RedemptionGroups returns SettleGroups of the auction's state (live or final) and its winner.
 func (e *Engine) RedemptionGroups(ctx context.Context, userID, auctionID string) (map[string]auction.SettleFlags, *auction.Winner, error)
 func (e *Engine) SettingsChanged(streamerID string, version int, timer auction.TimerRules, wheel auction.WheelRules, intake auction.IntakeRules) // CHANGED
@@ -682,8 +704,10 @@ just before an end is in the queue and makes `auction.end` answer `queue_not_emp
 `redemption.update` (status `fulfilled`/`canceled`): set `redemption_status`, clear a matching
 `status_wanted`. `canceled` on a row that is `delivered` to a **live** auction → `inbox.cancel` →
 `engine.SubmitIntegration(twitchCanceled{id})` → the bid leaves the auction (a refunded payment must
-not count). Parts that would make a lot negative (a manual negative correction) stay and the row
-gets `status_error still_counted`, listed on the redemptions page. A `pending` row →
+not count). Parts that would make a lot negative (a manual negative correction) stay:
+`SubmitIntegration` then returns `engine.ErrStillCounted` with the committed result, and B sets
+`status_error still_counted` (listed on the redemptions page) and finishes the job — it is not a
+failure and is never retried. A `pending` row →
 `dropped/canceled`. Ended auctions are not changed.
 
 ### 6.6 Refunds and accepts (M3-05)

@@ -197,9 +197,7 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		e.logger.Warn("engine: lease expired while loading", "auction", id, "epoch", epoch)
 		return nil, errNotOwner
 	}
-	// Intake rules arrive with SettingsChanged until settings.IntakeRules (B) is on this
-	// branch; then: a.intake = settings.IntakeRules(sett).
-	a.rules, a.wheel, a.rulesVersion = settings.TimerRules(sett), settings.WheelRules(sett), sett.Version
+	a.rules, a.wheel, a.intake, a.rulesVersion = settings.TimerRules(sett), settings.WheelRules(sett), settings.IntakeRules(sett), sett.Version
 	a.lastCommand = e.opts.Now()
 	e.logger.Info("auction actor started", "auction", id, "epoch", epoch, "seq", a.state.Seq)
 	return a, nil

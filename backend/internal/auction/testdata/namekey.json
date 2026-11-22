@@ -12,16 +12,24 @@
     "key": "silksong"
   },
   {
+    "input": " Silksong ",
+    "key": "silksong"
+  },
+  {
     "input": "  Silksong  ",
     "key": "silksong"
   },
   {
-    "input": "Silksong ",
-    "key": "silksong"
+    "input": " x ",
+    "key": "x"
   },
   {
     "input": "\tSilksong\n",
     "key": "silksong"
+  },
+  {
+    "input": "\n\t x \r\n",
+    "key": "x"
   },
   {
     "input": "Hollow Knight: Silksong",
@@ -56,6 +64,14 @@
     "key": "ёлки-палки"
   },
   {
+    "input": "Witcher Ведьмак",
+    "key": "witcher ведьмак"
+  },
+  {
+    "input": "  WITCHER ВЕДЬМАК  ",
+    "key": "witcher ведьмак"
+  },
+  {
     "input": "Ångström",
     "key": "ångström"
   },
@@ -70,6 +86,10 @@
   {
     "input": "ΑΘΗΝΑ ΠΟΛΗ",
     "key": "αθηνα πολη"
+  },
+  {
+    "input": "ΟΔΟΣ",
+    "key": "οδοσ"
   },
   {
     "input": "日本語のゲーム",
@@ -96,8 +116,24 @@
     "key": "ideographic space"
   },
   {
-    "input": "﻿BOM first",
-    "key": "bom first"
+    "input": "x",
+    "key": "x"
+  },
+  {
+    "input": "﻿x",
+    "key": "﻿x"
+  },
+  {
+    "input": "x﻿",
+    "key": "x﻿"
+  },
+  {
+    "input": "İstanbul",
+    "key": "istanbul"
+  },
+  {
+    "input": "Çağ",
+    "key": "çağ"
   },
   {
     "input": "Emoji 🎮 Game",
@@ -118,13 +154,5 @@
   {
     "input": "",
     "key": ""
-  },
-  {
-    "input": "Çağ",
-    "key": "çağ"
-  },
-  {
-    "input": "DŽungla",
-    "key": "džungla"
   }
 ]
