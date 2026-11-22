@@ -555,4 +555,33 @@ describe('PaidBidsDialog (M3-05)', () => {
     expect(commands(api.requests)).toEqual([])
     expect(wrapper.exists()).toBe(true)
   })
+
+  it('a refund that would take a lot below zero says what to do (CodeConflict)', async () => {
+    const { wrapper } = await board({
+      routes: {
+        'POST /api/v1/auctions/auc-1/commands': () =>
+          json(409, { code: 'conflict', message: 'x', seq: 20 }),
+      },
+    })
+    await queueCard(wrapper, 'night_owl_ru').get('[data-test="bid-delete"]').trigger('click')
+    await flushPromises()
+    await click('[data-test="paid-refund"]')
+    expect(lastOf(useToast().toasts)?.message).toBe(
+      'A lot’s total would go below zero. Lower that lot’s manual correction first.',
+    )
+  })
+
+  it('a paid bid from a source that cannot refund offers only removal', async () => {
+    const paidOnly = state({
+      seq: 20,
+      lots: [lot('lot-1', 1, 'Elden Ring', [])],
+      pending: [paid('q-don', 700, 'donor', { source: 'donationalerts' })],
+    })
+    const { wrapper } = await mountBoard({ state: paidOnly })
+    await queueCard(wrapper, 'donor').get('[data-test="bid-delete"]').trigger('click')
+    await flushPromises()
+    expect(dialog().exists()).toBe(true)
+    expect(page().find('[data-test="paid-refund"]').exists()).toBe(false)
+    expect(page().find('[data-test="paid-accept"]').exists()).toBe(true)
+  })
 })
