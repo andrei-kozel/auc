@@ -111,6 +111,7 @@ type fakeEngine struct {
 	delivered []auction.IncomingBid
 	submits   []string // "user|auction|n ids"
 	integ     []string
+	integErr  error
 	groups    map[string]auction.SettleFlags
 	winner    *auction.Winner
 }
@@ -136,6 +137,9 @@ func (f *fakeEngine) SubmitIntegration(_ context.Context, _, connectionID string
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.integ = append(f.integ, connectionID)
+	if f.integErr != nil {
+		return dto.CommandResult{}, f.integErr
+	}
 	return dto.CommandResult{}, f.err
 }
 

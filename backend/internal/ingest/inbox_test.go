@@ -6,7 +6,6 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"auc/backend/internal/auction"
 	"auc/backend/internal/engine"
 	"auc/backend/internal/twitch/eventsub"
 )
@@ -201,7 +200,7 @@ func TestStatusFromTwitch(t *testing.T) {
 		t.Fatalf("%d cancel jobs, want 1", n)
 	}
 	// inbox.cancel runs the integration command; a part that stays marks still_counted.
-	f.eng.groups = map[string]auction.SettleFlags{inLive: {}}
+	f.eng.integErr = engine.ErrStillCounted
 	if err := f.svc.cancelBid(f.ctx, inLive); err != nil {
 		t.Fatal(err)
 	}

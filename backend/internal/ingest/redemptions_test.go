@@ -284,6 +284,22 @@ func TestSettleModes(t *testing.T) {
 			p.Groups[2].Count != 2 || p.Groups[2].Amount != 120 || p.Groups[2].TopAmount != 70 || p.Groups[2].TopNickname == "" {
 			t.Fatalf("preview = %+v", p)
 		}
+		// Modes: exact counts and amounts per mode (w1 is winner and first, first is first).
+		wantModes := map[string][4]int64{
+			"acceptAll":             {4, 920, 0, 0},
+			"refundAll":             {0, 0, 4, 920},
+			"refundAllExceptWinner": {1, 500, 3, 420},
+			"refundAllExceptFirst":  {2, 800, 2, 120},
+		}
+		if len(p.Modes) != 4 {
+			t.Fatalf("modes = %+v", p.Modes)
+		}
+		for _, m := range p.Modes {
+			w := wantModes[m.Mode]
+			if [4]int64{int64(m.Accepted), m.AcceptedAmount, int64(m.Refunded), m.RefundedAmount} != w {
+				t.Errorf("mode %s = %+v, want %v", m.Mode, m, w)
+			}
+		}
 		var res dto.SettleResult
 		if code := f.do("POST", "/api/v1/auctions/"+ended+"/redemptions/settle", h.Settle, dto.SettleRequest{Mode: mode}, &res); code != 200 {
 			t.Fatalf("%s: %d", mode, code)
@@ -398,5 +414,82 @@ func TestRedemptionList(t *testing.T) {
 	h.List(rec, r)
 	if !strings.Contains(rec.Body.String(), `"items":[]`) {
 		t.Fatalf("another streamer: %s", rec.Body)
+	}
+}
+
+// A wheel end where the winner lot is not the first one, with a split redemption that has
+// one part in the winner lot and one elsewhere: the flags come from the domain's
+// SettleGroups, and every mode's preview equals what settling with it does.
+func TestSettlePreviewModesMatchSettleForWheelWinnerAndSplit(t *testing.T) {
+	for _, mode := range dto.SettleModes {
+		t.Run(mode, func(t *testing.T) {
+			f := newFixture(t)
+			h := f.svc.Handlers()
+			ended := f.addAuction(true)
+			split, _ := f.addRow(row{auctionID: ended, amount: 400}) // 100 in the winner lot, 300 in "other"
+			top, _ := f.addRow(row{auctionID: ended, amount: 500})   // the first lot
+			small, _ := f.addRow(row{auctionID: ended, amount: 60})  // the winner lot
+			rest, _ := f.addRow(row{auctionID: ended, amount: 30})   // "other"
+			state := auction.Auction{
+				Lots: []auction.Lot{
+					{ID: "first", Total: 500, Bids: []auction.Bid{{ID: top, InboxID: top, Amount: 500}}},
+					{ID: "winner", Total: 160, Bids: []auction.Bid{
+						{ID: "part-1", InboxID: split, SplitGroupID: split, Amount: 100},
+						{ID: small, InboxID: small, Amount: 60}}},
+					{ID: "other", Total: 330, Bids: []auction.Bid{
+						{ID: "part-2", InboxID: split, SplitGroupID: split, Amount: 300},
+						{ID: rest, InboxID: rest, Amount: 30}}},
+				},
+				Winner: &auction.Winner{LotID: "winner", Method: auction.EndMethod("wheel")},
+			}
+			f.eng.groups = auction.SettleGroups(state)
+			f.eng.winner = state.Winner
+
+			var p dto.SettlePreview
+			if code := f.do("GET", "/api/v1/auctions/"+ended+"/redemptions", h.Preview, nil, &p); code != 200 {
+				t.Fatalf("preview: %d", code)
+			}
+			// Groups: the split redemption counts as the winner's; the top lot is "first".
+			if p.Groups[0].Count != 2 || p.Groups[0].Amount != 460 || p.Groups[1].Count != 1 || p.Groups[1].Amount != 500 ||
+				p.Groups[2].Count != 1 || p.Groups[2].Amount != 30 {
+				t.Fatalf("groups = %+v", p.Groups)
+			}
+			want := map[string]dto.SettleModeSummary{
+				dto.SettleAcceptAll:             {Accepted: 4, AcceptedAmount: 990},
+				dto.SettleRefundAll:             {Refunded: 4, RefundedAmount: 990},
+				dto.SettleRefundAllExceptWinner: {Accepted: 2, AcceptedAmount: 460, Refunded: 2, RefundedAmount: 530},
+				dto.SettleRefundAllExceptFirst:  {Accepted: 1, AcceptedAmount: 500, Refunded: 3, RefundedAmount: 490},
+			}
+			var preview dto.SettleModeSummary
+			for _, m := range p.Modes {
+				w := want[m.Mode]
+				w.Mode = m.Mode
+				if m != w {
+					t.Errorf("mode %s = %+v, want %+v", m.Mode, m, w)
+				}
+				if m.Mode == mode {
+					preview = m
+				}
+			}
+			var res dto.SettleResult
+			if code := f.do("POST", "/api/v1/auctions/"+ended+"/redemptions/settle", h.Settle, dto.SettleRequest{Mode: mode}, &res); code != 200 {
+				t.Fatalf("settle: %d", code)
+			}
+			if res.Accepted != preview.Accepted || res.Refunded != preview.Refunded {
+				t.Fatalf("settle %+v differs from its preview %+v", res, preview)
+			}
+			var acceptedAmount, refundedAmount int64
+			for id, amount := range map[string]int64{split: 400, top: 500, small: 60, rest: 30} {
+				switch _, _, _, w, _ := f.inbox(id); w {
+				case "fulfilled":
+					acceptedAmount += amount
+				case "canceled":
+					refundedAmount += amount
+				}
+			}
+			if acceptedAmount != preview.AcceptedAmount || refundedAmount != preview.RefundedAmount {
+				t.Fatalf("settled amounts %d/%d, preview %+v", acceptedAmount, refundedAmount, preview)
+			}
+		})
 	}
 }

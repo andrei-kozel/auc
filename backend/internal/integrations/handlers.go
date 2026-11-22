@@ -1,25 +1,20 @@
 package integrations
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"time"
 
+	"auc/backend/internal/auth"
+	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/httpx"
 )
 
-// Handler serves /api/v1/integrations (m3-design §7.1). Mount every method in the /api/v1
-// group (session attached, SameOrigin, no-store):
-//
-//	GET    /api/v1/integrations                      List         (auth.RequireUser)
-//	GET    /api/v1/integrations/twitch/connect       Connect      (no RequireUser: redirects to /login itself)
-//	GET    /api/v1/integrations/twitch/callback      Callback     (no RequireUser: redirects itself)
-//	PUT    /api/v1/integrations/twitch/listening     PutListening (auth.RequireUser)
-//	POST   /api/v1/integrations/twitch/check         Check        (auth.RequireUser)
-//	DELETE /api/v1/integrations/twitch               Disconnect   (auth.RequireUser)
-//	GET    /api/v1/integrations/twitch/rewards       GetRewards   (auth.RequireUser)
-//	PUT    /api/v1/integrations/twitch/rewards       PutRewards   (auth.RequireUser)
-//
-// The per-user rate limits of §7.1 (connect 5/min; rewards PUT burst 3, then 1 per 2 s) are
-// applied inside the handlers.
+// Handler serves /api/v1/integrations (m3-design §7.1); it implements
+// httpapi.IntegrationHandlers. The router mounts it behind the session middleware and the
+// origin check, applies the per-user rate limits and requires a user on every route but
+// Connect and Callback, which redirect to /login themselves.
 type Handler struct {
 	svc *Service
 }
@@ -27,32 +22,236 @@ type Handler struct {
 // Handler returns the HTTP handlers.
 func (s *Service) Handler() *Handler { return &Handler{svc: s} }
 
-func notImplemented(w http.ResponseWriter, _ *http.Request) {
-	httpx.WriteError(w, http.StatusNotImplemented, "not_implemented", "not implemented yet")
+func (h *Handler) user(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
+	u, ok := auth.UserFrom(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, dto.CodeUnauthorized, "log in first")
+	}
+	return u, ok
+}
+
+func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, errNoConnection) {
+		httpx.WriteError(w, http.StatusConflict, dto.CodeNotConnected, "Twitch is not connected")
+		return
+	}
+	h.svc.opts.Logger.ErrorContext(r.Context(), "integrations", "err", err, "request_id", httpx.RequestID(r.Context()))
+	httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
 }
 
 // List handles GET /api/v1/integrations → dto.IntegrationList.
-func (h *Handler) List(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
+func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	it, err := h.svc.integration(r.Context(), u.ID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, dto.IntegrationList{Items: []dto.Integration{it}})
+}
 
-// Connect handles GET /api/v1/integrations/twitch/connect?returnTo= → 302 to Twitch.
-func (h *Handler) Connect(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
+// integration is the streamer's Twitch item (not connected: Connected false).
+func (s *Service) integration(ctx context.Context, streamerID string) (dto.Integration, error) {
+	c, err := s.connByStreamer(ctx, s.opts.Pool, streamerID)
+	if errors.Is(err, errNoConnection) {
+		return dto.Integration{Provider: dto.ProviderTwitch}, nil
+	}
+	if err != nil {
+		return dto.Integration{}, err
+	}
+	unsettled, err := s.unsettled(ctx, streamerID)
+	if err != nil {
+		return dto.Integration{}, err
+	}
+	at := c.CreatedAt.UTC()
+	return dto.Integration{
+		Provider: dto.ProviderTwitch, Connected: true, Status: c.Status, ErrorCode: c.ErrorCode, Login: c.Login,
+		Listening: c.Listening, Version: c.Version, Unsettled: unsettled, ConnectedAt: &at,
+	}, nil
+}
 
-// Callback handles GET /api/v1/integrations/twitch/callback → 303 to returnTo with
-// ?twitch=connected or ?twitch_error=<code>.
-func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
+// unsettled counts open redemptions of ended auctions (delivered, UNFULFILLED, no change
+// requested) — the redemptions page's "unsettled" view.
+func (s *Service) unsettled(ctx context.Context, streamerID string) (int, error) {
+	var n int
+	err := s.opts.Pool.QueryRow(ctx, `SELECT count(*) FROM inbox i JOIN auctions a ON a.id = i.auction_id
+		WHERE i.streamer_id = $1 AND i.state = 'delivered' AND a.status = 'ended'
+		  AND i.redemption_status = 'unfulfilled' AND i.status_wanted IS NULL`, streamerID).Scan(&n)
+	return n, err
+}
 
-// PutListening handles PUT /api/v1/integrations/twitch/listening {listening} → dto.Integration.
-func (h *Handler) PutListening(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
+// PutListening handles PUT /api/v1/integrations/twitch/listening {listening} →
+// dto.Integration. Off hides the rewards (is_enabled=false, m3-design §11 item 5).
+func (h *Handler) PutListening(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	var req dto.ListeningRequest
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteDecodeError(w, err)
+		return
+	}
+	if err := h.svc.SetListening(r.Context(), u.ID, req.Listening); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	it, err := h.svc.integration(r.Context(), u.ID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, it)
+}
+
+// SetListening switches listening; active ↔ paused follows it, other statuses stay.
+func (s *Service) SetListening(ctx context.Context, streamerID string, listening bool) error {
+	var connID, broadcasterID string
+	var version int
+	err := s.opts.Pool.QueryRow(ctx, `UPDATE integration_connections SET listening = $2,
+		status = CASE WHEN $2 AND status = 'paused' THEN 'active'
+		              WHEN NOT $2 AND status = 'active' THEN 'paused' ELSE status END,
+		status_since = CASE WHEN ($2 AND status = 'paused') OR (NOT $2 AND status = 'active') THEN now() ELSE status_since END,
+		version = version + 1, updated_at = now()
+		WHERE streamer_id = $1 AND provider = 'twitch'
+		RETURNING id::text, provider_user_id, version`, streamerID, listening).Scan(&connID, &broadcasterID, &version)
+	if isNoRows(err) {
+		return errNoConnection
+	}
+	if err != nil {
+		return err
+	}
+	s.forgetBroadcaster(broadcasterID)
+	s.notify(streamerID, version)
+	return s.enqueueApply(ctx, nil, connID)
+}
 
 // Check handles POST /api/v1/integrations/twitch/check → 202 (reruns twitch.setup).
-func (h *Handler) Check(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
+func (h *Handler) Check(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.Check(r.Context(), u.ID); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// Check reruns the setup (with backfill) of a connection that still has tokens.
+func (s *Service) Check(ctx context.Context, streamerID string) error {
+	c, err := s.connByStreamer(ctx, s.opts.Pool, streamerID)
+	if err != nil {
+		return err
+	}
+	if !c.hasTokens() {
+		return nil // needs_reauth: only reconnecting helps
+	}
+	if c.Status == StatusError {
+		if err := s.setStatus(ctx, c.ID, StatusReconnecting, ""); err != nil {
+			return err
+		}
+	}
+	return s.enqueueSetup(ctx, nil, c.ID, true)
+}
 
 // Disconnect handles DELETE /api/v1/integrations/twitch[?force=true] → 204.
-func (h *Handler) Disconnect(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
+func (h *Handler) Disconnect(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	n, err := h.svc.Disconnect(r.Context(), u.ID, r.URL.Query().Get("force") == "true")
+	var open *errUnsettled
+	switch {
+	case errors.As(err, &open):
+		httpx.WriteJSON(w, http.StatusConflict, dto.ErrorBody{Code: dto.CodeUnsettledRedemptions,
+			Message: "some channel-point redemptions are not settled yet", Count: &n})
+	case err != nil:
+		h.fail(w, r, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+type errUnsettled struct{ n int }
+
+func (e *errUnsettled) Error() string { return "integrations: unsettled redemptions" }
 
 // GetRewards handles GET /api/v1/integrations/twitch/rewards → dto.TwitchRewards.
-func (h *Handler) GetRewards(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
+func (h *Handler) GetRewards(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.svc.rewardsDTO(r.Context(), u.ID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func (s *Service) rewardsDTO(ctx context.Context, streamerID string) (dto.TwitchRewards, error) {
+	c, err := s.connByStreamer(ctx, s.opts.Pool, streamerID)
+	if err != nil {
+		return dto.TwitchRewards{}, err
+	}
+	rows, err := s.rewards(ctx, s.opts.Pool, c.ID)
+	if err != nil {
+		return dto.TwitchRewards{}, err
+	}
+	out := dto.TwitchRewards{Version: c.ConfigVersion, Prefix: c.Config.Prefix, InputRequired: c.Config.InputRequired,
+		Prompt: c.Config.Prompt, BindToTimer: c.Config.BindToTimer, Rewards: make([]dto.TwitchReward, 0, len(rows))}
+	for _, r := range rows {
+		out.Rewards = append(out.Rewards, dto.TwitchReward{Cost: r.Cost, Color: r.Color, Title: r.Title, State: r.State,
+			ErrorCode: r.ErrorCode, Enabled: r.Enabled != nil && *r.Enabled, Paused: r.Paused != nil && *r.Paused})
+	}
+	return out, nil
+}
 
 // PutRewards handles PUT /api/v1/integrations/twitch/rewards dto.TwitchRewardsWrite →
-// dto.TwitchRewards (synchronous sync with Twitch, §5.4).
-func (h *Handler) PutRewards(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
+// dto.TwitchRewards, synchronously applied on Twitch within 15 s (m3-design §5.4).
+func (h *Handler) PutRewards(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	var req dto.TwitchRewardsWrite
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteDecodeError(w, err)
+		return
+	}
+	set := RewardSet{Version: req.Version, Prefix: req.Prefix, InputRequired: req.InputRequired, Prompt: req.Prompt,
+		BindToTimer: req.BindToTimer}
+	for _, sp := range req.Rewards {
+		set.Rewards = append(set.Rewards, RewardSpec{Cost: sp.Cost, Color: sp.Color})
+	}
+	// The save outlives a client that gives up: the rows are stored before Twitch is called.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), h.svc.opts.RewardsBudget+5*time.Second)
+	defer cancel()
+	err := h.svc.SaveRewards(ctx, u.ID, set)
+	var se *SetError
+	switch {
+	case errors.As(err, &se) && se.Code == "conflict":
+		v := int64(se.Version)
+		httpx.WriteJSON(w, http.StatusConflict, dto.ErrorBody{Code: dto.CodeConflict, Message: se.Message, Seq: &v})
+		return
+	case errors.As(err, &se):
+		httpx.WriteError(w, http.StatusBadRequest, se.Code, se.Message)
+		return
+	case err != nil:
+		h.fail(w, r, err)
+		return
+	}
+	out, err := h.svc.rewardsDTO(ctx, u.ID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}

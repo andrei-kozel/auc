@@ -5,15 +5,18 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/riverqueue/river"
 
 	"auc/backend/internal/platform/crypto"
-	"auc/backend/internal/twitch/eventsub"
+	"auc/backend/internal/twitch"
 )
 
 // Options configure the Service. Values come from config (m3-design §7.4).
@@ -35,20 +38,40 @@ type Options struct {
 	EventSubCallbackURL string   // TWITCH_EVENTSUB_CALLBACK_URL
 	EventSubSecrets     []string // TWITCH_EVENTSUB_SECRET; the first signs new subscriptions
 
-	// OnChange runs after a connection's status, listening or counts changed (WS
+	// OnChange runs after a connection's status, listening, counts or rewards changed (WS
 	// "integrations" message, m3-design §7.3). Must not block.
 	OnChange func(streamerID string, version int)
 
 	HTTPClient *http.Client     // nil: a client with a 10 s timeout
 	NewID      func() string    // nil: UUIDv7
 	Now        func() time.Time // nil: time.Now
+	// RewardsBudget bounds the synchronous part of PUT /rewards (default 15 s).
+	RewardsBudget time.Duration
 }
 
 // Service is the Twitch integration. It implements Events and Directory.
 type Service struct {
-	opts   Options
+	opts    Options
+	client  *twitch.Client
+	tokens  *tokenStore
+	metrics *twitch.Metrics
+	gauge   *prometheus.GaugeVec
+
 	ingest Ingest
 	jobs   *river.Client[pgx.Tx]
+
+	dirMu sync.Mutex
+	dir   map[string]dirEntry // broadcaster id → cached lookup
+
+	openMu   sync.Mutex
+	openWant map[string]bool // streamer id → latest SetOpen value not yet written
+	openWake chan struct{}
+}
+
+type dirEntry struct {
+	c  Connection
+	ok bool
+	at time.Time
 }
 
 var (
@@ -64,8 +87,36 @@ func New(opts Options) (*Service, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Service{opts: opts}, nil
+	if opts.NewID == nil {
+		opts.NewID = func() string { return uuid.Must(uuid.NewV7()).String() }
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.RewardsBudget <= 0 {
+		opts.RewardsBudget = 15 * time.Second
+	}
+	opts.PublicBaseURL = strings.TrimRight(opts.PublicBaseURL, "/")
+	s := &Service{
+		opts: opts, metrics: twitch.NewMetrics(), dir: map[string]dirEntry{},
+		openWant: map[string]bool{}, openWake: make(chan struct{}, 1),
+		gauge: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "auc_integrations",
+			Help: "Integration connections by provider and status (refreshed by twitch.reconcile).",
+		}, []string{"provider", "status"}),
+	}
+	s.tokens = &tokenStore{s: s, cache: map[string]cachedToken{}}
+	s.client = twitch.New(twitch.Config{
+		ClientID: opts.ClientID, ClientSecret: opts.ClientSecret, Issuer: opts.Issuer, APIURL: opts.APIURL,
+		HTTPClient: opts.HTTPClient, Users: s.tokens, Metrics: s.metrics, Now: opts.Now,
+	})
+	return s, nil
 }
+
+func (s *Service) now() time.Time { return s.opts.Now() }
+
+// Configured reports whether Twitch credentials are set.
+func (s *Service) Configured() bool { return s.opts.ClientID != "" && s.opts.ClientSecret != "" }
 
 // SetIngest sets the ingest service (built after this one; it uses Directory).
 func (s *Service) SetIngest(i Ingest) { s.ingest = i }
@@ -73,67 +124,172 @@ func (s *Service) SetIngest(i Ingest) { s.ingest = i }
 // SetJobs sets the River client used to enqueue twitch.* jobs (insert-only is enough).
 func (s *Service) SetJobs(c *river.Client[pgx.Tx]) { s.jobs = c }
 
-// Run runs the background loop that writes SetOpen changes, until ctx ends.
-func (s *Service) Run(ctx context.Context) { <-ctx.Done() }
-
-// SetOpen records whether the streamer's live auction has a running timer (§5.5), from
-// engine OnAuctionOpen. It never blocks: the latest value per streamer is written and the
-// reward flags applied by the Run loop.
-func (s *Service) SetOpen(_ context.Context, streamerID string, open bool) {}
+// Client is the Twitch client (tests and tools).
+func (s *Service) Client() *twitch.Client { return s.client }
 
 // Redemptions returns the Twitch client bound to the connections' user tokens.
-func (s *Service) Redemptions() Redemptions { return notImplementedRedemptions{} }
+func (s *Service) Redemptions() Redemptions { return redemptions{c: s.client} }
 
 // Collectors are this package's Prometheus metrics, for the process registry:
 // auc_twitch_requests_total{endpoint, class}, auc_twitch_token_refresh_total{result},
 // auc_integrations{provider, status}.
-func (s *Service) Collectors() []prometheus.Collector { return nil }
-
-// QueueTwitch is the River queue of the twitch.* jobs (MaxWorkers 4, m3-design §6.3).
-const QueueTwitch = "twitch"
-
-// AddWorkers registers the twitch.* workers.
-func (s *Service) AddWorkers(w *river.Workers) {}
-
-// PeriodicJobs are twitch.app_setup (on start, 1 h), twitch.validate (1 h) and
-// twitch.reconcile (10 min).
-func (s *Service) PeriodicJobs() []*river.PeriodicJob { return nil }
-
-var errNotImplemented = errors.New("integrations: not implemented")
-
-// Verified implements Events.
-func (s *Service) Verified(ctx context.Context, subscriptionID string) error { return nil }
-
-// Revoked implements Events.
-func (s *Service) Revoked(ctx context.Context, sub eventsub.Subscription) error { return nil }
-
-// RewardUpdated implements Events.
-func (s *Service) RewardUpdated(ctx context.Context, ev eventsub.RewardEvent) error { return nil }
-
-// RewardRemoved implements Events.
-func (s *Service) RewardRemoved(ctx context.Context, ev eventsub.RewardEvent) error { return nil }
-
-// AuthorizationRevoked implements Events.
-func (s *Service) AuthorizationRevoked(ctx context.Context, ev eventsub.RevokeEvent) error {
-	return nil
+func (s *Service) Collectors() []prometheus.Collector {
+	return append(s.metrics.Collectors(), s.gauge)
 }
+
+// ---------------------------------------------------------------------------------------
+// SetOpen (m3-design §5.5)
+
+// SetOpen records whether the streamer's live auction has a running timer, from engine
+// OnAuctionOpen. It never blocks: the latest value per streamer is written, and the reward
+// flags applied, by the Run loop.
+func (s *Service) SetOpen(_ context.Context, streamerID string, open bool) {
+	s.openMu.Lock()
+	if len(s.openWant) < 100000 {
+		s.openWant[streamerID] = open
+	}
+	s.openMu.Unlock()
+	select {
+	case s.openWake <- struct{}{}:
+	default:
+	}
+}
+
+// Run writes SetOpen changes until ctx ends. A failed write is retried after a second
+// unless a newer value replaced it.
+func (s *Service) Run(ctx context.Context) {
+	retry := time.NewTicker(time.Second)
+	defer retry.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.openWake:
+		case <-retry.C:
+		}
+		s.openMu.Lock()
+		batch := s.openWant
+		s.openWant = map[string]bool{}
+		s.openMu.Unlock()
+		for streamerID, open := range batch {
+			if err := s.writeOpen(ctx, streamerID, open); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				s.opts.Logger.WarnContext(ctx, "integrations: write open", "err", err)
+				s.openMu.Lock()
+				if _, newer := s.openWant[streamerID]; !newer {
+					s.openWant[streamerID] = open
+				}
+				s.openMu.Unlock()
+			}
+		}
+	}
+}
+
+func (s *Service) writeOpen(ctx context.Context, streamerID string, open bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var connID string
+	err := s.opts.Pool.QueryRow(ctx, `UPDATE integration_connections SET open = $2, updated_at = now()
+		WHERE streamer_id = $1 AND provider = 'twitch' AND open <> $2 RETURNING id::text`, streamerID, open).Scan(&connID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // not connected, or no change
+		}
+		return err
+	}
+	return s.enqueueApply(ctx, nil, connID)
+}
+
+// ---------------------------------------------------------------------------------------
+// Directory
+
+const dirTTL = 30 * time.Second
 
 // ByBroadcaster implements Directory.
 func (s *Service) ByBroadcaster(ctx context.Context, broadcasterID string) (Connection, bool, error) {
-	return Connection{}, false, nil
+	now := s.now()
+	s.dirMu.Lock()
+	e, hit := s.dir[broadcasterID]
+	s.dirMu.Unlock()
+	if hit && now.Sub(e.at) < dirTTL {
+		return e.c, e.ok, nil
+	}
+	c, err := s.connByBroadcaster(ctx, s.opts.Pool, broadcasterID)
+	e = dirEntry{at: now}
+	switch {
+	case errors.Is(err, errNoConnection):
+	case err != nil:
+		return Connection{}, false, err
+	default:
+		e.c, e.ok = c.public(), true
+	}
+	s.dirMu.Lock()
+	if len(s.dir) > 50000 {
+		clear(s.dir)
+	}
+	s.dir[broadcasterID] = e
+	s.dirMu.Unlock()
+	return e.c, e.ok, nil
+}
+
+func (s *Service) forgetBroadcaster(broadcasterID string) {
+	s.dirMu.Lock()
+	delete(s.dir, broadcasterID)
+	s.dirMu.Unlock()
 }
 
 // OwnsReward implements Directory.
 func (s *Service) OwnsReward(ctx context.Context, connectionID, rewardID string) (bool, error) {
-	return false, nil
+	if rewardID == "" {
+		return false, nil
+	}
+	var ok bool
+	err := s.opts.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM twitch_rewards
+		WHERE connection_id = $1 AND twitch_reward_id = $2)`, connectionID, rewardID).Scan(&ok)
+	return ok, err
 }
 
-type notImplementedRedemptions struct{}
+// ---------------------------------------------------------------------------------------
+// Redemptions
 
-func (notImplementedRedemptions) UpdateRedemptionStatus(context.Context, string, string, []string, string) (map[string]string, error) {
-	return nil, errNotImplemented
+type redemptions struct{ c *twitch.Client }
+
+func toHelixStatus(s string) (string, error) {
+	switch s {
+	case "fulfilled":
+		return twitch.StatusFulfilled, nil
+	case "canceled":
+		return twitch.StatusCanceled, nil
+	}
+	return "", errors.New("integrations: status must be fulfilled or canceled")
 }
 
-func (notImplementedRedemptions) GetRedemptions(context.Context, string, string, []string) (map[string]string, error) {
-	return nil, errNotImplemented
+func statusMap(rs []twitch.Redemption) map[string]string {
+	out := make(map[string]string, len(rs))
+	for _, r := range rs {
+		out[r.ID] = strings.ToLower(r.Status)
+	}
+	return out
+}
+
+func (r redemptions) UpdateRedemptionStatus(ctx context.Context, connectionID, rewardID string, ids []string, status string) (map[string]string, error) {
+	st, err := toHelixStatus(status)
+	if err != nil {
+		return nil, err
+	}
+	rs, err := r.c.ForConnection(connectionID).UpdateRedemptionStatus(ctx, rewardID, ids, st)
+	if err != nil {
+		return nil, err
+	}
+	return statusMap(rs), nil
+}
+
+func (r redemptions) GetRedemptions(ctx context.Context, connectionID, rewardID string, ids []string) (map[string]string, error) {
+	rs, err := r.c.ForConnection(connectionID).GetRedemptions(ctx, rewardID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return statusMap(rs), nil
 }

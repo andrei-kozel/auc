@@ -1,0 +1,237 @@
+package integrations
+
+import (
+	"errors"
+	"net/http"
+	"sync"
+	"testing"
+
+	"auc/backend/internal/twitch"
+	"auc/backend/internal/twitch/eventsub"
+	"auc/backend/internal/twitch/twitchtest"
+)
+
+func refreshCalls(f *twitchtest.Fake) int {
+	n := 0
+	for _, c := range f.Calls() {
+		if c.Path == "/token" && c.Body == "grant_type=refresh_token" {
+			n++
+		}
+	}
+	return n
+}
+
+// A token about to expire is refreshed once, even when two goroutines on each of two
+// instances ask at the same moment.
+func TestRefreshIsSerialisedAcrossInstances(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	if _, err := e.pool.Exec(e.ctx, `UPDATE integration_connections SET access_expires_at = now() + interval '1 minute' WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.tokens.forget(c.ID)
+	second := e.newService(e.svc.jobs)
+	before := refreshCalls(e.fake)
+
+	var wg sync.WaitGroup
+	tokens := make([]string, 4)
+	errs := make([]error, 4)
+	for i := range 4 {
+		svc := e.svc
+		if i%2 == 1 {
+			svc = second
+		}
+		wg.Go(func() { tokens[i], _, errs[i] = svc.tokens.AccessToken(e.ctx, c.ID) })
+	}
+	wg.Wait()
+	for i := range 4 {
+		if errs[i] != nil || tokens[i] != tokens[0] {
+			t.Fatalf("token %d = %q, %v (first %q)", i, tokens[i], errs[i], tokens[0])
+		}
+	}
+	if n := refreshCalls(e.fake) - before; n != 1 {
+		t.Fatalf("%d refresh calls", n)
+	}
+	// The new pair is stored sealed and valid for hours again.
+	if got := e.conn(); got.AccessExpires == nil || got.AccessExpires.Sub(e.svc.now()).Hours() < 3 {
+		t.Fatalf("expiry %v", got.AccessExpires)
+	}
+}
+
+// Helix 401 → one refresh → the call is retried; a dead refresh token → needs_reauth.
+func TestUnauthorizedRefreshesThenNeedsReauth(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	e.fake.ExpireAccessTokens()
+	before := refreshCalls(e.fake)
+	if _, err := e.svc.client.ForConnection(c.ID).GetCustomRewards(e.ctx, true); err != nil {
+		t.Fatalf("after 401: %v", err)
+	}
+	if n := refreshCalls(e.fake) - before; n != 1 {
+		t.Fatalf("%d refreshes", n)
+	}
+
+	e.changes = nil
+	e.fake.RevokeAuthorization(twitchtest.DefaultUserID)
+	_, err := e.svc.Redemptions().UpdateRedemptionStatus(e.ctx, c.ID, "reward", []string{"x"}, "canceled")
+	if !errors.Is(err, twitch.ErrNeedsReauth) {
+		t.Fatalf("err = %v", err)
+	}
+	got := e.conn()
+	if got.Status != StatusNeedsReauth || got.ErrorCode != codeTokenRevoked || got.hasTokens() {
+		t.Fatalf("connection = %s %s tokens=%v", got.Status, got.ErrorCode, got.hasTokens())
+	}
+	if len(e.changes) == 0 {
+		t.Fatal("no integrations message")
+	}
+	// The directory reports the new status.
+	dc, ok, err := e.svc.ByBroadcaster(e.ctx, twitchtest.DefaultUserID)
+	if err != nil || !ok || dc.Status != StatusNeedsReauth {
+		t.Fatalf("directory = %+v %v %v", dc, ok, err)
+	}
+	// Setup of a connection without tokens does nothing.
+	if err := e.svc.Setup(e.ctx, c.ID, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRevocationEvents(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+
+	// user.authorization.revoke of another client is ignored; ours → needs_reauth.
+	if err := e.svc.AuthorizationRevoked(e.ctx, eventsub.RevokeEvent{ClientID: "other", UserID: twitchtest.DefaultUserID}); err != nil {
+		t.Fatal(err)
+	}
+	if e.conn().Status != StatusActive {
+		t.Fatal("foreign client's revoke applied")
+	}
+	if err := e.svc.AuthorizationRevoked(e.ctx, eventsub.RevokeEvent{ClientID: e.fake.ClientID, UserID: twitchtest.DefaultUserID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.conn(); got.Status != StatusNeedsReauth || got.hasTokens() {
+		t.Fatalf("after revoke: %+v", got.Status)
+	}
+
+	// Reconnect, then a revocation with notification_failures_exceeded → reconnecting and a
+	// setup with backfill; the backfill hands UNFULFILLED redemptions to ingest.
+	if u := e.connectFlow(); u.Query().Get("twitch") != "connected" {
+		t.Fatal(u)
+	}
+	if err := e.svc.Setup(e.ctx, c.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	reward := e.fakeRewards()["Auction 500"]
+	ids, err := e.fake.Burst(reward.ID, 3, "Silksong")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.fake.FailWebhooks(twitchtest.DefaultUserID)
+	var subID string
+	if err := e.pool.QueryRow(e.ctx, `SELECT id FROM twitch_subscriptions WHERE connection_id = $1 LIMIT 1`, c.ID).Scan(&subID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Revoked(e.ctx, eventsub.Subscription{ID: subID, Status: eventsub.StatusNotificationFailures,
+		Type: eventsub.TypeRedemptionAdd, Condition: eventsub.Condition{BroadcasterUserID: twitchtest.DefaultUserID}}); err != nil {
+		t.Fatal(err)
+	}
+	if e.conn().Status != StatusReconnecting ||
+		e.count(`SELECT count(*) FROM river_job WHERE kind = 'twitch.setup' AND (args->>'backfill')::boolean`) != 1 {
+		t.Fatal("no resubscribe scheduled")
+	}
+	if err := e.svc.Setup(e.ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.conn().Status; got != StatusActive {
+		t.Fatalf("status %s", got)
+	}
+	enabled := 0
+	for _, s := range e.fake.Subscriptions() {
+		if s.Condition.BroadcasterUserID == twitchtest.DefaultUserID && s.Status == eventsub.StatusEnabled {
+			enabled++
+		}
+	}
+	if enabled != 4 {
+		t.Fatalf("%d subscriptions after resubscribe", enabled)
+	}
+	for _, id := range ids {
+		if ev, ok := e.ingest.inserted[id]; !ok || ev.Reward.Cost != 500 || ev.UserInput != "Silksong" || ev.Status != "unfulfilled" {
+			t.Fatalf("redemption %s not backfilled: %+v", id, ev)
+		}
+	}
+
+	// authorization_revoked revocation → needs_reauth.
+	if err := e.pool.QueryRow(e.ctx, `SELECT id FROM twitch_subscriptions WHERE connection_id = $1 LIMIT 1`, c.ID).Scan(&subID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Revoked(e.ctx, eventsub.Subscription{ID: subID, Status: eventsub.StatusAuthorizationRevoked}); err != nil {
+		t.Fatal(err)
+	}
+	if e.conn().Status != StatusNeedsReauth {
+		t.Fatal("authorization_revoked did not need reauth")
+	}
+}
+
+// Setup adopts subscriptions that already exist (409 or listed) instead of duplicating them.
+func TestSetupAdoptsExistingSubscriptions(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	// Forget our rows: setup finds the four on Twitch and adopts them.
+	if _, err := e.pool.Exec(e.ctx, `DELETE FROM twitch_subscriptions`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Setup(e.ctx, c.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.fake.Subscriptions()); n != 4 {
+		t.Fatalf("%d subscriptions on Twitch", n)
+	}
+	if n := e.count(`SELECT count(*) FROM twitch_subscriptions`); n != 4 {
+		t.Fatalf("%d rows", n)
+	}
+	posts := e.fake.CountCalls(http.MethodPost, "/helix/eventsub/subscriptions")
+	if err := e.svc.Setup(e.ctx, c.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if e.fake.CountCalls(http.MethodPost, "/helix/eventsub/subscriptions") != posts {
+		t.Fatal("setup re-created existing subscriptions")
+	}
+	// App-wide revoke subscription: created once, then kept.
+	for range 2 {
+		if err := e.svc.AppSetup(e.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n := 0
+	for _, s := range e.fake.Subscriptions() {
+		if s.Type == eventsub.TypeAuthorizationRevoke && s.Condition.ClientID == e.fake.ClientID {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d revoke subscriptions", n)
+	}
+}
+
+// Without auto-verification and with a callback that does not answer the challenge, setup
+// ends in error callback_unreachable.
+func TestSetupCallbackUnreachable(t *testing.T) {
+	e := newEnv(t)
+	e.fake.SetAutoVerify(false) // the sink answers 204 without the challenge
+	if u := e.connectFlow(); u.Query().Get("twitch") != "connected" {
+		t.Fatal(u)
+	}
+	c := e.conn()
+	// The first run may find the subscriptions still pending (snooze) or already failed.
+	for range 3 {
+		err := e.svc.Setup(e.ctx, c.ID, false)
+		var sn errSnooze
+		if err != nil && !errors.As(err, &sn) {
+			t.Fatal(err)
+		}
+		e.fake.Wait()
+	}
+	if got := e.conn(); got.Status != StatusError || got.ErrorCode != codeCallbackUnreachable {
+		t.Fatalf("status %s %s", got.Status, got.ErrorCode)
+	}
+}
