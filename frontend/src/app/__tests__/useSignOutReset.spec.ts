@@ -7,8 +7,9 @@ import type { Me } from '@/shared/api/generated/dto'
 import type { Settings } from '@/shared/api/contract'
 import { useAuthStore } from '@/features/auth/store'
 import { createFakeRealtime } from '@/features/auction/__fixtures__/fakeRealtime'
-import { defaultSettings, useSettingsStore } from '../store'
-import { useSettingsSession } from '../useSettingsSession'
+import { defaultSettings, useSettingsStore } from '@/features/settings/store'
+import { useOwnWheelStore } from '@/features/wheel/store'
+import { useSignOutReset } from '../useSignOutReset'
 
 const me = (id: string): Me => ({
   user: { id, displayName: id, role: 'user' },
@@ -41,7 +42,7 @@ describe('settings follow the signed-in account (M3 review M17)', () => {
       'POST /api/v1/auth/logout': () => noContent(),
     })
     const scope = effectScope()
-    scope.run(() => useSettingsSession())
+    scope.run(() => useSignOutReset())
     const auth = useAuthStore()
     const settings = useSettingsStore()
     await auth.ensureLoaded()
@@ -60,6 +61,66 @@ describe('settings follow the signed-in account (M3 review M17)', () => {
     expect(settings.settings.version).toBe(2)
     expect(settings.settings.display.hideAmounts).toBe(false)
     scope.stop()
+  })
+})
+
+describe('the own wheel list follows the signed-in account', () => {
+  it("logout forgets the list, and the next account's failed load never shows it", async () => {
+    let user = 'a'
+    mockApi({
+      'GET /api/v1/me': () => json(200, me(user)),
+      'GET /api/v1/wheel': () =>
+        user === 'a'
+          ? json(200, { version: 4, items: [{ name: 'Secret', amount: 1 }], spin: null })
+          : json(503, { code: 'unavailable', message: 'x' }),
+      'POST /api/v1/auth/logout': () => noContent(),
+    })
+    const scope = effectScope()
+    scope.run(() => useSignOutReset())
+    const auth = useAuthStore()
+    const own = useOwnWheelStore()
+    await auth.ensureLoaded()
+    await own.load()
+    expect(own.items).toEqual([{ name: 'Secret', amount: 1 }])
+
+    await auth.logout()
+    await nextTick()
+    expect(own.items).toEqual([])
+    expect(own.phase).toBe('idle')
+
+    user = 'b'
+    await auth.fetchMe()
+    await expect(own.load()).rejects.toMatchObject({ code: 'unavailable' })
+    expect(own.phase).toBe('error')
+    expect(own.items).toEqual([])
+    scope.stop()
+  })
+
+  it('drops a load and a save that were out before the reset', async () => {
+    const get = deferred<Response>()
+    const put = deferred<Response>()
+    let gets = 0
+    mockApi({
+      'GET /api/v1/wheel': () =>
+        gets++ === 0
+          ? json(200, { version: 1, items: [], spin: null })
+          : (get.promise as unknown as Response),
+      'PUT /api/v1/wheel': () => put.promise as unknown as Response,
+    })
+    const own = useOwnWheelStore()
+    await own.load()
+    own.setItems([{ name: 'Mine', amount: 1 }])
+    const saving = own.flush()
+    const loading = own.load()
+    own.reset()
+    put.resolve(json(200, { version: 2, items: [{ name: 'Mine', amount: 1 }], spin: null }))
+    get.resolve(json(200, { version: 2, items: [{ name: 'Mine', amount: 1 }], spin: null }))
+    await saving
+    await loading
+    expect(own.version).toBe(0)
+    expect(own.items).toEqual([])
+    expect(own.saving).toBe(false)
+    expect(own.phase).toBe('idle')
   })
 })
 

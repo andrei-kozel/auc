@@ -86,6 +86,8 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
   let active = 0
   /** Bumped by every acceptSpin: a reload sent before a spin must not take it back. */
   let spinEpoch = 0
+  /** Bumped by reset(): answers to requests from before it belong to another account. */
+  let epoch = 0
 
   const total = computed(() => items.value.reduce((sum, item) => sum + item.amount, 0))
   /** The latest spin was drawn on exactly this list. */
@@ -132,10 +134,12 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
     if (loading) return loading
     if (phase.value !== 'ready') phase.value = 'loading'
     const sentAt = spinEpoch
-    loading = api
+    const mine = epoch
+    const request = api
       .get<OwnWheel>(ownWheelPath)
       .then(
         (result) => {
+          if (mine !== epoch) return
           // Edits made while the request was out win, but keep the version they were made on
           // (M3 review H7): if another tab saved meanwhile, the PUT must get its 409, not
           // overwrite that list. Only an empty server list (expired, never filled) simply takes
@@ -150,14 +154,16 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
           accept(result, sentAt)
         },
         (error: unknown) => {
+          if (mine !== epoch) return
           if (phase.value !== 'ready') phase.value = 'error'
           throw error
         },
       )
       .finally(() => {
-        loading = null
+        if (loading === request) loading = null
       })
-    return loading
+    loading = request
+    return request
   }
 
   /** Replaces the list locally and saves it after a pause. */
@@ -190,10 +196,12 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
       throw new OwnWheelSaveError('the list is too large to save')
     }
     let retryWith: number | undefined
+    const mine = epoch
     saving.value = true
-    inFlight = (async () => {
+    const request = (async () => {
       try {
         const result = await api.put<OwnWheel>(ownWheelPath, body)
+        if (mine !== epoch) return
         version.value = result.version
         expiresAt.value = result.expiresAt
         if (items.value === sent) {
@@ -202,11 +210,13 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
           dirty.value = false
         }
       } catch (error) {
+        if (mine !== epoch) return
         if (isApiError(error, CodeConflict) && body.version === 0 && error.seq !== undefined) {
           // Creating over a list the server already has: if it is empty (expired, or never
           // filled), these edits simply become its next version. Otherwise another tab made a
           // list first: that is a real conflict.
           const server = await api.get<OwnWheel>(ownWheelPath).catch(() => undefined)
+          if (mine !== epoch) return
           if (server && (server.items ?? []).length === 0) {
             version.value = server.version
             retryWith = server.version
@@ -225,12 +235,16 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
         throw error
       }
     })()
+    inFlight = request
     try {
-      await inFlight
+      await request
     } finally {
-      inFlight = null
-      saving.value = false
+      if (inFlight === request) {
+        inFlight = null
+        saving.value = false
+      }
     }
+    if (mine !== epoch) return
     if (retryWith !== undefined) return save()
     if (announced > version.value && !dirty.value) {
       announced = 0
@@ -264,9 +278,10 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
       if (dirty.value) throw new OwnWheelSaveError('the list could not be saved')
       const body: OwnSpinRequest = { version: version.value, clientSpinId: newClientCmdId() }
       const drawnOn = body.version
+      const mine = epoch
       try {
         const result = await withRetries(() => api.post<Spin>(ownSpinPath, body), options)
-        acceptSpin(result, drawnOn)
+        if (mine === epoch) acceptSpin(result, drawnOn)
         return result
       } catch (error) {
         // The list changed in another tab: show the server's list (the user spins again).
@@ -304,6 +319,30 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
     saveTimer = undefined
   })
 
+  /**
+   * Forgets the signed-in account's list (logout, session ended): the next account must never
+   * see it, not even while its own list loads or if that fails. Answers to requests made before
+   * the reset are dropped; an unsaved edit is dropped too (its session is gone).
+   */
+  function reset() {
+    epoch += 1
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    loading = null
+    inFlight = null
+    version.value = 0
+    items.value = noItems
+    spin.value = null
+    spinVersion = -1
+    spinEpoch += 1
+    expiresAt.value = undefined
+    phase.value = 'idle'
+    dirty.value = false
+    saving.value = false
+    notice.value = null
+    announced = 0
+  }
+
   /** The /wheel page is open: follow messages and reconnects. Returns the release function. */
   function activate(): () => void {
     active += 1
@@ -334,5 +373,6 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
     spinList,
     activate,
     acceptSpin,
+    reset,
   }
 })
