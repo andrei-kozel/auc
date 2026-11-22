@@ -115,8 +115,8 @@ func (s *Service) AddWorkers(w *river.Workers) {
 	river.AddWorker(w, river.WorkFunc(func(ctx context.Context, _ *river.Job[ValidateArgs]) error {
 		return s.ValidateAll(ctx)
 	}))
-	river.AddWorker(w, river.WorkFunc(func(ctx context.Context, _ *river.Job[AppSetupArgs]) error {
-		return s.jobResult(ctx, s.AppSetup(ctx))
+	river.AddWorker(w, river.WorkFunc(func(ctx context.Context, j *river.Job[AppSetupArgs]) error {
+		return s.jobResult(ctx, s.appSetup(ctx, j.CreatedAt))
 	}))
 	river.AddWorker(w, river.WorkFunc(func(ctx context.Context, _ *river.Job[ReconcileArgs]) error {
 		return s.Reconcile(ctx)

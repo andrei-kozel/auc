@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"auc/backend/internal/platform/db"
 )
@@ -111,10 +112,11 @@ func scanConn(row pgx.Row) (conn, error) {
 	return c, nil
 }
 
-// querier is a pool or a transaction.
+// querier is a pool, a transaction or one pooled connection.
 type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
 func (s *Service) connByID(ctx context.Context, q querier, id string) (conn, error) {
@@ -181,14 +183,16 @@ func (s *Service) notify(streamerID string, version int) {
 }
 
 // setStatus changes a connection's status (and error code) and notifies. A status that is
-// already set with the same code changes nothing.
+// already set with the same code changes nothing, and neither does any status on a connection
+// without tokens: that one is needs_reauth until the streamer reconnects (a late webhook or a
+// job racing the token drop must not hide "Reconnect Twitch" behind a state no job retries).
 func (s *Service) setStatus(ctx context.Context, connID, status, code string) error {
 	var streamerID, broadcasterID string
 	var version int
 	err := s.opts.Pool.QueryRow(ctx, `UPDATE integration_connections
 		SET status = $2, error_code = NULLIF($3, ''), version = version + 1, updated_at = now(),
 		    status_since = CASE WHEN status = $2 THEN status_since ELSE now() END
-		WHERE id = $1 AND (status <> $2 OR COALESCE(error_code, '') <> $3)
+		WHERE id = $1 AND access_token IS NOT NULL AND (status <> $2 OR COALESCE(error_code, '') <> $3)
 		RETURNING streamer_id::text, provider_user_id, version`, connID, status, code).Scan(&streamerID, &broadcasterID, &version)
 	if db.IsNoRows(err) {
 		return nil
@@ -201,21 +205,26 @@ func (s *Service) setStatus(ctx context.Context, connID, status, code string) er
 	return nil
 }
 
-// needsReauth drops the tokens and marks the connection needs_reauth.
-func (s *Service) needsReauth(ctx context.Context, connID, code string) error {
-	return s.needsReauthIf(ctx, connID, code, nil)
+// needsReauthIf drops the tokens and marks the connection needs_reauth, guarded by the stored
+// sealed refresh token: nothing changes if the row holds another grant (a reconnect replaced
+// the one that failed). There is deliberately no unguarded form: every caller knows which
+// grant it found dead, and a nil guard changes nothing.
+func (s *Service) needsReauthIf(ctx context.Context, connID, code string, sealed []byte) error {
+	return s.needsReauthOn(ctx, s.opts.Pool, connID, code, sealed)
 }
 
-// needsReauthIf is needsReauth guarded by the stored sealed refresh token: with sealed set,
-// nothing changes if the row holds another grant (a reconnect replaced the one that failed).
-func (s *Service) needsReauthIf(ctx context.Context, connID, code string, sealed []byte) error {
+// needsReauthOn is needsReauthIf on q (the token lock's own connection).
+func (s *Service) needsReauthOn(ctx context.Context, q querier, connID, code string, sealed []byte) error {
+	if sealed == nil {
+		return nil
+	}
 	var streamerID, broadcasterID string
 	var version int
-	err := s.opts.Pool.QueryRow(ctx, `UPDATE integration_connections
+	err := q.QueryRow(ctx, `UPDATE integration_connections
 		SET access_token = NULL, refresh_token = NULL, access_expires_at = NULL, status = 'needs_reauth',
 		    error_code = $2, version = version + 1, updated_at = now(),
 		    status_since = CASE WHEN status = 'needs_reauth' THEN status_since ELSE now() END
-		WHERE id = $1 AND ($3::bytea IS NULL OR refresh_token = $3)
+		WHERE id = $1 AND refresh_token = $3
 		RETURNING streamer_id::text, provider_user_id, version`, connID, code, sealed).Scan(&streamerID, &broadcasterID, &version)
 	if db.IsNoRows(err) {
 		return nil
@@ -227,5 +236,35 @@ func (s *Service) needsReauthIf(ctx context.Context, connID, code string, sealed
 	s.forgetBroadcaster(broadcasterID)
 	s.opts.Logger.InfoContext(ctx, "twitch connection needs reauthorization", "connection_id", connID, "code", code)
 	s.notify(streamerID, version)
+	return nil
+}
+
+// repairTokenless shows needs_reauth on connections that lost their tokens but not that
+// status (rows left by an older version, where a late status write could land after the
+// token drop); connID "" repairs all. Only reconnecting helps such a connection.
+func (s *Service) repairTokenless(ctx context.Context, connID string) error {
+	rows, err := s.opts.Pool.Query(ctx, `UPDATE integration_connections
+		SET status = 'needs_reauth', version = version + 1, updated_at = now(), status_since = now(),
+		    error_code = CASE WHEN error_code IN ('token_revoked', 'missing_scopes') THEN error_code ELSE 'token_revoked' END
+		WHERE provider = 'twitch' AND access_token IS NULL AND status <> 'needs_reauth' AND ($1 = '' OR id::text = $1)
+		RETURNING streamer_id::text, provider_user_id, version`, connID)
+	if err != nil {
+		return fmt.Errorf("integrations: repair needs_reauth: %w", err)
+	}
+	type fixed struct {
+		streamer, broadcaster string
+		version               int
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (fixed, error) {
+		var f fixed
+		return f, r.Scan(&f.streamer, &f.broadcaster, &f.version)
+	})
+	if err != nil {
+		return fmt.Errorf("integrations: repair needs_reauth: %w", err)
+	}
+	for _, f := range out {
+		s.forgetBroadcaster(f.broadcaster)
+		s.notify(f.streamer, f.version)
+	}
 	return nil
 }

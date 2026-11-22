@@ -111,11 +111,41 @@ func TestRevocationEvents(t *testing.T) {
 	if e.conn().Status != StatusActive {
 		t.Fatal("foreign client's revoke applied")
 	}
+	// A revoke message is not taken on its word (it may concern a grant a reconnect has
+	// replaced, review H3): reconnecting, and the setup it runs now checks the grant.
 	if err := e.svc.AuthorizationRevoked(e.ctx, eventsub.RevokeEvent{ClientID: e.fake.ClientID, UserID: twitchtest.DefaultUserID}); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.conn(); got.Status != StatusNeedsReauth || got.hasTokens() {
-		t.Fatalf("after revoke: %+v", got.Status)
+	if got := e.conn(); got.Status != StatusReconnecting || !got.hasTokens() || e.jobs("twitch.setup") != 1 {
+		t.Fatalf("after revoke message: %s tokens=%v", got.Status, got.hasTokens())
+	}
+	if err := e.svc.Setup(e.ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.conn(); got.Status != StatusActive || !got.hasTokens() {
+		t.Fatalf("stale revoke dropped a live grant: %s", got.Status)
+	}
+	// Really revoked: the setup finds the grant dead → needs_reauth token_revoked.
+	e.fake.RevokeAuthorization(twitchtest.DefaultUserID)
+	if err := e.svc.AuthorizationRevoked(e.ctx, eventsub.RevokeEvent{ClientID: e.fake.ClientID, UserID: twitchtest.DefaultUserID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Setup(e.ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.conn(); got.Status != StatusNeedsReauth || got.ErrorCode != codeTokenRevoked || got.hasTokens() {
+		t.Fatalf("after revoke: %s %s", got.Status, got.ErrorCode)
+	}
+	// A late message for the tokenless connection changes nothing (no wedge, review H3).
+	if err := e.svc.Revoked(e.ctx, eventsub.Subscription{ID: "gone", Status: eventsub.StatusNotificationFailures,
+		Type: eventsub.TypeRedemptionAdd}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.setStatus(e.ctx, c.ID, StatusReconnecting, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.conn(); got.Status != StatusNeedsReauth {
+		t.Fatalf("tokenless connection moved to %s", got.Status)
 	}
 
 	// Reconnect, then a revocation with notification_failures_exceeded → reconnecting and a
@@ -165,11 +195,29 @@ func TestRevocationEvents(t *testing.T) {
 		}
 	}
 
-	// authorization_revoked revocation → needs_reauth.
+	// A revocation of a subscription we do not know (replaced meanwhile) or on another
+	// deployment's callback changes nothing.
+	for _, sub := range []eventsub.Subscription{
+		{ID: "00000000-0000-4000-8000-000000000009", Status: eventsub.StatusAuthorizationRevoked,
+			Condition: eventsub.Condition{BroadcasterUserID: twitchtest.DefaultUserID}},
+		{ID: subID, Status: eventsub.StatusAuthorizationRevoked, Transport: eventsub.Transport{Callback: "http://elsewhere.test/webhooks/twitch"}},
+	} {
+		if err := e.svc.Revoked(e.ctx, sub); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.conn(); got.Status != StatusActive || !got.hasTokens() {
+			t.Fatalf("revocation of %q applied: %s", sub.ID, got.Status)
+		}
+	}
+	// authorization_revoked revocation of ours, grant really revoked → needs_reauth.
 	if err := e.pool.QueryRow(e.ctx, `SELECT id FROM twitch_subscriptions WHERE connection_id = $1 LIMIT 1`, c.ID).Scan(&subID); err != nil {
 		t.Fatal(err)
 	}
+	e.fake.RevokeAuthorization(twitchtest.DefaultUserID)
 	if err := e.svc.Revoked(e.ctx, eventsub.Subscription{ID: subID, Status: eventsub.StatusAuthorizationRevoked}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Setup(e.ctx, c.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if e.conn().Status != StatusNeedsReauth {
@@ -472,7 +520,14 @@ func TestReconcileStaleRevokedSubscription(t *testing.T) {
 	if err := e.svc.reconcileSubscription(e.ctx, unknown); err != nil {
 		t.Fatal(err)
 	}
+	// The grant is valid: kept, and the subscription Twitch removed is made again.
+	if got := e.conn(); got.Status != StatusReconnecting || !got.hasTokens() || e.jobs("twitch.setup") == 0 {
+		t.Fatalf("valid grant: %s tokens=%v", got.Status, got.hasTokens())
+	}
+	if err := e.svc.Setup(e.ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	if got := e.conn(); got.Status != StatusActive || !got.hasTokens() {
-		t.Fatalf("valid grant dropped: %s", got.Status)
+		t.Fatalf("after setup: %s", got.Status)
 	}
 }
