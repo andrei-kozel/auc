@@ -31,6 +31,8 @@ import {
 } from './generated/realtime'
 import {
   MsgEvents,
+  MsgIntegrations,
+  MsgRedemptions,
   MsgSettings,
   MsgSnapshot,
   MsgWheel,
@@ -157,6 +159,10 @@ export interface RealtimeClientOptions {
   onAuctionAnnounced?: (announcement: AuctionAnnouncement) => void
   /** The own wheel list changed or was spun (`wheel` message, from any tab). */
   onWheel?: (message: WheelMessage) => void
+  /** An integration's status, listening or counts changed (`integrations` message, M3). */
+  onIntegrations?: (version: number) => void
+  /** Unsettled redemptions or their statuses changed (`redemptions` message, M3). */
+  onRedemptions?: () => void
   /** A socket opened (first connection or a reconnect): refetch what has no seq to resume. */
   onOpen?: () => void
   /** `hello` changed the clock offset: anything scheduled on the server clock re-arms. */
@@ -702,6 +708,15 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
           safely(() => options.onWheel?.(wheel))
         }
         return
+      case MsgIntegrations:
+        if (options.onIntegrations) {
+          const version = typeof message.version === 'number' ? message.version : 0
+          safely(() => options.onIntegrations?.(version))
+        }
+        return
+      case MsgRedemptions:
+        if (options.onRedemptions) safely(() => options.onRedemptions?.())
+        return
       case MsgError: {
         const error = { code: message.code ?? 'unknown', message: message.message ?? '' }
         if (sub) {
@@ -884,6 +899,8 @@ const auctionListeners = new Set<(announcement: AuctionAnnouncement) => void>()
 const unauthorizedListeners = new Set<() => void>()
 const wheelListeners = new Set<(message: WheelMessage) => void>()
 const openListeners = new Set<() => void>()
+const integrationsListeners = new Set<(version: number) => void>()
+const redemptionsListeners = new Set<() => void>()
 const clockListeners = new Set<() => void>()
 
 /** The tab's realtime client (created on first use; it connects only when something subscribes). */
@@ -893,6 +910,8 @@ export function getRealtimeClient(): RealtimeClient {
     onSettingsChanged: emitSettingsChanged,
     onAuctionAnnounced: emitAuctionAnnouncement,
     onWheel: emitWheelMessage,
+    onIntegrations: emitIntegrations,
+    onRedemptions: emitRedemptions,
     onOpen: () => notify(openListeners),
     onClockChange: emitServerClockChange,
   })
@@ -983,4 +1002,33 @@ export function emitServerClockChange(): void {
 export function onServerClockChange(listener: () => void): () => void {
   clockListeners.add(listener)
   return () => clockListeners.delete(listener)
+}
+
+/** Passes an `integrations` user message to every listener (the shared client calls this). */
+export function emitIntegrations(version: number): void {
+  notify(integrationsListeners, version)
+}
+
+/**
+ * Calls `listener` when an integration's status, listening switch or counts changed (any tab,
+ * or the server's own workers). `version` is the integration's new version (0 if not sent).
+ * Returns the function that removes it.
+ */
+export function onIntegrations(listener: (version: number) => void): () => void {
+  integrationsListeners.add(listener)
+  return () => integrationsListeners.delete(listener)
+}
+
+/** Passes a `redemptions` user message to every listener (the shared client calls this). */
+export function emitRedemptions(): void {
+  notify(redemptionsListeners)
+}
+
+/**
+ * Calls `listener` when unsettled redemptions or their statuses changed: open lists and settle
+ * previews refetch. Returns the function that removes it.
+ */
+export function onRedemptions(listener: () => void): () => void {
+  redemptionsListeners.add(listener)
+  return () => redemptionsListeners.delete(listener)
 }

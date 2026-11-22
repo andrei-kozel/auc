@@ -20,6 +20,10 @@ import {
   CodeTimerRunning,
   CodeWheelEmpty,
   MaxNamedSaves,
+  CodeNotConnected,
+  CodeNotEnded,
+  CodePaidChoiceRequired,
+  CodeUnsettledRedemptions,
   type Limits,
 } from '@/shared/api/contract'
 
@@ -76,6 +80,14 @@ export function commandErrorMessage(
       return t('commandErrors.timerRunning')
     case CodeQueueNotEmpty:
       return t('commandErrors.queueNotEmpty')
+    case CodeNotConnected:
+      return t('commandErrors.notConnected')
+    case CodeUnsettledRedemptions:
+      return t('commandErrors.unsettledRedemptions')
+    case CodeNotEnded:
+      return t('commandErrors.notEnded')
+    case CodePaidChoiceRequired:
+      return t('commandErrors.paidChoiceRequired')
     default:
       return apiErrorMessage(error, t)
   }
