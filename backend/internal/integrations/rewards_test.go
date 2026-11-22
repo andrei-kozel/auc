@@ -520,3 +520,39 @@ func TestRateLimits(t *testing.T) {
 		}
 	}
 }
+
+// Never delete a reward Twitch still has UNFULFILLED redemptions of, even when our inbox has
+// none (review H2): they are ingested and the reward stays retiring, hidden.
+func TestRetireChecksTwitchForOpenRedemptions(t *testing.T) {
+	e := newEnv(t)
+	e.connect()
+	r5000 := e.fakeRewards()["Auction 5000"]
+	missed, err := e.fake.Redeem(twitchtest.RedeemRequest{RewardID: r5000.ID, Force: true, UserInput: "missed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := e.getRewards()
+	if status, got, _ := e.putRewards(write(cur, dto.TwitchRewardSpec{Cost: 100, Color: "#9147FF"})); status != http.StatusOK ||
+		byCost(got.Rewards)[5000].State != rewardRetiring {
+		t.Fatalf("PUT: %d %+v", status, got)
+	}
+	if red, _ := e.fake.Redemption(missed); red.Status != "UNFULFILLED" {
+		t.Fatalf("missed redemption is %s", red.Status)
+	}
+	if r, ok := e.fakeRewards()["Auction 5000"]; !ok || r.IsEnabled {
+		t.Fatalf("reward: %+v %v", r, ok)
+	}
+	if _, ok := e.ingest.inserted[missed]; !ok {
+		t.Fatal("missed redemption not ingested")
+	}
+	// Settled on Twitch (refunded by the inbox): the next pass deletes the reward.
+	if err := e.fake.SetRedemptionStatus(missed, "CANCELED"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.ApplyRewards(e.ctx, e.conn().ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.fakeRewards()["Auction 5000"]; ok {
+		t.Fatal("settled retiring reward not deleted")
+	}
+}

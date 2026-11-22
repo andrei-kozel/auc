@@ -3,6 +3,7 @@ package integrations
 import (
 	"bytes"
 	"net/http"
+	"sync"
 	"testing"
 
 	"auc/backend/internal/twitch"
@@ -59,7 +60,7 @@ func TestConnectStoresSealedTokensAndDefaults(t *testing.T) {
 	}
 
 	// Reconnecting the same account keeps the connection id and the set; the old grant is
-	// revoked.
+	// not revoked (review L9: a revoke might reach the new grant too).
 	before := e.count(`SELECT count(*) FROM twitch_rewards WHERE connection_id = $1`, c.ID)
 	if u := e.connectFlow(); u.Query().Get("twitch") != "connected" {
 		t.Fatalf("reconnect = %s", u)
@@ -67,8 +68,8 @@ func TestConnectStoresSealedTokensAndDefaults(t *testing.T) {
 	if again := e.conn(); again.ID != c.ID || e.count(`SELECT count(*) FROM twitch_rewards WHERE connection_id = $1`, c.ID) != before {
 		t.Fatal("reconnect replaced the connection")
 	}
-	if e.fake.UserTokens(twitchtest.DefaultUserID) != 2 { // one access + one refresh token left
-		t.Fatalf("old grant not revoked: %d tokens", e.fake.UserTokens(twitchtest.DefaultUserID))
+	if n := e.fake.UserTokens(twitchtest.DefaultUserID); n != 4 { // both grants, access + refresh each
+		t.Fatalf("%d tokens", n)
 	}
 }
 
@@ -152,5 +153,57 @@ func TestCallbackStateChecks(t *testing.T) {
 	}
 	if n := e.count(`SELECT count(*) FROM integration_connections`); n != 1 {
 		t.Fatalf("%d connections", n)
+	}
+}
+
+// Two tabs completing a first connect at once end with one connection (review L10).
+func TestConcurrentFirstConnects(t *testing.T) {
+	e := newEnv(t)
+	var wg sync.WaitGroup
+	results := make([]string, 2)
+	for i := range 2 {
+		wg.Go(func() { results[i] = e.connectFlow().RawQuery })
+	}
+	wg.Wait()
+	for _, r := range results {
+		if !contains(r, "twitch=connected") {
+			t.Fatalf("results %v", results)
+		}
+	}
+	if n := e.count(`SELECT count(*) FROM integration_connections`); n != 1 {
+		t.Fatalf("%d connections", n)
+	}
+}
+
+// A user with two Twitch logins who connects the other channel: the old channel is cleaned up
+// on Twitch like a disconnect (review L5).
+func TestConnectAnotherChannelCleansUpTheOld(t *testing.T) {
+	e := newEnv(t)
+	e.connect()
+	if _, err := e.pool.Exec(e.ctx, `INSERT INTO user_logins (provider, provider_user_id, user_id, display_name)
+		VALUES ('twitch', $1, $2, 'other')`, twitchtest.OtherUserID, e.userID); err != nil {
+		t.Fatal(err)
+	}
+	e.fake.SetChannelUser(twitchtest.OtherUserID)
+	if u := e.connectFlow(); u.Query().Get("twitch") != "connected" {
+		t.Fatal(u)
+	}
+	for _, s := range e.fake.Subscriptions() {
+		if s.Condition.BroadcasterUserID == twitchtest.DefaultUserID {
+			t.Fatalf("old channel's subscription left: %+v", s)
+		}
+	}
+	if n := len(e.fake.Rewards(twitchtest.DefaultUserID)); n != 0 {
+		t.Fatalf("%d rewards left on the old channel", n)
+	}
+	c := e.conn()
+	if c.BroadcasterID != twitchtest.OtherUserID {
+		t.Fatalf("broadcaster %s", c.BroadcasterID)
+	}
+	if err := e.svc.Setup(e.ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.fake.Rewards(twitchtest.OtherUserID)); n != 4 {
+		t.Fatalf("%d rewards on the new channel", n)
 	}
 }

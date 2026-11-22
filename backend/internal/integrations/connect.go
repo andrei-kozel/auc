@@ -187,7 +187,9 @@ func (s *Service) readConnectState(r *http.Request, userID string) (connectState
 
 // completeConnect exchanges the code, checks the grant and stores the connection. It
 // returns "" on success or a connect error code. On any failed check nothing is stored and
-// the token is revoked (m3-design §5.2, §11 items 1 and 10).
+// the new grant is revoked (m3-design §5.2, §11 items 1 and 10) — unless the streamer
+// already has a connection to that channel: whether Twitch's revoke can reach the user's
+// other grant of our client is not documented, so a working connection is never risked.
 func (s *Service) completeConnect(ctx context.Context, userID, code, verifier string) string {
 	if !s.opts.PKCE {
 		verifier = ""
@@ -201,30 +203,34 @@ func (s *Service) completeConnect(ctx context.Context, userID, code, verifier st
 		s.opts.Logger.WarnContext(ctx, "twitch connect: exchange", "user_id", userID, "err", err)
 		return ConnectUnavailable
 	}
+	var v twitch.Validation
 	refuse := func(code string) string {
+		s.opts.Logger.InfoContext(ctx, "twitch connect refused", "user_id", userID, "code", code)
+		prev, err := s.connByStreamer(ctx, s.opts.Pool, userID)
+		if err == nil && prev.hasTokens() && (v.UserID == "" || v.UserID == prev.BroadcasterID) {
+			return code // keep the working connection's channel untouched
+		}
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		if err := s.client.Revoke(rctx, tok.RefreshToken); err != nil {
-			s.opts.Logger.WarnContext(ctx, "twitch connect: revoke refused grant", "err", err)
+		for _, t := range []string{tok.RefreshToken, tok.AccessToken} {
+			if err := s.client.Revoke(rctx, t); err != nil {
+				s.opts.Logger.WarnContext(ctx, "twitch connect: revoke refused grant", "err", err)
+			}
 		}
-		if err := s.client.Revoke(rctx, tok.AccessToken); err != nil {
-			s.opts.Logger.WarnContext(ctx, "twitch connect: revoke refused grant", "err", err)
-		}
-		s.opts.Logger.InfoContext(ctx, "twitch connect refused", "user_id", userID, "code", code)
 		return code
 	}
-	v, err := s.client.Validate(ctx, tok.AccessToken)
+	v, err = s.client.Validate(ctx, tok.AccessToken)
 	if err != nil {
 		s.opts.Logger.WarnContext(ctx, "twitch connect: validate", "err", err)
 		return refuse(ConnectUnavailable)
 	}
-	loginID, err := s.twitchLoginID(ctx, userID)
+	isLogin, err := s.isTwitchLogin(ctx, userID, v.UserID)
 	if err != nil {
 		s.opts.Logger.ErrorContext(ctx, "twitch connect: login id", "err", err)
 		return refuse(ConnectUnavailable)
 	}
 	switch {
-	case v.UserID == "" || v.UserID != loginID:
+	case !isLogin:
 		return refuse(ConnectWrongAccount)
 	case !hasScopes(v.Scopes):
 		return refuse(ConnectMissingScopes)
@@ -244,67 +250,72 @@ func (s *Service) completeConnect(ctx context.Context, userID, code, verifier st
 		s.opts.Logger.WarnContext(ctx, "twitch connect: affiliate check", "err", err)
 		return refuse(ConnectUnavailable)
 	}
-	old, err := s.storeConnection(ctx, userID, v, tok)
-	if err != nil {
+	// Another channel than the connected one (a user with several Twitch logins): clean
+	// the old channel up on Twitch first, as a disconnect would (rewards hidden or deleted,
+	// subscriptions deleted, old grant revoked).
+	if prev, err := s.connByStreamer(ctx, s.opts.Pool, userID); err == nil && prev.BroadcasterID != v.UserID {
+		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
+		defer cancel()
+		var left []string
+		ok, err := s.withConnLock(ctx, prev.ID, 5*time.Second, func() error {
+			cur, err := s.connByID(work, s.opts.Pool, prev.ID)
+			if err == nil {
+				left = s.disconnectTwitch(work, cur)
+			}
+			return err
+		})
+		if err != nil || !ok {
+			return refuse(ConnectUnavailable)
+		}
+		if len(left) > 0 && s.jobs != nil {
+			_ = s.enqueue(work, nil, CleanupArgs{SubscriptionIDs: left})
+		}
+	}
+	if err := s.storeConnection(ctx, userID, v, tok); err != nil {
 		s.opts.Logger.ErrorContext(ctx, "twitch connect: store", "err", err)
 		return refuse(ConnectUnavailable)
 	}
-	// The grant we replaced is no longer used.
-	if old.refresh != "" {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		_ = s.client.Revoke(rctx, old.refresh)
-	}
+	// The grant this one replaced is not revoked (see above); it expires unused.
 	return ""
 }
 
-// twitchLoginID is the Twitch user id the user logs in with ("" when none).
-func (s *Service) twitchLoginID(ctx context.Context, userID string) (string, error) {
-	var id string
-	err := s.opts.Pool.QueryRow(ctx, `SELECT provider_user_id FROM user_logins
-		WHERE user_id = $1 AND provider = 'twitch' ORDER BY last_login_at DESC LIMIT 1`, userID).Scan(&id)
-	if db.IsNoRows(err) {
-		return "", nil
+// isTwitchLogin reports whether twitchID is one of the Twitch accounts the user logs in
+// with (m3-design §11 item 10).
+func (s *Service) isTwitchLogin(ctx context.Context, userID, twitchID string) (bool, error) {
+	if twitchID == "" {
+		return false, nil
 	}
-	return id, err
+	var ok bool
+	err := s.opts.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_logins
+		WHERE user_id = $1 AND provider = 'twitch' AND provider_user_id = $2)`, userID, twitchID).Scan(&ok)
+	return ok, err
 }
 
-type replacedGrant struct{ refresh string }
-
 // storeConnection upserts the connection with sealed tokens, status reconnecting, the
-// default reward set on first connect, and enqueues twitch.setup in the same transaction.
-func (s *Service) storeConnection(ctx context.Context, userID string, v twitch.Validation, tok twitch.Token) (replacedGrant, error) {
-	var old replacedGrant
+// default reward set on first connect, and enqueues twitch.setup (with backfill: rewards
+// left on Twitch by an earlier connection are adopted, and their open redemptions must come
+// in) in the same transaction. Two concurrent first connects end in one row: the INSERT
+// does nothing on conflict and the second one updates.
+func (s *Service) storeConnection(ctx context.Context, userID string, v twitch.Validation, tok twitch.Token) error {
 	var connID string
 	var version int
 	err := db.InTx(ctx, s.opts.Pool, func(tx pgx.Tx) error {
-		prev, err := scanConn(tx.QueryRow(ctx, `SELECT `+connColumns+` FROM integration_connections
-			WHERE streamer_id = $1 AND provider = 'twitch' FOR UPDATE`, userID))
-		fresh := errors.Is(err, errNoConnection)
-		if err != nil && !fresh {
-			return err
-		}
-		connID = prev.ID
-		if fresh {
-			connID = s.opts.NewID()
-		} else if prev.RefreshToken != nil {
-			if rt, err := s.opts.Keyring.Open(prev.RefreshToken, tokenAAD(connID, "refresh")); err == nil {
-				old.refresh = string(rt)
-			}
-		}
-		access := s.opts.Keyring.Seal([]byte(tok.AccessToken), tokenAAD(connID, "access"))
-		refresh := s.opts.Keyring.Seal([]byte(tok.RefreshToken), tokenAAD(connID, "refresh"))
 		expires := s.now().Add(time.Duration(tok.ExpiresIn) * time.Second)
 		scopes := scopesOr(v.Scopes, tok.Scope)
-		if fresh {
-			cfg, _ := json.Marshal(defaultConfig)
-			err = tx.QueryRow(ctx, `INSERT INTO integration_connections (id, streamer_id, provider, provider_user_id,
-				provider_login, scopes, access_token, refresh_token, access_expires_at, validated_at, status, config)
-				VALUES ($1, $2, 'twitch', $3, $4, $5, $6, $7, $8, now(), 'reconnecting', $9) RETURNING version`,
-				connID, userID, v.UserID, v.Login, scopes, access, refresh, expires, cfg).Scan(&version)
-			if err != nil {
-				return err
-			}
+		seal := func(id string) (a, r []byte) {
+			return s.opts.Keyring.Seal([]byte(tok.AccessToken), tokenAAD(id, "access")),
+				s.opts.Keyring.Seal([]byte(tok.RefreshToken), tokenAAD(id, "refresh"))
+		}
+		newID := s.opts.NewID()
+		access, refresh := seal(newID)
+		cfg, _ := json.Marshal(defaultConfig)
+		err := tx.QueryRow(ctx, `INSERT INTO integration_connections (id, streamer_id, provider, provider_user_id,
+			provider_login, scopes, access_token, refresh_token, access_expires_at, validated_at, status, config)
+			VALUES ($1, $2, 'twitch', $3, $4, $5, $6, $7, $8, now(), 'reconnecting', $9)
+			ON CONFLICT DO NOTHING RETURNING version`,
+			newID, userID, v.UserID, v.Login, scopes, access, refresh, expires, cfg).Scan(&version)
+		if err == nil {
+			connID = newID
 			for pos, cost := range defaultCosts {
 				if _, err := tx.Exec(ctx, `INSERT INTO twitch_rewards (id, connection_id, cost, color, title, position, state)
 					VALUES ($1, $2, $3, $4, $5, $6, 'pending')`, s.opts.NewID(), connID, cost, defaultColor,
@@ -312,36 +323,45 @@ func (s *Service) storeConnection(ctx context.Context, userID string, v twitch.V
 					return err
 				}
 			}
-		} else {
-			err = tx.QueryRow(ctx, `UPDATE integration_connections SET provider_user_id = $2, provider_login = $3,
-				scopes = $4, access_token = $5, refresh_token = $6, access_expires_at = $7, validated_at = now(),
-				status = 'reconnecting', error_code = NULL, status_since = now(), version = version + 1, updated_at = now()
-				WHERE id = $1 RETURNING version`, connID, v.UserID, v.Login, scopes, access, refresh, expires).Scan(&version)
-			if err != nil {
+			return s.enqueueSetup(ctx, tx, connID, true)
+		}
+		if !db.IsNoRows(err) {
+			return err
+		}
+		prev, err := scanConn(tx.QueryRow(ctx, `SELECT `+connColumns+` FROM integration_connections
+			WHERE streamer_id = $1 AND provider = 'twitch' FOR UPDATE`, userID))
+		if err != nil {
+			return err // errNoConnection: the channel is another streamer's
+		}
+		connID = prev.ID
+		access, refresh = seal(connID)
+		err = tx.QueryRow(ctx, `UPDATE integration_connections SET provider_user_id = $2, provider_login = $3,
+			scopes = $4, access_token = $5, refresh_token = $6, access_expires_at = $7, validated_at = now(),
+			status = 'reconnecting', error_code = NULL, status_since = now(), version = version + 1, updated_at = now()
+			WHERE id = $1 RETURNING version`, connID, v.UserID, v.Login, scopes, access, refresh, expires).Scan(&version)
+		if err != nil {
+			return err
+		}
+		if prev.BroadcasterID != v.UserID {
+			// The old channel was cleaned up on Twitch by the caller; its rows go.
+			if _, err := tx.Exec(ctx, `UPDATE twitch_rewards SET twitch_reward_id = NULL, state = 'pending',
+				error_code = NULL, is_enabled = NULL, is_paused = NULL WHERE connection_id = $1`, connID); err != nil {
 				return err
 			}
-			if prev.BroadcasterID != v.UserID {
-				// Another channel (the login account changed): the old rewards and
-				// subscriptions belong to it.
-				if _, err := tx.Exec(ctx, `UPDATE twitch_rewards SET twitch_reward_id = NULL, state = 'pending',
-					error_code = NULL, is_enabled = NULL, is_paused = NULL WHERE connection_id = $1`, connID); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(ctx, `DELETE FROM twitch_rewards WHERE connection_id = $1 AND state = 'retiring'`, connID); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(ctx, `DELETE FROM twitch_subscriptions WHERE connection_id = $1`, connID); err != nil {
-					return err
-				}
+			if _, err := tx.Exec(ctx, `DELETE FROM twitch_rewards WHERE connection_id = $1 AND state = 'retiring'`, connID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM twitch_subscriptions WHERE connection_id = $1`, connID); err != nil {
+				return err
 			}
 		}
-		return s.enqueueSetup(ctx, tx, connID, !fresh)
+		return s.enqueueSetup(ctx, tx, connID, true)
 	})
 	if err != nil {
-		return replacedGrant{}, fmt.Errorf("integrations: store connection: %w", err)
+		return fmt.Errorf("integrations: store connection: %w", err)
 	}
 	s.tokens.forget(connID)
 	s.forgetBroadcaster(v.UserID)
 	s.notify(userID, version)
-	return old, nil
+	return nil
 }

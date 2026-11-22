@@ -192,6 +192,9 @@ func (h *Handler) Disconnect(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &open):
 		httpx.WriteJSON(w, http.StatusConflict, dto.ErrorBody{Code: dto.CodeUnsettledRedemptions,
 			Message: "some channel-point redemptions are not settled yet", Count: &n})
+	case errors.Is(err, errBusy):
+		w.Header().Set("Retry-After", "5")
+		httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeBusy, "the Twitch connection is busy; try again")
 	case err != nil:
 		h.fail(w, r, err)
 	default:
