@@ -3,9 +3,12 @@ package integrations
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
+	"auc/backend/internal/auth"
 	"auc/backend/internal/twitch/eventsub"
 	"auc/backend/internal/twitch/twitchtest"
 )
@@ -164,5 +167,46 @@ func TestChannelSwitchStoreFailureNeedsReauth(t *testing.T) {
 	}
 	if got := e.conn(); got.BroadcasterID != twitchtest.OtherUserID || !got.hasTokens() {
 		t.Fatalf("after reconnect: %s, tokens %v", got.BroadcasterID, got.hasTokens())
+	}
+}
+
+// slowTokens delays the token endpoint (Twitch answering the code exchange slowly).
+type slowTokens struct{ delay time.Duration }
+
+func (s slowTokens) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == "/token" {
+		time.Sleep(s.delay)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Follow-up 13: the OAuth callback outlives the server's write timeout (slow Twitch calls, a
+// channel switch's cleanup): the browser still gets the redirect.
+func TestCallbackOutlivesTheWriteTimeout(t *testing.T) {
+	e := newEnv(t)
+	b := e.browser()
+	resp := e.get(b, e.srv.URL+"/api/v1/integrations/twitch/connect?returnTo=/settings%23twitch")
+	resp = e.get(b, resp.Header.Get("Location")) // the fake's consent
+	cb, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opts.HTTPClient = &http.Client{Transport: slowTokens{delay: 400 * time.Millisecond}}
+	h := e.newService(e.svc.jobs).Handler()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.Callback(w, r.WithContext(auth.WithUser(r.Context(), auth.User{ID: e.userID})))
+	}))
+	srv.Config.WriteTimeout = 200 * time.Millisecond
+	srv.Start()
+	t.Cleanup(srv.Close)
+	// The jar sends the state cookie here too (cookies ignore the port).
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+cb.RequestURI(), nil)
+	resp, err = b.Do(req)
+	if err != nil {
+		t.Fatalf("no response: %v", err)
+	}
+	resp.Body.Close()
+	if loc, _ := url.Parse(resp.Header.Get("Location")); resp.StatusCode != http.StatusSeeOther || loc.Query().Get("twitch") != "connected" {
+		t.Fatalf("%d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }

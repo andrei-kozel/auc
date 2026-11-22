@@ -125,6 +125,10 @@ func redirectResult(w http.ResponseWriter, r *http.Request, returnTo, errCode st
 	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
+// callbackBudget is the callback's write deadline: three Twitch calls of up to 10 s, the
+// lock wait (5 s), disconnectBudget, the store (5 s) and a revoke (10 s), with some margin.
+var callbackBudget = 3*10*time.Second + 5*time.Second + disconnectBudget + 5*time.Second + 10*time.Second + 5*time.Second
+
 // Callback handles GET /api/v1/integrations/twitch/callback (m3-design §5.2). Codes, tokens
 // and the query string are never logged.
 func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +138,10 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
 	}
+	// Up to three Twitch calls, then for a channel switch the lock wait, the bounded cleanup
+	// of the old channel and the store, or the revoke of a refused grant: well past the
+	// server's write timeout, and the redirect must still reach the browser.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(callbackBudget))
 	st, stErr := s.readConnectState(r, u.ID)
 	returnTo := defaultReturnTo
 	if stErr == nil {
