@@ -421,6 +421,10 @@ func TestDisconnect(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict || bad.Code != dto.CodeUnsettledRedemptions || bad.Count == nil || *bad.Count != 2 {
 		t.Fatalf("unforced: %d %+v", resp.StatusCode, bad)
 	}
+	// No inbox rows behind the fake's count: all of it is "in progress", and the split adds up.
+	if bad.Ended == nil || bad.Live == nil || bad.InProgress == nil || *bad.Ended != 0 || *bad.Live != 0 || *bad.InProgress != 2 {
+		t.Fatalf("split: %v %v %v", bad.Ended, bad.Live, bad.InProgress)
+	}
 
 	req, _ = http.NewRequest(http.MethodDelete, e.srv.URL+"/api/v1/integrations/twitch?force=true", nil)
 	resp, err = http.DefaultClient.Do(req)

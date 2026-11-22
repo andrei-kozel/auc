@@ -173,10 +173,15 @@ func (c *conn) handle(msg ClientMessage) {
 			cancel()
 			delete(c.subs, msg.AuctionID)
 		}
+	case MsgPing:
+		c.enqueue(pongMessage)
 	default:
+		// Not a close: a client newer than this server must keep its socket.
 		c.sendError("", ErrCodeBadRequest, "unknown message type")
 	}
 }
+
+var pongMessage = mustJSON(ServerMessage{Type: MsgPong})
 
 // maxAuctionID bounds the auction ids a client may send (and get echoed back).
 const maxAuctionID = 64

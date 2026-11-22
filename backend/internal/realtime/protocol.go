@@ -10,11 +10,15 @@ import "auc/backend/internal/httpapi/dto"
 const (
 	MsgSubscribe   = "subscribe"
 	MsgUnsubscribe = "unsubscribe"
+	// MsgPing asks for a pong: an app-level liveness probe the page can see (the server's
+	// heartbeat is a protocol ping it cannot). Counts against the message rate.
+	MsgPing = "ping"
 )
 
 // Server → client message types.
 const (
 	MsgHello    = "hello"
+	MsgPong     = "pong"     // the answer to a ping
 	MsgSnapshot = "snapshot" // the full state at seq; follows a subscribe without a usable afterSeq
 	MsgEvents   = "events"   // the events of one commit batch, consecutive seqs
 	MsgError    = "error"

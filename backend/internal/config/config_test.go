@@ -258,8 +258,12 @@ func TestLoadRefusesBadShutdownOriginsAndPoolSize(t *testing.T) {
 			t.Errorf("origin %q accepted: %v", o, err)
 		}
 	}
-	cfg, err := load(lookupFrom(map[string]string{"SHUTDOWN_TIMEOUT": "10s", "DRAIN_DELAY": "3s", "DB_MAX_CONNS": "2"}))
-	if err != nil || cfg.DBMaxConns != 2 || cfg.DrainDelay != 3*time.Second {
+	// Follow-up 8: below the minimum a Twitch job cannot get its second connection.
+	if _, err := load(lookupFrom(map[string]string{"DB_MAX_CONNS": "3"})); err == nil || !strings.Contains(err.Error(), "DB_MAX_CONNS") {
+		t.Errorf("DB_MAX_CONNS=3: err = %v", err)
+	}
+	cfg, err := load(lookupFrom(map[string]string{"SHUTDOWN_TIMEOUT": "10s", "DRAIN_DELAY": "3s", "DB_MAX_CONNS": "4"}))
+	if err != nil || cfg.DBMaxConns != 4 || cfg.DrainDelay != 3*time.Second {
 		t.Fatalf("valid values: %+v, %v", cfg, err)
 	}
 }

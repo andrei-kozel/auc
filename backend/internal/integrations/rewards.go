@@ -557,6 +557,7 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 			if errors.Is(err, twitch.ErrNotFound) {
 				old := r.TwitchID
 				all = slices.DeleteFunc(all, func(t twitch.Reward) bool { return t.ID == old })
+				slots++ // it no longer counts against the limit
 				delete(wantTitle, old)
 				if err := gone(r); err != nil {
 					return false, err

@@ -51,6 +51,11 @@ const (
 // DefaultDBMaxConns is the pool size per process (DB_MAX_CONNS).
 const DefaultDBMaxConns = 20
 
+// MinDBMaxConns is the smallest DB_MAX_CONNS: a twitch.* job or a disconnect holds two pooled
+// connections at once (its advisory lock's and a query's or the token lock's), and River and
+// the HTTP handlers need one each beside it. A pool of 1 would stall them until they time out.
+const MinDBMaxConns = 4
+
 // DefaultTwitchIssuer is Twitch's OpenID Connect issuer.
 const DefaultTwitchIssuer = "https://id.twitch.tv/oauth2"
 
@@ -233,8 +238,9 @@ func load(lookup lookupFunc) (Config, error) {
 	// Checked before the int32 conversion, so a huge value cannot wrap to a valid one.
 	// 20 since M3: the inbox and twitch job queues, the webhook and the engine share it
 	// (each sized from it: inbox workers half, twitch a fifth, webhook in-flight half).
-	if n := e.int("DB_MAX_CONNS", DefaultDBMaxConns); n <= 0 || n > math.MaxInt32 {
-		e.fail("DB_MAX_CONNS", fmt.Errorf("must be between 1 and %d", math.MaxInt32))
+	// At least MinDBMaxConns: a Twitch job or disconnect holds two at once.
+	if n := e.int("DB_MAX_CONNS", DefaultDBMaxConns); n < MinDBMaxConns || n > math.MaxInt32 {
+		e.fail("DB_MAX_CONNS", fmt.Errorf("must be between %d and %d", MinDBMaxConns, math.MaxInt32))
 	} else {
 		cfg.DBMaxConns = int32(n)
 	}

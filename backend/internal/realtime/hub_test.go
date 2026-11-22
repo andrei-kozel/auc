@@ -788,3 +788,22 @@ func TestUnansweredPingsCloseTheSocket(t *testing.T) {
 		return len(f.hub.conns) == 0
 	})
 }
+
+// An app-level ping gets a pong (m1-design §6.1 follow-up); an unknown type still gets
+// error{bad_request} and keeps the socket open.
+func TestPingPongAndUnknownTypesKeepTheSocket(t *testing.T) {
+	f := newFixture(t, Options{}, nil)
+	c := f.mustDial(t, "u1")
+	send(t, c, ClientMessage{Type: MsgPing})
+	if m := read(t, c); m.Type != MsgPong {
+		t.Fatalf("got %+v, want pong", m)
+	}
+	send(t, c, ClientMessage{Type: "from-the-future"})
+	if m := read(t, c); m.Type != MsgError || m.Code != ErrCodeBadRequest {
+		t.Fatalf("got %+v, want error bad_request", m)
+	}
+	send(t, c, ClientMessage{Type: MsgPing})
+	if m := read(t, c); m.Type != MsgPong {
+		t.Fatalf("after an unknown type: %+v, want pong", m)
+	}
+}

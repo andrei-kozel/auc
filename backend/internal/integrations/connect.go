@@ -125,6 +125,10 @@ func redirectResult(w http.ResponseWriter, r *http.Request, returnTo, errCode st
 	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
+// callbackBudget is the callback's write deadline: three Twitch calls of up to 10 s, the
+// lock wait (5 s), disconnectBudget, the store (5 s) and a revoke (10 s), with some margin.
+var callbackBudget = 3*10*time.Second + 5*time.Second + disconnectBudget + 5*time.Second + 10*time.Second + 5*time.Second
+
 // Callback handles GET /api/v1/integrations/twitch/callback (m3-design §5.2). Codes, tokens
 // and the query string are never logged.
 func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +138,10 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
 	}
+	// Up to three Twitch calls, then for a channel switch the lock wait, the bounded cleanup
+	// of the old channel and the store, or the revoke of a refused grant: well past the
+	// server's write timeout, and the redirect must still reach the browser.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(callbackBudget))
 	st, stErr := s.readConnectState(r, u.ID)
 	returnTo := defaultReturnTo
 	if stErr == nil {
@@ -262,6 +270,7 @@ func (s *Service) completeConnect(ctx context.Context, userID, code, verifier st
 		ok, err := s.withConnLock(ctx, prev.ID, 5*time.Second, func() error {
 			cur, err := s.connByID(ctx, s.opts.Pool, prev.ID)
 			var left []string
+			cleaned := false
 			switch {
 			case errors.Is(err, errNoConnection): // disconnected meanwhile: a first connect
 			case err != nil:
@@ -270,10 +279,14 @@ func (s *Service) completeConnect(ctx context.Context, userID, code, verifier st
 				tw, cancel := context.WithTimeout(context.WithoutCancel(ctx), disconnectBudget)
 				left = s.disconnectTwitch(tw, cur)
 				cancel()
+				cleaned = cur.hasTokens()
 			}
 			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			storeErr = s.storeConnection(sctx, userID, v, tok, left)
+			if storeErr != nil && cleaned {
+				s.dropRevokedGrant(context.WithoutCancel(ctx), prev.ID)
+			}
 			return nil
 		})
 		if err == nil && !ok {
@@ -294,6 +307,24 @@ func (s *Service) completeConnect(ctx context.Context, userID, code, verifier st
 	}
 	// The grant this one replaced is not revoked (see above); it expires unused.
 	return ""
+}
+
+// dropRevokedGrant marks a connection needs_reauth after a channel switch cleaned its old
+// channel up on Twitch (grant revoked, rewards hidden, subscriptions deleted) but could not
+// store the new one: the row must not go on showing the revoked grant as working (review
+// follow-up 12). The rows of what Twitch kept stay, so the next switch or disconnect retries
+// them.
+func (s *Service) dropRevokedGrant(ctx context.Context, connID string) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cur, err := s.connByID(ctx, s.opts.Pool, connID)
+	if err == nil {
+		// Guarded by the pair disconnectTwitch revoked (it re-read it at the end).
+		err = s.needsReauthIf(ctx, connID, codeTokenRevoked, cur.RefreshToken)
+	}
+	if err != nil && !errors.Is(err, errNoConnection) {
+		s.opts.Logger.ErrorContext(ctx, "twitch connect: mark the old channel needs_reauth", "err", err)
+	}
 }
 
 // isTwitchLogin reports whether twitchID is one of the Twitch accounts the user logs in

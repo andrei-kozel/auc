@@ -203,7 +203,8 @@ func (h *Handler) Disconnect(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.As(err, &open):
 		httpx.WriteJSON(w, http.StatusConflict, dto.ErrorBody{Code: dto.CodeUnsettledRedemptions,
-			Message: "some channel-point redemptions are not settled yet", Count: &n})
+			Message: "some channel-point redemptions are not settled yet", Count: &n,
+			Ended: &open.ended, Live: &open.live, InProgress: &open.inProgress})
 	case errors.Is(err, errBusy):
 		w.Header().Set("Retry-After", "5")
 		httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeBusy, "the Twitch connection is busy; try again")
@@ -214,7 +215,8 @@ func (h *Handler) Disconnect(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type errUnsettled struct{ n int }
+// errUnsettled refuses a disconnect: n open redemptions, split as in dto.ErrorBody.
+type errUnsettled struct{ n, ended, live, inProgress int }
 
 func (e *errUnsettled) Error() string { return "integrations: unsettled redemptions" }
 

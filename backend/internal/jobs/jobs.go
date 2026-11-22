@@ -191,7 +191,8 @@ func twitchWorkers(poolMaxConns int32) int {
 // one process, jobs must not take every connection from HTTP handlers and the auction
 // engine. Half the pool, less one for River's own fetch, completion and maintenance queries,
 // between 1 and 10. (River's LISTEN connection is hijacked out of the pool, so it does not
-// count against DB_MAX_CONNS; a pool of 1 works.)
+// count against DB_MAX_CONNS. config enforces a pool of at least 4: a twitch.* job holds two
+// connections at once.)
 func maxWorkers(poolMaxConns int32) int {
 	return min(10, max(1, int(poolMaxConns)/2-1))
 }

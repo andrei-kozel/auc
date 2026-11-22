@@ -25,6 +25,10 @@ export interface ApiErrorDetails {
   limit?: string
   /** queue_not_empty: how many bids are still waiting. */
   count?: number
+  /** unsettled_redemptions: `count` split into ended auctions, the live auction, in progress. */
+  ended?: number
+  live?: number
+  inProgress?: number
 }
 
 /**
@@ -38,6 +42,9 @@ export class ApiError extends Error {
   readonly auctionId?: string
   readonly limit?: string
   readonly count?: number
+  readonly ended?: number
+  readonly live?: number
+  readonly inProgress?: number
 
   constructor(
     /** HTTP status; 0 when there was no response. */
@@ -54,6 +61,9 @@ export class ApiError extends Error {
     if (details.auctionId !== undefined) this.auctionId = details.auctionId
     if (details.limit !== undefined) this.limit = details.limit
     if (details.count !== undefined) this.count = details.count
+    if (details.ended !== undefined) this.ended = details.ended
+    if (details.live !== undefined) this.live = details.live
+    if (details.inProgress !== undefined) this.inProgress = details.inProgress
   }
 }
 
@@ -119,6 +129,9 @@ function detailsOf(body: ErrorBodyWithDetails): ApiErrorDetails {
   if (typeof body.auctionId === 'string' && body.auctionId) details.auctionId = body.auctionId
   if (typeof body.limit === 'string' && body.limit) details.limit = body.limit
   if (typeof body.count === 'number') details.count = body.count
+  if (typeof body.ended === 'number') details.ended = body.ended
+  if (typeof body.live === 'number') details.live = body.live
+  if (typeof body.inProgress === 'number') details.inProgress = body.inProgress
   return details
 }
 
