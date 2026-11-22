@@ -29,15 +29,29 @@ type envelope struct {
 	names              map[string]string // participants resolved for this command
 	reply              chan reply        // nil for system commands
 	system             bool
+	// inboxID is set for a delivery (Deliver): the inbox row the command consumes. A row the
+	// auction consumed before is answered as a duplicate, without deciding (m3-design §4.2).
+	inboxID string
+	// post runs on the state after the command's events (in the actor goroutine); its error
+	// is the answer once the batch is committed (SubmitIntegration's ErrStillCounted).
+	post func(*auction.Auction) error
 
 	res      reply // filled while the batch runs
+	postErr  error // post's answer, given once the batch is committed
 	dup      *envelope
 	fromIdem bool // res came from the idempotency map: not stored again (M1 review H4.2)
 }
 
+// metered reports whether the envelope counts in auc_commands_total: client commands, not
+// the system's timer or the integration's deliveries and cancellations (m3-design §4.4).
+func (env *envelope) metered() bool {
+	return !env.system && env.actor.Kind != auction.ActorIntegration
+}
+
 type reply struct {
-	res dto.CommandResult
-	err error
+	res       dto.CommandResult
+	err       error
+	duplicate bool // a delivery of an inbox row the auction consumed before (res.Seq = its seq)
 }
 
 type subscription struct {
@@ -74,13 +88,16 @@ type actor struct {
 	tail         *tail
 	idem         *idem
 	rules        auction.TimerRules
-	wheel        auction.WheelRules // read at spin time and recorded in the spin
-	rulesVersion int                // settings version of rules and wheel; older changes are ignored
+	wheel        auction.WheelRules  // read at spin time and recorded in the spin
+	intake       auction.IntakeRules // what happens to incoming paid bids (M3)
+	rulesVersion int                 // settings version of the rules; older changes are ignored
 	subs         map[*subscription]struct{}
-	heavy        *rate.Limiter // lots.clear / lots.replace per auction
-	undo         *rate.Limiter // undo per auction
-	spin         *rate.Limiter // wheel.spin per auction
-	undoCredits  int           // one per successful heavy command, for when undo is empty
+	heavy        *rate.Limiter    // lots.clear / lots.replace per auction
+	undo         *rate.Limiter    // undo per auction
+	spin         *rate.Limiter    // wheel.spin per auction
+	undoCredits  int              // one per successful heavy command, for when undo is empty
+	inbox        map[string]int64 // inbox rows this auction consumed → seq of their BidQueued
+	open         bool             // live with a running timer, as last told to OnAuctionOpen
 
 	mailbox chan *envelope
 	ctl     chan func(*actor)
@@ -180,6 +197,8 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		e.logger.Warn("engine: lease expired while loading", "auction", id, "epoch", epoch)
 		return nil, errNotOwner
 	}
+	// Intake rules arrive with SettingsChanged until settings.IntakeRules (B) is on this
+	// branch; then: a.intake = settings.IntakeRules(sett).
 	a.rules, a.wheel, a.rulesVersion = settings.TimerRules(sett), settings.WheelRules(sett), sett.Version
 	a.lastCommand = e.opts.Now()
 	e.logger.Info("auction actor started", "auction", id, "epoch", epoch, "seq", a.state.Seq)
@@ -216,7 +235,7 @@ func (e *Engine) renewWhileLoading(ctx context.Context, id string, epoch int64) 
 // applyRules takes timer and wheel rules of a settings version newer than the current one.
 func (a *actor) applyRules(r versionedRules) {
 	if r.version > a.rulesVersion {
-		a.rules, a.wheel, a.rulesVersion = r.rules, r.wheel, r.version
+		a.rules, a.wheel, a.intake, a.rulesVersion = r.rules, r.wheel, r.intake, r.version
 	}
 }
 
@@ -301,7 +320,11 @@ func (a *actor) load(ctx context.Context) error {
 			m.seed(cmp.Or(se.UserID, groupUser, a.streamerID), se.ClientCmdID, se.Event.Seq, se.Event.At)
 		}
 	}
-	a.state, a.view, a.diff, a.tail, a.idem = state, v, d, t, m
+	consumed, err := e.st.consumedInbox(ctx, a.id)
+	if err != nil {
+		return err
+	}
+	a.state, a.view, a.diff, a.tail, a.idem, a.inbox = state, v, d, t, m, consumed
 	if state.Status != auction.StatusLive {
 		return errEnded // the state is set: a reload publishes the final one
 	}
@@ -322,6 +345,7 @@ func (a *actor) run() {
 	defer a.exit()
 	a.checkRules()
 	a.armTimer()
+	a.signalOpen(true)
 	idle := time.NewTicker(a.e.opts.IdleCheck)
 	defer idle.Stop()
 	for a.stop == stopNone {
@@ -468,7 +492,9 @@ fill:
 		spentCredits, earnedCredits = 0, 0
 		for _, env := range envs {
 			a.answer(env, reply{err: err})
-			e.m.command(err)
+			if env.metered() {
+				e.m.command(err)
+			}
 		}
 		if a.state.Timer.State == auction.TimerRunning {
 			a.timer.Reset(time.Second) // retry a pending expiry later, never in a tight loop
@@ -500,8 +526,11 @@ fill:
 		saveLots []auction.SavedLot
 		resets   []bool
 		ended    bool
+		consumed []consumedRow
+		settle   []redemptionWrite
 	)
 	inBatch := map[idemKey]*envelope{}
+	inboxInBatch := map[string]int64{} // inbox rows delivered earlier in this batch
 	for _, env := range envs {
 		if env.clientCmdID != "" {
 			if hit, ok := a.idem.get(env.userID, env.clientCmdID, now); ok {
@@ -521,6 +550,16 @@ fill:
 			env.res = reply{err: endedError()}
 			continue
 		}
+		if env.inboxID != "" {
+			seq, seen := a.inbox[env.inboxID]
+			if !seen {
+				seq, seen = inboxInBatch[env.inboxID]
+			}
+			if seen {
+				env.res = reply{res: dto.CommandResult{Seq: seq, FirstSeq: seq}, duplicate: true}
+				continue
+			}
+		}
 		for id, nick := range env.names {
 			if _, known := a.view.names[id]; !known {
 				a.view.names[id] = nick
@@ -538,7 +577,7 @@ fill:
 		d, err := auction.DecideCommand(a.state, env.cmd, auction.DecideContext{
 			Now: now, Actor: env.actor, Entitlements: e.opts.Entitlements, Rules: a.rules,
 			ActorParticipantID: env.actorParticipantID, Log: log, NewID: e.opts.NewID,
-			Random: e.opts.Random, Wheel: a.wheel,
+			Random: e.opts.Random, Wheel: a.wheel, Intake: a.intake,
 		})
 		if err != nil {
 			if auction.CodeOf(err) == auction.CodeConflict {
@@ -557,10 +596,14 @@ fill:
 			}
 			size += len(datas[i])
 		}
-		wait, ok, tookHeavy := a.allowDecision(env.typ, size, needCredit, &spentCredits)
-		if !ok {
-			env.res = reply{err: &RateLimitedError{RetryAfter: wait}}
-			continue
+		// Deliveries are never rate limited (m3-design §4.2): a payment must not wait.
+		var tookHeavy bool
+		if env.inboxID == "" {
+			wait, ok, tookHeavy = a.allowDecision(env.typ, size, needCredit, &spentCredits)
+			if !ok {
+				env.res = reply{err: &RateLimitedError{RetryAfter: wait}}
+				continue
+			}
 		}
 		for _, t := range d.Texts {
 			a.view.texts[t.BidID] = t.Message
@@ -593,6 +636,16 @@ fill:
 			log = append(log, ev)
 			ended = ended || auction.IsFinal(ev.Type)
 		}
+		if env.post != nil {
+			env.postErr = env.post(&a.state)
+		}
+		if env.inboxID != "" && len(d.Events) > 0 {
+			consumed = append(consumed, consumedRow{ID: env.inboxID, Seq: d.Events[0].Seq})
+			inboxInBatch[env.inboxID] = d.Events[0].Seq
+		}
+		for _, r := range d.Redemptions {
+			settle = append(settle, redemptionWrite{InboxID: r.InboxID, Status: r.Status, UserID: env.userID})
+		}
 		env.res = reply{res: dto.CommandResult{Seq: a.state.Seq}}
 		if len(d.Events) > 0 {
 			env.res.res.FirstSeq = d.Events[0].Seq
@@ -608,10 +661,12 @@ fill:
 		}
 	}
 
-	if len(stored) > 0 {
+	// A batch with no events but redemption statuses (a refund of bids already gone) still
+	// commits (m3-design §4.3).
+	if len(stored) > 0 || len(settle) > 0 {
 		cb := commitBatch{
 			AuctionID: a.id, StreamerID: a.streamerID, Instance: e.opts.InstanceID, Epoch: a.epoch,
-			Events: stored, Texts: texts,
+			Events: stored, Texts: texts, Consumed: consumed, Redemptions: settle,
 		}
 		if after := auction.SummaryOf(a.state); !after.Equal(summaryBefore) {
 			cb.Summary = &after
@@ -635,7 +690,14 @@ fill:
 			a.stop = stopFenced
 			return
 		case err != nil:
-			e.logger.Error("engine: commit failed; reloading", "auction", a.id, "err", err)
+			if errors.Is(err, errInboxConflict) {
+				// A stale or repeated delivery raced a consumed row: nothing was written; the
+				// caller's retry finds the row's new state (m3-design §4.3).
+				e.m.inboxConflicts.Inc()
+				e.logger.Warn("engine: inbox row already consumed; batch rolled back", "auction", a.id)
+			} else {
+				e.logger.Error("engine: commit failed; reloading", "auction", a.id, "err", err)
+			}
 			a.dirty = true
 			fail(ErrUnavailable)
 			if !a.reload() {
@@ -651,6 +713,12 @@ fill:
 			return
 		}
 		a.undoCredits = min(a.undoCredits+earnedCredits, e.opts.HeavyBurst)
+		for _, c := range consumed {
+			a.inbox[c.ID] = c.Seq
+		}
+		if len(settle) > 0 {
+			e.notify.redemptions(a.streamerID)
+		}
 		for i, se := range stored {
 			if se.Event.Type == auction.EventWheelSpun {
 				e.m.spins.Inc()
@@ -669,7 +737,11 @@ fill:
 	if ended {
 		a.e.auctionChanged(a.streamerID, a.id, auction.StatusEnded)
 	}
+	a.signalOpen(false)
 	for _, env := range envs {
+		if env.res.err == nil && env.postErr != nil {
+			env.res.err = env.postErr
+		}
 		if env.dup != nil {
 			env.res = env.dup.res
 		} else if env.clientCmdID != "" && !env.fromIdem {
@@ -678,7 +750,7 @@ fill:
 			a.idem.put(env.userID, env.clientCmdID, idemEntry{result: env.res.res, err: env.res.err, at: now})
 		}
 		a.answer(env, env.res)
-		if !env.system {
+		if env.metered() {
 			e.m.command(env.res.err)
 		}
 	}
@@ -689,6 +761,17 @@ fill:
 	}
 	a.armTimer()
 	a.maybeSnapshot()
+}
+
+// signalOpen tells OnAuctionOpen whether the auction is open for redemptions (live with a
+// running timer) when that changed since the last call, or always with force (activation).
+func (a *actor) signalOpen(force bool) {
+	open := a.state.Status == auction.StatusLive && a.state.Timer.State == auction.TimerRunning
+	if open == a.open && !force {
+		return
+	}
+	a.open = open
+	a.e.notify.open(a.streamerID, a.id, open)
 }
 
 // reload rebuilds the state from the database after a failed commit. If the commit that

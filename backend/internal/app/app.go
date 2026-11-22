@@ -25,6 +25,8 @@ import (
 	"auc/backend/internal/engine"
 	"auc/backend/internal/httpapi"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/ingest"
+	"auc/backend/internal/integrations"
 	"auc/backend/internal/jobs"
 	"auc/backend/internal/migrations"
 	"auc/backend/internal/platform/crypto"
@@ -48,6 +50,11 @@ type App struct {
 	hub    *realtime.Hub
 	engine *engine.Engine
 	worker *river.Client[pgx.Tx]
+	// river inserts jobs: the worker client with the worker role, else an insert-only one.
+	river *river.Client[pgx.Tx]
+
+	integrations *integrations.Service
+	ingest       *ingest.Service
 	// startWorker starts the worker (worker.Start); a seam for tests.
 	startWorker func(context.Context) error
 	servers     []*namedServer
@@ -108,25 +115,53 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	bgCtx, bgCancel := context.WithCancel(context.WithoutCancel(ctx))
 	a.bgCancel = bgCancel
 
+	// Twitch channel points (M3): the integration (connections, rewards, Twitch API) and the
+	// inbox. Both are needed by the api role (webhook, routes) and the worker role (jobs).
+	if err := a.buildIntegrations(keyring); err != nil {
+		a.closeAll()
+		return nil, err
+	}
+
+	// The River client exists before the API: handlers insert jobs in their own transactions
+	// (the webhook's inbox insert, m3-design §6.3). Workers start only in Serve, after the
+	// API has filled in what they need.
+	if cfg.Has(config.RoleWorker) {
+		w, err := jobs.NewWorkerClient(jobs.Deps{Pool: pool, Logger: logger, AuthStore: authStore,
+			WheelStore: wheel.NewStore(pool, wheel.Options{}),
+			// Inbox delivery needs the engine, which only the api role builds.
+			Inbox:    cfg.Has(config.RoleAPI),
+			Register: []func(*river.Workers){a.ingest.AddWorkers, a.integrations.AddWorkers},
+			Periodic: append(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs()...),
+		})
+		if err != nil {
+			a.closeAll()
+			return nil, err
+		}
+		a.worker, a.river = w, w
+		a.startWorker = w.Start
+	} else {
+		c, err := jobs.NewInsertClient(pool, logger)
+		if err != nil {
+			a.closeAll()
+			return nil, err
+		}
+		a.river = c
+	}
+	a.ingest.SetJobs(a.river)
+	a.integrations.SetJobs(a.river)
+	go a.ingest.Run(bgCtx)
+	go a.integrations.Run(bgCtx)
+
 	if cfg.Has(config.RoleAPI) {
 		if err := a.buildAPI(bgCtx, authStore, keyring); err != nil {
 			a.closeAll()
 			return nil, err
 		}
 	}
-	if cfg.Has(config.RoleWorker) {
-		w, err := jobs.NewWorkerClient(jobs.Deps{Pool: pool, Logger: logger, AuthStore: authStore,
-			WheelStore: wheel.NewStore(pool, wheel.Options{})})
-		if err != nil {
-			a.closeAll()
-			return nil, err
-		}
-		a.worker = w
-		a.startWorker = w.Start
-	}
 	if cfg.Has(config.RoleIngest) {
-		// Integration listeners (Twitch EventSub first) arrive with M3 (ADR-0007).
-		logger.Info("ingest role enabled; no integration sources yet")
+		// Twitch delivers by webhook to the api role (ADR-0007 revised); leased socket
+		// listeners arrive with the first socket provider.
+		logger.Info("ingest role enabled; no socket integration sources yet")
 	}
 	if cfg.MetricsAddr != "" {
 		mux := http.NewServeMux()
@@ -161,9 +196,16 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 				h.PublishUser(streamerID, realtime.ServerMessage{Type: realtime.MsgAuction, AuctionID: auctionID, Status: status})
 			}
 		},
+		// Reward binding (m3-design §5.5) and redemption statuses wanted by a commit (§4.3);
+		// neither blocks.
+		OnAuctionOpen: func(streamerID, _ string, open bool) {
+			a.integrations.SetOpen(bgCtx, streamerID, open)
+		},
+		OnRedemptions: a.ingest.RedemptionsWanted,
 	})
 	eng.Start(bgCtx)
 	a.engine = eng
+	a.ingest.SetEngine(eng)
 
 	hub := realtime.NewHub(a.logger,
 		func(r *http.Request) (realtime.Principal, error) {
@@ -227,7 +269,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	settingsHandler := &settings.Handler{
 		Logger: a.logger, Store: settingsStore,
 		OnChange: func(userID string, s dto.Settings) {
-			eng.SettingsChanged(userID, s.Version, settings.TimerRules(s), settings.WheelRules(s))
+			eng.SettingsChanged(userID, s.Version, settings.TimerRules(s), settings.WheelRules(s), settings.IntakeRules(s))
 			hub.PublishUser(userID, realtime.ServerMessage{Type: realtime.MsgSettings, Version: s.Version})
 		},
 	}
@@ -240,17 +282,66 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		})
 	go wheelHandler.Run(bgCtx)
 
+	routeLimits := httpapi.NewRouteLimits()
+	routeLimits.Run(bgCtx)
+	webhook := ingest.NewWebhook(ingest.WebhookOptions{
+		Logger: a.logger, Secrets: cfg.TwitchEventSubSecrets, Ingest: a.ingest, Events: a.integrations,
+	})
+	go webhook.Run(bgCtx)
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Logger: a.logger, Config: cfg, Pool: a.pool, Auth: authHandler, Sessions: sessions,
 		WS: hub, Metrics: a.metrics, Draining: a.draining.Load,
 		PublicLimiter: publicLimiter, APILimiter: apiLimiter,
 		Engine: eng, Saves: saves.NewStore(a.pool, newID), Settings: settingsHandler, Wheel: wheelHandler,
+		Integrations: a.integrations.Handler(), Redemptions: a.ingest.Handlers(), TwitchWebhook: webhook,
+		RouteLimits: routeLimits,
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {
 		internal := httpapi.NewInternalRouter(a.logger, cfg.InternalSecret, a.metrics)
 		a.servers = append(a.servers, &namedServer{name: "internal", srv: newServer(cfg.InternalAddr, internal)})
 	}
+	return nil
+}
+
+// buildIntegrations builds the Twitch integration and the inbox (m3-design §5, §6). The
+// realtime hub they publish to is built later by buildAPI (nil in other roles); they only
+// publish from requests and jobs, which start after New.
+func (a *App) buildIntegrations(keyring *crypto.Keyring) error {
+	cfg := a.cfg
+	publish := func(streamerID string, msg realtime.ServerMessage) {
+		if h := a.hub; h != nil {
+			h.PublishUser(streamerID, msg)
+		}
+	}
+	integ, err := integrations.New(integrations.Options{
+		Pool: a.pool, Logger: a.logger, Keyring: keyring,
+		ClientID: cfg.TwitchClientID, ClientSecret: cfg.TwitchClientSecret,
+		Issuer: cfg.TwitchIssuer, APIURL: cfg.TwitchAPIURL, PKCE: cfg.TwitchPKCE,
+		PublicBaseURL: cfg.PublicBaseURL.String(), SecureCookies: cfg.SecureCookies(),
+		EventSubCallbackURL: cfg.TwitchEventSubCallbackURL, EventSubSecrets: cfg.TwitchEventSubSecrets,
+		OnChange: func(streamerID string, version int) {
+			publish(streamerID, realtime.ServerMessage{Type: realtime.MsgIntegrations, Version: version})
+		},
+	})
+	if err != nil {
+		return err
+	}
+	metrics := ingest.NewMetrics()
+	ing, err := ingest.New(ingest.Options{
+		Pool: a.pool, Logger: a.logger, Directory: integ, Twitch: integ.Redemptions(), Metrics: metrics,
+		OnRedemptions: func(streamerID string) {
+			publish(streamerID, realtime.ServerMessage{Type: realtime.MsgRedemptions})
+		},
+	})
+	if err != nil {
+		return err
+	}
+	integ.SetIngest(ing)
+	a.metrics.Registry.MustRegister(metrics.Collectors()...)
+	a.metrics.Registry.MustRegister(integ.Collectors()...)
+	a.integrations, a.ingest = integ, ing
 	return nil
 }
 

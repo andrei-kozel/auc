@@ -93,9 +93,21 @@ type RenameLot struct {
 	Name  string `json:"name"`
 }
 
-// DeleteLot removes a lot; its paid bids and queue entries go back to the pending queue.
+// PaidChoice says what happens to paid bids a command takes out of the auction (m3-design
+// §2.2): refund them, or remove them without a refund (the payments are accepted). A command
+// that would remove paid bids without it is refused with paid_choice_required.
+type PaidChoice string
+
+const (
+	PaidRefund PaidChoice = "refund" // points returned: redemptions canceled at the provider
+	PaidAccept PaidChoice = "accept" // "remove without refund": points stay spent, redemptions fulfilled
+)
+
+// DeleteLot removes a lot; its queue entries go back to the pending queue, other manual bids
+// are discarded, and its paid bids (whole redemptions) leave as PaidBids says.
 type DeleteLot struct {
-	LotID string `json:"lotId"`
+	LotID    string     `json:"lotId"`
+	PaidBids PaidChoice `json:"paidBids,omitempty"`
 }
 
 // AddCost places a manual bid on a lot ("Add Cost").
@@ -128,8 +140,11 @@ type MergeLots struct {
 	SourceLotIDs []string `json:"sourceLotIds"`
 }
 
-// ClearLots removes every lot ("clear all"); queue bids go back to the queue.
-type ClearLots struct{}
+// ClearLots removes every lot ("clear all"); queue entries go back to the queue, paid bids
+// leave as PaidBids says.
+type ClearLots struct {
+	PaidBids PaidChoice `json:"paidBids,omitempty"`
+}
 
 // ReplaceLots loads a saved or imported lot table, replacing the current one or appending.
 type ReplaceLots struct {
@@ -137,12 +152,15 @@ type ReplaceLots struct {
 	Reason     ReplaceReason `json:"reason" tstype:"'load' | 'import'"`
 	SourceName string        `json:"sourceName,omitempty"`
 	Lots       []SavedLot    `json:"lots"`
+	PaidBids   PaidChoice    `json:"paidBids,omitempty"` // mode replace: what happens to paid bids
 }
 
-// RemoveBid deletes one bid record from a lot.
+// RemoveBid deletes one bid record from a lot; a paid bid leaves with all parts of its
+// redemption, as PaidBids says.
 type RemoveBid struct {
-	LotID string `json:"lotId"`
-	BidID string `json:"bidId"`
+	LotID    string     `json:"lotId"`
+	BidID    string     `json:"bidId"`
+	PaidBids PaidChoice `json:"paidBids,omitempty"`
 }
 
 // AddPendingBid adds a manual entry to the pending queue.
@@ -172,9 +190,10 @@ type SplitBid struct {
 	Parts []SplitPart `json:"parts"`
 }
 
-// DeletePendingBid removes a bid from the pending queue.
+// DeletePendingBid removes a bid from the pending queue; a paid bid leaves as PaidBids says.
 type DeletePendingBid struct {
-	BidID string `json:"bidId"`
+	BidID    string     `json:"bidId"`
+	PaidBids PaidChoice `json:"paidBids,omitempty"`
 }
 
 // StartTimer starts or resumes the timer.

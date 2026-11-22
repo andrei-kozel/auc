@@ -58,27 +58,33 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Wheel is a pointer here so a body without it (a client from before M2) keeps the stored
-	// wheel settings instead of failing validation or resetting them.
+	// The sections added after M1 are pointers here, so a body without one (a client from
+	// before that section existed) keeps the stored section instead of failing validation or
+	// resetting it. The stored version's sections are used: if that is not in.Version, Put
+	// refuses anyway.
 	var body struct {
 		dto.Settings
 		Wheel *dto.WheelSettings `json:"wheel"`
+		Bids  *dto.BidsSettings  `json:"bids"`
 	}
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		httpx.WriteDecodeError(w, err) // 413 for an over-limit body, else 400
 		return
 	}
 	in := body.Settings
-	if body.Wheel != nil {
-		in.Wheel = *body.Wheel
-	} else {
-		// The wheel of the stored version: if that is not in.Version, Put refuses anyway.
+	if body.Wheel == nil || body.Bids == nil {
 		cur, err := h.Store.Get(r.Context(), u.ID)
 		if err != nil {
 			h.unavailable(w, r, "put", err)
 			return
 		}
-		in.Wheel = cur.Wheel
+		in.Wheel, in.Bids = cur.Wheel, cur.Bids
+	}
+	if body.Wheel != nil {
+		in.Wheel = *body.Wheel
+	}
+	if body.Bids != nil {
+		in.Bids = *body.Bids
 	}
 	out, err := h.Store.Put(r.Context(), u.ID, in)
 	var (

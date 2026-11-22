@@ -73,8 +73,15 @@ type Options struct {
 	// every tab of the streamer can follow (the app sends a realtime `auction` message).
 	// It must not block.
 	OnAuctionChange func(streamerID, auctionID, status string)
-	NewID           func() string
-	Now             func() time.Time
+	// OnAuctionOpen is told whether the streamer's auction is open for redemptions (live with
+	// a running timer), after a commit that changed it and after an activation (m3-design
+	// §4.1). It runs off the actor's critical path and must not block.
+	OnAuctionOpen func(streamerID, auctionID string, open bool)
+	// OnRedemptions is told after a commit that asked for redemption statuses
+	// (Decision.Redemptions), so the redemptions job can run. It must not block.
+	OnRedemptions func(streamerID string)
+	NewID         func() string
+	Now           func() time.Time
 	// Random draws wheel tickets and durations: uniform in [0, n). Default
 	// auction.RandomFrom(crypto/rand.Reader); tests inject a seeded one (m2-design W1).
 	Random func(n int64) (int64, error)
@@ -172,13 +179,15 @@ type Engine struct {
 	// selfParticipants caches each user's own manual participant: "streamerID/userID" → id.
 	selfParticipants sync.Map
 
-	hooks hooks // test seams; zero in production
+	hooks  hooks     // test seams; zero in production
+	notify *notifier // OnAuctionOpen and OnRedemptions, off the actors' goroutines
 }
 
 type versionedRules struct {
 	version int
 	rules   auction.TimerRules
 	wheel   auction.WheelRules
+	intake  auction.IntakeRules
 	at      time.Time // when it arrived, for sweepCaches
 }
 
@@ -228,6 +237,7 @@ func New(pool *pgxpool.Pool, logger *slog.Logger, metrics *obs.Metrics, opts Opt
 		rules: map[string]versionedRules{},
 	}
 	e.quitCtx, e.quitCancel = context.WithCancel(context.Background())
+	e.notify = newNotifier(e.opts.OnAuctionOpen, e.opts.OnRedemptions)
 	e.leaseHealthy.Store(true)
 	return e
 }
@@ -352,6 +362,7 @@ func (e *Engine) Drain(ctx context.Context) error {
 	if err := waitGroup(ctx, &e.background); err != nil {
 		return fmt.Errorf("engine: drain: %w", err)
 	}
+	e.notify.close() // after the actors: their last signals are told
 	return nil
 }
 
@@ -368,11 +379,11 @@ func waitGroup(ctx context.Context, wg *sync.WaitGroup) error {
 
 // --- settings -----------------------------------------------------------------------------
 
-// SettingsChanged hands new timer and wheel rules (settings version) to the streamer's live
-// actor. Older versions than the actor already has are ignored; an actor that registers
-// later picks the newest version up when it starts (review finding 8).
-func (e *Engine) SettingsChanged(streamerID string, version int, timer auction.TimerRules, wheel auction.WheelRules) {
-	r := versionedRules{version: version, rules: timer, wheel: wheel, at: time.Now()}
+// SettingsChanged hands new timer, wheel and intake rules (settings version) to the
+// streamer's live actor. Older versions than the actor already has are ignored; an actor that
+// registers later picks the newest version up when it starts (review finding 8).
+func (e *Engine) SettingsChanged(streamerID string, version int, timer auction.TimerRules, wheel auction.WheelRules, intake auction.IntakeRules) {
+	r := versionedRules{version: version, rules: timer, wheel: wheel, intake: intake, at: time.Now()}
 	e.rulesMu.Lock()
 	if cur, ok := e.rules[streamerID]; !ok || version > cur.version {
 		e.rules[streamerID] = r

@@ -76,7 +76,7 @@ func TestSubtractionOverflowIsAConflict(t *testing.T) {
 	if _, err := Decide(s, RemoveBid{LotID: "l", BidID: "m"}, ctx); CodeOf(err) != CodeConflict {
 		t.Errorf("removing -2 from MaxInt64-1: err = %v, want conflict", err)
 	}
-	if _, err := Decide(s, RemoveBid{LotID: "l", BidID: "one"}, ctx); err != nil {
+	if _, err := Decide(s, RemoveBid{LotID: "l", BidID: "one", PaidBids: PaidAccept}, ctx); err != nil {
 		t.Errorf("removing +1 fits: %v", err)
 	}
 	if v, ok := subAmount(math.MaxInt64, -1); ok {
