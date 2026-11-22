@@ -76,10 +76,17 @@ watch(modes, (list) => {
 })
 
 const groupOrder = ['winner', 'first', 'other']
+const rank = (group: string) => {
+  const index = groupOrder.indexOf(group)
+  return index === -1 ? groupOrder.length : index
+}
+/** A group this client does not know (a newer server) reads as "Other lots" (review N4). */
+const groupLabel = (group: string) =>
+  t(`settleRedemptions.groups.${groupOrder.includes(group) ? group : 'other'}`)
 const groups = computed<SettleGroupSummary[]>(() =>
   (preview.value?.groups ?? [])
     .filter((g) => g.count > 0)
-    .sort((a, b) => groupOrder.indexOf(a.group) - groupOrder.indexOf(b.group)),
+    .sort((a, b) => rank(a.group) - rank(b.group)),
 )
 
 function groupLine(group: SettleGroupSummary): string {
@@ -197,7 +204,7 @@ async function settle() {
               class="settle__group a-num"
               :data-test="`settle-group-${group.group}`"
             >
-              <strong>{{ t(`settleRedemptions.groups.${group.group}`) }}</strong>
+              <strong>{{ groupLabel(group.group) }}</strong>
               <span>{{ groupLine(group) }}</span>
               <span v-if="topLine(group)" class="settle__muted">{{ topLine(group) }}</span>
             </li>

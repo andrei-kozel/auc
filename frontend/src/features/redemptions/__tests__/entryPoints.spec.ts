@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
-import { json, mockApi } from '@/__tests__/fetchMock'
+import { json, lastOf, mockApi } from '@/__tests__/fetchMock'
+import { reloadThrottle } from '@/shared/lib/reloader'
 import { mountView } from '@/__tests__/mountView'
 import { disposeStores } from '@/__tests__/pinia'
-import { setRealtimeClient } from '@/shared/api/ws'
+import { emitRedemptions, setRealtimeClient } from '@/shared/api/ws'
 import type { SettlePreview } from '@/shared/api/contract'
 import type { Me } from '@/shared/api/generated/dto'
 import { defaultSettings } from '@/features/settings/store'
@@ -101,5 +102,42 @@ describe('settle entry points (M3-05)', () => {
     expect(settle.open).toBe(true)
     expect(settle.target).toEqual({ auctionId: 'auc-1' })
     wrapper.unmount()
+  })
+
+  it('the history banner follows `redemptions` messages and settling (review M4)', async () => {
+    reloadThrottle.ms = 0
+    const fake = createFakeRealtime()
+    setRealtimeClient(fake)
+    let open = 2
+    mockApi({
+      'GET /api/v1/settings': () => json(200, defaultSettings()),
+      'GET /api/v1/integrations': () => json(200, { items: [] }),
+      'GET /api/v1/auctions/auc-1': () =>
+        json(200, state({ auction: meta({ status: 'ended', endedAt: '2026-11-22T21:00:00Z' }) })),
+      'GET /api/v1/auctions/auc-1/redemptions': () => json(200, preview(open)),
+    })
+    const { wrapper } = await mountView(AuctionResultView, '/history/auc-1', {
+      me,
+      props: { id: 'auc-1' },
+    })
+    await flushPromises()
+    expect(fake.holds).toBe(1) // the socket stays open for the messages
+    expect(wrapper.get('[data-test="result-unsettled"]').text()).toContain('2 channel-point')
+
+    open = 1
+    emitRedemptions()
+    await flushPromises()
+    expect(wrapper.get('[data-test="result-unsettled"]').text()).toContain('1 channel-point')
+
+    // Settled elsewhere: Settle finds nothing, says so, and never opens an empty dialog.
+    open = 0
+    await wrapper.get('[data-test="result-settle"]').trigger('click')
+    await flushPromises()
+    expect(useSettleStore().open).toBe(false)
+    expect(lastOf(useToast().toasts)?.message).toBe('Nothing left to settle in this auction.')
+    expect(wrapper.find('[data-test="result-unsettled"]').exists()).toBe(false)
+    wrapper.unmount()
+    expect(fake.holds).toBe(0)
+    reloadThrottle.ms = 500
   })
 })

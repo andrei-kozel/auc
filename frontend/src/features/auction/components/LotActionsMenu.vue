@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AIconButton, AInput, APopover } from '@/shared/ui'
 import type { Lot } from '@/shared/api/contract'
@@ -22,6 +22,7 @@ const addCost = useCommand()
 const setAmount = useCommand()
 const remove = useCommand()
 const removal = usePaidRemoval(remove)
+const menuButton = ref<InstanceType<typeof AIconButton>>()
 
 const open = ref(false)
 const cost = ref('')
@@ -67,6 +68,11 @@ async function deleteLot(close: () => void) {
   // Channel-point bids in the lot: the paid-bids dialog is the confirmation (M3-05).
   if (paidCountOf(props.lot) > 0) {
     close()
+    // The dialog returns focus to what was focused when it opened: make that this row's menu
+    // button (not the menu item that is going away), so focus recovery of the lot table moves it
+    // to the next row once this one is deleted (review N5).
+    await nextTick()
+    ;(menuButton.value?.$el as HTMLElement | undefined)?.focus()
     await removal.remove(
       'lot.delete',
       { lotId },
@@ -105,6 +111,7 @@ function pick(close: () => void, event: 'bids' | 'merge') {
   >
     <template #trigger="{ toggle, triggerProps }">
       <AIconButton
+        ref="menuButton"
         icon="sliders"
         variant="ghost"
         size="sm"

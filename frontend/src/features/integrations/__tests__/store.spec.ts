@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { disposeStores } from '@/__tests__/pinia'
 import { flushPromises } from '@vue/test-utils'
-import { json, mockApi, noContent } from '@/__tests__/fetchMock'
+import { deferred, json, mockApi, noContent } from '@/__tests__/fetchMock'
+import { reloadThrottle } from '@/shared/lib/reloader'
 import { emitIntegrations, setRealtimeClient } from '@/shared/api/ws'
 import { isApiError } from '@/shared/api/http'
 import { createFakeRealtime } from '@/features/auction/__fixtures__/fakeRealtime'
@@ -11,11 +12,13 @@ import { pillOf, statusOf, twitchErrorText } from '../status'
 import { rewardSet, twitchItem } from '../__fixtures__/integrations'
 
 beforeEach(() => {
+  reloadThrottle.ms = 0
   setActivePinia(createPinia())
   setRealtimeClient(createFakeRealtime())
 })
 
 afterEach(() => {
+  reloadThrottle.ms = 500
   disposeStores()
   setRealtimeClient(undefined)
   vi.unstubAllGlobals()
@@ -74,6 +77,71 @@ describe('integrations store (M3-01, M3-07)', () => {
     await flushPromises()
     expect(store.status).toBe('ready')
     expect(requests).toHaveLength(1)
+  })
+
+  it('a message during a load reloads once more after it (review M2)', async () => {
+    const answers = [deferred<Response>(), deferred<Response>(), deferred<Response>()]
+    let calls = 0
+    mockApi({ 'GET /api/v1/integrations': () => answers[calls++]!.promise })
+    const store = useIntegrationsStore()
+    const first = store.load()
+    emitIntegrations(2) // reconnecting → active, while the first GET is out
+    emitIntegrations(3)
+    answers[0]!.resolve(json(200, { items: [twitchItem({ version: 1, status: 'reconnecting' })] }))
+    await flushPromises()
+    expect(calls).toBe(2)
+    answers[1]!.resolve(json(200, { items: [twitchItem({ version: 3 })] }))
+    await first
+    await flushPromises()
+    expect(calls).toBe(2)
+    expect(store.twitch).toMatchObject({ version: 3, status: 'active' })
+  })
+
+  it('a GET answering after the listening switch saved does not flip it back (review M2)', async () => {
+    const slow = deferred<Response>()
+    let gets = 0
+    mockApi({
+      'GET /api/v1/integrations': () => {
+        gets += 1
+        return gets === 1 ? json(200, { items: [twitchItem()] }) : slow.promise
+      },
+      'PUT /api/v1/integrations/twitch/listening': () =>
+        json(200, twitchItem({ listening: false, status: 'paused', version: 2 })),
+    })
+    const store = useIntegrationsStore()
+    await store.load()
+    const stale = store.load() // started before the switch
+    await store.setListening(false)
+    slow.resolve(json(200, { items: [twitchItem({ listening: true, version: 1 })] }))
+    await stale
+    expect(store.twitch).toMatchObject({ listening: false, status: 'paused', version: 2 })
+  })
+
+  it('a rewards GET answering after a save does not overwrite the saved rows (review L2)', async () => {
+    const slow = deferred<Response>()
+    mockApi({
+      'GET /api/v1/integrations/twitch/rewards': () => slow.promise,
+      'PUT /api/v1/integrations/twitch/rewards': () => json(200, rewardSet({ version: 2 })),
+    })
+    const store = useIntegrationsStore()
+    const stale = store.loadRewards()
+    await store.saveRewards({ ...rewardSet(), rewards: [{ cost: 100, color: '#9147FF' }] })
+    const pending = rewardSet({ version: 1 })
+    pending.rewards = pending.rewards.map((r) => ({ ...r, state: 'pending' }))
+    slow.resolve(json(200, pending))
+    await stale
+    expect(store.rewards?.version).toBe(2)
+    expect(store.rewards?.rewards.every((r) => r.state === 'ok')).toBe(true)
+  })
+
+  it('reset() forgets everything (logout)', async () => {
+    mockApi({ 'GET /api/v1/integrations': () => json(200, { items: [twitchItem()] }) })
+    const store = useIntegrationsStore()
+    await store.load()
+    store.reset()
+    expect(store.status).toBe('idle')
+    expect(store.connected).toBe(false)
+    expect(store.rewards).toBeNull()
   })
 
   it('switches listening with the server answer', async () => {

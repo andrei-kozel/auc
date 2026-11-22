@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, useId } from 'vue'
+import { computed, onBeforeUnmount, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, AModal } from '@/shared/ui'
+import { AButton, AModal, useToast } from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
 import { useSettingsStore } from '@/features/settings/store'
 import { affectedPaid } from '../paidBids'
@@ -34,6 +34,19 @@ const open = computed({
     if (!value && prompt.value) prompts.answer(null)
   },
 })
+
+// The bids it asks about left meanwhile (cancelled on Twitch, removed in another tab): nothing
+// is left to decide, so nothing is sent.
+const toast = useToast()
+watch(
+  () => (prompt.value && prompt.value.serverCount === undefined ? summary.value?.count : undefined),
+  (count, before) => {
+    if (count === 0 && before !== undefined && before > 0 && prompts.prompt) {
+      prompts.answer(null)
+      toast.show({ message: t('paidBids.gone') })
+    }
+  },
+)
 
 // The board went away (another auction, leaving): an open question is cancelled.
 onBeforeUnmount(() => {
@@ -100,7 +113,7 @@ const showRefund = computed(() => {
         <p v-for="line in lines" :key="line">{{ line }}</p>
       </div>
       <div class="paid__warning" role="note">
-        <p v-if="summary?.manualAffected" data-test="paid-whole">{{ t('paidBids.wholeAction') }}</p>
+        <p v-if="summary?.wholeAction" data-test="paid-whole">{{ t('paidBids.wholeAction') }}</p>
         <p data-test="paid-final">{{ t('paidBids.final') }}</p>
       </div>
       <div class="paid__options">

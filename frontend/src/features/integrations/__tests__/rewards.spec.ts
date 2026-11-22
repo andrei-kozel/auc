@@ -26,6 +26,14 @@ describe('reward set rules (M3-02, m3-design §5.4)', () => {
   it('reads costs with group separators and refuses anything else', () => {
     expect(parseCost('1 000')).toBe(1000)
     expect(parseCost('5,000')).toBe(5000)
+    expect(parseCost('1.000.000')).toBe(1_000_000)
+    expect(parseCost('1 000 000')).toBe(1_000_000)
+    // A decimal is refused, never read as a bigger whole number (review N2).
+    expect(parseCost('1.5')).toBeNull()
+    expect(parseCost('1,5')).toBeNull()
+    expect(parseCost('1,50')).toBeNull()
+    expect(parseCost('1,000.5')).toBeNull()
+    expect(parseCost('1,000.000')).toBeNull()
     expect(parseCost('1000000000')).toBe(1_000_000_000)
     expect(parseCost('1000000001')).toBeNull()
     expect(parseCost('0')).toBeNull()
@@ -64,6 +72,13 @@ describe('reward set rules (M3-02, m3-design §5.4)', () => {
     expect(result.rows[a.key]?.cost?.key).toBe('twitchRewards.costDuplicate')
     expect(result.rows[b.key]?.cost?.key).toBe('twitchRewards.costDuplicate')
     expect(validateDraft(draft({ inputRequired: false, prompt: '' })).ok).toBe(true)
+  })
+
+  it('counts the prompt in characters like the server (emoji are one each; review N1)', () => {
+    expect(validateDraft(draft({ prompt: '🎮'.repeat(200) })).prompt).toBeUndefined()
+    expect(validateDraft(draft({ prompt: '🎮'.repeat(201) })).prompt?.key).toBe(
+      'twitchRewards.tooLong',
+    )
   })
 
   it('needs at least one and at most 20 rewards', () => {
