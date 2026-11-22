@@ -185,6 +185,9 @@ func (a *Auction) apply(e Event) error {
 		w := p.Winner
 		a.Status, a.EndedAt, a.Winner, a.Timer = StatusEnded, e.At, &w, p.TimerTo
 
+	case PaidBidsRemoved:
+		return a.removePaid(p)
+
 	case UndoApplied:
 		// A marker; the inverse changes are separate events.
 
@@ -421,6 +424,61 @@ func (a *Auction) unmerge(p LotsMerged) error {
 		a.Lots = slices.Insert(a.Lots, clamp(src.Index, len(a.Lots)), lot)
 		a.NextLotNumber = max(a.NextLotNumber, lot.Number+1)
 	}
+	return nil
+}
+
+// removePaid takes the records of p out in order, each verified at its index in its list as
+// it is at that moment (m3-design §2.3).
+func (a *Auction) removePaid(p PaidBidsRemoved) error {
+	type list struct {
+		bids    *[]Bid
+		lot     *Lot
+		pos     []int // original positions still in the list, in list order
+		removed map[int]bool
+	}
+	lists := map[string]*list{}
+	n := 0
+	for _, r := range p.Redemptions {
+		for _, rb := range r.Removed {
+			l := lists[rb.LotID]
+			if l == nil {
+				bids, lot, err := a.list(rb.LotID)
+				if err != nil {
+					return err
+				}
+				l = &list{bids: bids, lot: lot, pos: make([]int, len(*bids)), removed: map[int]bool{}}
+				for i := range l.pos {
+					l.pos[i] = i
+				}
+				lists[rb.LotID] = l
+			}
+			if rb.Index < 0 || rb.Index >= len(l.pos) || (*l.bids)[l.pos[rb.Index]].ID != rb.Bid.ID {
+				return errorf(CodeConflict, "bid %s is not at %s[%d]", rb.Bid.ID, whereName(rb.LotID), rb.Index)
+			}
+			orig := l.pos[rb.Index]
+			if l.lot != nil {
+				if err := l.lot.subTotal((*l.bids)[orig].Amount); err != nil {
+					return err
+				}
+			}
+			l.removed[orig] = true
+			l.pos = slices.Delete(l.pos, rb.Index, rb.Index+1)
+			n++
+		}
+	}
+	for _, l := range lists {
+		kept := make([]Bid, 0, len(l.pos))
+		for i, b := range *l.bids {
+			if !l.removed[i] {
+				kept = append(kept, b)
+			}
+		}
+		*l.bids = kept
+		if l.lot != nil && l.lot.Total < 0 {
+			return errorf(CodeConflict, "removing paid bids would make lot %s negative", l.lot.ID)
+		}
+	}
+	a.BidCount -= n
 	return nil
 }
 

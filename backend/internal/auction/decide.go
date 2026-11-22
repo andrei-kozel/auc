@@ -10,10 +10,11 @@ type DecideContext struct {
 	Now                time.Time
 	Actor              Actor
 	Entitlements       Entitlements
-	Rules              TimerRules // the streamer's timer settings
-	Wheel              WheelRules // the streamer's wheel settings (zero value = defaults)
-	ActorParticipantID string     // manual participant of Actor ("user:<id>"), for manual bids
-	Log                []Event    // in-memory tail in seq order (read-only), used by undo
+	Rules              TimerRules  // the streamer's timer settings
+	Wheel              WheelRules  // the streamer's wheel settings (zero value = defaults)
+	Intake             IntakeRules // the streamer's rules for incoming paid bids (zero value = never/message)
+	ActorParticipantID string      // manual participant of Actor ("user:<id>"), for manual bids
+	Log                []Event     // in-memory tail in seq order (read-only), used by undo
 	NewID              func() string
 	// Random returns a uniform value in [0, n) (see RandomFrom). Only wheel.spin calls it,
 	// after every check passed; what it drew is recorded in the event, never re-drawn.
@@ -50,6 +51,9 @@ type Decision struct {
 	Events   []Event
 	Texts    []BidText  // to bid_texts in the same transaction
 	Autosave []SavedLot // non-nil: overwrite the streamer's autosave slot in the same tx
+	// Redemptions are the inbox rows whose provider status the commit asks for (refund →
+	// canceled, remove without refund → fulfilled), written in the same tx (m3-design §4.3).
+	Redemptions []RedemptionRequest
 }
 
 // DecideCommand validates cmd against s and returns what it produces, with events numbered
@@ -194,6 +198,9 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 		return decideWheelSpin(s, c, ctx)
 	case WheelConfirm:
 		return decideWheelConfirm(s, c, ctx)
+	// paid bids (M3)
+	case receiveBid, refundBids, twitchCanceled:
+		return nil, errorf(CodeInvalid, "not implemented")
 
 	// inverses (undo only)
 	case restoreLot:

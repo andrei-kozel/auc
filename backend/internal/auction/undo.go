@@ -17,6 +17,9 @@ func Invert(e Event) ([]Command, error) {
 	case LotRenamed:
 		return []Command{RenameLot{LotID: p.LotID, Name: p.From}}, nil
 	case LotDeleted:
+		if p.PaidRemoved {
+			return nil, errorf(CodeNotInvertible, "%s that removed paid bids cannot be undone", e.Type)
+		}
 		return []Command{restoreLot{Lot: p.Lot, Index: p.Index, Returned: p.ReturnedBidIDs}}, nil
 	case LotPinned:
 		return []Command{PinLot{LotID: p.LotID, Pinned: p.From}}, nil
@@ -51,6 +54,9 @@ func Invert(e Event) ([]Command, error) {
 	case LotsMerged:
 		return []Command{unmerge{Merge: p}}, nil
 	case LotsReplaced:
+		if p.PaidRemoved {
+			return nil, errorf(CodeNotInvertible, "%s that removed paid bids cannot be undone", e.Type)
+		}
 		ids := make([]string, len(p.Added))
 		for i, l := range p.Added {
 			ids[i] = l.ID
