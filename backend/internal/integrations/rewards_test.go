@@ -520,3 +520,111 @@ func TestRateLimits(t *testing.T) {
 		}
 	}
 }
+
+// Never delete a reward Twitch still has UNFULFILLED redemptions of, even when our inbox has
+// none (review H2): they are ingested and the reward stays retiring, hidden.
+func TestRetireChecksTwitchForOpenRedemptions(t *testing.T) {
+	e := newEnv(t)
+	e.connect()
+	r5000 := e.fakeRewards()["Auction 5000"]
+	missed, err := e.fake.Redeem(twitchtest.RedeemRequest{RewardID: r5000.ID, Force: true, UserInput: "missed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := e.getRewards()
+	if status, got, _ := e.putRewards(write(cur, dto.TwitchRewardSpec{Cost: 100, Color: "#9147FF"})); status != http.StatusOK ||
+		byCost(got.Rewards)[5000].State != rewardRetiring {
+		t.Fatalf("PUT: %d %+v", status, got)
+	}
+	if red, _ := e.fake.Redemption(missed); red.Status != "UNFULFILLED" {
+		t.Fatalf("missed redemption is %s", red.Status)
+	}
+	if r, ok := e.fakeRewards()["Auction 5000"]; !ok || r.IsEnabled {
+		t.Fatalf("reward: %+v %v", r, ok)
+	}
+	if _, ok := e.ingest.inserted[missed]; !ok {
+		t.Fatal("missed redemption not ingested")
+	}
+	// Settled on Twitch (refunded by the inbox): the next pass deletes the reward.
+	if err := e.fake.SetRedemptionStatus(missed, "CANCELED"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.ApplyRewards(e.ctx, e.conn().ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.fakeRewards()["Auction 5000"]; ok {
+		t.Fatal("settled retiring reward not deleted")
+	}
+}
+
+// A reward whose last full update was refused still follows the binding and the listening
+// switch (review M2), with one PATCH per reward on a timer change.
+func TestErroredRewardFollowsTheBinding(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	cur := e.getRewards()
+	w := write(cur, dto.TwitchRewardSpec{Cost: 100, Color: "#9147FF"}, dto.TwitchRewardSpec{Cost: 500, Color: "#9147FF"},
+		dto.TwitchRewardSpec{Cost: 1000, Color: "#9147FF"}, dto.TwitchRewardSpec{Cost: 5000, Color: "#9147FF"})
+	w.Prompt = "A new prompt"
+	e.fake.FailNext(http.MethodPatch, "/helix/channel_points/custom_rewards", http.StatusBadRequest, 1)
+	status, got, _ := e.putRewards(w)
+	if status != http.StatusOK || byCost(got.Rewards)[100].ErrorCode != rewardRejected {
+		t.Fatalf("PUT: %+v", got)
+	}
+	if _, err := e.pool.Exec(e.ctx, `UPDATE integration_connections SET open = true WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	patches := e.fake.CountCalls(http.MethodPatch, "/helix/channel_points/custom_rewards")
+	gets := e.fake.CountCalls(http.MethodGet, "/helix/channel_points/custom_rewards")
+	if err := e.svc.ApplyRewards(e.ctx, c.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	for title, r := range e.fakeRewards() {
+		if r.IsPaused {
+			t.Fatalf("%s still paused while open", title)
+		}
+	}
+	if e.fake.CountCalls(http.MethodGet, "/helix/channel_points/custom_rewards") != gets {
+		t.Fatal("the timer change read every reward")
+	}
+	if n := e.fake.CountCalls(http.MethodPatch, "/helix/channel_points/custom_rewards") - patches; n > 4 {
+		t.Fatalf("%d PATCHes", n)
+	}
+	if err := e.svc.SetListening(e.ctx, e.userID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.ApplyRewards(e.ctx, c.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	for title, r := range e.fakeRewards() {
+		if r.IsEnabled {
+			t.Fatalf("%s visible while not listening", title)
+		}
+	}
+}
+
+// PUT /rewards answers within its budget; what is not applied yet is pending and finished by
+// the job (review M4).
+func TestSaveAnswersWithinBudget(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	e.svc.opts.RewardsBudget = time.Millisecond
+	cur := e.getRewards()
+	start := time.Now()
+	status, got, _ := e.putRewards(write(cur, dto.TwitchRewardSpec{Cost: 100, Color: "#9147FF"}, dto.TwitchRewardSpec{Cost: 42, Color: "#9147FF"}))
+	if status != http.StatusOK || byCost(got.Rewards)[42].State != rewardPending {
+		t.Fatalf("PUT: %d %+v", status, got)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("took %s", d)
+	}
+	if e.count(`SELECT count(*) FROM river_job WHERE kind = 'twitch.rewards.apply' AND (args->>'full')::boolean`) == 0 {
+		t.Fatal("no job to finish the save")
+	}
+	if err := e.svc.ApplyRewards(e.ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if r := byCost(e.getRewards().Rewards)[42]; r.State != rewardOK {
+		t.Fatalf("after the job: %+v", r)
+	}
+}

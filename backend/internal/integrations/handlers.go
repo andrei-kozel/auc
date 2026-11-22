@@ -8,8 +8,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"auc/backend/internal/auth"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/platform/db"
 	"auc/backend/internal/platform/httpx"
 )
 
@@ -129,22 +132,30 @@ func (h *Handler) PutListening(w http.ResponseWriter, r *http.Request) {
 func (s *Service) SetListening(ctx context.Context, streamerID string, listening bool) error {
 	var connID, broadcasterID string
 	var version int
-	err := s.opts.Pool.QueryRow(ctx, `UPDATE integration_connections SET listening = $2,
-		status = CASE WHEN $2 AND status = 'paused' THEN 'active'
-		              WHEN NOT $2 AND status = 'active' THEN 'paused' ELSE status END,
-		status_since = CASE WHEN ($2 AND status = 'paused') OR (NOT $2 AND status = 'active') THEN now() ELSE status_since END,
-		version = version + 1, updated_at = now()
-		WHERE streamer_id = $1 AND provider = 'twitch'
-		RETURNING id::text, provider_user_id, version`, streamerID, listening).Scan(&connID, &broadcasterID, &version)
-	if isNoRows(err) {
-		return errNoConnection
-	}
+	// The change and its apply job commit together (a lost job would leave the rewards as
+	// they were until reconcile).
+	err := db.InTx(ctx, s.opts.Pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `UPDATE integration_connections SET listening = $2,
+			status = CASE WHEN $2 AND status = 'paused' THEN 'active'
+			              WHEN NOT $2 AND status = 'active' THEN 'paused' ELSE status END,
+			status_since = CASE WHEN ($2 AND status = 'paused') OR (NOT $2 AND status = 'active') THEN now() ELSE status_since END,
+			version = version + 1, updated_at = now()
+			WHERE streamer_id = $1 AND provider = 'twitch'
+			RETURNING id::text, provider_user_id, version`, streamerID, listening).Scan(&connID, &broadcasterID, &version)
+		if isNoRows(err) {
+			return errNoConnection
+		}
+		if err != nil {
+			return err
+		}
+		return s.enqueueApply(ctx, tx, connID)
+	})
 	if err != nil {
 		return err
 	}
 	s.forgetBroadcaster(broadcasterID)
 	s.notify(streamerID, version)
-	return s.enqueueApply(ctx, nil, connID)
+	return nil
 }
 
 // Check handles POST /api/v1/integrations/twitch/check → 202 (reruns twitch.setup).
@@ -192,6 +203,9 @@ func (h *Handler) Disconnect(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &open):
 		httpx.WriteJSON(w, http.StatusConflict, dto.ErrorBody{Code: dto.CodeUnsettledRedemptions,
 			Message: "some channel-point redemptions are not settled yet", Count: &n})
+	case errors.Is(err, errBusy):
+		w.Header().Set("Retry-After", "5")
+		httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeBusy, "the Twitch connection is busy; try again")
 	case err != nil:
 		h.fail(w, r, err)
 	default:
@@ -256,8 +270,11 @@ func (h *Handler) PutRewards(w http.ResponseWriter, r *http.Request) {
 		set.Rewards = append(set.Rewards, RewardSpec{Cost: sp.Cost, Color: sp.Color})
 	}
 	// The save outlives a client that gives up: the rows are stored before Twitch is called.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), h.svc.opts.RewardsBudget+5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), h.svc.opts.RewardsBudget+3*time.Second)
 	defer cancel()
+	// Rows not reached in the budget are answered as pending; the write deadline still
+	// covers the whole handler should the database be slow.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(h.svc.opts.RewardsBudget + 10*time.Second))
 	err := h.svc.SaveRewards(ctx, u.ID, set)
 	var se *SetError
 	switch {

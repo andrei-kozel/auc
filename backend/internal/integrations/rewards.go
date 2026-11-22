@@ -285,9 +285,11 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 	}
 	if mode&syncFull == 0 {
 		for _, r := range rows {
-			// Anything but a flag change needs the full pass.
-			if r.TwitchID == "" && r.State != rewardMissing && r.State != rewardError || r.State == rewardPending ||
-				r.State == rewardRetiring || r.Enabled == nil || r.Paused == nil {
+			// Only a reward still to be created needs the full pass; flags of every other
+			// reward on Twitch (also errored and retiring ones) are applied directly, so a
+			// timer start is one PATCH per reward. Retiring rewards are deleted by full passes
+			// (save, reconcile).
+			if r.TwitchID == "" && (r.State == rewardPending || r.State == rewardError && r.ErrorCode == rewardUnavailable) {
 				mode |= syncFull
 				break
 			}
@@ -372,8 +374,10 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 		if r.State == rewardRetiring {
 			deleted, err := s.retire(ctx, c, *r, onTwitch, u)
 			if err != nil {
-				if retryable(err) {
-					retry = true
+				if code, again := rewardErrorCode(err); code != "" {
+					// One reward's refusal must not stop the others; it is retried later.
+					s.opts.Logger.WarnContext(ctx, "integrations: retire reward", "code", code, "message", twitch.Message(err))
+					retry = retry || again
 					continue
 				}
 				return err
@@ -423,6 +427,12 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 		}
 		if taken(all, r.Title, r.TwitchID) {
 			s.setRewardError(ctx, r.ID, rewardTitleTaken)
+			r.State = rewardError
+			again, err := s.patchFlags(ctx, c, *r, &t, u)
+			if err != nil {
+				return err
+			}
+			retry = retry || again
 			continue
 		}
 		patch, needed := s.diff(c, *r, t)
@@ -445,6 +455,16 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 			if code, again := rewardErrorCode(err); code != "" {
 				s.setRewardError(ctx, r.ID, code)
 				retry = retry || again
+				if !again {
+					// The rest was refused (e.g. AutoMod on the prompt): the binding still
+					// applies, with a flags-only PATCH.
+					r.State = rewardError
+					fAgain, err := s.patchFlags(ctx, c, *r, &t, u)
+					if err != nil {
+						return err
+					}
+					retry = retry || fAgain
+				}
 				continue
 			}
 			return err
@@ -565,44 +585,20 @@ func (s *Service) diff(c conn, r reward, t twitch.Reward) (twitch.RewardFields, 
 	return p, needed
 }
 
-// applyFlags is the fast path of the binding: PATCH only rewards whose stored flags differ
-// from the desired ones.
+// applyFlags is the fast path of the binding: PATCH the flags of every reward on Twitch
+// whose stored flags differ from the desired ones, whatever its state (a reward whose last
+// full update failed must still follow the timer and the listening switch).
 func (s *Service) applyFlags(ctx context.Context, c conn, rows []reward, u *twitch.User) error {
 	retry := false
 	for _, r := range rows {
-		if r.TwitchID == "" || r.State != rewardOK {
+		if r.TwitchID == "" || r.State == rewardMissing {
 			continue
 		}
-		enabled, paused := desiredFlags(c, r)
-		if r.Enabled != nil && *r.Enabled == enabled && r.Paused != nil && *r.Paused == paused {
-			continue
-		}
-		var p twitch.RewardFields
-		if r.Enabled == nil || *r.Enabled != enabled {
-			p.IsEnabled = twitch.Ptr(enabled)
-		}
-		if r.Paused == nil || *r.Paused != paused {
-			p.IsPaused = twitch.Ptr(paused)
-		}
-		updated, err := u.UpdateCustomReward(ctx, r.TwitchID, p)
+		again, err := s.patchFlags(ctx, c, r, nil, u)
 		if err != nil {
-			if errors.Is(err, twitch.ErrNotFound) {
-				r.TwitchID, r.State, r.ErrorCode = "", rewardMissing, rewardDeletedOnTwitch
-				if err := s.saveReward(ctx, r, nil); err != nil {
-					return err
-				}
-				continue
-			}
-			if code, again := rewardErrorCode(err); code != "" {
-				s.setRewardError(ctx, r.ID, code)
-				retry = retry || again
-				continue
-			}
 			return err
 		}
-		if err := s.saveReward(ctx, r, &updated); err != nil {
-			return err
-		}
+		retry = retry || again
 	}
 	if retry {
 		return errRewardsRetry
@@ -610,38 +606,119 @@ func (s *Service) applyFlags(ctx context.Context, c conn, rows []reward, u *twit
 	return nil
 }
 
-// retire deletes a retiring reward once Twitch has no open redemptions of it (deleting
-// earlier would make Twitch fulfil them); until then it is hidden.
+// patchFlags PATCHes is_enabled/is_paused of one reward to the binding when they differ from
+// seen (as Twitch has them) or, without seen, from the stored flags. It keeps the row's state
+// and error code (only the flags are written). again: retry later.
+func (s *Service) patchFlags(ctx context.Context, c conn, r reward, seen *twitch.Reward, u *twitch.User) (again bool, err error) {
+	enabled, paused := desiredFlags(c, r)
+	curEnabled, curPaused := r.Enabled, r.Paused
+	if seen != nil {
+		curEnabled, curPaused = &seen.IsEnabled, &seen.IsPaused
+	}
+	var p twitch.RewardFields
+	if curEnabled == nil || *curEnabled != enabled {
+		p.IsEnabled = twitch.Ptr(enabled)
+	}
+	if curPaused == nil || *curPaused != paused {
+		p.IsPaused = twitch.Ptr(paused)
+	}
+	if p.IsEnabled == nil && p.IsPaused == nil {
+		return false, nil
+	}
+	updated, err := u.UpdateCustomReward(ctx, r.TwitchID, p)
+	switch {
+	case errors.Is(err, twitch.ErrNotFound):
+		r.TwitchID, r.State, r.ErrorCode = "", rewardMissing, rewardDeletedOnTwitch
+		return false, s.saveReward(ctx, r, nil)
+	case err != nil:
+		code, again := rewardErrorCode(err)
+		if code == "" {
+			return false, err
+		}
+		if r.State != rewardRetiring {
+			s.setRewardError(ctx, r.ID, code)
+		}
+		return again, nil
+	}
+	_, err = s.opts.Pool.Exec(ctx, `UPDATE twitch_rewards SET is_enabled = $2, is_paused = $3, synced_at = now(),
+		updated_at = now() WHERE id = $1`, r.ID, updated.IsEnabled, updated.IsPaused)
+	return false, err
+}
+
+// retire deletes a retiring reward only when nothing of it is UNFULFILLED: deleting a reward
+// makes Twitch fulfil its UNFULFILLED redemptions, so the viewers' points would be spent with
+// no bid (I1). It is hidden first; then our inbox (OpenCount) and Twitch itself must both show
+// no open redemption. Ones Twitch has and we never received are ingested (they are then
+// delivered or refunded like any other) and the reward stays retiring.
 func (s *Service) retire(ctx context.Context, c conn, r reward, onTwitch map[string]twitch.Reward, u *twitch.User) (deleted bool, err error) {
-	open := -1
-	if s.ingest != nil {
-		n, err := s.ingest.OpenCount(ctx, c.ID, r.TwitchID)
+	if t, ok := onTwitch[r.TwitchID]; ok && t.IsEnabled {
+		updated, err := u.UpdateCustomReward(ctx, r.TwitchID, twitch.RewardFields{IsEnabled: twitch.Ptr(false)})
+		if errors.Is(err, twitch.ErrNotFound) {
+			return true, s.deleteRewardRow(ctx, r.ID)
+		}
 		if err != nil {
 			return false, err
 		}
-		open = n
-	}
-	if open == 0 {
-		if err := u.DeleteCustomReward(ctx, r.TwitchID); err != nil && !errors.Is(err, twitch.ErrNotFound) {
-			if code, _ := rewardErrorCode(err); code == rewardNotManageable {
-				return false, s.deleteRewardRow(ctx, r.ID) // not ours to delete: forget it
-			}
+		if err := s.saveReward(ctx, r, &updated); err != nil {
 			return false, err
 		}
-		return true, s.deleteRewardRow(ctx, r.ID)
+	} else if ok {
+		if err := s.saveReward(ctx, r, &t); err != nil {
+			return false, err
+		}
 	}
-	t, ok := onTwitch[r.TwitchID]
-	if ok && !t.IsEnabled {
-		return false, s.saveReward(ctx, r, &t)
+	if s.ingest == nil {
+		return false, nil
 	}
-	updated, err := u.UpdateCustomReward(ctx, r.TwitchID, twitch.RewardFields{IsEnabled: twitch.Ptr(false)})
-	if errors.Is(err, twitch.ErrNotFound) {
-		return true, s.deleteRewardRow(ctx, r.ID)
-	}
-	if err != nil {
+	open, err := s.ingest.OpenCount(ctx, c.ID, r.TwitchID)
+	if err != nil || open > 0 {
 		return false, err
 	}
-	return false, s.saveReward(ctx, r, &updated)
+	settled, err := s.settledOnTwitch(ctx, c, u, r.TwitchID, true)
+	if err != nil || !settled {
+		return false, err
+	}
+	if err := u.DeleteCustomReward(ctx, r.TwitchID); err != nil && !errors.Is(err, twitch.ErrNotFound) {
+		if code, _ := rewardErrorCode(err); code == rewardNotManageable {
+			return false, s.deleteRewardRow(ctx, r.ID) // not ours to delete: forget it
+		}
+		return false, err
+	}
+	return true, s.deleteRewardRow(ctx, r.ID)
+}
+
+// settledOnTwitch reports whether Twitch lists no UNFULFILLED redemption of the reward (a
+// reward that is gone counts as settled). With ingest set, the ones it lists are inserted
+// through Ingest.Insert (idempotent).
+func (s *Service) settledOnTwitch(ctx context.Context, c conn, u *twitch.User, rewardID string, ingest bool) (bool, error) {
+	after, found := "", 0
+	for range 1000 {
+		page, cursor, err := u.ListRedemptions(ctx, rewardID, twitch.StatusUnfulfilled, after)
+		if errors.Is(err, twitch.ErrNotFound) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		found += len(page)
+		if !ingest || s.ingest == nil {
+			break
+		}
+		for _, red := range page {
+			raw, _ := json.Marshal(red)
+			if _, err := s.ingest.Insert(ctx, c.public(), red.Event(), raw); err != nil {
+				return false, err
+			}
+		}
+		if cursor == "" || len(page) == 0 {
+			break
+		}
+		after = cursor
+	}
+	if found > 0 {
+		s.opts.Logger.InfoContext(ctx, "twitch reward has unfulfilled redemptions; kept", "connection_id", c.ID, "count", found)
+	}
+	return found == 0, nil
 }
 
 func boolRank(b bool) int {

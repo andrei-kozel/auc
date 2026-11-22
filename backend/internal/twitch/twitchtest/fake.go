@@ -318,7 +318,8 @@ func (f *Fake) ExpireAccessTokens() {
 }
 
 // FailNext makes the next n requests to "METHOD /path" (e.g. "PATCH
-// /helix/channel_points/custom_rewards") answer status.
+// /helix/channel_points/custom_rewards") answer status. For the token endpoint the path
+// includes the grant type: FailNext("POST", "/token refresh_token", 400, 1).
 func (f *Fake) FailNext(method, path string, status, n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -486,6 +487,16 @@ func (f *Fake) token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	f.mu.Lock()
+	fl := f.fail["POST /token "+gt]
+	if fl != nil && fl.count > 0 {
+		fl.count--
+		f.mu.Unlock()
+		f.logCall(r, "grant_type="+gt, fl.status)
+		writeJSON(w, fl.status, apiErr(fl.status, "injected failure"))
+		return
+	}
+	f.mu.Unlock()
 	status, body := f.tokenGrant(form.Get("grant_type"), form)
 	f.logCall(r, "grant_type="+gt, status)
 	writeJSON(w, status, body)

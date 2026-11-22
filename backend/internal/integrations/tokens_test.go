@@ -1,10 +1,14 @@
 package integrations
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"auc/backend/internal/twitch"
 	"auc/backend/internal/twitch/eventsub"
@@ -299,5 +303,157 @@ func TestSecretRotationResubscribes(t *testing.T) {
 	}
 	if n := e.jobs("twitch.setup") + e.jobs("twitch.app_setup"); n != 0 {
 		t.Fatalf("%d jobs after the rotation", n)
+	}
+}
+
+// Only Twitch's "Invalid refresh token" drops a grant; any other /token error is ours (a
+// misconfiguration) and keeps the tokens.
+func TestRefreshKeepsTokensOnOtherErrors(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+		e.fake.FailNext(http.MethodPost, "/token refresh_token", status, 1)
+		cur, _, _ := e.svc.tokens.AccessToken(e.ctx, c.ID)
+		_, err := e.svc.tokens.ForceRefresh(e.ctx, c.ID, cur)
+		if err == nil || errors.Is(err, twitch.ErrNeedsReauth) {
+			t.Fatalf("%d: err = %v", status, err)
+		}
+		if got := e.conn(); !got.hasTokens() || got.Status != StatusActive {
+			t.Fatalf("%d: tokens dropped (%s)", status, got.Status)
+		}
+	}
+	// The grant still works.
+	cur, _, _ := e.svc.tokens.AccessToken(e.ctx, c.ID)
+	if _, err := e.svc.tokens.ForceRefresh(e.ctx, c.ID, cur); err != nil {
+		t.Fatal(err)
+	}
+	// A guarded needs_reauth does nothing when the row holds another grant.
+	if err := e.svc.needsReauthIf(e.ctx, c.ID, codeTokenRevoked, []byte("another grant")); err != nil {
+		t.Fatal(err)
+	}
+	if !e.conn().hasTokens() {
+		t.Fatal("guarded needs_reauth dropped a newer grant")
+	}
+}
+
+// cancelAfterToken cancels the caller's context once Twitch has answered a refresh: the
+// rotated pair must still be stored.
+type cancelAfterToken struct {
+	next   http.RoundTripper
+	cancel func()
+}
+
+func (c cancelAfterToken) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := c.next.RoundTrip(r)
+	if r.URL.Path == "/token" {
+		c.cancel()
+	}
+	return resp, err
+}
+
+func TestCancelledRefreshKeepsTheRotatedPair(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	ctx, cancel := context.WithCancel(e.ctx)
+	defer cancel()
+	e.opts.HTTPClient = &http.Client{Transport: cancelAfterToken{next: http.DefaultTransport, cancel: cancel}}
+	svc := e.newService(e.svc.jobs)
+	before := e.conn().RefreshToken
+	cur, _, _ := svc.tokens.AccessToken(e.ctx, c.ID)
+	_, _ = svc.tokens.ForceRefresh(ctx, c.ID, cur)
+	if ctx.Err() == nil {
+		t.Fatal("the caller's context was not cancelled")
+	}
+	after := e.conn()
+	if bytes.Equal(after.RefreshToken, before) || !after.hasTokens() {
+		t.Fatal("rotated pair lost")
+	}
+	// The stored pair is the live one (the fake killed the old refresh token).
+	e.svc.tokens.forget(c.ID)
+	cur, _, _ = e.svc.tokens.AccessToken(e.ctx, c.ID)
+	if _, err := e.svc.tokens.ForceRefresh(e.ctx, c.ID, cur); err != nil {
+		t.Fatalf("stored pair does not refresh: %v", err)
+	}
+}
+
+// A callback that fails the challenge slowly ends the setup with error callback_unreachable
+// instead of recreating subscriptions forever (review M1).
+func TestSetupStopsOnSlowFailingCallback(t *testing.T) {
+	e := newEnv(t)
+	if u := e.connectFlow(); u.Query().Get("twitch") != "connected" {
+		t.Fatal(u)
+	}
+	c := e.conn()
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer bad.Close()
+	e.fake.SetAutoVerify(false)
+	e.opts.EventSubCallbackURL = bad.URL + "/webhooks/twitch"
+	svc := e.newService(e.svc.jobs)
+	since := svc.now()
+	var sn errSnooze
+	if err := svc.setup(e.ctx, c.ID, false, since); !errors.As(err, &sn) {
+		t.Fatalf("first run: %v", err)
+	}
+	e.fake.Wait() // the challenges fail
+	creates := e.fake.CountCalls(http.MethodPost, "/helix/eventsub/subscriptions")
+	for range 3 { // the snoozed job runs again
+		if err := svc.setup(e.ctx, c.ID, false, since); err != nil {
+			t.Fatalf("rerun: %v", err)
+		}
+	}
+	if got := e.conn(); got.Status != StatusError || got.ErrorCode != codeCallbackUnreachable {
+		t.Fatalf("status %s/%s", got.Status, got.ErrorCode)
+	}
+	if n := e.fake.CountCalls(http.MethodPost, "/helix/eventsub/subscriptions") - creates; n != 0 {
+		t.Fatalf("%d subscriptions recreated by reruns", n)
+	}
+	// Reconcile leaves it alone for an hour (no flapping back to reconnecting).
+	if err := svc.Reconcile(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.conn(); got.Status != StatusError || got.ErrorCode != codeCallbackUnreachable {
+		t.Fatalf("after reconcile: %s/%s", got.Status, got.ErrorCode)
+	}
+	// Pending for longer than the wait: also callback_unreachable.
+	e2 := newEnv(t)
+	if u := e2.connectFlow(); u.Query().Get("twitch") != "connected" {
+		t.Fatal(u)
+	}
+	silent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { time.Sleep(2 * time.Second) }))
+	defer silent.Close()
+	e2.fake.SetAutoVerify(false)
+	e2.opts.EventSubCallbackURL = silent.URL + "/webhooks/twitch"
+	svc2 := e2.newService(e2.svc.jobs)
+	if err := svc2.setup(e2.ctx, e2.conn().ID, false, svc2.now().Add(-3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := e2.conn(); got.ErrorCode != codeCallbackUnreachable {
+		t.Fatalf("pending too long: %s/%s", got.Status, got.ErrorCode)
+	}
+}
+
+// Reconcile ignores non-enabled subscriptions it does not know, and checks the token
+// instead of believing a listed authorization_revoked (review L2).
+func TestReconcileStaleRevokedSubscription(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	unknown := eventsub.Subscription{ID: "00000000-0000-4000-8000-000000000001", Status: eventsub.StatusAuthorizationRevoked,
+		Type: eventsub.TypeRedemptionAdd, Condition: eventsub.Condition{BroadcasterUserID: twitchtest.DefaultUserID}}
+	if err := e.svc.reconcileSubscription(e.ctx, unknown); err != nil {
+		t.Fatal(err)
+	}
+	var known string
+	if err := e.pool.QueryRow(e.ctx, `SELECT id FROM twitch_subscriptions WHERE connection_id = $1 LIMIT 1`, c.ID).Scan(&known); err != nil {
+		t.Fatal(err)
+	}
+	unknown.ID = known
+	if err := e.svc.reconcileSubscription(e.ctx, unknown); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.conn(); got.Status != StatusActive || !got.hasTokens() {
+		t.Fatalf("valid grant dropped: %s", got.Status)
 	}
 }

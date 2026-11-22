@@ -158,3 +158,53 @@ func TestValidateAndReconcile(t *testing.T) {
 		t.Fatal("not active")
 	}
 }
+
+// Disconnect while the connection is busy (a save or sync holds its lock) keeps everything
+// and answers busy (review H1); a forced disconnect hides rewards with redemptions Twitch
+// still has open, even ones our inbox never saw (H2).
+func TestDisconnectBusyAndUnseenRedemptions(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	release := make(chan struct{})
+	held := make(chan struct{})
+	go func() {
+		_, _ = e.svc.withConnLock(e.ctx, c.ID, time.Second, func() error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	req, _ := http.NewRequest(http.MethodDelete, e.srv.URL+"/api/v1/integrations/twitch?force=true", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	close(release)
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("busy disconnect: %d", resp.StatusCode)
+	}
+	if e.count(`SELECT count(*) FROM integration_connections`) != 1 || len(e.fake.Subscriptions()) != 4 || len(e.fakeRewards()) != 4 {
+		t.Fatal("busy disconnect changed something")
+	}
+
+	r500 := e.fakeRewards()["Auction 500"]
+	unseen, err := e.fake.Redeem(twitchtest.RedeemRequest{RewardID: r500.ID, Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Disconnect(e.ctx, e.userID, true); err != nil {
+		t.Fatal(err)
+	}
+	fr := e.fakeRewards()
+	if len(fr) != 1 || fr["Auction 500"].IsEnabled {
+		t.Fatalf("rewards after disconnect: %+v", fr)
+	}
+	if red, _ := e.fake.Redemption(unseen); red.Status != "UNFULFILLED" {
+		t.Fatalf("unseen redemption %s", red.Status)
+	}
+	if len(e.fake.Subscriptions()) != 0 || e.count(`SELECT count(*) FROM integration_connections`) != 0 {
+		t.Fatal("disconnect incomplete")
+	}
+}

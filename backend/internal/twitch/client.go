@@ -313,9 +313,13 @@ func (c *Client) tokenRequest(ctx context.Context, form url.Values) (Token, erro
 	}
 	if resp.StatusCode != http.StatusOK {
 		msg := readError(resp, body)
-		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
-			// invalid_grant / invalid refresh token: the grant is dead.
+		if deadGrant(form.Get("grant_type"), resp.StatusCode, body) {
 			return Token{}, &apiError{kind: ErrNeedsReauth, status: resp.StatusCode, message: msg}
+		}
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
+			// Anything else is ours (bad client id or secret, a malformed request): never
+			// a reason to drop a streamer's grant. Callers retry; the message is logged.
+			return Token{}, &apiError{kind: ErrUnavailable, status: resp.StatusCode, message: msg}
 		}
 		return Token{}, classify(resp.StatusCode, msg, nil, time.Time{})
 	}
@@ -324,6 +328,27 @@ func (c *Client) tokenRequest(ctx context.Context, form url.Values) (Token, erro
 		return Token{}, fmt.Errorf("%w: bad token response", ErrUnavailable)
 	}
 	return t, nil
+}
+
+// deadGrant reports whether a /token error means the code or refresh token itself is
+// invalid: for a refresh, 400 with Twitch's documented "Invalid refresh token" or the OAuth
+// error "invalid_grant"; for a code exchange, any 400 (nothing stored is at stake).
+func deadGrant(grantType string, status int, body []byte) bool {
+	if status != http.StatusBadRequest {
+		return false
+	}
+	var e errorBody
+	_ = json.Unmarshal(body, &e)
+	m := strings.ToLower(e.Message)
+	switch {
+	case strings.EqualFold(e.Error, "invalid_grant"):
+		return true
+	case grantType == "refresh_token":
+		return strings.Contains(m, "invalid refresh token")
+	case grantType == "authorization_code":
+		return true
+	}
+	return false
 }
 
 // ExchangeCode trades an authorization code (connect flow) for a user token pair.
@@ -408,7 +433,7 @@ func (c *Client) appToken(ctx context.Context) (string, error) {
 			if err == nil {
 				life := time.Duration(t.ExpiresIn) * time.Second
 				// Renew well before expiry (at 80 %, and at least a minute early).
-				c.appTok, c.appExp = t.AccessToken, c.cfg.Now().Add(min(life*8/10, life-time.Minute))
+				c.appTok, c.appExp = t.AccessToken, c.cfg.Now().Add(appTokenTTL(life))
 			}
 			c.appFetch = nil
 			close(done)
@@ -430,6 +455,13 @@ func (c *Client) appToken(ctx context.Context) (string, error) {
 			return "", ctx.Err()
 		}
 	}
+}
+
+// appTokenTTL is how long an app token is used: 80 % of its life and at least a minute
+// before expiry, but never less than 10 s (a tiny or zero expires_in must not make every
+// call fetch a new token).
+func appTokenTTL(life time.Duration) time.Duration {
+	return max(10*time.Second, min(life*8/10, life-time.Minute))
 }
 
 // dropAppToken forgets stale so the next call fetches a new one (after a 401).

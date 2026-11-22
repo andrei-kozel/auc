@@ -18,6 +18,21 @@ import (
 
 func parseURL(s string) (*url.URL, error) { return url.Parse(s) }
 
+// redactSecret hides an EventSub transport secret in a logged request body.
+func redactSecret(body []byte) string {
+	var v map[string]any
+	if json.Unmarshal(body, &v) != nil {
+		return string(body)
+	}
+	t, ok := v["transport"].(map[string]any)
+	if !ok || t["secret"] == nil {
+		return string(body)
+	}
+	t["secret"] = "[redacted]"
+	out, _ := json.Marshal(v)
+	return string(out)
+}
+
 func pkceOK(method, challenge, verifier string) bool {
 	sum := sha256.Sum256([]byte(verifier))
 	return method == "S256" && base64.RawURLEncoding.EncodeToString(sum[:]) == challenge
@@ -48,7 +63,7 @@ func (c *helixCtx) noContent() {
 func (f *Fake) helix(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	c := &helixCtx{w: w, r: r, q: r.URL.Query(), body: body}
-	defer func() { f.logCall(r, string(body), c.status) }()
+	defer func() { f.logCall(r, redactSecret(body), c.status) }()
 
 	w.Header().Set("Ratelimit-Limit", "800")
 	w.Header().Set("Ratelimit-Remaining", "799")

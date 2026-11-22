@@ -27,6 +27,12 @@ func (f *Fake) controlRoutes(mux *http.ServeMux) {
 	})
 	post := func(path string, fn func(body []byte) (any, error)) {
 		mux.HandleFunc("POST /_control/"+path, func(w http.ResponseWriter, r *http.Request) {
+			// JSON only: a cross-site form post cannot set this content type without a CORS
+			// preflight, which the fake never answers (CSRF from pages the developer opens).
+			if ct, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.TrimSpace(ct) != "application/json" {
+				writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+				return
+			}
 			body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
 			out, err := fn(body)
 			if err != nil {
