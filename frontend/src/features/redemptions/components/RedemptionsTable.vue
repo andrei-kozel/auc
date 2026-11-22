@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import {
@@ -34,7 +34,14 @@ import { actionErrorText, skippedSummary, stateText, twitchText } from '../wordi
  * One list of the redemptions page (M3-05, M3-06): newest first, 50 a page, multi-select →
  * Accept / Refund with a result summary (skipped rows explained). Refetches on `redemptions`.
  */
-const props = defineProps<{ view: RedemptionView }>()
+const props = withDefaults(
+  defineProps<{
+    view: RedemptionView
+    /** The tab shows this list: a hidden list does not refetch until it is shown (review L34). */
+    active?: boolean
+  }>(),
+  { active: true },
+)
 const emit = defineEmits<{ unsettled: [count: number] }>()
 
 const { t } = useI18n()
@@ -50,14 +57,30 @@ const loadingMore = ref(false)
 const selected = ref<ReadonlySet<string>>(new Set())
 /** Pages loaded so far ("Load more"): a refetch reloads all of them (review M3). */
 const pages = ref(1)
+/** Bumped whenever a refetch replaces the rows: a "Load more" from before is stale (M24). */
+let epoch = 0
+/** Refetches running now (a "Load more" answering meanwhile must not race them). */
+let fetching = 0
+/** Aborts every list request when the page goes away (review M24). */
+const requests = new AbortController()
 
 /** The first `pages` pages, following the cursors. */
 async function fetchLoaded(): Promise<RedemptionList> {
-  const first = await redemptionsApi.list(props.view)
+  fetching += 1
+  try {
+    return await fetchPages()
+  } finally {
+    fetching -= 1
+  }
+}
+
+async function fetchPages(): Promise<RedemptionList> {
+  const signal = requests.signal
+  const first = await redemptionsApi.list(props.view, undefined, signal)
   const all = [...(first.items ?? [])]
   let cursor = first.nextCursor || undefined
   for (let page = 1; page < pages.value && cursor; page++) {
-    const next = await redemptionsApi.list(props.view, cursor)
+    const next = await redemptionsApi.list(props.view, cursor, signal)
     all.push(...(next.items ?? []))
     cursor = next.nextCursor || undefined
   }
@@ -69,15 +92,14 @@ async function fetchLoaded(): Promise<RedemptionList> {
 const loader = createReloader(
   fetchLoaded,
   (list) => {
+    epoch += 1
     items.value = list.items
     nextCursor.value = list.nextCursor
     emit('unsettled', list.unsettled ?? 0)
-    // Rows that are gone (settled, refunded) leave the selection; while the confirm dialog is
-    // open the selection it asks about is frozen anyway.
-    if (asking.value === null) {
-      const ids = new Set(items.value.map((r) => r.id))
-      selected.value = new Set([...selected.value].filter((id) => ids.has(id)))
-    }
+    // Rows that are gone (settled, refunded) leave the selection. The confirm dialog asks about
+    // its own frozen copy (confirmIds), so this is safe while it is open too (review M26).
+    const ids = new Set(items.value.map((r) => r.id))
+    selected.value = new Set([...selected.value].filter((id) => ids.has(id)))
     status.value = 'ready'
   },
   () => {
@@ -94,30 +116,55 @@ async function loadMore() {
   const cursor = nextCursor.value
   if (!cursor || loadingMore.value) return
   loadingMore.value = true
+  const mine = epoch
   try {
-    const list = await redemptionsApi.list(props.view, cursor)
-    // A refetch still running counted the old number of pages: its answer is older.
-    loader.invalidate()
+    const list = await redemptionsApi.list(props.view, cursor, requests.signal)
+    if (mine !== epoch || fetching > 0) {
+      // A refetch replaced the rows meanwhile, or is still out (review M24): this page may
+      // continue an older list. Count it and refetch every page instead of appending rows from
+      // a stale cursor (dropping the refetch instead would lose the change it was fetching).
+      pages.value += 1
+      await reload()
+      return
+    }
     const known = new Set(items.value.map((r) => r.id))
     items.value = [...items.value, ...(list.items ?? []).filter((r) => !known.has(r.id))]
     nextCursor.value = list.nextCursor || undefined
     pages.value += 1
   } catch (error) {
+    if (requests.signal.aborted) return // the page went away: nothing to tell
     toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
   } finally {
     loadingMore.value = false
   }
 }
 
+/** A message arrived while this list was hidden: refetch when it is shown (review L34). */
+let stale = false
+function changed() {
+  if (props.active) loader.schedule()
+  else stale = true
+}
+watch(
+  () => props.active,
+  (active) => {
+    if (active && stale) {
+      stale = false
+      loader.schedule()
+    }
+  },
+)
+
 let stopMessages: (() => void) | undefined
 let stopOpen: (() => void) | undefined
 onMounted(() => {
   void reload()
   // Bursts (one message per apply round of a large settle) are throttled.
-  stopMessages = onRedemptions(() => loader.schedule())
-  stopOpen = onRealtimeOpen(() => loader.schedule())
+  stopMessages = onRedemptions(changed)
+  stopOpen = onRealtimeOpen(changed)
 })
 onBeforeUnmount(() => {
+  requests.abort()
   loader.dispose()
   stopMessages?.()
   stopOpen?.()
@@ -146,6 +193,8 @@ const asking = ref<RedemptionActionKind | null>(null)
 const confirmIds = ref<string[]>([])
 const acting = ref(false)
 const result = shallowRef<RedemptionActionResult | null>(null)
+/** The request error that stopped a bulk action after some chunks went through (M23). */
+const resultFailure = shallowRef<unknown>(null)
 const confirmOpen = computed({
   get: () => asking.value !== null,
   set: (value: boolean) => {
@@ -164,11 +213,23 @@ async function act() {
   const ids = confirmIds.value
   if (!action || ids.length === 0) return
   acting.value = true
+  // The server takes 1..500 ids per call.
+  const total: RedemptionActionResult = { accepted: 0, refunded: 0, skipped: [] }
+  let stoppedBy: unknown = null
   try {
-    // The server takes 1..500 ids per call.
-    const total: RedemptionActionResult = { accepted: 0, refunded: 0, skipped: [] }
     for (let i = 0; i < ids.length; i += 500) {
-      const part = await redemptionsApi.action(action, ids.slice(i, i + 500))
+      let part: RedemptionActionResult
+      try {
+        part = await redemptionsApi.action(action, ids.slice(i, i + 500))
+      } catch (error) {
+        // Nothing committed yet: the dialog stays, so the same rows can be tried again.
+        if (i === 0) throw error
+        // A later chunk failed (review M23): earlier chunks are done on Twitch. Show them, and
+        // the rest as not done, instead of offering to send the committed ids again.
+        stoppedBy = error
+        total.skipped.push(...ids.slice(i).map((id) => ({ id, reason: notDone(action) })))
+        break
+      }
       total.accepted += part.accepted
       total.refunded += part.refunded
       total.skipped.push(...(part.skipped ?? []))
@@ -180,6 +241,7 @@ async function act() {
       }
     }
     result.value = total
+    resultFailure.value = stoppedBy
     selected.value = new Set()
     asking.value = null
     await reload()
@@ -190,14 +252,31 @@ async function act() {
   }
 }
 
+/**
+ * The skip reason for rows a failed request did not get to: `failed` reads "not refunded: the
+ * refund stopped part way", which is wrong for accepting (that one counts as skipped).
+ */
+function notDone(action: RedemptionActionKind): string {
+  return action === 'refund' ? 'failed' : 'not_sent'
+}
+
 const skippedLines = computed(() => {
   const current = result.value
   if (!current) return []
   const lines = skippedSummary(current.skipped, t, fmt.num)
-  if (current.error)
+  if (resultFailure.value !== null)
+    lines.push(
+      t('redemptions.failedBecause', {
+        reason: commandErrorMessage(resultFailure.value, t, undefined, fmt.num),
+      }),
+    )
+  else if (current.error)
     lines.push(t('redemptions.failedBecause', { reason: actionErrorText(current.error, t) }))
   return lines
 })
+
+/** The Twitch column of every row, worked out once per change (not three times a row). */
+const twitchTexts = computed(() => new Map(items.value.map((row) => [row.id, twitchText(row, t)])))
 
 function amountText(row: Redemption): string {
   return fmt.amount(row.amount, hideAmounts.value)
@@ -208,7 +287,13 @@ function amountText(row: Redemption): string {
   <div class="redemptions-table">
     <ABanner
       v-if="result"
-      :tone="result.error ? 'danger' : result.skipped.length ? 'warning' : 'success'"
+      :tone="
+        result.error || resultFailure !== null
+          ? 'danger'
+          : result.skipped.length
+            ? 'warning'
+            : 'success'
+      "
       compact
       data-test="redemptions-result"
     >
@@ -344,12 +429,12 @@ function amountText(row: Redemption): string {
             </ATd>
             <ATd data-test="redemption-state">{{ stateText(row, t) }}</ATd>
             <ATd data-test="redemption-twitch">
-              <span>{{ twitchText(row, t).status }}</span>
+              <span>{{ twitchTexts.get(row.id)?.status }}</span>
               <span
-                v-if="twitchText(row, t).error"
+                v-if="twitchTexts.get(row.id)?.error"
                 class="redemptions-table__error"
                 data-test="redemption-error"
-                >{{ twitchText(row, t).error }}</span
+                >{{ twitchTexts.get(row.id)?.error }}</span
               >
             </ATd>
           </ATr>
