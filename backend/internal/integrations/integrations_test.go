@@ -23,6 +23,7 @@ import (
 	"auc/backend/internal/auth"
 	"auc/backend/internal/platform/crypto"
 	"auc/backend/internal/platform/db/dbtest"
+	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/twitch/eventsub"
 	"auc/backend/internal/twitch/twitchtest"
 )
@@ -106,6 +107,8 @@ func newEnv(t *testing.T) *env {
 		ClientID: e.fake.ClientID, ClientSecret: e.fake.ClientSecret, Issuer: e.fake.Issuer(), APIURL: e.fake.APIURL(),
 		PKCE: true, PublicBaseURL: e.srv.URL, EventSubCallbackURL: sink.URL + "/webhooks/twitch",
 		EventSubSecrets: []string{testSecret},
+		// Tests save and connect in quick succession; TestRateLimits checks the real limits.
+		ConnectLimit: httpx.NewKeyLimiter(time.Millisecond, 1000), RewardsLimit: httpx.NewKeyLimiter(time.Millisecond, 1000),
 		OnChange: func(streamerID string, _ int) {
 			e.mu.Lock()
 			e.changes = append(e.changes, streamerID)
@@ -117,10 +120,10 @@ func newEnv(t *testing.T) *env {
 	mux.HandleFunc("GET /api/v1/integrations", h.List)
 	mux.HandleFunc("GET /api/v1/integrations/twitch/connect", h.Connect)
 	mux.HandleFunc("GET /api/v1/integrations/twitch/callback", h.Callback)
-	mux.HandleFunc("PUT /api/v1/integrations/twitch/listening", h.SetListening)
+	mux.HandleFunc("PUT /api/v1/integrations/twitch/listening", h.PutListening)
 	mux.HandleFunc("POST /api/v1/integrations/twitch/check", h.Check)
 	mux.HandleFunc("DELETE /api/v1/integrations/twitch", h.Disconnect)
-	mux.HandleFunc("GET /api/v1/integrations/twitch/rewards", h.Rewards)
+	mux.HandleFunc("GET /api/v1/integrations/twitch/rewards", h.GetRewards)
 	mux.HandleFunc("PUT /api/v1/integrations/twitch/rewards", h.PutRewards)
 	return e
 }

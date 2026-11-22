@@ -16,6 +16,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"auc/backend/internal/platform/crypto"
+	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/twitch"
 )
 
@@ -47,6 +48,10 @@ type Options struct {
 	Now        func() time.Time // nil: time.Now
 	// RewardsBudget bounds the synchronous part of PUT /rewards (default 15 s).
 	RewardsBudget time.Duration
+	// ConnectLimit and RewardsLimit are the per-user limits of the connect and rewards PUT
+	// routes; nil = m3-design §7.1 (connect 5 per minute; rewards burst 3, then 1 per 2 s).
+	ConnectLimit *httpx.KeyLimiter
+	RewardsLimit *httpx.KeyLimiter
 }
 
 // Service is the Twitch integration. It implements Events and Directory.
@@ -62,6 +67,10 @@ type Service struct {
 
 	dirMu sync.Mutex
 	dir   map[string]dirEntry // broadcaster id → cached lookup
+
+	// Per-user limits of the connect and rewards PUT routes (m3-design §7.1).
+	connectLimit *httpx.KeyLimiter
+	rewardsLimit *httpx.KeyLimiter
 
 	openMu   sync.Mutex
 	openWant map[string]bool // streamer id → latest SetOpen value not yet written
@@ -100,10 +109,17 @@ func New(opts Options) (*Service, error) {
 	s := &Service{
 		opts: opts, metrics: twitch.NewMetrics(), dir: map[string]dirEntry{},
 		openWant: map[string]bool{}, openWake: make(chan struct{}, 1),
+		connectLimit: opts.ConnectLimit, rewardsLimit: opts.RewardsLimit,
 		gauge: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "auc_integrations",
 			Help: "Integration connections by provider and status (refreshed by twitch.reconcile).",
 		}, []string{"provider", "status"}),
+	}
+	if s.connectLimit == nil {
+		s.connectLimit = httpx.NewKeyLimiter(12*time.Second, 5)
+	}
+	if s.rewardsLimit == nil {
+		s.rewardsLimit = httpx.NewKeyLimiter(2*time.Second, 3)
 	}
 	s.tokens = &tokenStore{s: s, cache: map[string]cachedToken{}}
 	s.client = twitch.New(twitch.Config{
@@ -155,9 +171,11 @@ func (s *Service) SetOpen(_ context.Context, streamerID string, open bool) {
 	}
 }
 
-// Run writes SetOpen changes until ctx ends. A failed write is retried after a second
+// Run writes SetOpen changes, and evicts idle rate-limit buckets, until ctx ends. A failed write is retried after a second
 // unless a newer value replaced it.
 func (s *Service) Run(ctx context.Context) {
+	go s.connectLimit.Run(ctx)
+	go s.rewardsLimit.Run(ctx)
 	retry := time.NewTicker(time.Second)
 	defer retry.Stop()
 	for {

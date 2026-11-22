@@ -3,7 +3,9 @@ package integrations
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"auc/backend/internal/auth"
@@ -13,14 +15,26 @@ import (
 
 // Handler serves /api/v1/integrations (m3-design §7.1); it implements
 // httpapi.IntegrationHandlers. The router mounts it behind the session middleware and the
-// origin check, applies the per-user rate limits and requires a user on every route but
-// Connect and Callback, which redirect to /login themselves.
+// origin check and requires a user on every route but Connect and Callback, which redirect
+// to /login themselves. The per-user limits of §7.1 are applied here: connect 5 per minute,
+// rewards PUT burst 3 then 1 per 2 s (in memory, per instance).
 type Handler struct {
 	svc *Service
 }
 
 // Handler returns the HTTP handlers.
 func (s *Service) Handler() *Handler { return &Handler{svc: s} }
+
+// limited answers 429 when key has no token left in l.
+func (h *Handler) limited(w http.ResponseWriter, l *httpx.KeyLimiter, key string) bool {
+	ok, wait := l.Allow(key, time.Now())
+	if ok {
+		return false
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
+	httpx.WriteError(w, http.StatusTooManyRequests, dto.CodeRateLimited, "too many requests")
+	return true
+}
 
 func (h *Handler) user(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
 	u, ok := auth.UserFrom(r.Context())
@@ -83,9 +97,9 @@ func (s *Service) unsettled(ctx context.Context, streamerID string) (int, error)
 	return n, err
 }
 
-// SetListening handles PUT /api/v1/integrations/twitch/listening {listening} →
+// PutListening handles PUT /api/v1/integrations/twitch/listening {listening} →
 // dto.Integration. Off hides the rewards (is_enabled=false, m3-design §11 item 5).
-func (h *Handler) SetListening(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) PutListening(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
 	if !ok {
 		return
@@ -182,8 +196,8 @@ type errUnsettled struct{ n int }
 
 func (e *errUnsettled) Error() string { return "integrations: unsettled redemptions" }
 
-// Rewards handles GET /api/v1/integrations/twitch/rewards → dto.TwitchRewards.
-func (h *Handler) Rewards(w http.ResponseWriter, r *http.Request) {
+// GetRewards handles GET /api/v1/integrations/twitch/rewards → dto.TwitchRewards.
+func (h *Handler) GetRewards(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
 	if !ok {
 		return
@@ -219,6 +233,9 @@ func (s *Service) rewardsDTO(ctx context.Context, streamerID string) (dto.Twitch
 func (h *Handler) PutRewards(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
 	if !ok {
+		return
+	}
+	if h.limited(w, h.svc.rewardsLimit, u.ID) {
 		return
 	}
 	var req dto.TwitchRewardsWrite

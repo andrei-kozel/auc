@@ -133,6 +133,7 @@ func TestSignedDeliveries(t *testing.T) {
 	if _, err := f.Redeem(twitchtest.RedeemRequest{RewardID: reward.ID, Force: true}); err != nil {
 		t.Fatal(err)
 	}
+	f.Wait()
 
 	// Fail webhooks → a revocation message and the subscription is gone.
 	f.FailWebhooks(twitchtest.DefaultUserID)
