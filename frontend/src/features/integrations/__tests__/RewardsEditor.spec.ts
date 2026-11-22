@@ -139,6 +139,35 @@ describe('RewardsEditor (M3-02)', () => {
     )
   })
 
+  it('requires a prompt while a message is required, and counts it in characters', async () => {
+    const { wrapper, api } = await mountEditor()
+    const prompt = wrapper.get('input[data-test="rewards-prompt"]')
+    expect(prompt.attributes('maxlength')).toBeUndefined()
+    await prompt.setValue('🎮🎮')
+    expect(wrapper.text()).toContain('2/200')
+    await prompt.setValue(' ')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Enter the prompt viewers see.')
+    expect(api.requests.some((r) => r.method === 'PUT')).toBe(false)
+    // Without the message requirement an empty prompt is fine.
+    await wrapper.get('[data-test="rewards-input-required"] button').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Enter the prompt viewers see.')
+  })
+
+  it('a server error belongs to its cost: editing the cost leaves it behind', async () => {
+    const set = rewardSet()
+    set.rewards[1] = { ...set.rewards[1]!, state: 'error', errorCode: 'title_taken' }
+    const { wrapper } = await mountEditor({}, set)
+    expect(wrapper.findAll('[data-test="rewards-row-error"]')).toHaveLength(1)
+    const rows = wrapper.findAll('[data-test="rewards-row"]')
+    await rows[1]?.get('input[data-test="rewards-cost"]').setValue('750')
+    expect(wrapper.findAll('[data-test="rewards-row-error"]')).toHaveLength(0)
+    expect(rows[1]?.get('[data-test="rewards-state"]').text()).toBe('Not saved yet')
+  })
+
   it('shows deleted-on-Twitch and retiring rewards', async () => {
     const set = rewardSet()
     set.rewards[1] = { ...set.rewards[1]!, state: 'missing', errorCode: 'deleted_on_twitch' }

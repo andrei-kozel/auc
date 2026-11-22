@@ -2,11 +2,15 @@
  * The streamer's integrations (M3-01, M3-02, M3-07; m3-design §7–§8): the Twitch channel-points
  * connection and its reward set. Loaded on demand, refetched when the server says something
  * changed (the `integrations` user message) and after the socket reconnects.
+ *
+ * Ordering (M3 review M2, L2): a message during a request reloads once more after it, and a
+ * write's answer (listening, rewards save) wins over a read that was already on its way.
  */
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { api } from '@/shared/api/http'
 import { onIntegrations, onRealtimeOpen } from '@/shared/api/ws'
+import { createReloader } from '@/shared/lib/reloader'
 import type {
   Integration,
   IntegrationList,
@@ -24,11 +28,6 @@ export const twitchPath = '/api/v1/integrations/twitch'
  */
 export function twitchConnectUrl(returnTo: string): string {
   return `${twitchPath}/connect?returnTo=${encodeURIComponent(returnTo)}`
-}
-
-/** Leaves the page for Twitch's consent screen (replaced in tests). */
-export const navigation = {
-  assign: (url: string) => window.location.assign(url),
 }
 
 export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
@@ -49,36 +48,39 @@ export const useIntegrationsStore = defineStore('integrations', () => {
   /** Open redemptions of ended auctions (the board pill and the redemptions tab). */
   const unsettled = computed(() => twitch.value?.unsettled ?? 0)
 
-  let pending: Promise<void> | null = null
-  /** Bumped by every load so an older answer never replaces a newer one. */
-  let generation = 0
+  function clearRewards() {
+    rewardsLoader.invalidate()
+    rewards.value = null
+    rewardsStatus.value = 'idle'
+  }
+
+  const listLoader = createReloader(
+    () => api.get<IntegrationList>(integrationsPath),
+    (result) => {
+      items.value = result?.items ?? []
+      status.value = 'ready'
+      // The connection went away (another tab disconnected): its rewards went with it.
+      if (!connected.value) clearRewards()
+    },
+    () => {
+      if (status.value !== 'ready') status.value = 'error'
+    },
+  )
+
+  const rewardsLoader = createReloader(
+    () => api.get<TwitchRewards>(`${twitchPath}/rewards`),
+    (result) => {
+      rewards.value = result
+      rewardsStatus.value = 'ready'
+    },
+    () => {
+      if (rewardsStatus.value !== 'ready') rewardsStatus.value = 'error'
+    },
+  )
 
   function load(): Promise<void> {
-    if (pending) return pending
-    const mine = ++generation
     if (status.value !== 'ready') status.value = 'loading'
-    pending = api
-      .get<IntegrationList>(integrationsPath)
-      .then(
-        (result) => {
-          if (mine !== generation) return
-          items.value = result?.items ?? []
-          status.value = 'ready'
-          // The connection went away (another tab disconnected): its rewards went with it.
-          if (!connected.value) {
-            rewards.value = null
-            rewardsStatus.value = 'idle'
-          }
-        },
-        (error: unknown) => {
-          if (mine === generation && status.value !== 'ready') status.value = 'error'
-          throw error
-        },
-      )
-      .finally(() => {
-        pending = null
-      })
-    return pending
+    return listLoader.load()
   }
 
   async function ensureLoaded(): Promise<void> {
@@ -86,32 +88,17 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     await load()
   }
 
-  /** Replaces one integration with what the server just answered. */
-  function replace(next: Integration): void {
-    const rest = items.value.filter((item) => item.provider !== next.provider)
-    items.value = [...rest, next]
+  function loadRewards(): Promise<void> {
+    if (rewardsStatus.value !== 'ready') rewardsStatus.value = 'loading'
+    return rewardsLoader.load()
   }
 
-  let rewardsPending: Promise<void> | null = null
-  function loadRewards(): Promise<void> {
-    if (rewardsPending) return rewardsPending
-    if (rewardsStatus.value !== 'ready') rewardsStatus.value = 'loading'
-    rewardsPending = api
-      .get<TwitchRewards>(`${twitchPath}/rewards`)
-      .then(
-        (result) => {
-          rewards.value = result
-          rewardsStatus.value = 'ready'
-        },
-        (error: unknown) => {
-          if (rewardsStatus.value !== 'ready') rewardsStatus.value = 'error'
-          throw error
-        },
-      )
-      .finally(() => {
-        rewardsPending = null
-      })
-    return rewardsPending
+  /** Replaces one integration with what a write just answered; a read in flight is older. */
+  function replace(next: Integration): void {
+    listLoader.invalidate()
+    const rest = items.value.filter((item) => item.provider !== next.provider)
+    items.value = [...rest, next]
+    status.value = 'ready'
   }
 
   /**
@@ -120,6 +107,7 @@ export const useIntegrationsStore = defineStore('integrations', () => {
    */
   async function saveRewards(write: TwitchRewardsWrite): Promise<TwitchRewards> {
     const result = await api.put<TwitchRewards>(`${twitchPath}/rewards`, write)
+    rewardsLoader.invalidate()
     rewards.value = result
     rewardsStatus.value = 'ready'
     return result
@@ -141,8 +129,7 @@ export const useIntegrationsStore = defineStore('integrations', () => {
    */
   async function disconnect(force = false): Promise<void> {
     await api.delete(force ? `${twitchPath}?force=true` : twitchPath)
-    rewards.value = null
-    rewardsStatus.value = 'idle'
+    clearRewards()
     await load().catch(() => {})
   }
 
@@ -157,13 +144,19 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     }
   }
 
+  /** Something changed on the server: refetch what is shown (throttled for bursts). */
   function refetch(): void {
     if (status.value === 'idle') return
-    void load()
-      .then(() => {
-        if (rewardWatchers.value > 0 && connected.value) return loadRewards()
-      })
-      .catch(() => {})
+    listLoader.schedule()
+    if (rewardWatchers.value > 0 && connected.value) rewardsLoader.schedule()
+  }
+
+  /** Logout: nothing of this account stays in memory. */
+  function reset(): void {
+    listLoader.invalidate()
+    items.value = []
+    status.value = 'idle'
+    clearRewards()
   }
 
   // Always refetch: the message also covers count changes (unsettled) that keep the version.
@@ -176,6 +169,8 @@ export const useIntegrationsStore = defineStore('integrations', () => {
   onScopeDispose(() => {
     stopMessages()
     stopOpen()
+    listLoader.dispose()
+    rewardsLoader.dispose()
   })
 
   return {
@@ -195,5 +190,6 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     check,
     disconnect,
     watchRewards,
+    reset,
   }
 })

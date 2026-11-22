@@ -45,28 +45,10 @@ describe('TwitchConnectCard (M3-01, M3-07)', () => {
     expect(wrapper.get('[data-test="twitch-detail"]').text()).toContain('Affiliate or Partner')
   })
 
-  it('shows the callback result once as a toast and drops it from the address', async () => {
-    mockApi({
-      'GET /api/v1/integrations': () =>
-        json(200, { items: [{ ...twitchItem(), connected: false }] }),
-    })
-    const { router } = await mountView(TwitchConnectCard, '/settings?twitch_error=not_affiliate', {
-      me,
-    })
-    await flushPromises()
-    expect(lastOf(useToast().toasts)).toMatchObject({
-      message:
-        'Channel points need Twitch Affiliate or Partner. This channel doesn’t have them yet, so nothing was connected.',
-      tone: 'danger',
-    })
-    expect(router.currentRoute.value.query).toEqual({})
-  })
-
-  it('confirms a successful connect', async () => {
+  it('shows the connected channel', async () => {
     mockApi({ 'GET /api/v1/integrations': () => json(200, { items: [twitchItem()] }) })
-    const { wrapper } = await mountView(TwitchConnectCard, '/settings?twitch=connected', { me })
+    const { wrapper } = await mountView(TwitchConnectCard, '/settings', { me })
     await flushPromises()
-    expect(lastOf(useToast().toasts)?.message).toBe('Twitch channel points connected.')
     expect(wrapper.get('[data-test="twitch-status"]').text()).toBe('Listening')
     expect(wrapper.get('[data-test="twitch-detail"]').text()).toBe('Connected as carlic_live.')
   })
@@ -141,6 +123,47 @@ describe('TwitchConnectCard (M3-01, M3-07)', () => {
     ])
     expect(lastOf(useToast().toasts)?.message).toBe('Twitch channel points disconnected.')
     expect(wrapper.find('[data-test="twitch-connect"]').exists()).toBe(true)
+  })
+
+  it('open bids in the live auction are explained and point to the board (review L4)', async () => {
+    mockApi({
+      // 1 open in an ended auction; the server counts 3 (2 are bids on the live board).
+      'GET /api/v1/integrations': () => json(200, { items: [twitchItem({ unsettled: 1 })] }),
+      'DELETE /api/v1/integrations/twitch': () =>
+        json(409, { code: 'unsettled_redemptions', message: 'x', count: 3 }),
+    })
+    const { wrapper, router } = await mountView(TwitchConnectCard, '/settings', {
+      me,
+      attach: true,
+    })
+    await flushPromises()
+    await wrapper.get('[data-test="twitch-disconnect"]').trigger('click')
+    await flushPromises()
+    await page().get('[data-test="twitch-disconnect-confirm"]').trigger('click')
+    await flushPromises()
+    expect(page().get('[data-test="twitch-disconnect-live"]').text()).toBe(
+      '2 of them are bids in the live auction: remove them on the board (refund or remove without refund), or end the auction and settle.',
+    )
+    expect(page().find('[data-test="twitch-settle-first"]').exists()).toBe(true)
+    await page().get('[data-test="twitch-open-board"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/')
+  })
+
+  it('only live-auction bids open: no "Settle them first" to an empty list', async () => {
+    mockApi({
+      'GET /api/v1/integrations': () => json(200, { items: [twitchItem({ unsettled: 0 })] }),
+      'DELETE /api/v1/integrations/twitch': () =>
+        json(409, { code: 'unsettled_redemptions', message: 'x', count: 1 }),
+    })
+    const { wrapper } = await mountView(TwitchConnectCard, '/settings', { me, attach: true })
+    await flushPromises()
+    await wrapper.get('[data-test="twitch-disconnect"]').trigger('click')
+    await flushPromises()
+    await page().get('[data-test="twitch-disconnect-confirm"]').trigger('click')
+    await flushPromises()
+    expect(page().find('[data-test="twitch-settle-first"]').exists()).toBe(false)
+    expect(page().find('[data-test="twitch-open-board"]').exists()).toBe(true)
   })
 
   it('the listening switch saves at once', async () => {

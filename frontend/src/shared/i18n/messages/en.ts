@@ -937,6 +937,9 @@ const en = {
       '{n} redemption is still open. After disconnecting, {app} can no longer refund or accept it. | {n} redemptions are still open. After disconnecting, {app} can no longer refund or accept them.',
     disconnectAnyway: 'Disconnect anyway',
     settleFirst: 'Settle them first',
+    disconnectLive:
+      '{n} of them is a bid in the live auction: remove it on the board (refund or remove without refund), or end the auction and settle. | {n} of them are bids in the live auction: remove them on the board (refund or remove without refund), or end the auction and settle.',
+    openBoard: 'Open the board',
     disconnected: 'Twitch channel points disconnected.',
     cancel: 'Cancel',
     close: 'Close',
@@ -1074,6 +1077,7 @@ const en = {
     forbidden: 'You’re not allowed to refund points. Remove without refund instead.',
     negative: 'A lot’s total would go below zero. Lower that lot’s manual correction first.',
     lotMark: 'Has channel-point bids',
+    gone: 'Those channel-point bids left the auction meanwhile. Nothing was changed.',
   },
   settleRedemptions: {
     title: 'Settle channel points',
@@ -1117,6 +1121,7 @@ const en = {
     historyBanner:
       '{n} channel-point redemption of this auction is still open. | {n} channel-point redemptions of this auction are still open.',
     historySettle: 'Settle',
+    nothingLeft: 'Nothing left to settle in this auction.',
   },
   redemptions: {
     title: 'Redemptions',
@@ -1199,7 +1204,6 @@ const en = {
       unknown: 'Twitch reported a problem',
     },
     noMessage: 'No message',
-    hiddenMessage: 'Hidden',
   },
   count: {
     items: '{n} entry | {n} entries',
