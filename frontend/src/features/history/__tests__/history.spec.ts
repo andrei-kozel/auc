@@ -8,6 +8,9 @@ import type { AuctionSummary } from '@/shared/api/contract'
 import HistoryListView from '../HistoryListView.vue'
 import AuctionResultView from '../AuctionResultView.vue'
 import { bid, lot, meta, state } from '@/features/auction/__fixtures__/builders'
+import { emitRealtimeOpen, setRealtimeClient } from '@/shared/api/ws'
+import { reloadThrottle } from '@/shared/lib/reloader'
+import { createFakeRealtime } from '@/features/auction/__fixtures__/fakeRealtime'
 
 const me: Me = {
   user: { id: 'u-1', displayName: 'Carlic', role: 'user' },
@@ -424,5 +427,61 @@ describe('history', () => {
     })
     await flushPromises()
     expect(wrapper.find('[data-test="settings-failed"]').exists()).toBe(true)
+  })
+
+  describe('unsettled redemptions banner (M3-05)', () => {
+    const endedState = (id: string) =>
+      json(200, state({ seq: 4, auction: meta({ id, name: id, status: 'ended' }) }))
+    const preview = (auctionId: string, count: number) =>
+      json(200, { auctionId, count, limit: 10_000, hasWinner: false, groups: [], modes: [] })
+
+    afterEach(() => {
+      setRealtimeClient(undefined)
+      reloadThrottle.ms = 500
+    })
+
+    it("another auction never shows the previous one's count (M3 review M21)", async () => {
+      setRealtimeClient(createFakeRealtime())
+      const second = deferred<Response>()
+      historyApi({
+        'GET /api/v1/auctions/a1': () => endedState('a1'),
+        'GET /api/v1/auctions/a2': () => endedState('a2'),
+        'GET /api/v1/auctions/a1/redemptions': () => preview('a1', 3),
+        'GET /api/v1/auctions/a2/redemptions': () => second.promise,
+      })
+      const { wrapper } = await mountView(AuctionResultView, '/history/a1', {
+        me,
+        props: { id: 'a1' },
+      })
+      await flushPromises()
+      expect(wrapper.get('[data-test="result-unsettled"]').text()).toContain('3')
+      await wrapper.setProps({ id: 'a2' })
+      await flushPromises()
+      expect(wrapper.get('[data-test="result-name"]').text()).toBe('a2')
+      expect(wrapper.find('[data-test="result-unsettled"]').exists()).toBe(false)
+      second.resolve(await preview('a2', 2))
+      await flushPromises()
+      expect(wrapper.get('[data-test="result-unsettled"]').text()).toContain('2')
+    })
+
+    it('refetches the count when the socket comes back (M3 review L24)', async () => {
+      setRealtimeClient(createFakeRealtime())
+      reloadThrottle.ms = 0
+      let count = 0
+      historyApi({
+        'GET /api/v1/auctions/a1': () => endedState('a1'),
+        'GET /api/v1/auctions/a1/redemptions': () => preview('a1', count),
+      })
+      const { wrapper } = await mountView(AuctionResultView, '/history/a1', {
+        me,
+        props: { id: 'a1' },
+      })
+      await flushPromises()
+      expect(wrapper.find('[data-test="result-unsettled"]').exists()).toBe(false)
+      count = 4 // the auction's redemptions changed while the socket was down
+      emitRealtimeOpen()
+      await flushPromises()
+      expect(wrapper.get('[data-test="result-unsettled"]').text()).toContain('4')
+    })
   })
 })

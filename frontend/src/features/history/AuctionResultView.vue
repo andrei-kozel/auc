@@ -15,7 +15,7 @@ import { auctionTypeLabel, chipType, lotTypeLabel } from '@/features/auction/auc
 import { chanceOf, sumEffective, tableOf, visibleLots } from '@/features/auction/derive'
 import { downloadText, lotsFileName, toLotsFile } from '@/features/auction/lotsFile'
 import { winnerChances } from './winnerFacts'
-import { getRealtimeClient, onRedemptions } from '@/shared/api/ws'
+import { getRealtimeClient, onRealtimeOpen, onRedemptions } from '@/shared/api/ws'
 import { createReloader } from '@/shared/lib/reloader'
 import { redemptionsApi } from '@/features/redemptions/api'
 import { useSettleStore } from '@/features/redemptions/settle'
@@ -123,6 +123,15 @@ watch(
   () => void unsettledLoader.load().catch(() => {}),
 )
 
+// Another auction: its count is unknown until its own preview answers (M3 review M21).
+watch(
+  () => props.id,
+  () => {
+    unsettledLoader.cancel()
+    unsettled.value = 0
+  },
+)
+
 // The settle dialog closed (settled, or dismissed): the count may have changed.
 watch(
   () => settle.open,
@@ -132,7 +141,10 @@ watch(
 )
 
 async function openSettle() {
-  const anything = await settle.show({ auctionId: props.id })
+  const id = props.id
+  const anything = await settle.show({ auctionId: id })
+  // Moved on to another auction meanwhile: this answer is not about it.
+  if (props.id !== id) return
   if (!anything) {
     unsettled.value = 0
     toast.show({ message: t('settleRedemptions.nothingLeft'), tone: 'success' })
@@ -141,14 +153,18 @@ async function openSettle() {
 
 /** `redemptions` messages arrive over the socket: hold it while this page is open. */
 let stopRedemptions: (() => void) | undefined
+let stopOpen: (() => void) | undefined
 let releaseSocket: (() => void) | undefined
 onMounted(() => {
   releaseSocket = getRealtimeClient().hold()
   stopRedemptions = onRedemptions(() => unsettledLoader.schedule())
+  // Messages missed while the socket was down (M3 review L24).
+  stopOpen = onRealtimeOpen(() => unsettledLoader.schedule())
 })
 
 onBeforeUnmount(() => {
   stopRedemptions?.()
+  stopOpen?.()
   releaseSocket?.()
   unsettledLoader.dispose()
   request?.abort()
