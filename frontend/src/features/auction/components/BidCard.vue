@@ -28,8 +28,9 @@ const removal = usePaidRemoval(command)
 const amount = computed(() => fmt.num(props.bid.amount ?? 0))
 const store = useAuctionStore()
 // O(1): the store keeps one name → lot map; this card re-renders only if its match changes.
+// A message's line breaks read as spaces, as the server's auto-add does (`intakeName`).
 const match = computed(() => {
-  const key = nameKey(props.bid.message)
+  const key = nameKey(props.bid.message?.replace(/\r\n|\r|\n/g, ' '))
   return key ? store.lotByName.get(key) : undefined
 })
 const lotCount = computed(() => store.lotCount)
