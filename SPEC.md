@@ -71,7 +71,8 @@ Every auction is capped at 10,000 bids. Viewers never pay.
 
 - First integration (M3): Twitch channel points.
 - Then, in order: StreamElements, Streamlabs, Donation Alerts, Kick, Ko-fi, DonatePay, VK Video Live, the rest.
-- A payment that arrives with no open auction is held for the next one by default (streamer setting).
+- A channel-point redemption that arrives with no live auction, or beyond the 10,000-bid cap, is refunded at once; nothing is held for a later auction (decided 2026-11-22, M3). What happens to money donations in that case is decided with the first tip service.
+- Removing channel-point bids from the auction (one bid, a lot, clearing or loading) asks each time: refund the points, or remove without refund. Either way it cannot be undone.
 
 **Personal data (GDPR)**
 
@@ -161,7 +162,7 @@ The auction can be saved as named archives, overwritten, restored, exported to a
 
 **Ending the auction**
 
-The streamer either takes the top lot or opens the wheel (next section). For Twitch, a bulk dialog then accepts or refunds channel-point redemptions: take all, refund all, refund all except the winner, or refund all except first place. It shows totals and the biggest contributor per group and is capped at 9,999 bids.
+The streamer either takes the top lot or opens the wheel (next section). For Twitch, a bulk dialog then accepts or refunds channel-point redemptions: take all, refund all, refund all except the winner, or refund all except first place. It shows totals and the biggest contributor per group and is capped at 9,999 bids. In our version the dialog opens after every end with open redemptions, with "Accept all" preselected, and can be dismissed (see `docs/architecture/m3-design.md` §11).
 
 ## Wheel
 

@@ -108,3 +108,31 @@ donations with no open auction left as old open question Q4. Changed because the
 integration order (Twitch channel points first, DA third among tip services), the Free/Pro
 integration limits, and "hold for the next auction" as the default streamer setting. Added the
 data-minimisation rule for adapters (ADR-0013).
+
+## Revised 2026-11-22 (M3)
+
+Refined for Twitch channel points ([`m3-design.md`](../m3-design.md)):
+
+- **Dedupe by natural keys.** The inbox key `(streamer_id, source, external_id)` is the guarantee;
+  message ids are kept only in a per-instance in-memory LRU as a fast path, not in a table.
+- **One app-level EventSub secret list** (`TWITCH_EVENTSUB_SECRET`, first signs new subscriptions,
+  all verify) instead of per-subscription secrets: the secret must be known before the body is
+  parsed. Rotation = prepend, resubscribe, drop the old one.
+- **Delivery** is a River job on its own `inbox` queue (LISTEN/NOTIFY makes it sub-second); the
+  actor consumes the row in its commit transaction with a guarded update, so a stale or repeated job
+  cannot count twice. No leased listener exists for Twitch; §2 applies to socket providers only.
+  The message is stored in `bid_texts` at ingest (`bid_id` = inbox id = the bid's id, `auction_id`
+  NULL until delivery).
+- **Decision 7 is replaced: no holding.** Was: with no open auction, rows are held for the next
+  auction (`noAuctionDonations = hold`, the default) or kept unused (`ignore`). The product owner
+  decided on 2026-11-22 that a channel-point redemption arriving while no auction is live is
+  **refunded at once**; there is no setting, no `held` state and no sweep into the next auction.
+  The timer binding already pauses the rewards when nothing is live, so this covers races and
+  unbound rewards. Redemptions beyond the 10,000-bid cap are refunded too (README Q14 decided).
+  Tip services (later) need their own rule: whether a donation can be refunded through a
+  provider's API is to be checked per adapter.
+- **Redemption status** (accepted/refunded at Twitch) lives on the inbox row and is changed by
+  River jobs in batches of 50 per reward; it is never an auction event (ended auctions are closed).
+- **Subscriptions:** four per connection (redemption add/update, our rewards' update/remove) plus
+  one app-wide `user.authorization.revoke`; all free because the user authorised them.
+- **Plan gate at connect** is a no-op until M9-04 (Free includes Twitch channel points).

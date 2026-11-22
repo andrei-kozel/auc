@@ -70,7 +70,7 @@ Limits must be enforced server-side. We store no emails (ADR-0011). Paddle's web
    | Limit | Where | How |
    | --- | --- | --- |
    | One live auction at a time (Free) | command layer, `StartAuction` | transaction locks the `streamers` row (`FOR UPDATE`), counts live auctions, then flips status; a partial unique index is not used because Pro has no such limit |
-   | 10,000 bids per auction | auction actor | `Decide` rejects `PlaceBid`/`BidReceived` beyond the cap; paid inbox rows over the cap are **held** with reason `cap`, never dropped (open question Q14) |
+   | 10,000 bids per auction | auction actor | `Decide` rejects `PlaceBid`/`BidReceived` beyond the cap; channel-point redemptions over the cap are **refunded** at once (decided 2026-11-22, m3-design §11; money donations decided with the first tip service) |
    | Verifiable random, AI review/re-run | auction actor | actor holds the streamer's `Entitlements`, refreshed on a `PlanChanged` notification (same path as `GrantsChanged`, ADR-0011) |
    | Moderators | invite acceptance / grant activation | locked transaction (ADR-0011) |
    | Integrations | connect transaction | ADR-0007 §8 |

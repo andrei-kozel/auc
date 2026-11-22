@@ -100,8 +100,8 @@ GDPR (ADR-0013), managed-database backups.
 - **Expensive operations** are never reachable anonymously: AI runs only for Pro streamers' bids or
   by permitted moderators within quota; wheel random.org draws require login, Pro, and are per-user
   limited; imports/exports are size- and rate-limited.
-- **Abuse cap:** 10,000 bids per auction for every plan, enforced by the actor; excess paid bids are
-  held, not dropped (ADR-0012, Q14).
+- **Abuse cap:** 10,000 bids per auction for every plan, enforced by the actor; excess channel-point
+  redemptions are refunded at once (m3-design §11; money donations decided with the first tip service).
 
 ### Public history scraping
 

@@ -166,19 +166,19 @@ sequenceDiagram
   TW->>H: redemption {id, user_id, user_login, user_input, reward cost} + HMAC headers
   H->>H: verify signature + timestamp, dedupe message id
   H->>DB: INSERT participants (upsert) + inbox ... ON CONFLICT (streamer_id, source, external_id) DO NOTHING
-  H->>DB: (same tx) enqueue job enrich(inbox_id) or route(inbox_id)
+  H->>DB: (same tx) bid_texts row + River job inbox.deliver(inbox_id)
   H-->>TW: 2xx
-  W->>W: plan gate, AI identify + score on message text only (quota, cache, timeout)
-  W->>A: deliver(inbox_id, enrichment | "manual")
-  A->>DB: INSERT event BidReceived(inbox_id, participant_id, ...) + UPDATE inbox SET consumed_seq (one tx)
-  A-->>A: auto-place / review queue / reject per score and auto-add setting
+  W->>W: (M6) plan gate, AI identify + score on message text only (quota, cache, timeout)
+  W->>A: engine.Deliver(inbox row)
+  A->>DB: INSERT BidQueued (+ auto BidMoved / LotAdded) + UPDATE inbox SET state='delivered', consumed_seq (one tx)
 ```
 
-The inbox row is consumed exactly once because the `BidReceived` event and `inbox.consumed_seq`
-are written in one transaction by the fenced owner. If the actor is down, the row waits; when an
-actor loads, it sweeps unconsumed inbox rows for its streamer. With **no open auction**, rows are
-held and swept into the next auction (default streamer setting, ADR-0007). Bids beyond the
-10,000-per-auction abuse cap are held, never dropped (ADR-0012).
+The inbox row is consumed exactly once because the events and the guarded inbox update
+(`state = 'pending'`) are written in one transaction by the fenced owner ([`m3-design.md`](m3-design.md)
+§4–§6). If the actor is down, the River job retries; a periodic job re-enqueues pending rows whose
+job was lost. With **no live auction**, or beyond the 10,000-per-auction cap, a channel-point
+redemption is **refunded at once** (product owner, 2026-11-22; ADR-0007 revised) — nothing is
+held for a later auction.
 
 ### 3. Public pages
 
@@ -216,7 +216,7 @@ Numbers and sizing are in [`capacity.md`](capacity.md).
 ## Concurrency model in Go (engine)
 
 - `engine.Registry` maps `auctionID → *Actor`. `Registry.Get(ctx, id)` returns the local actor,
-  loading it (acquire lease → load latest snapshot → replay events after it → sweep inbox) or
+  loading it (acquire lease → load latest snapshot → replay events after it) or
   returns `ErrNotOwner{owner}` so the caller forwards.
 - `Actor` = one goroutine + bounded mailbox (`chan envelope`, cap 256). Each envelope carries the
   command, the actor identity (user id, role, grant version), `clientCmdId` and a reply channel.
@@ -421,13 +421,13 @@ Product / owner decisions:
 - **Q13. Trial and downgrade semantics** — app-side trial without card (proposed) or Paddle-managed
   trial; on downgrade, which moderator/integration stays active, and whether a Free account with
   two live auctions (started while Pro) keeps both until they end (proposed: yes, ADR-0012 §6).
-- **Q14. Bids beyond the 10,000-per-auction cap** — proposed: paid tips held (never dropped) with a
-  visible reason; channel-point redemptions beyond the cap cancelled so Twitch refunds the points.
+- **Q14. Bids beyond the 10,000-per-auction cap** — decided for channel points (2026-11-22, m3-design
+  §11): refunded at once. Money donations: decided with the first tip service.
 - **Q15. Verifying erasure requests for free-text donor names** (tip services let anyone type any
   name). Twitch-sourced identities can prove themselves by Twitch login; for the rest, who decides
   and on what evidence? Lawyer input in M8.
-- **Q16. Held donations' lifetime** — if a streamer never opens another auction, how long are held
-  rows kept (messages expire at 12 months anyway)?
+- **Q16. Held donations' lifetime** — moot for channel points (nothing is held; refunded at once,
+  m3-design §11). Revisit only if money donations are held when the first tip service ships.
 - **Q17. Handle changes** — allowed? How often? Redirect from the old handle and how long the old
   one stays reserved (proposed 90 days).
 - **Q18. Lot totals on public history** — the live board shows totals unless hidden; does the same

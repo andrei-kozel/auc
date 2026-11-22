@@ -17,7 +17,7 @@ feature with a monthly quota.
 | Pro (incl. trial) share | 10 % | 15 % | 20 % | drives AI volume; guess until there is data |
 | Concurrent **live** auctions (evening peak) | 300 | 1,500 | 5,000 | ~15 % of active streamers live at peak |
 | Privileged WebSockets (streamer + mods + dashboard tabs) | 1,000 | 5,000 | 15,000 | ≈ 3 per live auction, rounded up |
-| Twitch EventSub subscriptions (webhook) | 4,000 | 20,000 | 100,000 | ≈ 2 per connected streamer (redemption add + update); no sockets |
+| Twitch EventSub subscriptions (webhook) | 8,000 | 40,000 | 200,000 | 4 per connected streamer (redemption add + update, our rewards' update + remove) + 1 app-wide `user.authorization.revoke`; all free (user-authorised); no sockets ([m3-design](m3-design.md) §5.3) |
 | Socket-based tip-service listeners | 0 at launch → 500 | 5,000 | 30,000 | arrive with StreamElements/Streamlabs/DA adapters (later milestones) |
 | Bids/s, sustained peak (all auctions) | 15 | 75 | 250 | 1 bid per 20 s per live auction |
 | **Big-streamer spike**: bids/s into one auction | 200 for 60 s | 200 | 500 | channel-point spam after "last 30 seconds!"; capped at 10,000 bids per auction |

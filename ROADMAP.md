@@ -120,10 +120,12 @@ M2, M3 and M4 can run in parallel once M1 is done. The first target is **M0–M3
 - [ ] M3-03 Idempotent ingestion by redemption id into the inbox; survives restarts
 - [ ] M3-04 Auto-add strategy (Always / When matches / Never); bid name from message or username
 - [ ] M3-05 Accept or refund redemptions (single and bulk: all, all except winner, all except first)
-- [ ] M3-06 Hold payments that arrive with no open auction for the next one (setting, default on)
+- [ ] M3-06 Refund redemptions that arrive with no live auction (no holding; decided 2026-11-22)
 - [ ] M3-07 Integration status in the UI (active / paused / reconnecting / error)
 
 **Done when:** a test redemption shows up within 2 s, and duplicate deliveries never double-count.
+
+Design: [`docs/architecture/m3-design.md`](docs/architecture/m3-design.md) (§11 product decisions, 2026-11-22).
 
 Notes from the M1 code review: paid bids must arrive with `source ≠ manual` and the integration actor (their arrival is never undoable — implemented); `/webhooks/` needs its own rate limiter after the EventSub signature check (m1-design §12.1).
 

@@ -125,3 +125,26 @@ Refined for the wheel ([`m2-design.md`](../m2-design.md) §2):
   exact weights makes it confirmable again.
 - `AuctionEnded.winner` gains optional fields (`poolTotal`, `atOrBelow`, `spinSeq`) without a
   version bump: they are `omitempty`, so M1 events decode unchanged.
+
+## Revised 2026-11-22 (M3)
+
+Refined for paid bids ([`m3-design.md`](../m3-design.md) §2):
+
+- **A paid bid arrives as `BidQueued`** with `source ≠ manual` and the `integration` actor; its
+  arrival is not invertible. Auto-add follows as ordinary `BidMoved` (+ `LotAdded`) events, which
+  are invertible and send the bid back to the queue, never away.
+- **A paid bid leaves the auction only through `PaidBidsRemoved`** (product owner, 2026-11-22):
+  every command that takes paid bids out (`queue.delete`, `bid.remove` — the whole redemption incl.
+  split parts — `lot.delete`, `lots.clear`, `lots.replace`) requires the streamer's choice
+  `paidBids: refund | accept` ("Refund points" / "Remove without refund") and emits
+  `PaidBidsRemoved{outcome}`; Twitch is updated at once (CANCELED / FULFILLED). `BidRemoved` is for
+  manual bids only. Split, merge and moves keep paid bids, and no inverse command removes one.
+- **Such a command is not undoable as a whole.** Its follow-up `LotDeleted`/`LotsReplaced` carry
+  `paidRemoved: true` and invert to `not_invertible`, so the manual bids removed with the paid ones
+  stay removed too. Commands that touch no paid bid stay undoable exactly as before.
+- **`PaidBidsRemoved` is not undoable and not final** (was: refunds "final"). Making it final would
+  block undo of every earlier event; instead it touches the removed bids and their lots, so only
+  undo that depends on those bids is refused. Rollback (M4) keeps it applied.
+- **Accepting or refunding at Twitch is not an event.** The status lives on the inbox row, because
+  it also happens after `AuctionEnded` (the end dialog) and for redemptions refused with no live
+  auction, which never reach an auction log.
