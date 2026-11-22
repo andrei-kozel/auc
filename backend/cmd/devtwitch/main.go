@@ -18,12 +18,21 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"auc/backend/internal/twitch/twitchtest"
 )
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
 
 // devEventSubSecret matches the backend's development default of TWITCH_EVENTSUB_SECRET.
 const devEventSubSecret = "auc-dev-eventsub-secret"
@@ -36,7 +45,12 @@ func main() {
 	affiliate := flag.Bool("affiliate", true, "whether the connected channel is Affiliate/Partner")
 	scopes := flag.String("scopes", "", "comma-separated scopes to grant on connect (default: what is asked)")
 	backend := flag.String("backend", "http://localhost:8080", "backend base URL, for the printed EventSub callback")
+	allowRemote := flag.Bool("allow-remote", false, "listen on a non-loopback address (the fake has no authentication)")
 	flag.Parse()
+	if host, _, err := net.SplitHostPort(*addr); err != nil || !isLoopback(host) && !*allowRemote {
+		log.Fatalf("devtwitch: -addr %q must be a loopback address (127.0.0.1, ::1 or localhost); "+
+			"it is a development tool without authentication", *addr)
+	}
 
 	f, err := twitchtest.NewFake("http://"+*addr, twitchtest.Options{})
 	if err != nil {
