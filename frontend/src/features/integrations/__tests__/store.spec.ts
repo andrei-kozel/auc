@@ -4,7 +4,12 @@ import { disposeStores } from '@/__tests__/pinia'
 import { flushPromises } from '@vue/test-utils'
 import { deferred, json, mockApi, noContent } from '@/__tests__/fetchMock'
 import { reloadThrottle } from '@/shared/lib/reloader'
-import { emitIntegrations, setRealtimeClient } from '@/shared/api/ws'
+import {
+  emitAuctionAnnouncement,
+  emitIntegrations,
+  emitRedemptions,
+  setRealtimeClient,
+} from '@/shared/api/ws'
 import { isApiError } from '@/shared/api/http'
 import { createFakeRealtime } from '@/features/auction/__fixtures__/fakeRealtime'
 import { twitchConnectUrl, useIntegrationsStore } from '../store'
@@ -64,6 +69,46 @@ describe('integrations store (M3-01, M3-07)', () => {
       '/api/v1/integrations/twitch/rewards',
       '/api/v1/integrations',
       '/api/v1/integrations/twitch/rewards',
+      '/api/v1/integrations',
+    ])
+  })
+
+  it('refetches the unsettled count on `redemptions` and on an auction ending (review H9)', async () => {
+    let unsettled = 0
+    const { requests } = mockApi({
+      'GET /api/v1/integrations': () => json(200, { items: [twitchItem({ unsettled })] }),
+      'GET /api/v1/integrations/twitch/rewards': () => json(200, rewardSet()),
+    })
+    const store = useIntegrationsStore()
+    // Nothing loaded yet: neither message loads anything.
+    emitRedemptions()
+    emitAuctionAnnouncement({ auctionId: 'a1', status: 'ended' })
+    await flushPromises()
+    expect(requests).toHaveLength(0)
+
+    await store.load()
+    store.watchRewards()
+    await store.loadRewards()
+    expect(store.unsettled).toBe(0)
+
+    unsettled = 3 // the auction ended with three open redemptions
+    emitAuctionAnnouncement({ auctionId: 'a1', status: 'ended' })
+    await flushPromises()
+    expect(store.unsettled).toBe(3)
+
+    unsettled = 1 // two settled on /redemptions
+    emitRedemptions()
+    await flushPromises()
+    expect(store.unsettled).toBe(1)
+
+    // A new auction going live changes no count.
+    emitAuctionAnnouncement({ auctionId: 'a2', status: 'live' })
+    await flushPromises()
+    // Only the list refetches: the rewards are not part of these messages.
+    expect(requests.map((r) => r.url)).toEqual([
+      '/api/v1/integrations',
+      '/api/v1/integrations/twitch/rewards',
+      '/api/v1/integrations',
       '/api/v1/integrations',
     ])
   })

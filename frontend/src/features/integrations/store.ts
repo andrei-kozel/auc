@@ -3,13 +3,17 @@
  * connection and its reward set. Loaded on demand, refetched when the server says something
  * changed (the `integrations` user message) and after the socket reconnects.
  *
+ * The unsettled count changes without an `integrations` message (M3 review H9): settling or
+ * refunding sends `redemptions`, ending an auction sends `auction` (its open redemptions become
+ * unsettled). Both refetch the list (not the rewards) once something was loaded.
+ *
  * Ordering (M3 review M2, L2): a message during a request reloads once more after it, and a
  * write's answer (listening, rewards save) wins over a read that was already on its way.
  */
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { api } from '@/shared/api/http'
-import { onIntegrations, onRealtimeOpen } from '@/shared/api/ws'
+import { onAuctionAnnounced, onIntegrations, onRealtimeOpen, onRedemptions } from '@/shared/api/ws'
 import { createReloader } from '@/shared/lib/reloader'
 import type {
   Integration,
@@ -164,10 +168,20 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     if (status.value === 'idle') void load().catch(() => {})
     else refetch()
   })
+  // The unsettled count (review H9): settles/refunds, and an auction ending.
+  function refetchCount(): void {
+    if (status.value !== 'idle') listLoader.schedule()
+  }
+  const stopRedemptions = onRedemptions(refetchCount)
+  const stopAuctions = onAuctionAnnounced(({ status: auctionStatus }) => {
+    if (auctionStatus === 'ended') refetchCount()
+  })
   // A reconnect may have missed a message: whatever was loaded is refetched.
   const stopOpen = onRealtimeOpen(refetch)
   onScopeDispose(() => {
     stopMessages()
+    stopRedemptions()
+    stopAuctions()
     stopOpen()
     listLoader.dispose()
     rewardsLoader.dispose()
