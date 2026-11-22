@@ -13,9 +13,18 @@ export const MsgSubscribe = "subscribe";
  */
 export const MsgUnsubscribe = "unsubscribe";
 /**
+ * MsgPing asks for a pong: an app-level liveness probe the page can see (the server's
+ * heartbeat is a protocol ping it cannot). Counts against the message rate.
+ */
+export const MsgPing = "ping";
+/**
  * Server → client message types.
  */
 export const MsgHello = "hello";
+/**
+ * Server → client message types.
+ */
+export const MsgPong = "pong"; // the answer to a ping
 /**
  * Server → client message types.
  */
