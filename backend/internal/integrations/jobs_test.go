@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -105,7 +106,7 @@ func TestValidateAndReconcile(t *testing.T) {
 	e := newEnv(t)
 	c := e.connect()
 
-	// Hourly validation: a token with little time left is refreshed proactively.
+	// Hourly validation sets validated_at; a token with hours left is not refreshed.
 	if _, err := e.pool.Exec(e.ctx, `UPDATE integration_connections SET validated_at = NULL WHERE id = $1`, c.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +119,16 @@ func TestValidateAndReconcile(t *testing.T) {
 	}
 	if refreshCalls(e.fake) != before {
 		t.Fatal("refreshed a fresh token")
+	}
+	// A token with less than 75 minutes left is refreshed proactively.
+	short := newEnvWith(t, twitchtest.Options{AutoVerify: true, TokenTTL: time.Hour})
+	sc := short.connect()
+	sBefore, sToken := refreshCalls(short.fake), sc.RefreshToken
+	if err := short.svc.ValidateAll(short.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := refreshCalls(short.fake) - sBefore; n != 1 || bytes.Equal(short.conn().RefreshToken, sToken) {
+		t.Fatalf("%d proactive refreshes", n)
 	}
 	// A revoked grant found by validation → needs_reauth.
 	e.fake.RevokeAuthorization(twitchtest.DefaultUserID)

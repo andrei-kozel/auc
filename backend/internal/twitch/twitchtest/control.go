@@ -129,7 +129,7 @@ func (f *Fake) controlRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		if in.BroadcasterID == "" {
-			in.BroadcasterID = f.State().LoginUser
+			in.BroadcasterID = f.State().ChannelUser
 		}
 		id, err := f.CreateForeignReward(in.BroadcasterID, in.Title, in.Cost)
 		return map[string]string{"rewardId": id}, err

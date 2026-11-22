@@ -109,20 +109,21 @@ func (s *Service) SaveRewards(ctx context.Context, streamerID string, in RewardS
 	if err != nil {
 		return err
 	}
-	var connID string
+	var connID, streamer string
+	var version int
 	err = db.InTx(ctx, s.opts.Pool, func(tx pgx.Tx) error {
 		c, err := scanConn(tx.QueryRow(ctx, `SELECT `+connColumns+` FROM integration_connections
 			WHERE streamer_id = $1 AND provider = 'twitch' FOR UPDATE`, streamerID))
 		if err != nil {
 			return err
 		}
-		connID = c.ID
+		connID, streamer = c.ID, c.StreamerID
 		if set.Version != c.ConfigVersion {
 			return &SetError{Code: "conflict", Message: "the reward set changed meanwhile", Version: c.ConfigVersion}
 		}
 		cfg, _ := json.Marshal(rewardConfig{Prefix: set.Prefix, InputRequired: set.InputRequired, Prompt: set.Prompt, BindToTimer: set.BindToTimer})
-		if _, err := tx.Exec(ctx, `UPDATE integration_connections SET config = $2, config_version = config_version + 1,
-			version = version + 1, updated_at = now() WHERE id = $1`, c.ID, cfg); err != nil {
+		if err := tx.QueryRow(ctx, `UPDATE integration_connections SET config = $2, config_version = config_version + 1,
+			version = version + 1, updated_at = now() WHERE id = $1 RETURNING version`, c.ID, cfg).Scan(&version); err != nil {
 			return err
 		}
 		rows, err := s.rewards(ctx, tx, c.ID)
@@ -172,7 +173,7 @@ func (s *Service) SaveRewards(ctx context.Context, streamerID string, in RewardS
 	if err != nil {
 		return err
 	}
-	s.changed(ctx, connID)
+	s.notify(streamer, version) // other tabs see the rows pending
 
 	budget, cancel := context.WithTimeout(ctx, s.opts.RewardsBudget)
 	defer cancel()
@@ -187,10 +188,13 @@ func (s *Service) SaveRewards(ctx context.Context, streamerID string, in RewardS
 		s.opts.Logger.WarnContext(ctx, "integrations: rewards lock", "err", lerr)
 		fallthrough
 	case !ok, syncErr != nil:
-		if errors.Is(syncErr, twitch.ErrNeedsReauth) {
-			_ = s.needsReauth(ctx, connID, codeTokenRevoked)
-		} else if err := s.enqueue(ctx, nil, ApplyArgs{ConnectionID: connID, Seq: s.now().UnixNano(), Full: true}); err != nil {
-			s.opts.Logger.WarnContext(ctx, "integrations: enqueue rewards apply", "err", err)
+		// A dead grant is marked by the token store (guarded); anything else is finished by
+		// a full apply. Rows the save still has to (re)create are pending, which every full
+		// pass creates (review L14).
+		if !errors.Is(syncErr, twitch.ErrNeedsReauth) {
+			if err := s.enqueue(ctx, nil, ApplyArgs{ConnectionID: connID, Seq: s.now().UnixNano(), Full: true}); err != nil {
+				s.opts.Logger.WarnContext(ctx, "integrations: enqueue rewards apply", "err", err)
+			}
 		}
 	}
 	s.changed(ctx, connID)
@@ -239,15 +243,15 @@ func (s *Service) ApplyRewards(ctx context.Context, connID string, full bool) er
 	if !ok {
 		return errSnooze{after: time.Second}
 	}
-	if errors.Is(syncErr, twitch.ErrNeedsReauth) {
-		return s.needsReauth(ctx, connID, codeTokenRevoked)
-	}
-	if errors.Is(syncErr, twitch.ErrUnavailable) {
+	switch {
+	case errors.Is(syncErr, twitch.ErrNeedsReauth):
+		return nil // a dead grant is marked by the token store (guarded)
+	case errors.Is(syncErr, twitch.ErrUnavailable):
+		// Also when only some rewards failed (review M10): the status shows it, and the job
+		// is retried with River's growing backoff and attempt limit, not snoozed forever.
 		s.markUnavailable(ctx, connID)
 	}
-	if errors.Is(syncErr, errRewardsRetry) {
-		return errSnooze{after: 30 * time.Second}
-	}
+	// A rate limit snoozes until Twitch's reset (jobResult); anything else is retried.
 	return syncErr
 }
 
@@ -260,8 +264,40 @@ const (
 )
 
 // errRewardsRetry: some rows could not be applied now (Twitch unavailable, rate limited, or
-// the budget ran out); a job retries.
+// the budget ran out); a job retries. syncRewards returns it as a *retryError, which also
+// matches the Twitch error that caused it (errors.Is ErrUnavailable, errors.As *RateLimited).
 var errRewardsRetry = errors.New("integrations: rewards need another pass")
+
+type retryError struct{ cause error } // cause nil: the budget ran out
+
+func (e *retryError) Error() string {
+	if e.cause == nil {
+		return errRewardsRetry.Error()
+	}
+	return errRewardsRetry.Error() + ": " + e.cause.Error()
+}
+func (e *retryError) Is(target error) bool { return target == errRewardsRetry }
+func (e *retryError) Unwrap() error        { return e.cause }
+
+// retryState collects whether a pass must be retried and the first Twitch error why.
+type retryState struct {
+	retry bool
+	cause error
+}
+
+func (r *retryState) mark(cause error) {
+	r.retry = true
+	if r.cause == nil {
+		r.cause = cause
+	}
+}
+
+func (r *retryState) err() error {
+	if !r.retry {
+		return nil
+	}
+	return &retryError{cause: r.cause}
+}
 
 // desiredFlags is the binding (m3-design §5.5): listening off hides the reward; otherwise it
 // is visible and paused while bound and no auction is open. Retiring rewards are hidden.
@@ -323,6 +359,33 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 			ours[r.TwitchID] = true
 		}
 	}
+	// manageable reports whether we may change reward id (only rewards our client created):
+	// one listing per pass, and its errors abort the pass (review M15), so a failed lookup
+	// never turns our own reward into a title collision.
+	var own map[string]bool
+	manageable := func(id string) (bool, error) {
+		if own == nil {
+			list, err := u.GetCustomRewards(ctx, true)
+			if err != nil {
+				return false, err
+			}
+			own = make(map[string]bool, len(list))
+			for _, t := range list {
+				own[t.ID] = true
+			}
+		}
+		return own[id], nil
+	}
+	// gone records that a row's reward is no longer on Twitch: a save recreates it (pending,
+	// which every full pass creates, so a job finishes it if the budget runs out — review
+	// L14); otherwise it is missing until the streamer's next save.
+	gone := func(r *reward) error {
+		r.TwitchID, r.State, r.ErrorCode = "", rewardMissing, rewardDeletedOnTwitch
+		if mode&syncRecreate != 0 {
+			r.State, r.ErrorCode = rewardPending, ""
+		}
+		return s.saveReward(ctx, *r, nil)
+	}
 	// Rewards gone from Twitch are missing; manageable rewards of ours that lost their row
 	// (a disconnect that could not delete them) are adopted by title.
 	for i := range rows {
@@ -336,8 +399,7 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 					r.State = "deleted"
 					continue
 				}
-				r.TwitchID, r.State, r.ErrorCode = "", rewardMissing, rewardDeletedOnTwitch
-				if err := s.saveReward(ctx, *r, nil); err != nil {
+				if err := gone(r); err != nil {
 					return err
 				}
 			}
@@ -347,7 +409,14 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 			continue
 		}
 		for _, t := range all {
-			if !ours[t.ID] && strings.EqualFold(t.Title, r.Title) && s.manageable(ctx, u, t.ID) {
+			if ours[t.ID] || !strings.EqualFold(t.Title, r.Title) {
+				continue
+			}
+			ok, err := manageable(t.ID)
+			if err != nil {
+				return err
+			}
+			if ok {
 				r.TwitchID = t.ID
 				ours[t.ID] = true
 				if err := s.saveReward(ctx, *r, nil); err != nil {
@@ -363,124 +432,188 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 	slices.SortStableFunc(rows, func(a, b reward) int {
 		return cmp.Compare(boolRank(a.State != rewardRetiring), boolRank(b.State != rewardRetiring))
 	})
-	slots := twitchLimit - len(all)
-	retry := false
-	for i := range rows {
-		r := &rows[i]
-		if r.State == "deleted" {
+	// wantTitle is the title each of our rewards on Twitch has after this pass. A title one of
+	// them gives up is free once it is renamed, so a row that needs it waits for the rename
+	// (review L13: a title swap within one save is not a collision).
+	wantTitle := map[string]string{}
+	for _, r := range rows {
+		if r.TwitchID == "" || r.State == rewardRetiring || r.State == "deleted" {
 			continue
 		}
-		if deadlinePassed(s, deadline) {
-			retry = true
-			break
+		want := r.Title
+		if t, ok := onTwitch[r.TwitchID]; ok && mode&syncRecreate == 0 && r.State == rewardOK {
+			want = t.Title // not a save: Twitch wins (adopted below)
 		}
+		wantTitle[r.TwitchID] = want
+	}
+	// clash reports whether title is taken on Twitch by a reward other than exceptID; later:
+	// by one of ours that this pass renames first (on the final pass it is taken).
+	clash := func(title, exceptID string, final bool) (taken, later bool) {
+		for _, t := range all {
+			if t.ID == exceptID || !strings.EqualFold(t.Title, title) {
+				continue
+			}
+			if want, mine := wantTitle[t.ID]; mine && !strings.EqualFold(want, title) && !final {
+				return false, true
+			}
+			return true, false
+		}
+		return false, false
+	}
+	// seen records a reward as Twitch now has it (titles of later pre-checks).
+	seen := func(t twitch.Reward) {
+		for k := range all {
+			if all[k].ID == t.ID {
+				all[k] = t
+				return
+			}
+		}
+		all = append(all, t)
+	}
+	slots := twitchLimit - len(all)
+	var retry retryState
+	var process func(r *reward, final bool) (later bool, err error)
+	process = func(r *reward, final bool) (bool, error) {
 		if r.State == rewardRetiring {
 			deleted, err := s.retire(ctx, c, *r, onTwitch, u)
 			if err != nil {
 				if code, again := rewardErrorCode(err); code != "" {
 					// One reward's refusal must not stop the others; it is retried later.
 					s.opts.Logger.WarnContext(ctx, "integrations: retire reward", "code", code, "message", twitch.Message(err))
-					retry = retry || again
-					continue
+					if again {
+						retry.mark(err)
+					}
+					return false, nil
 				}
-				return err
+				return false, err
 			}
 			if deleted {
 				slots++
 				all = slices.DeleteFunc(all, func(t twitch.Reward) bool { return t.ID == r.TwitchID })
 			}
-			continue
+			return false, nil
 		}
 		if r.TwitchID == "" {
 			if (r.State == rewardMissing || r.State == rewardError && r.ErrorCode != rewardUnavailable) && mode&syncRecreate == 0 {
-				continue // waits for the streamer's next save
+				return false, nil // waits for the streamer's next save
 			}
-			if taken(all, r.Title, "") {
+			taken, later := clash(r.Title, "", final)
+			if later {
+				return true, nil
+			}
+			if taken {
 				s.setRewardError(ctx, r.ID, rewardTitleTaken)
-				continue
+				return false, nil
 			}
 			if slots <= 0 {
 				s.setRewardError(ctx, r.ID, rewardLimit)
-				continue
+				return false, nil
 			}
 			created, err := u.CreateCustomReward(ctx, s.rewardFields(c, *r, true))
 			if err != nil {
 				if code, again := rewardErrorCode(err); code != "" {
 					s.setRewardError(ctx, r.ID, code)
-					retry = retry || again
-					continue
+					if again {
+						retry.mark(err)
+					}
+					return false, nil
 				}
-				return err
+				return false, err
 			}
 			slots--
 			r.TwitchID, r.State, r.ErrorCode = created.ID, rewardOK, ""
 			ours[created.ID] = true
-			all = append(all, created)
-			if err := s.saveReward(ctx, *r, &created); err != nil {
-				return err
-			}
-			continue
+			wantTitle[created.ID] = created.Title
+			seen(created)
+			return false, s.saveReward(ctx, *r, &created)
 		}
 		t := onTwitch[r.TwitchID]
 		if mode&syncRecreate == 0 && r.State == rewardOK {
 			// Not a save: Twitch wins for title, cost and colour (m3-design §5.4).
 			if err := s.adopt(ctx, r, t); err != nil {
-				return err
+				return false, err
 			}
 		}
-		if taken(all, r.Title, r.TwitchID) {
+		taken, later := clash(r.Title, r.TwitchID, final)
+		if later {
+			return true, nil
+		}
+		if taken {
 			s.setRewardError(ctx, r.ID, rewardTitleTaken)
 			r.State = rewardError
 			again, err := s.patchFlags(ctx, c, *r, &t, u)
-			if err != nil {
-				return err
+			if again != nil {
+				retry.mark(again)
 			}
-			retry = retry || again
-			continue
+			return false, err
 		}
 		patch, needed := s.diff(c, *r, t)
 		if !needed {
 			r.State, r.ErrorCode = rewardOK, ""
-			if err := s.saveReward(ctx, *r, &t); err != nil {
-				return err
-			}
-			continue
+			return false, s.saveReward(ctx, *r, &t)
 		}
 		updated, err := u.UpdateCustomReward(ctx, r.TwitchID, patch)
 		if err != nil {
 			if errors.Is(err, twitch.ErrNotFound) {
-				r.TwitchID, r.State, r.ErrorCode = "", rewardMissing, rewardDeletedOnTwitch
-				if err := s.saveReward(ctx, *r, nil); err != nil {
-					return err
+				old := r.TwitchID
+				all = slices.DeleteFunc(all, func(t twitch.Reward) bool { return t.ID == old })
+				delete(wantTitle, old)
+				if err := gone(r); err != nil {
+					return false, err
 				}
-				continue
+				if r.State == rewardPending {
+					return process(r, final) // a save: create it again now
+				}
+				return false, nil
 			}
 			if code, again := rewardErrorCode(err); code != "" {
 				s.setRewardError(ctx, r.ID, code)
-				retry = retry || again
-				if !again {
-					// The rest was refused (e.g. AutoMod on the prompt): the binding still
-					// applies, with a flags-only PATCH.
-					r.State = rewardError
-					fAgain, err := s.patchFlags(ctx, c, *r, &t, u)
-					if err != nil {
-						return err
-					}
-					retry = retry || fAgain
+				if again {
+					retry.mark(err)
+					return false, nil
 				}
-				continue
+				// The rest was refused (e.g. AutoMod on the prompt): the binding still
+				// applies, with a flags-only PATCH.
+				r.State = rewardError
+				fAgain, err := s.patchFlags(ctx, c, *r, &t, u)
+				if fAgain != nil {
+					retry.mark(fAgain)
+				}
+				return false, err
 			}
-			return err
+			return false, err
 		}
 		r.State, r.ErrorCode = rewardOK, ""
-		if err := s.saveReward(ctx, *r, &updated); err != nil {
+		seen(updated)
+		return false, s.saveReward(ctx, *r, &updated)
+	}
+	var later []int
+	for i := range rows {
+		if rows[i].State == "deleted" {
+			continue
+		}
+		if deadlinePassed(s, deadline) {
+			retry.mark(nil)
+			break
+		}
+		wait, err := process(&rows[i], false)
+		if err != nil {
+			return err
+		}
+		if wait {
+			later = append(later, i)
+		}
+	}
+	for _, i := range later {
+		if deadlinePassed(s, deadline) {
+			retry.mark(nil)
+			break
+		}
+		if _, err := process(&rows[i], true); err != nil {
 			return err
 		}
 	}
-	if retry {
-		return errRewardsRetry
-	}
-	return nil
+	return retry.err()
 }
 
 func deadlinePassed(s *Service, deadline time.Time) bool {
@@ -490,29 +623,6 @@ func deadlinePassed(s *Service, deadline time.Time) bool {
 func retryable(err error) bool {
 	var rl *twitch.RateLimited
 	return errors.Is(err, twitch.ErrUnavailable) || errors.As(err, &rl)
-}
-
-// manageable reports whether we may change reward id (only rewards our client created).
-func (s *Service) manageable(ctx context.Context, u *twitch.User, id string) bool {
-	own, err := u.GetCustomRewards(ctx, true)
-	if err != nil {
-		return false
-	}
-	for _, r := range own {
-		if r.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
-func taken(all []twitch.Reward, title, exceptID string) bool {
-	for _, t := range all {
-		if t.ID != exceptID && strings.EqualFold(t.Title, title) {
-			return true
-		}
-	}
-	return false
 }
 
 // rewardErrorCode maps a Twitch error on one reward to its row code; again means a job
@@ -592,7 +702,7 @@ func (s *Service) diff(c conn, r reward, t twitch.Reward) (twitch.RewardFields, 
 // whose stored flags differ from the desired ones, whatever its state (a reward whose last
 // full update failed must still follow the timer and the listening switch).
 func (s *Service) applyFlags(ctx context.Context, c conn, rows []reward, u *twitch.User) error {
-	retry := false
+	var retry retryState
 	for _, r := range rows {
 		if r.TwitchID == "" || r.State == rewardMissing {
 			continue
@@ -601,18 +711,17 @@ func (s *Service) applyFlags(ctx context.Context, c conn, rows []reward, u *twit
 		if err != nil {
 			return err
 		}
-		retry = retry || again
+		if again != nil {
+			retry.mark(again)
+		}
 	}
-	if retry {
-		return errRewardsRetry
-	}
-	return nil
+	return retry.err()
 }
 
 // patchFlags PATCHes is_enabled/is_paused of one reward to the binding when they differ from
 // seen (as Twitch has them) or, without seen, from the stored flags. It keeps the row's state
-// and error code (only the flags are written). again: retry later.
-func (s *Service) patchFlags(ctx context.Context, c conn, r reward, seen *twitch.Reward, u *twitch.User) (again bool, err error) {
+// and error code (only the flags are written). again is a Twitch error to retry later.
+func (s *Service) patchFlags(ctx context.Context, c conn, r reward, seen *twitch.Reward, u *twitch.User) (again, err error) {
 	enabled, paused := desiredFlags(c, r)
 	curEnabled, curPaused := r.Enabled, r.Paused
 	if seen != nil {
@@ -626,26 +735,31 @@ func (s *Service) patchFlags(ctx context.Context, c conn, r reward, seen *twitch
 		p.IsPaused = twitch.Ptr(paused)
 	}
 	if p.IsEnabled == nil && p.IsPaused == nil {
-		return false, nil
+		return nil, nil
 	}
 	updated, err := u.UpdateCustomReward(ctx, r.TwitchID, p)
 	switch {
+	case errors.Is(err, twitch.ErrNotFound) && r.State == rewardRetiring:
+		return nil, s.deleteRewardRow(ctx, r.ID) // already gone: nothing left to retire (review L15)
 	case errors.Is(err, twitch.ErrNotFound):
 		r.TwitchID, r.State, r.ErrorCode = "", rewardMissing, rewardDeletedOnTwitch
-		return false, s.saveReward(ctx, r, nil)
+		return nil, s.saveReward(ctx, r, nil)
 	case err != nil:
-		code, again := rewardErrorCode(err)
+		code, retry := rewardErrorCode(err)
 		if code == "" {
-			return false, err
+			return nil, err
 		}
 		if r.State != rewardRetiring {
 			s.setRewardError(ctx, r.ID, code)
 		}
-		return again, nil
+		if retry {
+			return err, nil
+		}
+		return nil, nil
 	}
 	_, err = s.opts.Pool.Exec(ctx, `UPDATE twitch_rewards SET is_enabled = $2, is_paused = $3, synced_at = now(),
 		updated_at = now() WHERE id = $1`, r.ID, updated.IsEnabled, updated.IsPaused)
-	return false, err
+	return nil, err
 }
 
 // retire deletes a retiring reward only when nothing of it is UNFULFILLED: deleting a reward
@@ -820,6 +934,11 @@ func (s *Service) RewardUpdated(ctx context.Context, ev eventsub.RewardEvent) er
 	newCost := ev.Cost
 	if newCost < minCost || newCost > maxCost {
 		newCost = cost
+	}
+	if state == rewardPending {
+		// A save is being applied: its values win over an event that may predate it (review
+		// L18); only the flags as Twitch has them are recorded.
+		title, newCost, color = "", cost, ""
 	}
 	_, err = s.opts.Pool.Exec(ctx, `UPDATE twitch_rewards SET title = COALESCE(NULLIF($2, ''), title), cost = $3,
 		color = COALESCE(NULLIF($4, ''), color), is_enabled = $5, is_paused = $6, synced_at = now(), updated_at = now()

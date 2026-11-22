@@ -72,7 +72,7 @@ type Client struct {
 	appMu    sync.Mutex
 	appTok   string
 	appExp   time.Time
-	appFetch chan struct{} // closed when the running app-token fetch ends
+	appFetch *appFetch // the running app-token fetch, if any
 
 	rlMu    sync.Mutex
 	buckets map[string]bucket // "app" or "user:<id>" → last seen limits
@@ -102,9 +102,16 @@ func New(cfg Config) *Client {
 	if cfg.Sleep == nil {
 		cfg.Sleep = sleepCtx
 	}
-	hc := cfg.HTTPClient
-	if hc == nil {
-		hc = &http.Client{Timeout: requestTimeout}
+	// Twitch never redirects an API or OAuth call: a redirect is answered as it is (and then
+	// fails as an unexpected status) instead of being followed with our headers. A copy, so a
+	// caller's client is not changed.
+	hc := &http.Client{Timeout: requestTimeout}
+	if cfg.HTTPClient != nil {
+		cp := *cfg.HTTPClient
+		hc = &cp
+	}
+	if hc.CheckRedirect == nil {
+		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	return &Client{cfg: cfg, hc: hc, buckets: map[string]bucket{}}
 }
@@ -191,9 +198,9 @@ func readError(resp *http.Response, body []byte) string {
 		}
 		return e.Error
 	}
-	s := strings.TrimSpace(string(body))
-	if len(s) > 200 {
-		s = s[:200]
+	s := strings.ToValidUTF8(strings.TrimSpace(string(body)), "\uFFFD")
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200])
 	}
 	if s == "" {
 		s = resp.Status
@@ -245,6 +252,13 @@ func statusClass(status int, err error) string {
 // send performs one HTTP request and reads the whole body. A network error or timeout is
 // ErrUnavailable.
 func (c *Client) send(ctx context.Context, endpoint string, req *http.Request) (*http.Response, []byte, error) {
+	if c.hc.Timeout <= 0 {
+		// A caller's client without a timeout: still never wait on Twitch forever (the app
+		// token fetch runs on a context without a deadline).
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, requestTimeout)
+		defer cancel()
+	}
 	resp, err := c.hc.Do(req.WithContext(ctx))
 	if err != nil {
 		c.cfg.Metrics.Requests.WithLabelValues(endpoint, "error").Inc()
@@ -321,7 +335,7 @@ func (c *Client) tokenRequest(ctx context.Context, form url.Values) (Token, erro
 			// a reason to drop a streamer's grant. Callers retry; the message is logged.
 			return Token{}, &apiError{kind: ErrUnavailable, status: resp.StatusCode, message: msg}
 		}
-		return Token{}, classify(resp.StatusCode, msg, nil, time.Time{})
+		return Token{}, classify(resp.StatusCode, msg, nil, c.resetOf(resp.Header))
 	}
 	var t Token
 	if err := json.Unmarshal(body, &t); err != nil || t.AccessToken == "" {
@@ -390,7 +404,7 @@ func (c *Client) Validate(ctx context.Context, accessToken string) (Validation, 
 		return Validation{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Validation{}, classify(resp.StatusCode, readError(resp, body), nil, time.Time{})
+		return Validation{}, classify(resp.StatusCode, readError(resp, body), nil, c.resetOf(resp.Header))
 	}
 	var v Validation
 	if err := json.Unmarshal(body, &v); err != nil {
@@ -412,49 +426,73 @@ func (c *Client) Revoke(ctx context.Context, token string) error {
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusBadRequest {
 		return nil
 	}
-	return classify(resp.StatusCode, readError(resp, body), nil, time.Time{})
+	return classify(resp.StatusCode, readError(resp, body), nil, c.resetOf(resp.Header))
 }
 
-// appToken returns the app access token, fetching it once for concurrent callers.
-func (c *Client) appToken(ctx context.Context) (string, error) {
-	for {
-		c.appMu.Lock()
-		if c.appTok != "" && c.cfg.Now().Before(c.appExp) {
-			t := c.appTok
-			c.appMu.Unlock()
-			return t, nil
-		}
-		if c.appFetch == nil {
-			done := make(chan struct{})
-			c.appFetch = done
-			c.appMu.Unlock()
-			t, err := c.tokenRequest(context.WithoutCancel(ctx), url.Values{"grant_type": {"client_credentials"}})
-			c.appMu.Lock()
-			if err == nil {
-				life := time.Duration(t.ExpiresIn) * time.Second
-				// Renew well before expiry (at 80 %, and at least a minute early).
-				c.appTok, c.appExp = t.AccessToken, c.cfg.Now().Add(appTokenTTL(life))
-			}
-			c.appFetch = nil
-			close(done)
-			c.appMu.Unlock()
-			if err != nil {
-				if errors.Is(err, ErrNeedsReauth) {
-					// Bad client credentials: not a user problem.
-					return "", fmt.Errorf("%w: app token refused: %s", ErrUnavailable, Message(err))
-				}
-				return "", err
-			}
-			return t.AccessToken, nil
-		}
-		done := c.appFetch
-		c.appMu.Unlock()
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
+// resetOf is when a rate-limited OAuth call may be retried: Ratelimit-Reset (unix seconds) or
+// Retry-After (seconds), else in a second.
+func (c *Client) resetOf(h http.Header) time.Time {
+	now := c.cfg.Now()
+	if v, err := strconv.ParseInt(h.Get("Ratelimit-Reset"), 10, 64); err == nil && v > 0 {
+		return time.Unix(v, 0)
 	}
+	if v, err := strconv.Atoi(h.Get("Retry-After")); err == nil && v > 0 {
+		return now.Add(time.Duration(v) * time.Second)
+	}
+	return now.Add(time.Second)
+}
+
+// appToken returns the app access token, fetching it once for concurrent callers. The fetch
+// runs on its own (it serves every waiter, so no caller's cancellation stops it, and it is
+// bounded by the request timeout); each caller waits only as long as its own context allows.
+func (c *Client) appToken(ctx context.Context) (string, error) {
+	c.appMu.Lock()
+	if c.appTok != "" && c.cfg.Now().Before(c.appExp) {
+		t := c.appTok
+		c.appMu.Unlock()
+		return t, nil
+	}
+	f := c.appFetch
+	if f == nil {
+		f = &appFetch{done: make(chan struct{})}
+		c.appFetch = f
+		go c.fetchAppToken(context.WithoutCancel(ctx), f)
+	}
+	c.appMu.Unlock()
+	select {
+	case <-f.done:
+		return f.tok, f.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// appFetch is one app-token fetch; tok and err are set before done is closed.
+type appFetch struct {
+	done chan struct{}
+	tok  string
+	err  error
+}
+
+func (c *Client) fetchAppToken(ctx context.Context, f *appFetch) {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	t, err := c.tokenRequest(ctx, url.Values{"grant_type": {"client_credentials"}})
+	if errors.Is(err, ErrNeedsReauth) {
+		// Bad client credentials: not a user problem.
+		err = fmt.Errorf("%w: app token refused: %s", ErrUnavailable, Message(err))
+	}
+	c.appMu.Lock()
+	if err == nil {
+		life := time.Duration(t.ExpiresIn) * time.Second
+		// Renew well before expiry (at 80 %, and at least a minute early).
+		c.appTok, c.appExp = t.AccessToken, c.cfg.Now().Add(appTokenTTL(life))
+		f.tok = t.AccessToken
+	}
+	f.err = err
+	c.appFetch = nil
+	c.appMu.Unlock()
+	close(f.done)
 }
 
 // appTokenTTL is how long an app token is used: 80 % of its life and at least a minute
