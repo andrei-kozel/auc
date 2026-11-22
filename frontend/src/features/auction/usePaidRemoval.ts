@@ -7,6 +7,7 @@
 import { defineStore } from 'pinia'
 import { shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { useToast } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import { CodeConflict, CodeForbidden } from '@/shared/api/generated/dto'
@@ -94,6 +95,7 @@ export function usePaidRemoval(command: ReturnType<typeof useCommand>) {
   const toast = useToast()
   const { t } = useI18n()
   const fmt = useFormat()
+  const router = useRouter()
 
   async function remove<T extends RemovalType>(
     type: T,
@@ -142,7 +144,19 @@ export function usePaidRemoval(command: ReturnType<typeof useCommand>) {
         if (!choice) return { status: 'done', result, count: 0 }
         const key = choice === 'refund' ? 'paidBids.refunded' : 'paidBids.accepted'
         const paidText = count > 0 ? t(key, { n: fmt.num(count) }, count) : undefined
-        if (announce && paidText) toast.show({ message: paidText, tone: 'success' })
+        // A refund is a request to Twitch (it may already have been settled there, QA-8): the
+        // toast says so and links to where the outcome shows.
+        if (announce && paidText)
+          toast.show({
+            message: paidText,
+            tone: 'success',
+            ...(choice === 'refund'
+              ? {
+                  actionLabel: t('paidBids.refundedAction'),
+                  onAction: () => void router.push('/redemptions?tab=recent'),
+                }
+              : {}),
+          })
         return { status: 'done', result, choice, count, ...(paidText ? { paidText } : {}) }
       }
       const picked = await ask(required)

@@ -158,6 +158,16 @@ function titleText(cost: string): string {
   return titleOf(draft.value?.prefix ?? '', value ?? cost.trim())
 }
 
+/**
+ * The title the reward has on Twitch now, when it differs from what Save would set: the streamer
+ * renamed it on Twitch and the server adopted it (QA-11). Only while the prefix is the saved one.
+ */
+function renamedOnTwitch(cost: string): string | undefined {
+  const row = serverRow(cost)
+  if (!row || !draft.value || draft.value.prefix !== store.rewards?.prefix) return undefined
+  return row.title && row.title !== titleText(cost) ? row.title : undefined
+}
+
 function titleCount(cost: string): string {
   return t('twitchRewards.titleCount', {
     used: runeLength(titleText(cost)),
@@ -302,7 +312,7 @@ async function save() {
           <div class="rewards__preview">
             <span class="rewards__preview-label">{{ t('twitchRewards.titleLabel') }}</span>
             <span class="rewards__preview-title" data-test="rewards-title">{{
-              titleText(row.cost)
+              renamedOnTwitch(row.cost) ?? titleText(row.cost)
             }}</span>
             <span
               class="rewards__count a-num"
@@ -310,6 +320,13 @@ async function save() {
               data-test="rewards-title-count"
               >{{ titleCount(row.cost) }}</span
             >
+            <p
+              v-if="renamedOnTwitch(row.cost)"
+              class="rewards__renamed"
+              data-test="rewards-renamed"
+            >
+              {{ t('twitchRewards.renamedOnTwitch', { title: titleText(row.cost) }) }}
+            </p>
             <p
               v-if="titleError(row.key)"
               class="rewards__error"
@@ -509,6 +526,12 @@ async function save() {
 .rewards__preview-title {
   font-weight: var(--font-weight-semibold);
   overflow-wrap: anywhere;
+}
+
+.rewards__renamed {
+  flex: 1 1 100%;
+  color: var(--color-text-2);
+  font-size: var(--font-size-sm);
 }
 
 .rewards__count {

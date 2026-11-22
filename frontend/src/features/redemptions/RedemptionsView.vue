@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { ATabs } from '@/shared/ui'
 import type { RedemptionView } from '@/shared/api/contract'
 import { getRealtimeClient } from '@/shared/api/ws'
@@ -15,7 +16,9 @@ import RedemptionsTable from './components/RedemptionsTable.vue'
  */
 const { t } = useI18n()
 const settings = useSettingsStore()
-const tab = ref<RedemptionView>('unsettled')
+const route = useRoute()
+/** `?tab=recent` (the refund toast's "See result") opens the Recent list. */
+const tab = ref<RedemptionView>(route.query.tab === 'recent' ? 'recent' : 'unsettled')
 const unsettled = ref<number | undefined>()
 
 const tabs = computed(() => [

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useIntegrationsStore } from '@/features/integrations/store'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ABadge, AButton, AEmptyState, ASelect, useFocusRecovery } from '@/shared/ui'
@@ -63,6 +64,10 @@ function focusQueue() {
 }
 
 defineExpose({ focusAdd, focusQueue })
+
+/** Twitch connected: the empty queue no longer promises channel points "with integrations". */
+const integrations = useIntegrationsStore()
+const twitchConnected = computed(() => integrations.connected)
 </script>
 
 <template>
@@ -114,7 +119,9 @@ defineExpose({ focusAdd, focusQueue })
       <AEmptyState
         v-if="bids.length === 0"
         :title="t('queue.emptyTitle')"
-        :description="t('queue.emptyDescription')"
+        :description="
+          twitchConnected ? t('queue.emptyDescriptionTwitch') : t('queue.emptyDescription')
+        "
         icon="coins"
         :heading-level="3"
         compact

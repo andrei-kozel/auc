@@ -16,16 +16,17 @@ export function twitchItem(overrides: Partial<Integration> = {}): Integration {
 
 /** The decided default set (§11, decision 6) as the server returns it. */
 export function rewardSet(overrides: Partial<TwitchRewards> = {}): TwitchRewards {
+  const prefix = overrides.prefix ?? 'Auction'
   return {
     version: 1,
-    prefix: 'Auction',
+    prefix,
     inputRequired: true,
     prompt: 'Write the lot name',
     bindToTimer: true,
     rewards: [100, 500, 1000, 5000].map((cost) => ({
       cost,
       color: '#9147FF',
-      title: `Auction ${cost}`,
+      title: `${prefix} ${cost}`,
       state: 'ok',
       enabled: true,
       paused: true,

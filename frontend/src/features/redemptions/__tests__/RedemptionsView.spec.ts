@@ -79,7 +79,7 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
     expect(fake.holds).toBe(1)
     const rows = unsettledRows()
     expect(rows).toHaveLength(2)
-    expect(rows[0]?.get('[data-test="redemption-state"]').text()).toBe('In the auction')
+    expect(rows[0]?.get('[data-test="redemption-state"]').text()).toBe('Went to the auction')
     expect(rows[0]?.get('[data-test="redemption-twitch"]').text()).toBe('Open')
     expect(rows[1]?.get('[data-test="redemption-twitch"]').text()).toBe('Refunding…')
     expect(page().get('[role="tab"]').text()).toContain('2')
@@ -274,6 +274,19 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
       action: 'accept',
       ids: ['a', 'b'],
     })
+  })
+
+  it('?tab=recent (the refund toast’s link) opens the Recent list', async () => {
+    mockApi({
+      'GET /api/v1/settings': () => json(200, defaultSettings()),
+      'GET /api/v1/integrations': () => json(200, { items: [] }),
+      'GET /api/v1/redemptions?view=unsettled': () => json(200, { items: [], unsettled: 0 }),
+      'GET /api/v1/redemptions?view=recent': () => json(200, { items: [row('a')], unsettled: 0 }),
+    })
+    await mountView(RedemptionsView, '/redemptions?tab=recent', { me, attach: true })
+    await flushPromises()
+    const selected = page().find('[role="tab"][aria-selected="true"]')
+    expect(selected.text()).toContain('Recent')
   })
 
   it('masks amounts with Hide amounts', async () => {
