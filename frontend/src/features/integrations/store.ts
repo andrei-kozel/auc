@@ -36,6 +36,12 @@ export function twitchConnectUrl(returnTo: string): string {
 
 export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 
+/**
+ * A navigation refetches the status at most this often (M3 review M27, owner decision: option c).
+ * Counted from the end of the last list request, whichever caused it.
+ */
+export const navigationRefresh = { ms: 2000 }
+
 export const useIntegrationsStore = defineStore('integrations', () => {
   const items = shallowRef<Integration[]>([])
   const status = ref<LoadStatus>('idle')
@@ -58,8 +64,18 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     rewardsStatus.value = 'idle'
   }
 
+  /** List requests in flight, and when the last one ended (for `refreshOnNavigation`). */
+  let listInFlight = 0
+  let listEnded = -Infinity
+
   const listLoader = createReloader(
-    () => api.get<IntegrationList>(integrationsPath),
+    () => {
+      listInFlight += 1
+      return api.get<IntegrationList>(integrationsPath).finally(() => {
+        listInFlight -= 1
+        listEnded = Date.now()
+      })
+    },
     (result) => {
       items.value = result?.items ?? []
       status.value = 'ready'
@@ -95,6 +111,18 @@ export const useIntegrationsStore = defineStore('integrations', () => {
   function loadRewards(): Promise<void> {
     if (rewardsStatus.value !== 'ready') rewardsStatus.value = 'loading'
     return rewardsLoader.load()
+  }
+
+  /**
+   * The signed-in shell moved to another page (M3 review M27, option c): refetch the status
+   * quietly, so the Reconnect banner shows up on pages that do not hold the socket. Nothing
+   * shows loading or an error; it is skipped before the first load (the banner's own load does
+   * that), while a list request is out, and within `navigationRefresh.ms` of the last answer.
+   */
+  function refreshOnNavigation(): void {
+    if (status.value !== 'ready' || listInFlight > 0) return
+    if (Date.now() - listEnded < navigationRefresh.ms) return
+    void listLoader.load().catch(() => {})
   }
 
   /** Replaces one integration with what a write just answered; a read in flight is older. */
@@ -205,6 +233,7 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     rewardsStatus,
     load,
     ensureLoaded,
+    refreshOnNavigation,
     loadRewards,
     saveRewards,
     setListening,
