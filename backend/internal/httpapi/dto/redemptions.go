@@ -99,13 +99,25 @@ const (
 
 // SettlePreview is GET /api/v1/auctions/{id}/redemptions: the open redemptions of an ended
 // auction, grouped for the end dialog. Count is all open rows; at most Limit are settled per
-// request.
+// request. Modes has one entry per settle mode with exactly what it would accept and refund.
 type SettlePreview struct {
 	AuctionID string               `json:"auctionId"`
 	Count     int                  `json:"count"`
 	Limit     int                  `json:"limit"`
 	HasWinner bool                 `json:"hasWinner"`
 	Groups    []SettleGroupSummary `json:"groups"`
+	Modes     []SettleModeSummary  `json:"modes"`
+}
+
+// SettleModeSummary is what one settle mode would do to all Count rows, computed from the
+// same per-redemption flags as the settle request (split parts included).
+// refundAllExceptWinner is refused when HasWinner is false.
+type SettleModeSummary struct {
+	Mode           string `json:"mode"`
+	Accepted       int    `json:"accepted"`
+	AcceptedAmount int64  `json:"acceptedAmount"`
+	Refunded       int    `json:"refunded"`
+	RefundedAmount int64  `json:"refundedAmount"`
 }
 
 // SettleGroupSummary is one group of a SettlePreview.
@@ -116,6 +128,9 @@ type SettleGroupSummary struct {
 	TopNickname string `json:"topNickname,omitempty"`
 	TopAmount   int64  `json:"topAmount,omitempty"`
 }
+
+// SettleModes lists the settle modes in the order of SettlePreview.Modes.
+var SettleModes = []string{SettleAcceptAll, SettleRefundAll, SettleRefundAllExceptWinner, SettleRefundAllExceptFirst}
 
 // Settle modes.
 const (

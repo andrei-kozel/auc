@@ -815,7 +815,7 @@ export const SettleGroupOther = "other";
 /**
  * SettlePreview is GET /api/v1/auctions/{id}/redemptions: the open redemptions of an ended
  * auction, grouped for the end dialog. Count is all open rows; at most Limit are settled per
- * request.
+ * request. Modes has one entry per settle mode with exactly what it would accept and refund.
  */
 export interface SettlePreview {
   auctionId: string;
@@ -823,6 +823,19 @@ export interface SettlePreview {
   limit: number /* int */;
   hasWinner: boolean;
   groups: SettleGroupSummary[];
+  modes: SettleModeSummary[];
+}
+/**
+ * SettleModeSummary is what one settle mode would do to all Count rows, computed from the
+ * same per-redemption flags as the settle request (split parts included).
+ * refundAllExceptWinner is refused when HasWinner is false.
+ */
+export interface SettleModeSummary {
+  mode: string;
+  accepted: number /* int */;
+  acceptedAmount: number /* int64 */;
+  refunded: number /* int */;
+  refundedAmount: number /* int64 */;
 }
 /**
  * SettleGroupSummary is one group of a SettlePreview.

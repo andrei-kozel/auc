@@ -3,7 +3,6 @@ package ingest
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -93,17 +92,6 @@ func createAuction(t *testing.T, f *fixture, eng *engine.Engine) string {
 	return sum.ID
 }
 
-// skipUntilDeliver skips while the engine's Deliver is the interface stub (engineer A).
-// TODO(M3): remove once m3 has the engine implementation.
-func skipUntilDeliver(t *testing.T, eng *engine.Engine) {
-	t.Helper()
-	_, err := eng.Deliver(context.Background(), "00000000-0000-7000-8000-000000000000", "", auction.IncomingBid{})
-	var de *auction.Error
-	if errors.As(err, &de) && de.Msg == "not implemented" {
-		t.Skip("engine.Deliver is not implemented yet")
-	}
-}
-
 func (f *fixture) inboxID(external string) string {
 	f.t.Helper()
 	var id string
@@ -130,7 +118,6 @@ func waitFor(t *testing.T, d time.Duration, what string, ok func() bool) {
 func TestLiveDeliveryWithinTwoSecondsExactlyOnce(t *testing.T) {
 	f := newFixture(t)
 	eng := liveSetup(t, f, "inst-1")
-	skipUntilDeliver(t, eng)
 	f.runWorker()
 	auctionID := createAuction(t, f, eng)
 	sub := &frames{seen: map[string]time.Time{}, adds: map[string]int{}}
@@ -203,7 +190,6 @@ func TestLiveDeliveryWithinTwoSecondsExactlyOnce(t *testing.T) {
 func TestLiveRestartAndRepeatedJobsDeliverOnce(t *testing.T) {
 	f := newFixture(t)
 	eng := liveSetup(t, f, "inst-1")
-	skipUntilDeliver(t, eng)
 	auctionID := createAuction(t, f, eng)
 	for i := range 5 {
 		if rec := f.send(body(t, eventsub.TypeRedemptionAdd, redemption(fmt.Sprintf("r-%d", i), "V", "", 100, ourReward)), req{}); rec.Code != 204 {
@@ -258,7 +244,6 @@ func TestLiveRestartAndRepeatedJobsDeliverOnce(t *testing.T) {
 func TestLiveTwoInstancesExactlyOnce(t *testing.T) {
 	f1 := newFixture(t)
 	eng1 := liveSetup(t, f1, "inst-1")
-	skipUntilDeliver(t, eng1)
 	f2 := f1.secondInstance(t)
 	liveSetup(t, f2, "inst-2")
 	f1.runWorker()
@@ -324,7 +309,6 @@ func (f *fixture) secondInstance(t *testing.T) *fixture {
 func TestLiveNoAuctionAndCapAreRefunded(t *testing.T) {
 	f := newFixture(t)
 	eng := liveSetup(t, f, "inst-1", func(o *engine.Options) { o.Entitlements = auction.Entitlements{MaxBids: 2, MaxLots: 10} })
-	skipUntilDeliver(t, eng)
 	f.runWorker()
 	send := func(ext string) {
 		f.twitch.add(ext, ourReward, "unfulfilled")
@@ -341,9 +325,21 @@ func TestLiveNoAuctionAndCapAreRefunded(t *testing.T) {
 	for _, ext := range []string{"a", "b", "c"} {
 		send(ext)
 	}
+	// The three deliveries run concurrently, so any one of them may be the one over the cap.
+	over := ""
 	waitFor(t, 10*time.Second, "refund over the cap", func() bool {
-		_, reason, status, _, _ := f.inbox(f.inboxID("c"))
-		return reason == "cap" && status == "canceled"
+		over = ""
+		delivered := 0
+		for _, ext := range []string{"a", "b", "c"} {
+			state, reason, status, _, _ := f.inbox(f.inboxID(ext))
+			switch {
+			case state == "delivered":
+				delivered++
+			case reason == "cap" && status == "canceled":
+				over = ext
+			}
+		}
+		return delivered == 2 && over != ""
 	})
 	if st, _ := eng.State(f.ctx, f.streamer, auctionID); len(st.Pending) != 2 {
 		t.Fatalf("pending = %d, want 2", len(st.Pending))
@@ -356,7 +352,42 @@ func TestLiveNoAuctionAndCapAreRefunded(t *testing.T) {
 			cancels++
 		}
 	}
-	if cancels != 2 || f.twitch.status["early"] != "canceled" || f.twitch.status["c"] != "canceled" || f.twitch.status["a"] != "unfulfilled" {
+	if cancels != 2 || f.twitch.status["early"] != "canceled" || f.twitch.status[over] != "canceled" {
 		t.Fatalf("Twitch calls %v, statuses %v", f.twitch.calls, f.twitch.status)
+	}
+}
+
+// §6.5 with the real engine: a redemption canceled on Twitch leaves the live auction.
+func TestLiveCanceledOnTwitchLeavesTheAuction(t *testing.T) {
+	f := newFixture(t)
+	eng := liveSetup(t, f, "inst-1")
+	f.runWorker()
+	auctionID := createAuction(t, f, eng)
+	for _, ext := range []string{"keep", "cancel"} {
+		if rec := f.send(body(t, eventsub.TypeRedemptionAdd, redemption(ext, "V", "", 100, ourReward)), req{}); rec.Code != 204 {
+			t.Fatal(rec.Code)
+		}
+	}
+	waitFor(t, 10*time.Second, "both delivered", func() bool {
+		return f.count(`SELECT count(*) FROM inbox WHERE state = 'delivered'`) == 2
+	})
+	ev := redemption("cancel", "V", "", 100, ourReward)
+	ev.Status = eventsub.RedemptionCanceled
+	if rec := f.send(body(t, eventsub.TypeRedemptionUpdate, ev), req{}); rec.Code != 204 {
+		t.Fatal(rec.Code)
+	}
+	gone := f.inboxID("cancel")
+	waitFor(t, 10*time.Second, "the canceled bid removed", func() bool {
+		st, err := eng.State(f.ctx, f.streamer, auctionID)
+		if err != nil || len(st.Pending) != 1 {
+			return false
+		}
+		return st.Pending[0].ID != gone
+	})
+	if _, _, status, _, se := f.inbox(gone); status != "canceled" || se != "" {
+		t.Fatalf("row: %s %q", status, se)
+	}
+	if v, err := eng.Verify(f.ctx, f.streamer, auctionID); err != nil || !v.OK {
+		t.Fatalf("verify: %+v %v", v, err)
 	}
 }
