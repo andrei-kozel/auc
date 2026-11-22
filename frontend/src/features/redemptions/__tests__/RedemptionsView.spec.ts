@@ -3,6 +3,7 @@ import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
 import { json, mockApi, type Handler } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
+import { reloadThrottle } from '@/shared/lib/reloader'
 import { disposeStores } from '@/__tests__/pinia'
 import { emitRedemptions, setRealtimeClient } from '@/shared/api/ws'
 import type { Redemption } from '@/shared/api/contract'
@@ -39,11 +40,13 @@ const page = () => new DOMWrapper(document.body)
 let fake: FakeRealtimeClient
 
 beforeEach(() => {
+  reloadThrottle.ms = 0
   fake = createFakeRealtime()
   setRealtimeClient(fake)
 })
 
 afterEach(() => {
+  reloadThrottle.ms = 500
   disposeStores()
   setRealtimeClient(undefined)
   vi.unstubAllGlobals()
@@ -182,6 +185,51 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
     await flushPromises()
     expect(unsettledRows()).toHaveLength(2)
     expect(api.requests.map((r) => r.url)).toContain('/api/v1/redemptions?view=unsettled&cursor=c1')
+  })
+
+  it('a refetch keeps the loaded pages and the selection (review M3)', async () => {
+    let first = [row('a'), row('b')]
+    await mountPage({
+      'GET /api/v1/redemptions?view=unsettled': () =>
+        json(200, { items: first, nextCursor: 'c1', unsettled: 4 }),
+      'GET /api/v1/redemptions?view=unsettled&cursor=c1': () =>
+        json(200, { items: [row('c'), row('d')], unsettled: 4 }),
+    })
+    await page().findAll('[data-test="redemptions-more"]')[0]?.trigger('click')
+    await flushPromises()
+    const rows = unsettledRows()
+    await rows[3]?.get('[data-test="redemption-select"] input').setValue(true)
+    await rows[0]?.get('[data-test="redemption-select"] input').setValue(true)
+
+    first = [row('new'), row('a'), row('b')] // one more arrived
+    emitRedemptions()
+    await flushPromises()
+    expect(unsettledRows()).toHaveLength(5)
+    expect(page().text()).toContain('2 selected')
+  })
+
+  it('the confirm dialog keeps the rows it asks about while the list changes', async () => {
+    let items = [row('a'), row('b')]
+    const { api } = await mountPage({
+      'GET /api/v1/redemptions?view=unsettled': () => json(200, { items, unsettled: items.length }),
+      'POST /api/v1/redemptions/actions': () =>
+        json(200, { accepted: 2, refunded: 0, skipped: [] }),
+    })
+    await page().findAll('[data-test="redemptions-select-all"] input')[0]?.setValue(true)
+    await page().findAll('[data-test="redemptions-accept"]')[0]?.trigger('click')
+    await flushPromises()
+    expect(page().text()).toContain('Accept 2 redemptions?')
+
+    items = [row('a')] // b was settled elsewhere meanwhile
+    emitRedemptions()
+    await flushPromises()
+    expect(page().text()).toContain('Accept 2 redemptions?')
+    await page().get('[data-test="redemptions-confirm-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.requests.find((r) => r.method === 'POST')?.body).toEqual({
+      action: 'accept',
+      ids: ['a', 'b'],
+    })
   })
 
   it('masks amounts with Hide amounts', async () => {

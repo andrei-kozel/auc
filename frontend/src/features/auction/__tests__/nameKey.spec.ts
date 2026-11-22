@@ -32,7 +32,9 @@ function readVectors(): Vector[] {
 }
 
 describe('nameKey parity with Go LotNameKey', () => {
-  it.skipIf(!existsSync(vectorsFile))('matches every vector of testdata/namekey.json', () => {
+  // Fails (not skips) without the file: the contract test must never pass silently (review L5).
+  it('matches every vector of testdata/namekey.json', () => {
+    expect(existsSync(vectorsFile)).toBe(true)
     const vectors = readVectors()
     expect(vectors.length).toBeGreaterThanOrEqual(20)
     const mismatches = vectors

@@ -63,7 +63,7 @@ describe('affected paid set (m3-design §2.2)', () => {
     expect(affectedPaid(live, { kind: 'queueBid', bidId: 'q-paid' })).toMatchObject({
       count: 1,
       points: 1000,
-      manualAffected: false,
+      wholeAction: false,
       redemptions: [{ nickname: 'night_owl_ru', points: 1000, parts: 1, refundable: true }],
     })
     expect(affectedPaid(live, { kind: 'queueBid', bidId: 'q-manual' }).count).toBe(0)
@@ -78,20 +78,21 @@ describe('affected paid set (m3-design §2.2)', () => {
     expect(affectedPaid(live, { kind: 'lotBid', lotId: 'lot-1', bidId: 'm-1' }).count).toBe(0)
   })
 
-  it('deleting a lot: every redemption with a part in it, and whether manual bids go too', () => {
+  it('deleting a lot: every redemption with a part in it; the whole action counts', () => {
     expect(affectedPaid(live, { kind: 'lot', lotId: 'lot-1' })).toMatchObject({
       count: 2,
       points: 1500,
-      manualAffected: true,
+      wholeAction: true,
     })
+    // Paid bids only: the lot itself still goes, so the whole action can't be undone either.
     expect(affectedPaid(live, { kind: 'lot', lotId: 'lot-2' })).toMatchObject({
       count: 1,
       points: 1000,
-      manualAffected: false,
+      wholeAction: true,
     })
     expect(affectedPaid(live, { kind: 'lot', lotId: 'lot-3' })).toMatchObject({
       count: 0,
-      manualAffected: true,
+      wholeAction: true,
     })
   })
 
@@ -100,7 +101,7 @@ describe('affected paid set (m3-design §2.2)', () => {
       expect(affectedPaid(live, { kind })).toMatchObject({
         count: 2,
         points: 1500,
-        manualAffected: true,
+        wholeAction: true,
       })
   })
 
@@ -116,7 +117,9 @@ describe('affected paid set (m3-design §2.2)', () => {
   })
 })
 
-async function board(options: { routes?: Record<string, Handler>; hideAmounts?: boolean } = {}) {
+async function board(
+  options: { routes?: Record<string, Handler>; hideAmounts?: boolean; attach?: boolean } = {},
+) {
   const settings = options.hideAmounts
     ? {
         display: {
@@ -136,7 +139,12 @@ async function board(options: { routes?: Record<string, Handler>; hideAmounts?: 
           lotSort: 'number',
         },
       }
-  return mountBoard({ state: paidState(), settings, routes: options.routes })
+  return mountBoard({
+    state: paidState(),
+    settings,
+    routes: options.routes,
+    attach: options.attach,
+  })
 }
 
 const dialog = () => page().find('[data-test="paid-dialog"]')
@@ -404,5 +412,56 @@ describe('PaidBidsDialog (M3-05)', () => {
       .findAll('[data-test="lot-row"]')
       .map((row) => row.find('[data-test="lot-paid"]').exists())
     expect(marks).toEqual([true, true, false])
+  })
+
+  it('deleting a lot with only paid bids also says the whole action can’t be undone (review L3)', async () => {
+    const { wrapper } = await board()
+    await openLotMenu(wrapper, 'Hades II')
+    await click('[data-test="lot-delete"]')
+    expect(page().get('[data-test="paid-whole"]').text()).toBe('The whole action can’t be undone.')
+  })
+
+  it('closes without sending when its bids leave the auction meanwhile', async () => {
+    const { wrapper, api, fake } = await board()
+    await queueCard(wrapper, 'night_owl_ru').get('[data-test="bid-delete"]').trigger('click')
+    await flushPromises()
+    expect(dialog().exists()).toBe(true)
+    // Cancelled on Twitch while the streamer decides.
+    fake.events('auc-1', [
+      {
+        seq: 21,
+        type: 'PaidBidsRemoved',
+        at: '2026-11-21T19:01:00Z',
+        actor: { kind: 'integration', id: 'conn-1' },
+        ops: [{ op: 'bid.remove', bidId: 'q-paid' }],
+      },
+    ])
+    await flushPromises()
+    expect(dialog().exists()).toBe(false)
+    expect(commands(api.requests)).toEqual([])
+    expect(lastOf(useToast().toasts)?.message).toBe(
+      'Those channel-point bids left the auction meanwhile. Nothing was changed.',
+    )
+  })
+
+  it('after deleting a lot with paid bids, focus lands on the next row, not the page (review N5)', async () => {
+    const { wrapper, fake } = await board({ attach: true })
+    await openLotMenu(wrapper, 'Elden Ring')
+    await click('[data-test="lot-delete"]')
+    await click('[data-test="paid-accept"]')
+    fake.events('auc-1', [
+      {
+        seq: 21,
+        type: 'LotDeleted',
+        at: '2026-11-21T19:01:00Z',
+        actor: { kind: 'streamer', id: 'u-1' },
+        ops: [{ op: 'lot.remove', lotId: 'lot-1' }],
+      },
+    ])
+    await flushPromises()
+    await flushPromises()
+    const active = document.activeElement
+    expect(active).not.toBe(document.body)
+    expect(active?.closest('[data-test="lot-row"]')?.textContent).toContain('Hades II')
   })
 })

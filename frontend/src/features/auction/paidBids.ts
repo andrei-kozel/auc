@@ -54,8 +54,11 @@ export interface PaidSummary {
   /** Redemptions affected (what the server's `count` counts). */
   count: number
   points: number
-  /** Manual bids go too, so the whole action can't be undone (dialog copy). */
-  manualAffected: boolean
+  /**
+   * The command does more than remove these paid bids (it deletes a lot or replaces the table,
+   * with any manual bids in it), and none of it can be undone (dialog copy; review L3).
+   */
+  wholeAction: boolean
   /** At least one redemption can be refunded (else only "Remove" is offered). */
   anyRefundable: boolean
 }
@@ -64,7 +67,7 @@ const noSummary: PaidSummary = {
   redemptions: [],
   count: 0,
   points: 0,
-  manualAffected: false,
+  wholeAction: false,
   anyRefundable: false,
 }
 
@@ -102,7 +105,8 @@ export function affectedPaid(
 ): PaidSummary {
   if (!live) return noSummary
   const seeds: Bid[] = []
-  let manualAffected = false
+  // Deleting a lot or replacing the table always takes more than the paid bids with it.
+  const wholeAction = target.kind === 'lot' || target.kind === 'clear' || target.kind === 'replace'
   switch (target.kind) {
     case 'queueBid': {
       const bid = live.pending.find((b) => b.id === target.bidId)
@@ -116,24 +120,17 @@ export function affectedPaid(
     }
     case 'lot': {
       const lot = live.lots[target.lotId]
-      for (const bid of lot?.bids ?? []) {
-        if (isPaid(bid)) seeds.push(bid)
-        else manualAffected = true
-      }
+      for (const bid of lot?.bids ?? []) if (isPaid(bid)) seeds.push(bid)
       break
     }
     case 'clear':
     case 'replace':
       // Every lot goes; the queue is not touched.
-      for (const lot of lotsOf(live))
-        for (const bid of lot.bids) {
-          if (isPaid(bid)) seeds.push(bid)
-          else manualAffected = true
-        }
+      for (const lot of lotsOf(live)) for (const bid of lot.bids) if (isPaid(bid)) seeds.push(bid)
       break
   }
   const paidSeeds = seeds.filter(isPaid)
-  if (paidSeeds.length === 0) return { ...noSummary, manualAffected }
+  if (paidSeeds.length === 0) return { ...noSummary, wholeAction }
 
   const index = paidIndex(live)
   const seen = new Set<string>()
@@ -155,7 +152,7 @@ export function affectedPaid(
     redemptions,
     count: redemptions.length,
     points: redemptions.reduce((sum, r) => sum + r.points, 0),
-    manualAffected,
+    wholeAction,
     anyRefundable: redemptions.some((r) => r.refundable),
   }
 }

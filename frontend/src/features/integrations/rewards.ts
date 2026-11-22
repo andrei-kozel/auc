@@ -58,9 +58,15 @@ export function runeLength(text: string): number {
   return [...text].length
 }
 
-/** Whole points 1..10⁹ from what was typed (spaces and group separators allowed), else null. */
+/**
+ * Whole points 1..10⁹ from what was typed, else null. Spaces and `_` may group digits anywhere;
+ * `,` `.` `'` only as a thousands separator (one kind, groups of three), so "1.5" or "1,5" is
+ * refused rather than read as 15 (review N2).
+ */
 export function parseCost(text: string): number | null {
-  const digits = text.replace(/[\s\u00a0\u202f,.'\u2019_]/g, '')
+  const compact = text.replace(/[\s\u00a0\u202f_]/g, '')
+  const grouped = /^\d{1,3}([,.'\u2019])\d{3}(?:\1\d{3})*$/.test(compact)
+  const digits = grouped ? compact.replace(/[,.'\u2019]/g, '') : compact
   if (!/^\d+$/.test(digits)) return null
   const value = Number(digits)
   return Number.isSafeInteger(value) && value >= 1 && value <= MaxRewardCost ? value : null

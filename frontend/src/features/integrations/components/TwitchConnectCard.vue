@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { ABanner, AButton, AModal, ASkeleton, AStatusPill, ASwitch, useToast } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import { CodeUnsettledRedemptions } from '@/shared/api/contract'
@@ -12,8 +12,8 @@ import { pillOf, statusOf, statusText, twitchErrorText } from '../status'
 
 /**
  * Settings → Twitch channel points (M3-01, M3-07): connect, status with a plain reason, check
- * again, the listening switch and disconnect. The OAuth round trip comes back here with
- * `?twitch=connected` or `?twitch_error=<code>`, shown once as a toast.
+ * again, the listening switch and disconnect. The OAuth result in the address is shown app-wide
+ * (useIntegrationsApp).
  */
 const props = withDefaults(defineProps<{ returnTo?: string }>(), {
   returnTo: '/settings#twitch',
@@ -22,7 +22,6 @@ const props = withDefaults(defineProps<{ returnTo?: string }>(), {
 const { t } = useI18n()
 const fmt = useFormat()
 const toast = useToast()
-const route = useRoute()
 const router = useRouter()
 const store = useIntegrationsStore()
 
@@ -53,16 +52,8 @@ function fail(error: unknown) {
   toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
 }
 
-// ── the OAuth result in the query ──
 onMounted(() => {
   void store.load().catch(() => {})
-  const { twitch: ok, twitch_error: code, ...rest } = route.query
-  if (ok === undefined && code === undefined) return
-  if (ok === 'connected') toast.show({ message: t('integrations.connectedToast'), tone: 'success' })
-  else if (typeof code === 'string')
-    toast.show({ message: twitchErrorText(code, t), tone: 'danger', duration: 12000 })
-  // Shown once: a reload or a shared link must not repeat it.
-  void router.replace({ query: rest, hash: route.hash })
 })
 
 // ── listening ──
@@ -113,9 +104,16 @@ function askDisconnect() {
   disconnectOpen.value = true
 }
 
-function settleFirst() {
+/**
+ * The server counts open redemptions of ended auctions (the redemptions page) and paid bids
+ * still in the live auction (removed on the board, or settled when it ends). Review L4.
+ */
+const ended = computed(() => Math.min(unsettledCount.value ?? 0, store.unsettled))
+const inLive = computed(() => Math.max(0, (unsettledCount.value ?? 0) - store.unsettled))
+
+function goTo(path: string) {
   disconnectOpen.value = false
-  void router.push('/redemptions')
+  void router.push(path)
 }
 
 async function disconnect(force: boolean) {
@@ -261,17 +259,32 @@ async function disconnect(force: boolean) {
             )
           }}
         </p>
+        <p
+          v-if="unsettledCount !== null && inLive > 0"
+          class="a-num"
+          data-test="twitch-disconnect-live"
+        >
+          {{ t('integrations.disconnectLive', { n: fmt.num(inLive) }, inLive) }}
+        </p>
         <div class="twitch-card__confirm-actions">
           <AButton variant="ghost" :disabled="disconnecting" @click="disconnectOpen = false">
             {{ t('integrations.cancel') }}
           </AButton>
           <AButton
-            v-if="unsettledCount !== null"
+            v-if="unsettledCount !== null && ended > 0"
             variant="secondary"
             data-test="twitch-settle-first"
-            @click="settleFirst"
+            @click="goTo('/redemptions')"
           >
             {{ t('integrations.settleFirst') }}
+          </AButton>
+          <AButton
+            v-if="unsettledCount !== null && inLive > 0"
+            variant="secondary"
+            data-test="twitch-open-board"
+            @click="goTo('/')"
+          >
+            {{ t('integrations.openBoard') }}
           </AButton>
           <AButton
             variant="danger-solid"

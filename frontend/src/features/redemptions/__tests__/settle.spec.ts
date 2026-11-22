@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
-import { json, lastOf, mockApi, type Handler } from '@/__tests__/fetchMock'
+import { deferred, json, lastOf, mockApi, type Handler } from '@/__tests__/fetchMock'
 import { disposeStores } from '@/__tests__/pinia'
+import { reloadThrottle } from '@/shared/lib/reloader'
 import { emitRedemptions, setRealtimeClient } from '@/shared/api/ws'
 import { createAppI18n } from '@/shared/i18n'
 import type { SettlePreview } from '@/shared/api/contract'
@@ -49,11 +50,13 @@ function preview(overrides: Partial<SettlePreview> = {}): SettlePreview {
 const page = () => new DOMWrapper(document.body)
 
 beforeEach(() => {
+  reloadThrottle.ms = 0
   setActivePinia(createPinia())
   setRealtimeClient(createFakeRealtime())
 })
 
 afterEach(() => {
+  reloadThrottle.ms = 500
   disposeStores()
   setRealtimeClient(undefined)
   vi.unstubAllGlobals()
@@ -192,6 +195,57 @@ describe('SettleRedemptionsDialog (M3-05)', () => {
     expect(text).toContain('Biggest: kira_m')
     expect(text).not.toMatch(/1,500|2,700|1,000/)
     await page().get('[data-test="settle-later"]').trigger('click')
+    expect(store.open).toBe(false)
+  })
+
+  it('an unknown group from a newer server reads as "Other lots" (review N4)', async () => {
+    await mountDialog({
+      'GET /api/v1/auctions/auc-1/redemptions': () =>
+        json(200, preview({ groups: [{ group: 'bonus', count: 1, amount: 50 }] })),
+    })
+    await useSettleStore().offer({ auctionId: 'auc-1' })
+    await flushPromises()
+    expect(page().get('[data-test="settle-group-bonus"]').text()).toContain('Other lots')
+  })
+
+  it('a refresh answering after the settle finished does not reopen or repaint it', async () => {
+    let gets = 0
+    const slow = deferred<Response>()
+    await mountDialog({
+      'GET /api/v1/auctions/auc-1/redemptions': () =>
+        ++gets === 1 ? json(200, preview()) : slow.promise,
+      'POST /api/v1/auctions/auc-1/redemptions/settle': () =>
+        json(200, { accepted: 6, refunded: 0, remaining: 0 }),
+    })
+    const store = useSettleStore()
+    await store.offer({ auctionId: 'auc-1' })
+    emitRedemptions() // a refresh goes out…
+    await store.settle('acceptAll') // …and the settle finishes first
+    slow.resolve(json(200, preview({ count: 6 })))
+    await flushPromises()
+    expect(store.open).toBe(false)
+  })
+
+  it('a failed refresh keeps the preview already shown', async () => {
+    let gets = 0
+    await mountDialog({
+      'GET /api/v1/auctions/auc-1/redemptions': () =>
+        ++gets === 1 ? json(200, preview()) : json(503, { code: 'unavailable', message: 'x' }),
+    })
+    const store = useSettleStore()
+    await store.offer({ auctionId: 'auc-1' })
+    emitRedemptions()
+    await flushPromises()
+    expect(store.status).toBe('ready')
+    expect(store.preview?.count).toBe(6)
+  })
+
+  it('show() with nothing open does not open the dialog (review M4)', async () => {
+    await mountDialog({
+      'GET /api/v1/auctions/auc-1/redemptions': () => json(200, preview({ count: 0 })),
+    })
+    const store = useSettleStore()
+    expect(await store.show({ auctionId: 'auc-1' })).toBe(false)
     expect(store.open).toBe(false)
   })
 

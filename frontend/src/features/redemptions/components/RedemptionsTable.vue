@@ -17,6 +17,7 @@ import {
 } from '@/shared/ui'
 import type {
   Redemption,
+  RedemptionList,
   RedemptionActionKind,
   RedemptionActionResult,
   RedemptionView,
@@ -25,6 +26,7 @@ import { onRealtimeOpen, onRedemptions } from '@/shared/api/ws'
 import { useFormat } from '@/shared/i18n/format'
 import { useSettingsStore } from '@/features/settings/store'
 import { commandErrorMessage } from '@/features/auction/commandErrors'
+import { createReloader } from '@/shared/lib/reloader'
 import { redemptionsApi } from '../api'
 import { skippedSummary, stateText, twitchText } from '../wording'
 
@@ -46,27 +48,46 @@ const nextCursor = ref<string | undefined>()
 const status = ref<'loading' | 'ready' | 'error'>('loading')
 const loadingMore = ref(false)
 const selected = ref<ReadonlySet<string>>(new Set())
-let request: AbortController | undefined
+/** Pages loaded so far ("Load more"): a refetch reloads all of them (review M3). */
+const pages = ref(1)
 
-async function reload() {
-  request?.abort()
-  const mine = new AbortController()
-  request = mine
-  if (status.value !== 'ready') status.value = 'loading'
-  try {
-    const list = await redemptionsApi.list(props.view, undefined, mine.signal)
-    if (request !== mine) return
-    items.value = list.items ?? []
-    nextCursor.value = list.nextCursor || undefined
-    emit('unsettled', list.unsettled ?? 0)
-    // Keep the selection of rows still shown.
-    const ids = new Set(items.value.map((r) => r.id))
-    selected.value = new Set([...selected.value].filter((id) => ids.has(id)))
-    status.value = 'ready'
-  } catch {
-    if (request !== mine || mine.signal.aborted) return
-    if (status.value !== 'ready') status.value = 'error'
+/** The first `pages` pages, following the cursors. */
+async function fetchLoaded(): Promise<RedemptionList> {
+  const first = await redemptionsApi.list(props.view)
+  const all = [...(first.items ?? [])]
+  let cursor = first.nextCursor || undefined
+  for (let page = 1; page < pages.value && cursor; page++) {
+    const next = await redemptionsApi.list(props.view, cursor)
+    all.push(...(next.items ?? []))
+    cursor = next.nextCursor || undefined
   }
+  const seen = new Set<string>()
+  const items = all.filter((row) => !seen.has(row.id) && seen.add(row.id))
+  return { ...first, items, ...(cursor ? { nextCursor: cursor } : { nextCursor: undefined }) }
+}
+
+const loader = createReloader(
+  fetchLoaded,
+  (list) => {
+    items.value = list.items
+    nextCursor.value = list.nextCursor
+    emit('unsettled', list.unsettled ?? 0)
+    // Rows that are gone (settled, refunded) leave the selection; while the confirm dialog is
+    // open the selection it asks about is frozen anyway.
+    if (asking.value === null) {
+      const ids = new Set(items.value.map((r) => r.id))
+      selected.value = new Set([...selected.value].filter((id) => ids.has(id)))
+    }
+    status.value = 'ready'
+  },
+  () => {
+    if (status.value !== 'ready') status.value = 'error'
+  },
+)
+
+function reload(): Promise<void> {
+  if (status.value !== 'ready') status.value = 'loading'
+  return loader.load().catch(() => {})
 }
 
 async function loadMore() {
@@ -75,9 +96,12 @@ async function loadMore() {
   loadingMore.value = true
   try {
     const list = await redemptionsApi.list(props.view, cursor)
+    // A refetch still running counted the old number of pages: its answer is older.
+    loader.invalidate()
     const known = new Set(items.value.map((r) => r.id))
     items.value = [...items.value, ...(list.items ?? []).filter((r) => !known.has(r.id))]
     nextCursor.value = list.nextCursor || undefined
+    pages.value += 1
   } catch (error) {
     toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
   } finally {
@@ -89,11 +113,12 @@ let stopMessages: (() => void) | undefined
 let stopOpen: (() => void) | undefined
 onMounted(() => {
   void reload()
-  stopMessages = onRedemptions(() => void reload())
-  stopOpen = onRealtimeOpen(() => void reload())
+  // Bursts (one message per apply round of a large settle) are throttled.
+  stopMessages = onRedemptions(() => loader.schedule())
+  stopOpen = onRealtimeOpen(() => loader.schedule())
 })
 onBeforeUnmount(() => {
-  request?.abort()
+  loader.dispose()
   stopMessages?.()
   stopOpen?.()
 })
@@ -117,6 +142,8 @@ function toggle(id: string, on: boolean) {
 
 // ── actions ──
 const asking = ref<RedemptionActionKind | null>(null)
+/** The rows the confirm dialog asks about, frozen when it opens (review M3). */
+const confirmIds = ref<string[]>([])
 const acting = ref(false)
 const result = shallowRef<RedemptionActionResult | null>(null)
 const confirmOpen = computed({
@@ -126,13 +153,19 @@ const confirmOpen = computed({
   },
 })
 
+function ask(action: RedemptionActionKind) {
+  if (selected.value.size === 0) return
+  confirmIds.value = [...selected.value]
+  asking.value = action
+}
+
 async function act() {
   const action = asking.value
-  if (!action || selected.value.size === 0) return
+  const ids = confirmIds.value
+  if (!action || ids.length === 0) return
   acting.value = true
   try {
-    // The server takes 1..500 ids per call; a page shows at most a few hundred.
-    const ids = [...selected.value]
+    // The server takes 1..500 ids per call.
     const total: RedemptionActionResult = { accepted: 0, refunded: 0, skipped: [] }
     for (let i = 0; i < ids.length; i += 500) {
       const part = await redemptionsApi.action(action, ids.slice(i, i + 500))
@@ -222,7 +255,7 @@ function amountText(row: Redemption): string {
           icon-start="check"
           :disabled="selected.size === 0"
           data-test="redemptions-accept"
-          @click="asking = 'accept'"
+          @click="ask('accept')"
         >
           {{ t('redemptions.accept') }}
         </AButton>
@@ -232,7 +265,7 @@ function amountText(row: Redemption): string {
           icon-start="undo"
           :disabled="selected.size === 0"
           data-test="redemptions-refund"
-          @click="asking = 'refund'"
+          @click="ask('refund')"
         >
           {{ t('redemptions.refund') }}
         </AButton>
@@ -329,7 +362,11 @@ function amountText(row: Redemption): string {
       v-model:open="confirmOpen"
       :title="
         asking
-          ? t(`redemptions.confirmTitle.${asking}`, { n: fmt.num(selected.size) }, selected.size)
+          ? t(
+              `redemptions.confirmTitle.${asking}`,
+              { n: fmt.num(confirmIds.length) },
+              confirmIds.length,
+            )
           : ''
       "
       :close-label="t('redemptions.close')"

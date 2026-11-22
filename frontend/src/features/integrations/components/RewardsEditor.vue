@@ -102,6 +102,14 @@ const problems = computed(() => (draft.value ? validateDraft(draft.value) : null
 const show = (problem: Problem | undefined) =>
   tried.value && problem ? t(problem.key, problem.params ?? {}) : undefined
 
+/** Characters as the server counts them (a native maxlength counts UTF-16 units; review N1). */
+const promptCount = computed(() =>
+  t('twitchRewards.titleCount', {
+    used: runeLength(draft.value?.prompt.trim() ?? ''),
+    max: MaxRewardPromptLength,
+  }),
+)
+
 /** A too-long title shows at once (as the counter does), not only after Save. */
 function titleError(key: number): string | undefined {
   const problem = problems.value?.rows[key]?.title
@@ -379,7 +387,7 @@ async function save() {
         v-model="draft.prompt"
         :label="t('twitchRewards.prompt')"
         :error="show(problems?.prompt)"
-        :maxlength="MaxRewardPromptLength"
+        :hint="promptCount"
         data-test="rewards-prompt"
       />
       <ASwitch
