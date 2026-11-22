@@ -10,15 +10,21 @@ import (
 
 // KeyLimiter is an in-process token bucket per key (a user id, a user and auction, a
 // broadcaster). Single instance until Stage 2 moves limits to Valkey (ADR-0006). Buckets
-// idle for longer than it takes to refill are dropped by Run.
+// idle for longer than it takes to refill are dropped by Run, and the table holds at most
+// maxKeys buckets: a new key at the cap evicts an idle or the least recently seen one (M3
+// review M4), like IPLimiter.
 type KeyLimiter struct {
-	every time.Duration
-	burst int
-	idle  time.Duration
+	every   time.Duration
+	burst   int
+	idle    time.Duration
+	maxKeys int
 
 	mu      sync.Mutex
 	buckets map[string]*bucket
 }
+
+// keyLimiterMaxKeys bounds a KeyLimiter's table (a bucket is a few hundred bytes).
+const keyLimiterMaxKeys = 100_000
 
 // NewKeyLimiter allows one request per every with the given burst per key. A burst below 1
 // would refuse every request, so it is raised to 1.
@@ -28,8 +34,16 @@ func NewKeyLimiter(every time.Duration, burst int) *KeyLimiter {
 		every: every, burst: burst,
 		// A bucket idle this long is full again, so dropping it changes nothing.
 		idle:    max(time.Minute, every*time.Duration(burst)),
+		maxKeys: keyLimiterMaxKeys,
 		buckets: map[string]*bucket{},
 	}
+}
+
+// Len is the number of buckets held.
+func (l *KeyLimiter) Len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.buckets)
 }
 
 // Allow takes a token for key, or reports how long until one is available.
@@ -44,6 +58,9 @@ func (l *KeyLimiter) AllowN(key string, now time.Time, n int) (bool, time.Durati
 	defer l.mu.Unlock()
 	b, ok := l.buckets[key]
 	if !ok {
+		if len(l.buckets) >= l.maxKeys {
+			makeRoom(l.buckets, now, l.idle)
+		}
 		b = &bucket{lim: rate.NewLimiter(rate.Every(l.every), l.burst)}
 		l.buckets[key] = b
 	}

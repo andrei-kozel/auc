@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { AAvatar, AIcon, ALogo, type IconName } from '@/shared/ui'
 import { useAuthStore } from '@/features/auth/store'
+import { useIntegrationsStore } from '@/features/integrations/store'
 import ReauthBanner from '@/features/integrations/components/ReauthBanner.vue'
 
 /**
@@ -15,6 +16,17 @@ withDefaults(defineProps<{ wide?: boolean }>(), { wide: false })
 const { t } = useI18n()
 const auth = useAuthStore()
 const name = computed(() => auth.me?.user.displayName ?? '')
+
+// Every page change (a new view mounts its own shell; one view can also change its path)
+// refetches the Twitch status quietly, so a revoked token shows the Reconnect banner on pages
+// that do not hold the socket (M3 review M27, owner decision: option c). Throttled in the store.
+const route = useRoute()
+const integrations = useIntegrationsStore()
+watch(
+  () => route?.path,
+  () => integrations.refreshOnNavigation(),
+  { immediate: true },
+)
 
 const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
   { to: '/', icon: 'gavel', key: 'nav.board', exact: true },

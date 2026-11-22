@@ -9,7 +9,10 @@ import { emitRedemptions, setRealtimeClient } from '@/shared/api/ws'
 import { createAppI18n } from '@/shared/i18n'
 import type { SettlePreview } from '@/shared/api/contract'
 import { defaultSettings, useSettingsStore } from '@/features/settings/store'
-import { createFakeRealtime } from '@/features/auction/__fixtures__/fakeRealtime'
+import {
+  createFakeRealtime,
+  type FakeRealtimeClient,
+} from '@/features/auction/__fixtures__/fakeRealtime'
 import SettleRedemptionsDialog from '../components/SettleRedemptionsDialog.vue'
 import { modeTotals, useSettleStore } from '../settle'
 
@@ -48,11 +51,13 @@ function preview(overrides: Partial<SettlePreview> = {}): SettlePreview {
 }
 
 const page = () => new DOMWrapper(document.body)
+let fake: FakeRealtimeClient
 
 beforeEach(() => {
   reloadThrottle.ms = 0
   setActivePinia(createPinia())
-  setRealtimeClient(createFakeRealtime())
+  fake = createFakeRealtime()
+  setRealtimeClient(fake)
 })
 
 afterEach(() => {
@@ -280,5 +285,90 @@ describe('SettleRedemptionsDialog (M3-05)', () => {
     emitRedemptions()
     await flushPromises()
     expect(store.open).toBe(false)
+  })
+
+  it('holds the socket while open, on any page (review M27)', async () => {
+    await mountDialog({
+      'GET /api/v1/auctions/auc-1/redemptions': () => json(200, preview()),
+    })
+    const store = useSettleStore()
+    expect(fake.holds).toBe(0)
+    await store.offer({ auctionId: 'auc-1' })
+    expect(fake.holds).toBe(1)
+    await store.show({ auctionId: 'auc-1' }) // reopening does not hold twice
+    expect(fake.holds).toBe(1)
+    store.dismiss()
+    expect(fake.holds).toBe(0)
+    await store.offer({ auctionId: 'auc-1' })
+    store.reset()
+    expect(fake.holds).toBe(0)
+  })
+
+  it('Retry shows loading while it asks, then the preview (review L29)', async () => {
+    const second = deferred<Response>()
+    let gets = 0
+    await mountDialog({
+      'GET /api/v1/auctions/auc-1/redemptions': () =>
+        ++gets === 1 ? json(503, { code: 'unavailable', message: 'x' }) : second.promise,
+    })
+    const store = useSettleStore()
+    await store.show({ auctionId: 'auc-1' })
+    await flushPromises()
+    expect(store.status).toBe('error')
+    await page().get('[data-test="settle-retry"]').trigger('click')
+    await flushPromises()
+    expect(store.status).toBe('loading')
+    expect(page().find('[aria-busy="true"]').exists()).toBe(true)
+    second.resolve(json(200, preview()))
+    await flushPromises()
+    expect(store.status).toBe('ready')
+    expect(page().get('[data-test="settle-description"]').text()).toContain('6')
+  })
+
+  it('a failed Retry goes back to the error', async () => {
+    await mountDialog({
+      'GET /api/v1/auctions/auc-1/redemptions': () =>
+        json(503, { code: 'unavailable', message: 'x' }),
+    })
+    const store = useSettleStore()
+    await store.show({ auctionId: 'auc-1' })
+    await store.retry()
+    expect(store.status).toBe('error')
+  })
+
+  it('over the limit, a failed refresh after settling shows the error, not old counts (L29)', async () => {
+    let gets = 0
+    await mountDialog({
+      'GET /api/v1/auctions/auc-1/redemptions': () =>
+        ++gets === 1
+          ? json(200, preview({ count: 12000 }))
+          : json(503, { code: 'unavailable', message: 'x' }),
+      'POST /api/v1/auctions/auc-1/redemptions/settle': () =>
+        json(200, { accepted: 9999, refunded: 0, remaining: 2001 }),
+    })
+    const store = useSettleStore()
+    await store.offer({ auctionId: 'auc-1' })
+    await flushPromises()
+    await page().get('[data-test="settle-submit"]').trigger('submit')
+    await flushPromises()
+    expect(store.open).toBe(true)
+    expect(store.status).toBe('error')
+    expect(page().find('[data-test="settle-description"]').exists()).toBe(false)
+    expect(page().find('[data-test="settle-retry"]').exists()).toBe(true)
+  })
+
+  it('the mode goes back to "Accept all" when the open dialog switches auction (L29)', async () => {
+    await mountDialog({
+      'GET /api/v1/auctions/auc-1/redemptions': () => json(200, preview()),
+      'GET /api/v1/auctions/auc-2/redemptions': () => json(200, preview({ auctionId: 'auc-2' })),
+    })
+    const store = useSettleStore()
+    await store.offer({ auctionId: 'auc-1' })
+    await flushPromises()
+    await page().get('[data-test="settle-mode-refundAll"] input').setValue(true)
+    await store.offer({ auctionId: 'auc-2' })
+    await flushPromises()
+    const checked = page().get<HTMLInputElement>('[data-test="settle-mode-acceptAll"] input')
+    expect(checked.element.checked).toBe(true)
   })
 })

@@ -31,7 +31,7 @@ func (s *Service) Handler() *Handler { return &Handler{svc: s} }
 
 // limited answers 429 when key has no token left in l.
 func (h *Handler) limited(w http.ResponseWriter, l *httpx.KeyLimiter, key string) bool {
-	ok, wait := l.Allow(key, time.Now())
+	ok, wait := l.Allow(key, h.svc.now())
 	if ok {
 		return false
 	}
@@ -181,7 +181,7 @@ func (s *Service) Check(ctx context.Context, streamerID string) error {
 		return err
 	}
 	if !c.hasTokens() {
-		return nil // needs_reauth: only reconnecting helps
+		return s.repairTokenless(ctx, c.ID) // needs_reauth: only reconnecting helps
 	}
 	// The card shows "Reconnecting…" until the setup succeeds (or fails visibly).
 	if err := s.setStatus(ctx, c.ID, StatusReconnecting, ""); err != nil {
@@ -196,12 +196,15 @@ func (h *Handler) Disconnect(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Lock wait, the bounded Twitch part and the delete: past the server's write timeout.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5*time.Second + disconnectBudget + 15*time.Second))
 	n, err := h.svc.Disconnect(r.Context(), u.ID, r.URL.Query().Get("force") == "true")
 	var open *errUnsettled
 	switch {
 	case errors.As(err, &open):
 		httpx.WriteJSON(w, http.StatusConflict, dto.ErrorBody{Code: dto.CodeUnsettledRedemptions,
-			Message: "some channel-point redemptions are not settled yet", Count: &n})
+			Message: "some channel-point redemptions are not settled yet", Count: &n,
+			Ended: &open.ended, Live: &open.live, InProgress: &open.inProgress})
 	case errors.Is(err, errBusy):
 		w.Header().Set("Retry-After", "5")
 		httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeBusy, "the Twitch connection is busy; try again")
@@ -212,7 +215,8 @@ func (h *Handler) Disconnect(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type errUnsettled struct{ n int }
+// errUnsettled refuses a disconnect: n open redemptions, split as in dto.ErrorBody.
+type errUnsettled struct{ n, ended, live, inProgress int }
 
 func (e *errUnsettled) Error() string { return "integrations: unsettled redemptions" }
 

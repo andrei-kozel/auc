@@ -55,11 +55,11 @@ func Verify(h http.Header, body []byte, secrets []string, now time.Time) error {
 
 func signedBy(sig string, secrets []string, id, ts string, body []byte) bool {
 	hexSig, ok := strings.CutPrefix(sig, "sha256=")
-	if !ok {
+	if !ok || len(hexSig) != sha256.Size*2 {
 		return false
 	}
 	got, err := hex.DecodeString(hexSig)
-	if err != nil || len(got) != sha256.Size {
+	if err != nil {
 		return false
 	}
 	for _, s := range secrets {

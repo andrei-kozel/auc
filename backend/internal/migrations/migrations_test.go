@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -420,5 +422,93 @@ func TestReviewConstraintsAreValidated(t *testing.T) {
 		if !ok {
 			t.Errorf("%s is not validated", name)
 		}
+	}
+}
+
+// M3 review test gap and L8: the inbox constraints of 00009, with the duplicate single-column
+// connection key dropped by 00010.
+func TestInboxSchema(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	exec := func(q string, args ...any) error { _, err := pool.Exec(ctx, q, args...); return err }
+	alice, bob := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	conns := map[uuid.UUID]uuid.UUID{}
+	parts := map[uuid.UUID]uuid.UUID{}
+	for i, u := range []uuid.UUID{alice, bob} {
+		name := []string{"alice_inbox", "bob_inbox"}[i]
+		conns[u], parts[u] = uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+		for _, q := range []struct {
+			sql  string
+			args []any
+		}{
+			{`INSERT INTO users (id) VALUES ($1)`, []any{u}},
+			{`INSERT INTO streamers (user_id, handle) VALUES ($1, $2)`, []any{u, name}},
+			{`INSERT INTO integration_connections (id, streamer_id, provider, provider_user_id, provider_login, status, config)
+				VALUES ($1, $2, 'twitch', $3, $3, 'active', '{}')`, []any{conns[u], u, name}},
+			{`INSERT INTO participants (id, streamer_id, source, source_user_key, nickname) VALUES ($1, $2, 'twitch', 'tw:1', 'v')`, []any{parts[u], u}},
+		} {
+			if err := exec(q.sql, q.args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	insert := func(streamer, conn uuid.UUID, ext string, amount int64) error {
+		return exec(`INSERT INTO inbox (id, streamer_id, connection_id, source, external_id, participant_id, amount, received_at)
+			VALUES ($1, $2, $3, 'twitch', $4, $5, $6, now())`, uuid.Must(uuid.NewV7()), streamer, conn, ext, parts[streamer], amount)
+	}
+	if err := insert(alice, conns[alice], strings.Repeat("é", 128), 1); err != nil {
+		t.Errorf("128-character external id refused: %v", err)
+	}
+	for name, err := range map[string]error{
+		"129-character external id": insert(alice, conns[alice], strings.Repeat("x", 129), 1),
+		"empty external id":         insert(alice, conns[alice], "", 1),
+		"amount 0":                  insert(alice, conns[alice], "a0", 0),
+		"amount over 1e9":           insert(alice, conns[alice], "a1", 1_000_000_001),
+		"another streamer's conn":   insert(alice, conns[bob], "a2", 1),
+	} {
+		if err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if err := insert(alice, conns[alice], "dup", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert(alice, conns[alice], "dup", 1); !db.IsUniqueViolation(err, "inbox_external_key") {
+		t.Errorf("duplicate external id: %v", err)
+	}
+	if err := exec(`UPDATE inbox SET state = 'delivered' WHERE external_id = 'dup'`); err == nil {
+		t.Error("delivered without a consumed seq accepted")
+	}
+	if err := exec(`UPDATE inbox SET state = 'dropped' WHERE external_id = 'dup'`); err == nil {
+		t.Error("dropped without a reason accepted")
+	}
+	if err := exec(`UPDATE inbox SET status_wanted = 'unfulfilled' WHERE external_id = 'dup'`); err == nil {
+		t.Error("status_wanted unfulfilled accepted")
+	}
+	// Deleting the connection keeps the payments and forgets the connection (one key now).
+	if err := exec(`DELETE FROM integration_connections WHERE id = $1`, conns[alice]); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM inbox WHERE streamer_id = $1 AND connection_id IS NULL`, alice).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("%d of alice's rows without a connection after the disconnect (err %v), want 2", n, err)
+	}
+	var fkeys []string
+	rows, err := pool.Query(ctx, `SELECT conname FROM pg_constraint WHERE conrelid = 'inbox'::regclass AND contype = 'f' ORDER BY conname`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		fkeys = append(fkeys, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(fkeys, "inbox_connection_id_fkey") || !slices.Contains(fkeys, "inbox_connection_same_streamer_fkey") {
+		t.Fatalf("inbox foreign keys = %v", fkeys)
 	}
 }

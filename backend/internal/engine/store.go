@@ -396,7 +396,9 @@ type commitBatch struct {
 
 // commitResult is what a commit reports back besides success.
 type commitResult struct {
-	Skipped map[string]string // redemption requests not applied as asked: inbox id → dto.Skip* reason
+	// Skipped is, per Redemptions entry, "" when it was applied as asked or the dto.Skip*
+	// reason it was not.
+	Skipped []string
 }
 
 // consumedRow is an inbox row a batch delivered and the seq of its BidQueued.
@@ -542,23 +544,56 @@ func consumeInbox(ctx context.Context, tx pgx.Tx, b commitBatch) error {
 // overrides an earlier "remove without refund" whose provider call is still pending, and never
 // touches rows of another auction. A redemption already settled at the provider keeps its
 // wanted status and is marked settled_on_twitch; "unknown" (not yet learned) is settled like
-// an open one. Requests that were not applied as asked are returned with the reason the
-// redemptions page shows (dto.SkipNotFound, dto.SkipInProgress, dto.SkipSettled).
-func settleRedemptions(ctx context.Context, tx pgx.Tx, b commitBatch) (map[string]string, error) {
+// an open one. It returns, per request (aligned with b.Redemptions), "" when it was applied as
+// asked, or the reason the redemptions page shows (dto.SkipNotFound, dto.SkipInProgress,
+// dto.SkipSettled).
+//
+// Requests of one batch for the same row (two tabs: "remove without refund" and a refund)
+// run in batch order, as if committed one after another: the k-th request for a row goes in
+// the k-th UPDATE. One UPDATE … FROM unnest with two source rows for one target row applies
+// an arbitrary one of them (M3 review H1).
+func settleRedemptions(ctx context.Context, tx pgx.Tx, b commitBatch) ([]string, error) {
 	if len(b.Redemptions) == 0 {
 		return nil, nil
 	}
-	ids := make([]string, len(b.Redemptions))
-	statuses := make([]string, len(b.Redemptions))
-	users := make([]*string, len(b.Redemptions))
+	reasons := make([]string, len(b.Redemptions))
+	var rounds [][]int // indices into b.Redemptions; at most one per row in each round
+	nth := map[string]int{}
 	for i, r := range b.Redemptions {
-		ids[i], statuses[i], users[i] = r.InboxID, string(r.Status), nullIfEmpty(r.UserID)
+		k := nth[r.InboxID]
+		nth[r.InboxID] = k + 1
+		if k == len(rounds) {
+			rounds = append(rounds, nil)
+		}
+		rounds[k] = append(rounds[k], i)
 	}
+	for _, round := range rounds {
+		if err := settleRound(ctx, tx, b, round, reasons); err != nil {
+			return nil, fmt.Errorf("settle redemptions: %w", err)
+		}
+	}
+	return reasons, nil
+}
+
+// settleRound writes the requests at the given indices of b.Redemptions (distinct rows) and
+// records each one's outcome in reasons.
+func settleRound(ctx context.Context, tx pgx.Tx, b commitBatch, round []int, reasons []string) error {
+	ids := make([]string, len(round))
+	statuses := make([]string, len(round))
+	users := make([]*string, len(round))
+	for j, i := range round {
+		r := b.Redemptions[i]
+		ids[j], statuses[j], users[j] = r.InboxID, string(r.Status), nullIfEmpty(r.UserID)
+	}
+	// A row settled as asked at the provider (e.g. canceled on Twitch while a part stayed
+	// counted) loses its still_counted mark once the streamer removes what was left: nothing
+	// of it counts any more (M3 review L2).
 	rows, err := tx.Query(ctx, `
 		UPDATE inbox SET
 		       status_wanted       = CASE WHEN redemption_status IN ('unfulfilled', 'unknown') THEN r.status ELSE status_wanted END,
-		       status_error        = CASE WHEN redemption_status IN ('unfulfilled', 'unknown') OR redemption_status = r.status
-		                                  THEN status_error ELSE 'settled_on_twitch' END,
+		       status_error        = CASE WHEN redemption_status IN ('unfulfilled', 'unknown') THEN status_error
+		                                  WHEN redemption_status = r.status THEN NULLIF(status_error, 'still_counted')
+		                                  ELSE 'settled_on_twitch' END,
 		       status_requested_by = r.requested_by, status_requested_at = now()
 		  FROM unnest($1::uuid[], $2::text[], $3::uuid[]) AS r(id, status, requested_by)
 		 WHERE inbox.id = r.id AND inbox.streamer_id = $4 AND inbox.auction_id = $5 AND inbox.state = 'delivered'
@@ -566,42 +601,47 @@ func settleRedemptions(ctx context.Context, tx pgx.Tx, b commitBatch) (map[strin
 		RETURNING inbox.id::text, inbox.redemption_status`,
 		ids, statuses, users, b.StreamerID, b.AuctionID)
 	if err != nil {
-		return nil, fmt.Errorf("settle redemptions: %w", err)
+		return err
 	}
 	written := map[string]string{} // id → redemption_status
 	var id, status string
 	if _, err := pgx.ForEachRow(rows, []any{&id, &status}, func() error { written[id] = status; return nil }); err != nil {
-		return nil, fmt.Errorf("settle redemptions: %w", err)
+		return err
 	}
-	skipped := map[string]string{}
 	var missing []string
-	for _, id := range ids {
-		st, ok := written[id]
+	for j, i := range round {
+		st, ok := written[ids[j]]
 		switch {
 		case !ok:
-			missing = append(missing, id)
+			missing = append(missing, ids[j])
+			reasons[i] = dto.SkipNotFound
 		case st != "unfulfilled" && st != "unknown":
-			skipped[id] = dto.SkipSettled
+			reasons[i] = dto.SkipSettled
+		default:
+			reasons[i] = ""
 		}
 	}
 	if len(missing) == 0 {
-		return skipped, nil
+		return nil
 	}
 	// Why the others were not written: another auction, not delivered, or unknown → not
 	// found; another status already wanted → in progress.
-	for _, id := range missing {
-		skipped[id] = dto.SkipNotFound
-	}
 	rows, err = tx.Query(ctx, `SELECT id::text FROM inbox
 		 WHERE id = ANY($1::uuid[]) AND streamer_id = $2 AND auction_id = $3 AND state = 'delivered'`,
 		missing, b.StreamerID, b.AuctionID)
 	if err != nil {
-		return nil, fmt.Errorf("settle redemptions: %w", err)
+		return err
 	}
-	if _, err := pgx.ForEachRow(rows, []any{&id}, func() error { skipped[id] = dto.SkipInProgress; return nil }); err != nil {
-		return nil, fmt.Errorf("settle redemptions: %w", err)
+	inProgress := map[string]bool{}
+	if _, err := pgx.ForEachRow(rows, []any{&id}, func() error { inProgress[id] = true; return nil }); err != nil {
+		return err
 	}
-	return skipped, nil
+	for j, i := range round {
+		if inProgress[ids[j]] {
+			reasons[i] = dto.SkipInProgress
+		}
+	}
+	return nil
 }
 
 // consumedInbox returns the inbox rows an auction consumed and the seq of each one's

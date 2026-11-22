@@ -126,11 +126,18 @@ describe('TwitchConnectCard (M3-01, M3-07)', () => {
   })
 
   it('open bids in the live auction are explained and point to the board (review L4)', async () => {
-    mockApi({
-      // 1 open in an ended auction; the server counts 3 (2 are bids on the live board).
+    const { requests } = mockApi({
+      // 1 open in an ended auction, 2 bids on the live board: the server's split.
       'GET /api/v1/integrations': () => json(200, { items: [twitchItem({ unsettled: 1 })] }),
       'DELETE /api/v1/integrations/twitch': () =>
-        json(409, { code: 'unsettled_redemptions', message: 'x', count: 3 }),
+        json(409, {
+          code: 'unsettled_redemptions',
+          message: 'x',
+          count: 3,
+          ended: 1,
+          live: 2,
+          inProgress: 0,
+        }),
     })
     const { wrapper, router } = await mountView(TwitchConnectCard, '/settings', {
       me,
@@ -145,6 +152,7 @@ describe('TwitchConnectCard (M3-01, M3-07)', () => {
       '2 of them are bids in the live auction: remove them on the board (refund or remove without refund), or end the auction and settle.',
     )
     expect(page().find('[data-test="twitch-settle-first"]').exists()).toBe(true)
+    expect(requests.some((r) => r.url === '/api/v1/auctions/current')).toBe(false)
     await page().get('[data-test="twitch-open-board"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/')
@@ -154,7 +162,14 @@ describe('TwitchConnectCard (M3-01, M3-07)', () => {
     mockApi({
       'GET /api/v1/integrations': () => json(200, { items: [twitchItem({ unsettled: 0 })] }),
       'DELETE /api/v1/integrations/twitch': () =>
-        json(409, { code: 'unsettled_redemptions', message: 'x', count: 1 }),
+        json(409, {
+          code: 'unsettled_redemptions',
+          message: 'x',
+          count: 1,
+          ended: 0,
+          live: 1,
+          inProgress: 0,
+        }),
     })
     const { wrapper } = await mountView(TwitchConnectCard, '/settings', { me, attach: true })
     await flushPromises()
@@ -164,6 +179,61 @@ describe('TwitchConnectCard (M3-01, M3-07)', () => {
     await flushPromises()
     expect(page().find('[data-test="twitch-settle-first"]').exists()).toBe(false)
     expect(page().find('[data-test="twitch-open-board"]').exists()).toBe(true)
+  })
+
+  it('redemptions in progress are not called live-auction bids (review M22)', async () => {
+    let unsettled = 0
+    const { requests } = mockApi({
+      // The card loaded 0; meanwhile an auction ended with 1 open. 2 more are being refunded.
+      'GET /api/v1/integrations': () => json(200, { items: [twitchItem({ unsettled })] }),
+      'DELETE /api/v1/integrations/twitch': () => {
+        unsettled = 1
+        return json(409, {
+          code: 'unsettled_redemptions',
+          message: 'x',
+          count: 3,
+          ended: 1,
+          live: 0,
+          inProgress: 2,
+        })
+      },
+    })
+    const { wrapper } = await mountView(TwitchConnectCard, '/settings', { me, attach: true })
+    await flushPromises()
+    await wrapper.get('[data-test="twitch-disconnect"]').trigger('click')
+    await flushPromises()
+    await page().get('[data-test="twitch-disconnect-confirm"]').trigger('click')
+    await flushPromises()
+    expect(page().get('[data-test="twitch-disconnect-unsettled"]').text()).toContain(
+      '3 redemptions are still open.',
+    )
+    expect(page().find('[data-test="twitch-disconnect-live"]').exists()).toBe(false)
+    expect(page().get('[data-test="twitch-disconnect-in-progress"]').text()).toBe(
+      '2 of them are being refunded or accepted on Twitch right now.',
+    )
+    expect(page().find('[data-test="twitch-open-board"]').exists()).toBe(false)
+    // The count was refreshed: the ended auction's one is offered on the redemptions page.
+    expect(page().find('[data-test="twitch-settle-first"]').exists()).toBe(true)
+    expect(requests.filter((r) => r.url === '/api/v1/integrations')).toHaveLength(2)
+  })
+
+  it('a 409 without the split offers only the ended auctions (no live line)', async () => {
+    mockApi({
+      'GET /api/v1/integrations': () => json(200, { items: [twitchItem({ unsettled: 1 })] }),
+      'DELETE /api/v1/integrations/twitch': () =>
+        json(409, { code: 'unsettled_redemptions', message: 'x', count: 3 }),
+    })
+    const { wrapper } = await mountView(TwitchConnectCard, '/settings', { me, attach: true })
+    await flushPromises()
+    await wrapper.get('[data-test="twitch-disconnect"]').trigger('click')
+    await flushPromises()
+    await page().get('[data-test="twitch-disconnect-confirm"]').trigger('click')
+    await flushPromises()
+    expect(page().get('[data-test="twitch-disconnect-unsettled"]').text()).toContain(
+      '3 redemptions are still open.',
+    )
+    expect(page().find('[data-test="twitch-settle-first"]').exists()).toBe(true)
+    expect(page().find('[data-test="twitch-disconnect-live"]').exists()).toBe(false)
   })
 
   it('the listening switch saves at once', async () => {

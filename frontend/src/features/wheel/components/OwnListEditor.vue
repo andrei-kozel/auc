@@ -157,7 +157,13 @@ const pasted = ref('')
 const importResult = ref<WheelImportResult | null>(null)
 const fileError = ref('')
 const fileNote = ref('')
-const pasteTooBig = computed(() => pasted.value.length > MaxWheelImportBytes)
+/** The limit is in bytes of UTF-8; only a text near it needs encoding to tell. */
+const pasteTooBig = computed(() => {
+  const text = pasted.value
+  if (text.length > MaxWheelImportBytes) return true
+  if (text.length * 3 <= MaxWheelImportBytes) return false
+  return new TextEncoder().encode(text).length > MaxWheelImportBytes
+})
 
 function append(result: WheelImportResult) {
   importResult.value = result
@@ -193,7 +199,10 @@ async function readFile(event: Event) {
       fileError.value = t('ownList.fileTooBig', { size: fmt.num(MaxWheelImportBytes / 1024) })
       return
     }
-    const decoded = decodeImportFile(await file.arrayBuffer())
+    const bytes = await file.arrayBuffer()
+    // A spin may have started while the file was read (M3 review L19).
+    if (props.locked) return
+    const decoded = decodeImportFile(bytes)
     if (decoded.encoding !== 'utf-8') fileNote.value = t('ownList.fileEncoding')
     append(parseWheelFile(file.name, decoded.text, room.value))
   } catch {
@@ -247,7 +256,13 @@ function copyFromAuction() {
   else doCopy()
 }
 
+// The confirm dialogs below may have been open when a spin started (another tab): the list is
+// read-only now (M3 review L19).
 function doCopy() {
+  if (props.locked) {
+    asking.value = null
+    return
+  }
   const copied = auctionItems.value
   wheel.setItems(copied)
   asking.value = null
@@ -258,6 +273,10 @@ function doCopy() {
 }
 
 function doClear() {
+  if (props.locked) {
+    asking.value = null
+    return
+  }
   wheel.setItems([])
   asking.value = null
 }
@@ -521,7 +540,7 @@ const status = computed(() => {
         icon-start="gavel"
         :soft-disabled="!canUseAuction || items.length === 0 || locked"
         data-test="own-add-to-auction"
-        @click="canUseAuction && items.length > 0 && (asking = 'add')"
+        @click="canUseAuction && items.length > 0 && !locked && (asking = 'add')"
       >
         {{ t('ownList.addToAuction') }}
       </AButton>

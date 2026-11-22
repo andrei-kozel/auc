@@ -291,3 +291,161 @@ func TestManyOpsBecomeOneReset(t *testing.T) {
 	}
 	m.sync(evs, "replace")
 }
+
+// paidInboxIDs are the inbox ids of the paid bids in the auction (queue and lots).
+func (m *mem) paidInboxIDs() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(bids []auction.Bid) {
+		for _, b := range bids {
+			if b.InboxID != "" && !seen[b.InboxID] {
+				seen[b.InboxID] = true
+				out = append(out, b.InboxID)
+			}
+		}
+	}
+	add(m.state.Pending)
+	for _, l := range m.state.Lots {
+		add(l.Bids)
+	}
+	return out
+}
+
+// randomPaidOrWheel is a random M2/M3 step: a paid bid arriving, a refund, a cancellation on
+// Twitch, a removal with a paid choice or a wheel spin.
+func (m *mem) randomPaidOrWheel(r *rand.Rand) (string, []dto.LiveEvent, error) {
+	paid := m.paidInboxIDs()
+	pickPaid := func() string {
+		if len(paid) == 0 || r.IntN(8) == 0 {
+			return "inbox-unknown"
+		}
+		return paid[r.IntN(len(paid))]
+	}
+	choice := []auction.PaidChoice{"", auction.PaidRefund, auction.PaidAccept}[r.IntN(3)]
+	integration := func(cmd auction.Command) ([]dto.LiveEvent, error) {
+		m.actor = &auction.Actor{Kind: auction.ActorIntegration, ID: "0193a000-0000-7000-8000-0000000000c1"}
+		defer func() { m.actor = nil }()
+		return m.runCmd(cmd)
+	}
+	switch r.IntN(9) {
+	case 0, 1, 2:
+		nick := fmt.Sprintf("twitch_%d", r.IntN(4))
+		pid := "p-twitch-" + nick
+		m.v.names[pid] = nick
+		id := "inbox-" + m.newID()
+		evs, err := integration(auction.ReceiveBidCommand(auction.IncomingBid{
+			InboxID: id, ParticipantID: pid, Source: auction.SourceTwitch, ExternalID: "redemption-" + id,
+			Amount: int64(r.IntN(500) + 1), ReceivedAt: m.now, Nickname: nick, Message: fmt.Sprintf("Lot %d", r.IntN(6)),
+		}))
+		return "receive", evs, err
+	case 3:
+		evs, err := m.runCmd(auction.RefundCommand([]string{pickPaid()}))
+		return "refund", evs, err
+	case 4:
+		evs, err := integration(auction.CanceledOnTwitchCommand(pickPaid()))
+		return "twitch canceled", evs, err
+	case 5:
+		for _, l := range m.state.Lots {
+			for _, b := range l.Bids {
+				if b.InboxID != "" {
+					evs, err := m.run(auction.CmdBidRemove, auction.RemoveBid{LotID: l.ID, BidID: b.ID, PaidBids: choice})
+					return "bid.remove paid", evs, err
+				}
+			}
+		}
+		evs, err := m.run(auction.CmdQueueDelete, auction.DeletePendingBid{BidID: pickPaid(), PaidBids: choice})
+		return "queue.delete paid", evs, err
+	case 6:
+		lots := m.lotIDs()
+		if len(lots) == 0 {
+			evs, err := m.run(auction.CmdLotsClear, auction.ClearLots{PaidBids: choice})
+			return "lots.clear paid", evs, err
+		}
+		evs, err := m.run(auction.CmdLotDelete, auction.DeleteLot{LotID: lots[r.IntN(len(lots))], PaidBids: choice})
+		return "lot.delete paid", evs, err
+	}
+	// The wheel: spins need an empty queue and a stopped timer, so this step first gets
+	// there, one command at a time.
+	switch {
+	case len(m.state.Pending) > 0:
+		evs, err := m.run(auction.CmdQueueDelete, auction.DeletePendingBid{BidID: m.state.Pending[0].ID, PaidBids: auction.PaidAccept})
+		return "queue.delete for a spin", evs, err
+	case m.state.Timer.State == auction.TimerRunning:
+		evs, err := m.run(auction.CmdTimerPause, auction.PauseTimer{})
+		return "timer.pause for a spin", evs, err
+	}
+	m.now = m.now.Add(15 * time.Second) // past the previous spin
+	evs, err := m.run(auction.CmdWheelSpin, auction.WheelSpin{})
+	return "wheel.spin", evs, err
+}
+
+// M3 review test gap: the M2 wheel and M3 paid-bid events keep the client equal to the
+// server under random sequences mixed with the M1 commands (no reset fallback).
+func TestDiffMatchesStateUnderRandomPaidAndWheelCommands(t *testing.T) {
+	applied := map[string]int{} // over all seeds
+	for seed := range uint64(30) {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			r := rand.New(rand.NewPCG(seed, 11))
+			m := newMem(t, auction.Entitlements{})
+			m.rules = auction.TimerRules{InitialMs: 600_000, ExtendOnBidMs: 10_000}
+			m.intake = auction.IntakeRules{AutoAdd: auction.AutoAddWhenMatches, NameFrom: auction.NameFromMessage}
+			for i := range 300 {
+				m.now = m.now.Add(time.Duration(r.IntN(3000)) * time.Millisecond)
+				var (
+					what string
+					evs  []dto.LiveEvent
+					err  error
+				)
+				if r.IntN(2) == 0 {
+					var payload any
+					what, payload = m.randomCommand(r)
+					evs, err = m.run(what, payload)
+				} else {
+					what, evs, err = m.randomPaidOrWheel(r)
+				}
+				if err != nil {
+					if auction.CodeOf(err) == "" {
+						t.Fatalf("step %d %s: non-domain error %v", i, what, err)
+					}
+					continue
+				}
+				for _, e := range evs {
+					applied[e.Type]++
+				}
+				m.sync(evs, fmt.Sprintf("step %d %s", i, what))
+			}
+			// The end: a spin on a lot with an amount, confirmed at once.
+			finale := []struct {
+				typ     string
+				payload func() any
+			}{
+				{auction.CmdLotAdd, func() any { return auction.AddLot{Name: "Finale", Amount: 10} }},
+				{auction.CmdWheelSpin, func() any { m.now = m.now.Add(15 * time.Second); return auction.WheelSpin{} }},
+				{auction.CmdWheelConfirm, func() any { return auction.WheelConfirm{SpinSeq: m.state.Spin.Seq} }},
+			}
+			for len(m.state.Pending) > 0 {
+				m.sync(m.mustRun(auction.CmdQueueDelete, auction.DeletePendingBid{BidID: m.state.Pending[0].ID, PaidBids: auction.PaidAccept}), "finale queue.delete")
+			}
+			if m.state.Timer.State == auction.TimerRunning {
+				m.sync(m.mustRun(auction.CmdTimerPause, auction.PauseTimer{}), "finale timer.pause")
+			}
+			for _, f := range finale {
+				evs := m.mustRun(f.typ, f.payload())
+				for _, e := range evs {
+					applied[e.Type]++
+				}
+				m.sync(evs, "finale "+f.typ)
+			}
+			if m.d.fallbacks != 0 {
+				t.Fatalf("%d events needed the reset fallback", m.d.fallbacks)
+			}
+		})
+	}
+	for _, typ := range []auction.EventType{auction.EventBidQueued, auction.EventBidPlaced, auction.EventPaidBidsRemoved,
+		auction.EventWheelSpun, auction.EventAuctionEnded} {
+		if applied[string(typ)] == 0 {
+			t.Errorf("no %s exercised: %v", typ, applied)
+		}
+	}
+	t.Logf("events: %v", applied)
+}

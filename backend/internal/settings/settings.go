@@ -151,9 +151,9 @@ func Validate(s *dto.Settings) error {
 	default:
 		p = append(p, "bids.nameFrom must be message or username")
 	}
-	// streamer_settings.version is a Postgres integer.
-	if s.Version < 0 || s.Version > math.MaxInt32 {
-		p = append(p, fmt.Sprintf("version must be between 0 and %d", math.MaxInt32))
+	// streamer_settings.version is a Postgres integer, and a save adds 1.
+	if s.Version < 0 || s.Version >= math.MaxInt32 {
+		p = append(p, fmt.Sprintf("version must be between 0 and %d", math.MaxInt32-1))
 	}
 	if len(p) > 0 {
 		return &InvalidError{Problems: p}

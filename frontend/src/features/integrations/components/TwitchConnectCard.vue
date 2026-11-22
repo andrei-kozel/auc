@@ -98,18 +98,22 @@ const disconnectOpen = ref(false)
 const disconnecting = ref(false)
 /** The server's count of open redemptions after a refused disconnect; null = first step. */
 const unsettledCount = ref<number | null>(null)
+/**
+ * The server's split of that count (review L4, M22): bids of ended auctions waiting on the
+ * redemptions page, and paid bids in the live auction. The rest (a refund or accept being applied
+ * on Twitch) is only in the total.
+ */
+const ended = ref(0)
+const inLive = ref(0)
+const inProgress = ref(0)
 
 function askDisconnect() {
   unsettledCount.value = null
+  ended.value = 0
+  inLive.value = 0
+  inProgress.value = 0
   disconnectOpen.value = true
 }
-
-/**
- * The server counts open redemptions of ended auctions (the redemptions page) and paid bids
- * still in the live auction (removed on the board, or settled when it ends). Review L4.
- */
-const ended = computed(() => Math.min(unsettledCount.value ?? 0, store.unsettled))
-const inLive = computed(() => Math.max(0, (unsettledCount.value ?? 0) - store.unsettled))
 
 function goTo(path: string) {
   disconnectOpen.value = false
@@ -124,7 +128,13 @@ async function disconnect(force: boolean) {
     toast.show({ message: t('integrations.disconnected'), tone: 'success' })
   } catch (error) {
     if (isApiError(error, CodeUnsettledRedemptions)) {
-      unsettledCount.value = error.count ?? store.unsettled
+      void store.load().catch(() => {}) // the card's own unsettled line
+      const count = error.count ?? store.unsettled
+      // A server without the split: only the ended auctions' number is known (no live line).
+      ended.value = error.ended ?? Math.min(count, store.unsettled)
+      inLive.value = error.live ?? 0
+      inProgress.value = error.inProgress ?? 0
+      unsettledCount.value = count
       return
     }
     fail(error)
@@ -265,6 +275,13 @@ async function disconnect(force: boolean) {
           data-test="twitch-disconnect-live"
         >
           {{ t('integrations.disconnectLive', { n: fmt.num(inLive) }, inLive) }}
+        </p>
+        <p
+          v-if="unsettledCount !== null && inProgress > 0"
+          class="a-num"
+          data-test="twitch-disconnect-in-progress"
+        >
+          {{ t('integrations.disconnectInProgress', { n: fmt.num(inProgress) }, inProgress) }}
         </p>
         <div class="twitch-card__confirm-actions">
           <AButton variant="ghost" :disabled="disconnecting" @click="disconnectOpen = false">

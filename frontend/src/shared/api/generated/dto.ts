@@ -191,6 +191,15 @@ export interface ErrorBody {
    * or of unsettled redemptions that block a disconnect (unsettled_redemptions).
    */
   count?: number /* int */;
+  /**
+   * Ended, Live and InProgress split an unsettled_redemptions Count (they add up to it):
+   * bids of ended auctions waiting to be settled (the redemptions page), paid bids in the
+   * live auction, and the rest (a refund or accept being applied, a redemption not yet
+   * delivered or dropped and being refunded).
+   */
+  ended?: number /* int */;
+  live?: number /* int */;
+  inProgress?: number /* int */;
 }
 /**
  * Error codes shared by REST and WebSocket.
@@ -315,7 +324,7 @@ export const CodeNotConnected = "not_connected"; // 409: no Twitch connection
 /**
  * Error codes shared by REST and WebSocket.
  */
-export const CodeUnsettledRedemptions = "unsettled_redemptions"; // 409, with Count: disconnect without force
+export const CodeUnsettledRedemptions = "unsettled_redemptions"; // 409, with Count, Ended, Live, InProgress: disconnect without force
 /**
  * Error codes shared by REST and WebSocket.
  */

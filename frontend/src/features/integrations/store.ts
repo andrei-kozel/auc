@@ -3,13 +3,17 @@
  * connection and its reward set. Loaded on demand, refetched when the server says something
  * changed (the `integrations` user message) and after the socket reconnects.
  *
+ * The unsettled count changes without an `integrations` message (M3 review H9): settling or
+ * refunding sends `redemptions`, ending an auction sends `auction` (its open redemptions become
+ * unsettled). Both refetch the list (not the rewards) once something was loaded.
+ *
  * Ordering (M3 review M2, L2): a message during a request reloads once more after it, and a
  * write's answer (listening, rewards save) wins over a read that was already on its way.
  */
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { api } from '@/shared/api/http'
-import { onIntegrations, onRealtimeOpen } from '@/shared/api/ws'
+import { onAuctionAnnounced, onIntegrations, onRealtimeOpen, onRedemptions } from '@/shared/api/ws'
 import { createReloader } from '@/shared/lib/reloader'
 import type {
   Integration,
@@ -31,6 +35,12 @@ export function twitchConnectUrl(returnTo: string): string {
 }
 
 export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
+
+/**
+ * A navigation refetches the status at most this often (M3 review M27, owner decision: option c).
+ * Counted from the end of the last list request, whichever caused it.
+ */
+export const navigationRefresh = { ms: 2000 }
 
 export const useIntegrationsStore = defineStore('integrations', () => {
   const items = shallowRef<Integration[]>([])
@@ -54,8 +64,18 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     rewardsStatus.value = 'idle'
   }
 
+  /** List requests in flight, and when the last one ended (for `refreshOnNavigation`). */
+  let listInFlight = 0
+  let listEnded = -Infinity
+
   const listLoader = createReloader(
-    () => api.get<IntegrationList>(integrationsPath),
+    () => {
+      listInFlight += 1
+      return api.get<IntegrationList>(integrationsPath).finally(() => {
+        listInFlight -= 1
+        listEnded = Date.now()
+      })
+    },
     (result) => {
       items.value = result?.items ?? []
       status.value = 'ready'
@@ -91,6 +111,18 @@ export const useIntegrationsStore = defineStore('integrations', () => {
   function loadRewards(): Promise<void> {
     if (rewardsStatus.value !== 'ready') rewardsStatus.value = 'loading'
     return rewardsLoader.load()
+  }
+
+  /**
+   * The signed-in shell moved to another page (M3 review M27, option c): refetch the status
+   * quietly, so the Reconnect banner shows up on pages that do not hold the socket. Nothing
+   * shows loading or an error; it is skipped before the first load (the banner's own load does
+   * that), while a list request is out, and within `navigationRefresh.ms` of the last answer.
+   */
+  function refreshOnNavigation(): void {
+    if (status.value !== 'ready' || listInFlight > 0) return
+    if (Date.now() - listEnded < navigationRefresh.ms) return
+    void listLoader.load().catch(() => {})
   }
 
   /** Replaces one integration with what a write just answered; a read in flight is older. */
@@ -129,6 +161,9 @@ export const useIntegrationsStore = defineStore('integrations', () => {
    */
   async function disconnect(force = false): Promise<void> {
     await api.delete(force ? `${twitchPath}?force=true` : twitchPath)
+    // Gone now, whether or not the refetch below works: screens that show the connection (the
+    // rewards editor) must not wait for it (review L28). A read in flight is older.
+    replace({ provider: 'twitch', connected: false, listening: false, version: 0, unsettled: 0 })
     clearRewards()
     await load().catch(() => {})
   }
@@ -151,9 +186,13 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     if (rewardWatchers.value > 0 && connected.value) rewardsLoader.schedule()
   }
 
-  /** Logout: nothing of this account stays in memory. */
+  /**
+   * Logout: nothing of this account stays in memory, and no refetch still waiting out the
+   * throttle runs afterwards (review M16).
+   */
   function reset(): void {
-    listLoader.invalidate()
+    listLoader.cancel()
+    rewardsLoader.cancel()
     items.value = []
     status.value = 'idle'
     clearRewards()
@@ -164,10 +203,20 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     if (status.value === 'idle') void load().catch(() => {})
     else refetch()
   })
+  // The unsettled count (review H9): settles/refunds, and an auction ending.
+  function refetchCount(): void {
+    if (status.value !== 'idle') listLoader.schedule()
+  }
+  const stopRedemptions = onRedemptions(refetchCount)
+  const stopAuctions = onAuctionAnnounced(({ status: auctionStatus }) => {
+    if (auctionStatus === 'ended') refetchCount()
+  })
   // A reconnect may have missed a message: whatever was loaded is refetched.
   const stopOpen = onRealtimeOpen(refetch)
   onScopeDispose(() => {
     stopMessages()
+    stopRedemptions()
+    stopAuctions()
     stopOpen()
     listLoader.dispose()
     rewardsLoader.dispose()
@@ -184,6 +233,7 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     rewardsStatus,
     load,
     ensureLoaded,
+    refreshOnNavigation,
     loadRewards,
     saveRewards,
     setListening,

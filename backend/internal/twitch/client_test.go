@@ -7,8 +7,10 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"auc/backend/internal/twitch"
 	"auc/backend/internal/twitch/eventsub"
@@ -234,6 +236,13 @@ func TestNotAffiliate(t *testing.T) {
 
 func TestRateLimitedLongWait(t *testing.T) {
 	srv := http.NewServeMux()
+	var hits atomic.Int32
+	counted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/helix/") {
+			hits.Add(1)
+		}
+		srv.ServeHTTP(w, r)
+	})
 	reset := time.Now().Add(time.Minute)
 	srv.HandleFunc("/helix/eventsub/subscriptions", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Ratelimit-Remaining", "0")
@@ -244,19 +253,114 @@ func TestRateLimitedLongWait(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"access_token":"app","expires_in":3600,"token_type":"bearer"}`))
 	})
-	ts := newServer(t, srv)
+	ts := newServer(t, counted)
 	calls := 0
 	c := twitch.New(twitch.Config{ClientID: "c", ClientSecret: "s", Issuer: ts, APIURL: ts + "/helix",
 		Sleep: func(context.Context, time.Duration) error { calls++; return nil }})
 	_, err := c.ListSubscriptions(context.Background(), twitch.SubscriptionFilter{})
 	var rl *twitch.RateLimited
-	if !errors.As(err, &rl) || rl.Reset.Unix() != reset.Unix() || calls != 0 {
-		t.Fatalf("err = %v, sleeps = %d", err, calls)
+	if !errors.As(err, &rl) || rl.Reset.Unix() != reset.Unix() || calls != 0 || hits.Load() != 1 {
+		t.Fatalf("err = %v, sleeps = %d, hits = %d", err, calls, hits.Load())
 	}
 	// The bucket is known empty: the next call does not reach Twitch.
 	_, err = c.ListSubscriptions(context.Background(), twitch.SubscriptionFilter{})
-	if !errors.As(err, &rl) {
-		t.Fatalf("second call: %v", err)
+	if !errors.As(err, &rl) || hits.Load() != 1 {
+		t.Fatalf("second call: %v, hits = %d", err, hits.Load())
+	}
+}
+
+// A rate-limited OAuth call carries Twitch's reset time (Retry-After here), not "now".
+func TestOAuthRateLimitedKeepsReset(t *testing.T) {
+	srv := http.NewServeMux()
+	srv.HandleFunc("/validate", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	ts := newServer(t, srv)
+	now := time.Now()
+	c := twitch.New(twitch.Config{ClientID: "c", ClientSecret: "s", Issuer: ts, APIURL: ts + "/helix",
+		Now: func() time.Time { return now }})
+	_, err := c.Validate(context.Background(), "tok")
+	var rl *twitch.RateLimited
+	if !errors.As(err, &rl) || !rl.Reset.Equal(now.Add(30*time.Second)) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Redirects are not followed (the Authorization header must not travel), also with a
+// caller's own client, which is not changed; a client without a timeout still gets one.
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	var followed atomic.Int32
+	srv := http.NewServeMux()
+	srv.HandleFunc("/elsewhere", func(w http.ResponseWriter, _ *http.Request) { followed.Add(1) })
+	srv.HandleFunc("/helix/eventsub/subscriptions", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	})
+	srv.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"app","expires_in":3600,"token_type":"bearer"}`))
+	})
+	ts := newServer(t, srv)
+	own := &http.Client{}
+	for _, hc := range []*http.Client{nil, own} {
+		c := twitch.New(twitch.Config{ClientID: "c", ClientSecret: "s", Issuer: ts, APIURL: ts + "/helix", HTTPClient: hc})
+		_, err := c.ListSubscriptions(context.Background(), twitch.SubscriptionFilter{})
+		var rej *twitch.Rejected
+		if !errors.As(err, &rej) || rej.Status != http.StatusFound {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if followed.Load() != 0 || own.CheckRedirect != nil {
+		t.Fatalf("followed %d, caller's client changed", followed.Load())
+	}
+}
+
+// readError keeps at most 200 runes of a non-JSON body and never splits one.
+func TestErrorMessageIsValidUTF8(t *testing.T) {
+	srv := http.NewServeMux()
+	srv.HandleFunc("/validate", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("a" + strings.Repeat("é", 300)))
+	})
+	ts := newServer(t, srv)
+	c := twitch.New(twitch.Config{ClientID: "c", ClientSecret: "s", Issuer: ts, APIURL: ts + "/helix"})
+	_, err := c.Validate(context.Background(), "tok")
+	m := twitch.Message(err)
+	if !utf8.ValidString(m) || utf8.RuneCountInString(m) != 200 {
+		t.Fatalf("message %q (%d runes)", m, utf8.RuneCountInString(m))
+	}
+}
+
+// A 409 whose message holds no id is resolved by listing: a failed or revoked subscription
+// with the same condition and callback (Twitch keeps them listed) is not the duplicate.
+func TestCreateConflictSkipsDeadSubscriptions(t *testing.T) {
+	const cb = "https://app.test/webhooks/twitch/k"
+	srv := http.NewServeMux()
+	srv.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"app","expires_in":3600,"token_type":"bearer"}`))
+	})
+	srv.HandleFunc("/helix/eventsub/subscriptions", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"Conflict","status":409,"message":"subscription already exists"}`))
+			return
+		}
+		sub := func(id, status, version string) string {
+			return `{"id":"` + id + `","status":"` + status + `","type":"channel.channel_points_custom_reward_redemption.add","version":"` +
+				version + `","condition":{"broadcaster_user_id":"42"},"transport":{"method":"webhook","callback":"` + cb + `"}}`
+		}
+		_, _ = w.Write([]byte(`{"data":[` + sub("failed", eventsub.StatusVerificationFailed, "1") + `,` +
+			sub("revoked", eventsub.StatusAuthorizationRevoked, "1") + `,` + sub("v2", eventsub.StatusEnabled, "2") + `,` +
+			sub("live", eventsub.StatusEnabled, "1") + `]}`))
+	})
+	ts := newServer(t, srv)
+	c := twitch.New(twitch.Config{ClientID: "c", ClientSecret: "s", Issuer: ts, APIURL: ts + "/helix"})
+	got, err := c.CreateSubscription(context.Background(), eventsub.TypeRedemptionAdd, eventsub.Version1,
+		eventsub.Condition{BroadcasterUserID: "42"}, cb, "secret")
+	if !errors.Is(err, twitch.ErrConflict) || got.ID != "live" {
+		t.Fatalf("got %q, err %v", got.ID, err)
 	}
 }
 

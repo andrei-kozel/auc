@@ -207,10 +207,12 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 }
 
 // renewWhileLoading renews the lease every RenewEvery until the returned stop is called
-// (which waits for the renewer). A lease lost meanwhile is caught by activate's final
+// (which cancels a renewal in flight and waits for the renewer, so a slow database does not
+// hold activate up; M3 review L1). A lease lost meanwhile is caught by activate's final
 // renewal.
 func (e *Engine) renewWhileLoading(ctx context.Context, id string, epoch int64) (stop func()) {
-	done, exited := make(chan struct{}), make(chan struct{})
+	loopCtx, cancelLoop := context.WithCancel(ctx)
+	exited := make(chan struct{})
 	go func() {
 		defer close(exited)
 		t := time.NewTicker(e.opts.RenewEvery)
@@ -218,22 +220,30 @@ func (e *Engine) renewWhileLoading(ctx context.Context, id string, epoch int64) 
 		lastOK := time.Now()
 		for {
 			select {
-			case <-done:
-				return
-			case <-ctx.Done():
+			case <-loopCtx.Done():
 				return
 			case <-t.C:
-				rctx, cancel := context.WithDeadline(ctx, e.renewDeadline(lastOK))
-				if _, err := e.st.renewLeases(rctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL); err != nil {
-					e.logger.Warn("engine: renew lease while loading", "auction", id, "err", err)
+				started := time.Now() // as in renewLoop (M3 review M2)
+				rctx, cancel := context.WithDeadline(loopCtx, e.renewDeadline(lastOK))
+				var err error
+				if e.hooks.renewLoading != nil {
+					err = e.hooks.renewLoading(rctx)
+				}
+				if err == nil {
+					_, err = e.st.renewLeases(rctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL)
+				}
+				if err != nil {
+					if loopCtx.Err() == nil {
+						e.logger.Warn("engine: renew lease while loading", "auction", id, "err", err)
+					}
 				} else {
-					lastOK = time.Now()
+					lastOK = started
 				}
 				cancel()
 			}
 		}
 	}()
-	return func() { close(done); <-exited }
+	return func() { cancelLoop(); <-exited }
 }
 
 // applyRules takes timer and wheel rules of a settings version newer than the current one.
@@ -777,14 +787,13 @@ fill:
 
 // reportSkipped hands each command the redemption requests the commit did not apply as
 // asked: SubmitCommand answers them (success with a warning), other commands log them.
-func (a *actor) reportSkipped(settle []redemptionWrite, skipped map[string]string) {
-	if len(skipped) == 0 {
-		return
-	}
+// skipped is aligned with settle, so two requests of one batch for the same row get their own
+// outcome (M3 review H1).
+func (a *actor) reportSkipped(settle []redemptionWrite, skipped []string) {
 	byEnv := map[*envelope][]dto.RedemptionSkip{}
-	for _, r := range settle {
-		if reason, ok := skipped[r.InboxID]; ok {
-			byEnv[r.env] = append(byEnv[r.env], dto.RedemptionSkip{ID: r.InboxID, Reason: reason})
+	for i, r := range settle {
+		if i < len(skipped) && skipped[i] != "" {
+			byEnv[r.env] = append(byEnv[r.env], dto.RedemptionSkip{ID: r.InboxID, Reason: skipped[i]})
 		}
 	}
 	for env, list := range byEnv {
@@ -800,8 +809,11 @@ func (a *actor) reportSkipped(settle []redemptionWrite, skipped map[string]strin
 
 // signalOpen tells OnAuctionOpen whether the auction is open for redemptions (live with a
 // running timer) when that changed since the last call, or always with force (activation).
+// A timer that ran out while nobody served the auction is not open: its TimerEnded is the
+// actor's first batch, so opening first would flap the reward binding (M3 review nit).
 func (a *actor) signalOpen(force bool) {
-	open := a.state.Status == auction.StatusLive && a.state.Timer.State == auction.TimerRunning
+	t := a.state.Timer
+	open := a.state.Status == auction.StatusLive && t.State == auction.TimerRunning && t.EndsAt.After(a.e.opts.Now())
 	if open == a.open && !force {
 		return
 	}

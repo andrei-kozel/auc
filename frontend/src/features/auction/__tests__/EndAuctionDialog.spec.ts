@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
-import { lastOf } from '@/__tests__/fetchMock'
+import { deferred, json, lastOf } from '@/__tests__/fetchMock'
+import { useAuctionStore } from '../store'
 import { cleanup, commands, mountBoard } from './boardHarness'
 import { bid, header, lot, state } from '../__fixtures__/builders'
 
@@ -120,5 +121,27 @@ describe('EndAuctionDialog', () => {
     submit()
     await flushPromises()
     expect(commands(api.requests)).toEqual([{ type: 'auction.end', payload: { winnerLotId: 'a' } }])
+  })
+
+  it('offers to settle the ended auction even if the board was left meanwhile (review M25)', async () => {
+    const answer = deferred<Response>()
+    const { api } = await openEnd([lot('a', 1, 'A', [bid('b1', 100)])], {
+      'POST /api/v1/auctions/auc-1/commands': () => answer.promise,
+      'GET /api/v1/auctions/auc-1/redemptions': () =>
+        json(200, {
+          auctionId: 'auc-1',
+          count: 0,
+          limit: 9999,
+          hasWinner: true,
+          groups: [],
+          modes: [],
+        }),
+    })
+    submit()
+    await flushPromises()
+    useAuctionStore().leave() // e.g. navigating away while the end is on its way
+    answer.resolve(json(200, { seq: 10, firstSeq: 10 }))
+    await flushPromises()
+    expect(api.requests.map((r) => r.url)).toContain('/api/v1/auctions/auc-1/redemptions')
   })
 })

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
 	"auc/backend/internal/auth"
 	"auc/backend/internal/config"
 	"auc/backend/internal/httpapi/dto"
@@ -66,17 +68,24 @@ func (l *RouteLimits) Run(ctx context.Context) {
 	}
 }
 
-// perUser limits a route per logged-in user (and the path value named by also, if any).
-// Requests without a user pass: the handler answers them (401 or a redirect to /login).
+// perUser limits a route per logged-in user (and the path value named by also, if any; it
+// must be a UUID). Requests without a user pass: the handler answers them (401 or a redirect
+// to /login). A path value that is not a UUID shares one bucket per user, so random ids
+// cannot allocate buckets (M3 review M4); the handler answers them 404.
 func perUser(l *httpx.KeyLimiter, also string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, ok := auth.UserFrom(r.Context())
 		if ok {
 			key := u.ID
 			if also != "" {
-				key += "/" + r.PathValue(also)
+				v := r.PathValue(also)
+				if uuid.Validate(v) != nil {
+					v = "invalid"
+				}
+				key += "/" + v
 			}
 			if allowed, wait := l.Allow(key, time.Now()); !allowed {
+				httpx.Shed(r)
 				w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
 				httpx.WriteError(w, http.StatusTooManyRequests, dto.CodeRateLimited, "too many requests")
 				return

@@ -179,7 +179,12 @@ async function loadSave(save: SaveSummary, mode: 'replace' | 'append') {
     if (outcome.status === 'done') {
       const loaded = t('saves.loaded', { name: save.name })
       const paidText = 'paidText' in outcome ? outcome.paidText : undefined
-      toast.show({ message: [loaded, paidText].filter(Boolean).join(' '), tone: 'success' })
+      const action = 'toastAction' in outcome ? outcome.toastAction : undefined
+      toast.show({
+        message: [loaded, paidText].filter(Boolean).join(' '),
+        tone: 'success',
+        ...action,
+      })
       open.value = false
     }
   } catch (error) {

@@ -246,7 +246,7 @@ func (f *Fake) customRewards(c *helixCtx) {
 		}
 		out, ev, bu := r.helix(), *r, f.users[b]
 		f.mu.Unlock()
-		f.notify(eventsub.TypeRewardUpdate, b, "", ev.event(bu))
+		f.notify(eventsub.TypeRewardUpdate, b, ev.ID, ev.event(bu))
 		c.json(http.StatusOK, map[string]any{"data": []any{out}})
 	case http.MethodDelete:
 		f.mu.Lock()

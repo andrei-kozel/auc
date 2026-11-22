@@ -27,6 +27,13 @@ type ErrorBody struct {
 	// wheel (queue_not_empty), of paid redemptions a removal affects (paid_choice_required),
 	// or of unsettled redemptions that block a disconnect (unsettled_redemptions).
 	Count *int `json:"count,omitempty"`
+	// Ended, Live and InProgress split an unsettled_redemptions Count (they add up to it):
+	// bids of ended auctions waiting to be settled (the redemptions page), paid bids in the
+	// live auction, and the rest (a refund or accept being applied, a redemption not yet
+	// delivered or dropped and being refunded).
+	Ended      *int `json:"ended,omitempty"`
+	Live       *int `json:"live,omitempty"`
+	InProgress *int `json:"inProgress,omitempty"`
 }
 
 // Error codes shared by REST and WebSocket.
@@ -69,7 +76,7 @@ const (
 
 	// Integrations and redemptions (docs/architecture/m3-design.md §7.2).
 	CodeNotConnected         = "not_connected"         // 409: no Twitch connection
-	CodeUnsettledRedemptions = "unsettled_redemptions" // 409, with Count: disconnect without force
+	CodeUnsettledRedemptions = "unsettled_redemptions" // 409, with Count, Ended, Live, InProgress: disconnect without force
 	CodeNotEnded             = "not_ended"             // 409: settling redemptions of a live auction
 	CodePaidChoiceRequired   = "paid_choice_required"  // 409, with Count: say refund or accept for the paid bids
 )

@@ -69,6 +69,29 @@ describe('http', () => {
     expect(limit.seq).toBeUndefined()
   })
 
+  it('keeps the split of an unsettled_redemptions count (review M22)', async () => {
+    mockFetch(() =>
+      json(409, {
+        code: 'unsettled_redemptions',
+        message: 'u',
+        count: 6,
+        ended: 3,
+        live: 2,
+        inProgress: 1,
+      }),
+    )
+    expect(await failure(api.post('/x'))).toMatchObject({
+      count: 6,
+      ended: 3,
+      live: 2,
+      inProgress: 1,
+    })
+    mockFetch(() => json(409, { code: 'unsettled_redemptions', message: 'u', count: 6, live: '2' }))
+    const old = await failure(api.post('/x'))
+    expect(old.ended).toBeUndefined()
+    expect(old.live).toBeUndefined()
+  })
+
   it('reads Retry-After on 429', async () => {
     mockFetch(() =>
       json(429, { code: 'rate_limited', message: 'slow down' }, { 'Retry-After': '7' }),

@@ -20,7 +20,8 @@ func tokenAAD(connID, kind string) []byte {
 const minValidity = 5 * time.Minute
 
 // tokenStore implements twitch.UserTokens over integration_connections. Refreshes are
-// serialised per connection across instances by SELECT … FOR UPDATE on the row.
+// serialised per connection across instances by a session advisory lock
+// (auc/twitch-token:<id>); no row lock or transaction is held across the Twitch call.
 type tokenStore struct {
 	s *Service
 
@@ -103,8 +104,8 @@ func (t *tokenStore) refresh(ctx context.Context, connID, stale string) (string,
 	defer cancel()
 	var out string
 	var outErr error
-	ok, err := t.s.withLock(ctx, "auc/twitch-token:"+connID, 15*time.Second, func() error {
-		out, outErr = t.refreshLocked(work, connID, stale)
+	ok, err := t.s.withLock(ctx, "auc/twitch-token:"+connID, 15*time.Second, func(q querier) error {
+		out, outErr = t.refreshLocked(work, q, connID, stale)
 		return nil
 	})
 	if err != nil {
@@ -116,8 +117,10 @@ func (t *tokenStore) refresh(ctx context.Context, connID, stale string) (string,
 	return out, outErr
 }
 
-func (t *tokenStore) refreshLocked(ctx context.Context, connID, stale string) (string, error) {
-	row, err := t.s.connByID(ctx, t.s.opts.Pool, connID)
+// refreshLocked runs under the token lock; q is the lock's own connection, so a refresh holds
+// one pooled connection besides whatever its caller holds.
+func (t *tokenStore) refreshLocked(ctx context.Context, q querier, connID, stale string) (string, error) {
+	row, err := t.s.connByID(ctx, q, connID)
 	if errors.Is(err, errNoConnection) {
 		return "", twitch.ErrNeedsReauth
 	}
@@ -144,8 +147,8 @@ func (t *tokenStore) refreshLocked(ctx context.Context, connID, stale string) (s
 	if errors.Is(err, twitch.ErrNeedsReauth) {
 		// Only if the grant we refreshed is still the stored one: a reconnect may have
 		// replaced it meanwhile.
-		if err := t.s.needsReauthIf(ctx, connID, codeTokenRevoked, row.RefreshToken); err != nil {
-			t.s.opts.Logger.ErrorContext(ctx, "integrations: mark needs_reauth", "err", err)
+		if err := t.s.needsReauthOn(ctx, q, connID, codeTokenRevoked, row.RefreshToken); err != nil {
+			return "", err // not marked: the caller retries, and the next refresh finds the grant dead again
 		}
 		return "", twitch.ErrNeedsReauth
 	}
@@ -154,7 +157,7 @@ func (t *tokenStore) refreshLocked(ctx context.Context, connID, stale string) (s
 		return "", err
 	}
 	expires := t.s.now().Add(time.Duration(tok.ExpiresIn) * time.Second)
-	tag, err := t.s.opts.Pool.Exec(ctx, `UPDATE integration_connections
+	tag, err := q.Exec(ctx, `UPDATE integration_connections
 		SET access_token = $2, refresh_token = $3, access_expires_at = $4, scopes = $5, updated_at = now()
 		WHERE id = $1 AND refresh_token = $6`, connID,
 		t.s.opts.Keyring.Seal([]byte(tok.AccessToken), tokenAAD(connID, "access")),
@@ -166,8 +169,14 @@ func (t *tokenStore) refreshLocked(ctx context.Context, connID, stale string) (s
 	if tag.RowsAffected() == 0 {
 		// A reconnect stored another grant meanwhile: use that one (it is fresh).
 		t.forget(connID)
-		cur, err := t.s.connByID(ctx, t.s.opts.Pool, connID)
-		if err != nil || !cur.hasTokens() {
+		cur, err := t.s.connByID(ctx, q, connID)
+		if errors.Is(err, errNoConnection) {
+			return "", twitch.ErrNeedsReauth // disconnected meanwhile
+		}
+		if err != nil {
+			return "", err // a database error says nothing about the grant
+		}
+		if !cur.hasTokens() {
 			return "", twitch.ErrNeedsReauth
 		}
 		a, err := t.s.opts.Keyring.Open(cur.AccessToken, tokenAAD(connID, "access"))

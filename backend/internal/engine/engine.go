@@ -218,7 +218,9 @@ func (e *Engine) sweepCaches(now time.Time) {
 type hooks struct {
 	commit func(ctx context.Context, b commitBatch, real func(context.Context, commitBatch) error) error
 	renew  func(ctx context.Context) error // runs inside the renewal's deadline, before the query
-	load   func() error
+	// renewLoading is renew for the renewals of an activation (renewWhileLoading).
+	renewLoading func(ctx context.Context) error
+	load         func() error
 }
 
 type activation struct {
@@ -292,6 +294,10 @@ func (e *Engine) renewLoop(ctx context.Context) {
 			held map[string]int64
 			err  error
 		)
+		// The new expiry is counted from when the query runs, never before it starts: health
+		// is measured from the start, so a slow answer cannot stretch it past the leases
+		// (M3 review M2).
+		started := time.Now()
 		rctx, cancel := context.WithDeadline(ctx, e.renewDeadline(lastOK))
 		if e.hooks.renew != nil {
 			err = e.hooks.renew(rctx)
@@ -308,7 +314,7 @@ func (e *Engine) renewLoop(ctx context.Context) {
 			}
 			continue
 		}
-		lastOK = time.Now()
+		lastOK = started
 		e.leaseHealthy.Store(true)
 		for _, a := range actors {
 			if epoch, ok := held[a.id]; !ok || epoch != a.epoch {

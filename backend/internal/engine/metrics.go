@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"auc/backend/internal/platform/obs"
@@ -73,5 +74,15 @@ func newEngineMetrics(m *obs.Metrics) *engineMetrics {
 }
 
 func (m *engineMetrics) command(err error) {
+	if isWarning(err) {
+		err = nil // committed: a success with a warning, not a failure (M3 review M1)
+	}
 	m.commands.WithLabelValues(ErrorCode(err)).Inc()
+}
+
+// isWarning reports whether err is a success with a warning: the command committed and its
+// result is valid (RedemptionsSkippedError, ErrStillCounted).
+func isWarning(err error) bool {
+	var skipped *RedemptionsSkippedError
+	return errors.As(err, &skipped) || errors.Is(err, ErrStillCounted)
 }

@@ -31,6 +31,7 @@ import {
   draftShape,
   isColor,
   newRow,
+  nextCost,
   parseCost,
   retiringRewards,
   runeLength,
@@ -61,8 +62,12 @@ const tried = ref(false)
 const saving = ref(false)
 const colorAll = ref(defaultRewardColor)
 
+/** The reward set the draft was last reset from (a save resets at once; the watch skips it). */
+let resetFrom: unknown = null
+
 function reset() {
   const rewards = store.rewards
+  resetFrom = rewards
   if (!rewards) {
     draft.value = null
     return
@@ -86,6 +91,8 @@ watch(
       draft.value = null
       return
     }
+    // Already shown: a save stored its answer and reset to it (review nit: not twice).
+    if (rewards === resetFrom) return
     if (!draft.value || !dirty.value) reset()
   },
   { immediate: true },
@@ -177,9 +184,7 @@ function titleCount(cost: string): string {
 
 function addRow() {
   if (!draft.value || draft.value.rows.length >= MaxRewards) return
-  const costs = draft.value.rows.map((r) => parseCost(r.cost) ?? 0)
-  const next = costs.length ? Math.max(...costs) * 2 || 100 : 100
-  draft.value.rows.push(newRow(String(next), colorAll.value))
+  draft.value.rows.push(newRow(String(nextCost(draft.value.rows)), colorAll.value))
 }
 
 function removeRow(key: number) {
@@ -212,7 +217,16 @@ async function save() {
   } catch (error) {
     if (isApiError(error, CodeConflict)) {
       // Another tab (or Twitch) changed the set first: show the latest, the edits are dropped.
-      await store.loadRewards().catch(() => {})
+      // If the latest can't be loaded, keep the edits (resetting would show the old set as
+      // "the latest"); the next Save conflicts again and retries the load (review L27).
+      const loaded = await store.loadRewards().then(
+        () => true,
+        () => false,
+      )
+      if (!loaded) {
+        toast.show({ message: t('twitchRewards.conflictLoadFailed'), tone: 'danger' })
+        return
+      }
       reset()
       toast.show({ message: t('twitchRewards.conflict'), tone: 'danger', duration: 10000 })
       return
@@ -314,7 +328,9 @@ async function save() {
             <span class="rewards__preview-title" data-test="rewards-title">{{
               renamedOnTwitch(row.cost) ?? titleText(row.cost)
             }}</span>
+            <!-- The count is of the title Save sets: next to it, not next to a Twitch rename. -->
             <span
+              v-if="!renamedOnTwitch(row.cost)"
               class="rewards__count a-num"
               :class="{ 'rewards__count--over': !!problems?.rows[row.key]?.title }"
               data-test="rewards-title-count"
@@ -326,6 +342,12 @@ async function save() {
               data-test="rewards-renamed"
             >
               {{ t('twitchRewards.renamedOnTwitch', { title: titleText(row.cost) }) }}
+              <span
+                class="rewards__count a-num"
+                :class="{ 'rewards__count--over': !!problems?.rows[row.key]?.title }"
+                data-test="rewards-title-count"
+                >{{ titleCount(row.cost) }}</span
+              >
             </p>
             <p
               v-if="titleError(row.key)"

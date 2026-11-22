@@ -38,12 +38,12 @@ type Handler struct {
 	// publish tells every socket of the user about a new list version and/or spin (the
 	// realtime `wheel` message); nil in tests that do not need it.
 	publish func(userID string, version int, spin *dto.Spin)
-	limit   *limiter
+	limit   *httpx.KeyLimiter // per user, in memory (Stage 2 moves it to Valkey)
 }
 
 // NewHandler returns a Handler. publish may be nil.
 func NewHandler(logger *slog.Logger, store *Store, sett *settings.Store, publish func(userID string, version int, spin *dto.Spin)) *Handler {
-	return &Handler{logger: logger, store: store, settings: sett, publish: publish, limit: newLimiter(SpinEvery, SpinBurst)}
+	return &Handler{logger: logger, store: store, settings: sett, publish: publish, limit: httpx.NewKeyLimiter(SpinEvery, SpinBurst)}
 }
 
 // Run evicts idle rate-limit buckets until ctx is done.
@@ -96,7 +96,8 @@ func (h *Handler) Spin(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteDecodeError(w, err) // 413 for an over-limit body, else 400
 		return
 	}
-	if ok, wait := h.limit.allow(uid, time.Now()); !ok {
+	if ok, wait := h.limit.Allow(uid, time.Now()); !ok {
+		httpx.Shed(r)
 		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
 		httpx.WriteError(w, http.StatusTooManyRequests, dto.CodeRateLimited, "too many spins; wait a moment")
 		return

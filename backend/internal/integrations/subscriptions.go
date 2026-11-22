@@ -23,12 +23,13 @@ const stuckAfter = 10 * time.Minute
 // reward sync, setup and disconnect of one connection never run concurrently (across
 // instances). It waits up to wait; ok is false when the lock stayed busy.
 func (s *Service) withConnLock(ctx context.Context, connID string, wait time.Duration, fn func() error) (bool, error) {
-	return s.withLock(ctx, "auc/twitch-connection:"+connID, wait, fn)
+	return s.withLock(ctx, "auc/twitch-connection:"+connID, wait, func(querier) error { return fn() })
 }
 
 // withLock runs fn holding the session advisory lock named key (on a pooled connection, no
-// transaction). Waiting respects ctx; the unlock does not.
-func (s *Service) withLock(ctx context.Context, key string, wait time.Duration, fn func() error) (bool, error) {
+// transaction), passing that connection for fn's own queries. Waiting respects ctx; the
+// unlock does not.
+func (s *Service) withLock(ctx context.Context, key string, wait time.Duration, fn func(q querier) error) (bool, error) {
 	c, err := s.opts.Pool.Acquire(ctx)
 	if err != nil {
 		return false, err
@@ -60,7 +61,7 @@ func (s *Service) withLock(ctx context.Context, key string, wait time.Duration, 
 			_ = c.Conn().Close(uctx)
 		}
 	}()
-	return true, fn()
+	return true, fn(c)
 }
 
 // Setup is twitch.setup: subscriptions, rewards, binding, then the status (m3-design §5.2).
@@ -72,27 +73,19 @@ func (s *Service) Setup(ctx context.Context, connID string, backfill bool) error
 // verifyWait bounds how long a setup waits for Twitch to verify new subscriptions.
 const verifyWait = 2 * time.Minute
 
-// setup runs twitch.setup; since is when the job was created. Failed subscriptions created
-// before since are recreated; one that fails after since (our callback did not answer the
-// challenge), or verification still pending verifyWait after since, ends the job with
-// error callback_unreachable instead of recreating forever.
+// setup runs twitch.setup; since is when the job was created (database clock). Failed
+// subscriptions created before since are recreated; one created by this setup that fails
+// (our callback did not answer the challenge), or verification still pending verifyWait after
+// since or after the newest subscription was stored (whichever is later, see awaitEnabled),
+// ends the job with error callback_unreachable instead of recreating forever.
 func (s *Service) setup(ctx context.Context, connID string, backfill bool, since time.Time) error {
 	if !s.Configured() {
 		return errNotConfigured
 	}
-	c, err := s.connByID(ctx, s.opts.Pool, connID)
-	if err != nil {
-		return err
-	}
-	if !c.hasTokens() {
-		return nil // needs_reauth: nothing to set up until the streamer reconnects
-	}
-	if !hasScopes(c.Scopes) {
-		return s.needsReauth(ctx, connID, codeMissingScopes)
-	}
+	var guard []byte
 	var setupErr error
 	ok, err := s.withConnLock(ctx, connID, 30*time.Second, func() error {
-		setupErr = s.setupLocked(ctx, c, backfill, since)
+		guard, setupErr = s.setupLocked(ctx, connID, backfill, since)
 		return nil
 	})
 	if err != nil {
@@ -101,39 +94,131 @@ func (s *Service) setup(ctx context.Context, connID string, backfill bool, since
 	if !ok {
 		return errSnooze{after: 5 * time.Second}
 	}
-	return s.setupOutcome(ctx, connID, setupErr)
+	return s.setupOutcome(ctx, connID, guard, setupErr)
 }
 
-func (s *Service) setupLocked(ctx context.Context, c conn, backfill bool, since time.Time) error {
-	// A revoked grant shows here first (validate answers 401 → refresh fails).
-	if _, _, err := s.tokens.AccessToken(ctx, c.ID); err != nil {
-		return err
+// setupLocked runs under the connection lock and returns, with its error, the sealed refresh
+// token of the grant it worked with (setupOutcome's guard for needs_reauth).
+//
+// Order (I1, review H4): the four subscriptions on the current callback must all be enabled
+// before anything they replace is deleted and before the rewards are synced and the backfill
+// runs. Until then the job snoozes and does nothing else; so every redemption is either
+// delivered by a webhook or still UNFULFILLED at Twitch when the backfill lists it.
+func (s *Service) setupLocked(ctx context.Context, connID string, backfill bool, since time.Time) ([]byte, error) {
+	// Read under the lock: a reconnect (even to another channel) may have changed the row
+	// while this job waited (review M9).
+	c, err := s.connByID(ctx, s.opts.Pool, connID)
+	if err != nil {
+		return nil, err
 	}
-	if err := s.ensureSubscriptions(ctx, c, since); err != nil {
-		return err
+	if !c.hasTokens() {
+		// needs_reauth: nothing to set up until the streamer reconnects.
+		return nil, s.repairTokenless(ctx, connID)
 	}
-	if err := s.syncRewards(ctx, c.ID, syncFull, time.Time{}); err != nil && !errors.Is(err, errRewardsRetry) {
-		return err
+	if !hasScopes(c.Scopes) {
+		return c.RefreshToken, errMissingAuthorization
+	}
+	// A revoked grant shows here first: validate answers 401 → refresh fails → needs_reauth.
+	tok, v, err := s.checkGrant(ctx, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasScopes(v.Scopes) {
+		return nil, s.missingScopes(ctx, c.ID, tok)
+	}
+	// The grant the rest works with (the check may have refreshed it).
+	if c, err = s.connByID(ctx, s.opts.Pool, connID); err != nil {
+		return nil, err
+	}
+	if !c.hasTokens() {
+		return nil, nil
+	}
+	guard := c.RefreshToken
+	superseded, err := s.ensureSubscriptions(ctx, c, since)
+	if err != nil {
+		return guard, err
+	}
+	if err := s.awaitEnabled(ctx, c, since); err != nil {
+		return guard, err
+	}
+	// The new subscriptions deliver: the ones they replace (another key id, duplicates) go.
+	for _, id := range superseded {
+		if err := s.client.DeleteSubscription(ctx, id); err != nil {
+			return guard, err
+		}
+	}
+	if err := s.syncRewards(ctx, c.ID, syncFull, time.Time{}); err != nil {
+		if !errors.Is(err, errRewardsRetry) {
+			return guard, err
+		}
+		// Rows Twitch did not take now are retried by a job, not left to the next reconcile.
+		if err := s.enqueue(ctx, nil, ApplyArgs{ConnectionID: c.ID, Seq: s.now().UnixNano(), Full: true}); err != nil {
+			s.opts.Logger.WarnContext(ctx, "integrations: enqueue rewards apply", "err", err)
+		}
 	}
 	if backfill {
 		if err := s.backfill(ctx, c); err != nil {
-			return err
+			return guard, err
 		}
 	}
-	return s.finishSetup(ctx, c, since)
+	return guard, s.finishSetup(ctx, c.ID)
 }
 
-// setupOutcome turns a setup error into the connection status and the job result.
-func (s *Service) setupOutcome(ctx context.Context, connID string, err error) error {
+// checkGrant validates the connection's user token at Twitch and returns it with Twitch's
+// answer. A token Twitch rejects is refreshed once; a dead refresh token marks the connection
+// needs_reauth (the token store does that, guarded) and returns twitch.ErrNeedsReauth. A
+// refreshed token that is still rejected returns ErrNeedsReauth without dropping the grant:
+// only a refused refresh does that (m3-design §5.3).
+func (s *Service) checkGrant(ctx context.Context, connID string) (string, twitch.Validation, error) {
+	tok, _, err := s.tokens.AccessToken(ctx, connID)
+	if err != nil {
+		return "", twitch.Validation{}, err
+	}
+	v, err := s.client.Validate(ctx, tok)
+	if errors.Is(err, twitch.ErrNeedsReauth) {
+		if tok, err = s.tokens.ForceRefresh(ctx, connID, tok); err != nil {
+			return "", twitch.Validation{}, err
+		}
+		v, err = s.client.Validate(ctx, tok)
+	}
+	return tok, v, err
+}
+
+// missingScopes marks the connection needs_reauth missing_scopes, but only while it still
+// holds the grant whose token tok was validated without the scopes.
+func (s *Service) missingScopes(ctx context.Context, connID, tok string) error {
+	c, err := s.connByID(ctx, s.opts.Pool, connID)
+	if errors.Is(err, errNoConnection) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !c.hasTokens() {
+		return nil
+	}
+	cur, err := s.opts.Keyring.Open(c.AccessToken, tokenAAD(connID, "access"))
+	if err != nil || string(cur) != tok {
+		return nil // another grant (or a refresh) since: its own check decides
+	}
+	return s.needsReauthIf(ctx, connID, codeMissingScopes, c.RefreshToken)
+}
+
+// setupOutcome turns a setup error into the connection status and the job result. guard is
+// the sealed refresh token of the grant the setup worked with: a needs_reauth it causes never
+// touches a grant a reconnect stored meanwhile (review H2).
+func (s *Service) setupOutcome(ctx context.Context, connID string, guard []byte, err error) error {
 	var sn errSnooze
 	var rej *twitch.Rejected
 	switch {
-	case err == nil:
+	case err == nil, errors.Is(err, errNoConnection):
 		return nil
 	case errors.Is(err, twitch.ErrNeedsReauth):
-		return s.needsReauth(ctx, connID, codeTokenRevoked)
+		// The token store has marked the connection if its grant is dead (guarded); a token
+		// rejected right after a good refresh drops nothing and is retried by reconcile.
+		return nil
 	case errors.Is(err, errMissingAuthorization):
-		return s.needsReauth(ctx, connID, codeMissingScopes)
+		return s.needsReauthIf(ctx, connID, codeMissingScopes, guard)
 	case errors.Is(err, errCallbackUnreachable):
 		s.opts.Logger.WarnContext(ctx, "twitch webhook verification failed", "connection_id", connID)
 		return s.setStatus(ctx, connID, StatusError, codeCallbackUnreachable)
@@ -198,34 +283,72 @@ var (
 	errCallbackUnreachable  = errors.New("integrations: webhook verification failed")
 )
 
-// ensureSubscriptions makes the four per-connection subscriptions exist (m3-design §5.3):
-// adopt the ones Twitch has (enabled or pending, our current callback), create the missing
-// ones, then remove ours that are failed, duplicated or signed with an older secret (their
-// callback carries another key id). New ones are created before old ones are deleted, so a
-// secret rotation never leaves a gap (duplicate deliveries meanwhile dedupe in the inbox).
-// Subscriptions with another deployment's callback are left alone.
-func (s *Service) ensureSubscriptions(ctx context.Context, c conn, since time.Time) error {
+// ensureSubscriptions makes the four per-connection subscriptions exist on the current
+// callback (m3-design §5.3): adopt the ones Twitch has (enabled preferred over pending),
+// create the missing ones, and delete ours that deliver nothing (failed, revoked, pending on
+// another key id). Ours that are enabled but replaced (another key id, a duplicate) are
+// returned, not deleted: they go only once the new ones are enabled, so a secret rotation
+// never leaves a gap (duplicate deliveries meanwhile dedupe in the inbox). Subscriptions with
+// another deployment's callback are left alone.
+//
+// A failed subscription on the current callback that this setup created (its row in
+// twitch_subscriptions is not older than since; both times are the database's, review M14)
+// ends the setup with errCallbackUnreachable instead of being recreated in a loop.
+func (s *Service) ensureSubscriptions(ctx context.Context, c conn, since time.Time) (superseded []string, err error) {
 	existing, err := s.client.ListSubscriptions(ctx, twitch.SubscriptionFilter{UserID: c.BroadcasterID})
 	if err != nil {
-		return err
+		return nil, err
 	}
+	known := map[string]time.Time{}
+	rows, err := s.opts.Pool.Query(ctx, `SELECT id, created_at FROM twitch_subscriptions WHERE connection_id = $1`, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id string
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		known[id] = at
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
 	keep := map[string]eventsub.Subscription{}
 	var remove []string
+	drop := func(sub eventsub.Subscription) {
+		if sub.Status == eventsub.StatusEnabled {
+			superseded = append(superseded, sub.ID)
+		} else {
+			remove = append(remove, sub.ID)
+		}
+	}
 	for _, sub := range existing {
 		if sub.Condition.BroadcasterUserID != c.BroadcasterID || !slices.Contains(eventsub.ConnectionTypes, sub.Type) ||
 			!s.ourCallback(sub.Transport.Callback) {
 			continue
 		}
-		if sub.Transport.Callback == s.callback && sub.Status == eventsub.StatusVerificationFailed && !sub.CreatedAt.Before(since) {
-			return errCallbackUnreachable // created by this setup and failed: do not loop
+		current := sub.Transport.Callback == s.callback
+		if current && sub.Status == eventsub.StatusVerificationFailed {
+			if at, ok := known[sub.ID]; ok && !at.Before(since) {
+				return nil, errCallbackUnreachable // created by this setup and failed: do not loop
+			}
 		}
-		usable := sub.Transport.Callback == s.callback &&
-			(sub.Status == eventsub.StatusEnabled || sub.Status == eventsub.StatusVerificationPending)
-		if _, dup := keep[sub.Type]; usable && !dup {
-			keep[sub.Type] = sub
-			continue
+		if current && (sub.Status == eventsub.StatusEnabled || sub.Status == eventsub.StatusVerificationPending) {
+			k, dup := keep[sub.Type]
+			if !dup || k.Status != eventsub.StatusEnabled && sub.Status == eventsub.StatusEnabled {
+				if dup {
+					drop(k)
+				}
+				keep[sub.Type] = sub
+				continue
+			}
 		}
-		remove = append(remove, sub.ID)
+		drop(sub)
 	}
 	for _, typ := range eventsub.ConnectionTypes {
 		if _, ok := keep[typ]; ok {
@@ -235,23 +358,25 @@ func (s *Service) ensureSubscriptions(ctx context.Context, c conn, since time.Ti
 			eventsub.Condition{BroadcasterUserID: c.BroadcasterID}, s.callback, s.signingSecret())
 		switch {
 		case errors.Is(err, twitch.ErrConflict) && sub.ID != "":
-			sub.Status = eventsub.StatusVerificationPending
+			if sub.Status == "" {
+				sub.Status = eventsub.StatusVerificationPending
+			}
 		case errors.Is(err, twitch.ErrConflict):
 			// Exists, but we could not find it (it changed meanwhile): list again shortly.
-			return errSnooze{after: 2 * time.Second}
+			return nil, errSnooze{after: 2 * time.Second}
 		case errors.Is(err, twitch.ErrNotManageable), errors.Is(err, twitch.ErrNotAffiliate):
-			return errMissingAuthorization // 403: the user has not granted the scopes
+			return nil, errMissingAuthorization // 403: the user has not granted the scopes
 		case err != nil:
-			return err
+			return nil, err
 		}
 		keep[typ] = sub
 	}
 	for _, id := range remove {
 		if err := s.client.DeleteSubscription(ctx, id); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	// Store exactly these.
+	// Store exactly the kept ones (a row keeps its created_at: when we first stored it).
 	ids := make([]string, 0, len(keep))
 	for _, sub := range keep {
 		ids = append(ids, sub.ID)
@@ -259,11 +384,13 @@ func (s *Service) ensureSubscriptions(ctx context.Context, c conn, since time.Ti
 			VALUES ($1, $2, $3, $4)
 			ON CONFLICT (id) DO UPDATE SET connection_id = EXCLUDED.connection_id, status = EXCLUDED.status, updated_at = now()`,
 			sub.ID, c.ID, sub.Type, sub.Status); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	_, err = s.opts.Pool.Exec(ctx, `DELETE FROM twitch_subscriptions WHERE connection_id = $1 AND NOT (id = ANY($2))`, c.ID, ids)
-	return err
+	if _, err := s.opts.Pool.Exec(ctx, `DELETE FROM twitch_subscriptions WHERE connection_id = $1 AND NOT (id = ANY($2))`, c.ID, ids); err != nil {
+		return nil, err
+	}
+	return superseded, nil
 }
 
 func (s *Service) signingSecret() string {
@@ -273,14 +400,30 @@ func (s *Service) signingSecret() string {
 	return s.opts.EventSubSecrets[0]
 }
 
-// finishSetup sets active/paused once all four subscriptions are enabled at Twitch; while
-// any is still pending it snoozes; a failed verification is callback_unreachable.
-func (s *Service) finishSetup(ctx context.Context, c conn, since time.Time) error {
+// awaitEnabled returns nil once each of the four types has an enabled subscription on the
+// current callback; while any is pending it snoozes; a failed verification, or pending for
+// longer than verifyWait, is callback_unreachable.
+//
+// The wait runs from the later of since (the job's creation) and the newest of the
+// connection's stored subscriptions, both on the database's clock: a job that was retried
+// through a long Twitch outage keeps its creation time, and the subscriptions it creates
+// once Twitch answers again still get the whole wait (review follow-up 10).
+func (s *Service) awaitEnabled(ctx context.Context, c conn, since time.Time) error {
 	subs, err := s.client.ListSubscriptions(ctx, twitch.SubscriptionFilter{UserID: c.BroadcasterID})
 	if err != nil {
 		return err
 	}
-	enabled, failed := 0, false
+	var dbNow time.Time
+	var newest *time.Time
+	if err := s.opts.Pool.QueryRow(ctx, `SELECT now(), max(created_at) FROM twitch_subscriptions WHERE connection_id = $1`,
+		c.ID).Scan(&dbNow, &newest); err != nil {
+		return err
+	}
+	start := since
+	if newest != nil && newest.After(start) {
+		start = *newest
+	}
+	enabled, failed := map[string]bool{}, false
 	for _, sub := range subs {
 		if sub.Condition.BroadcasterUserID != c.BroadcasterID || !slices.Contains(eventsub.ConnectionTypes, sub.Type) ||
 			sub.Transport.Callback != s.callback {
@@ -288,7 +431,7 @@ func (s *Service) finishSetup(ctx context.Context, c conn, since time.Time) erro
 		}
 		switch sub.Status {
 		case eventsub.StatusEnabled:
-			enabled++
+			enabled[sub.Type] = true
 		case eventsub.StatusVerificationFailed:
 			failed = true
 		}
@@ -298,12 +441,17 @@ func (s *Service) finishSetup(ctx context.Context, c conn, since time.Time) erro
 		}
 	}
 	switch {
-	case failed, enabled < len(eventsub.ConnectionTypes) && s.now().Sub(since) > verifyWait:
+	case failed, len(enabled) < len(eventsub.ConnectionTypes) && dbNow.Sub(start) > verifyWait:
 		return errCallbackUnreachable
-	case enabled < len(eventsub.ConnectionTypes):
+	case len(enabled) < len(eventsub.ConnectionTypes):
 		return errSnooze{after: 2 * time.Second}
 	}
-	cur, err := s.connByID(ctx, s.opts.Pool, c.ID)
+	return nil
+}
+
+// finishSetup sets active or paused (by listening) on a connection that still has tokens.
+func (s *Service) finishSetup(ctx context.Context, connID string) error {
+	cur, err := s.connByID(ctx, s.opts.Pool, connID)
 	if err != nil {
 		return err
 	}
@@ -314,7 +462,7 @@ func (s *Service) finishSetup(ctx context.Context, c conn, since time.Time) erro
 	if !cur.Listening {
 		status = StatusPaused
 	}
-	return s.setStatus(ctx, c.ID, status, "")
+	return s.setStatus(ctx, connID, status, "")
 }
 
 // backfill inserts the UNFULFILLED redemptions of our rewards (all pages) through ingest,
@@ -336,7 +484,7 @@ func (s *Service) backfill(ctx context.Context, c conn) error {
 		after := ""
 		for range 1000 {
 			page, cursor, err := u.ListRedemptions(ctx, r.TwitchID, twitch.StatusUnfulfilled, after)
-			if errors.Is(err, twitch.ErrNotFound) || errors.Is(err, twitch.ErrNotManageable) {
+			if errors.Is(err, twitch.ErrNotFound) || errors.Is(err, twitch.ErrNotManageable) || errors.Is(err, twitch.ErrNotAffiliate) {
 				break
 			}
 			if err != nil {
@@ -365,8 +513,15 @@ func (s *Service) backfill(ctx context.Context, c conn) error {
 }
 
 // AppSetup ensures the app-wide user.authorization.revoke subscription on the current
-// callback (and secret); older ones of ours are removed after the new one exists.
+// callback (and secret).
 func (s *Service) AppSetup(ctx context.Context) error {
+	return s.appSetup(ctx, s.now())
+}
+
+// appSetup is twitch.app_setup; since is when the job was created (database clock). Ours on
+// another key id are deleted only once the one on the current callback is enabled (waiting up
+// to verifyWait, then left to the next run: reconcile schedules one while they remain).
+func (s *Service) appSetup(ctx context.Context, since time.Time) error {
 	if !s.Configured() || s.opts.EventSubCallbackURL == "" {
 		return errNotConfigured
 	}
@@ -374,28 +529,59 @@ func (s *Service) AppSetup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	have := false
-	var remove []string
+	var keep *eventsub.Subscription
+	var remove, superseded []string
+	drop := func(sub eventsub.Subscription) {
+		if sub.Status == eventsub.StatusEnabled {
+			superseded = append(superseded, sub.ID)
+		} else {
+			remove = append(remove, sub.ID)
+		}
+	}
 	for _, sub := range subs {
 		if sub.Condition.ClientID != s.opts.ClientID || !s.ourCallback(sub.Transport.Callback) {
 			continue
 		}
-		ok := sub.Transport.Callback == s.callback &&
+		usable := sub.Transport.Callback == s.callback &&
 			(sub.Status == eventsub.StatusEnabled || sub.Status == eventsub.StatusVerificationPending)
-		if ok && !have {
-			have = true
+		if usable && (keep == nil || keep.Status != eventsub.StatusEnabled && sub.Status == eventsub.StatusEnabled) {
+			if keep != nil {
+				drop(*keep)
+			}
+			keep = &sub
 			continue
 		}
-		remove = append(remove, sub.ID)
+		drop(sub)
 	}
-	if !have {
-		_, err = s.client.CreateSubscription(ctx, eventsub.TypeAuthorizationRevoke, eventsub.Version1,
+	if keep == nil {
+		sub, err := s.client.CreateSubscription(ctx, eventsub.TypeAuthorizationRevoke, eventsub.Version1,
 			eventsub.Condition{ClientID: s.opts.ClientID}, s.callback, s.signingSecret())
 		if err != nil && !errors.Is(err, twitch.ErrConflict) {
 			return err
 		}
+		keep = &sub
 	}
 	for _, id := range remove {
+		if err := s.client.DeleteSubscription(ctx, id); err != nil {
+			return err
+		}
+	}
+	if len(superseded) == 0 {
+		return nil
+	}
+	if keep.Status != eventsub.StatusEnabled {
+		// since is on the database's clock (the job's creation): compare with that clock.
+		var dbNow time.Time
+		if err := s.opts.Pool.QueryRow(ctx, `SELECT now()`).Scan(&dbNow); err != nil {
+			return err
+		}
+		if dbNow.Sub(since) < verifyWait {
+			return errSnooze{after: 2 * time.Second}
+		}
+		s.opts.Logger.WarnContext(ctx, "twitch app subscription not verified; the older one is kept")
+		return nil
+	}
+	for _, id := range superseded {
 		if err := s.client.DeleteSubscription(ctx, id); err != nil {
 			return err
 		}
@@ -412,6 +598,11 @@ func (s *Service) resubscribeStale(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return s.resubscribeStaleIn(ctx, subs)
+}
+
+// resubscribeStaleIn is resubscribeStale over subs, Twitch's enabled subscriptions.
+func (s *Service) resubscribeStaleIn(ctx context.Context, subs []eventsub.Subscription) error {
 	stale := 0
 	conns := map[string]bool{}
 	app := false
@@ -464,54 +655,46 @@ func (s *Service) Verified(ctx context.Context, subscriptionID string) error {
 	return nil
 }
 
-// Revoked implements Events (m3-design §5.3).
+// Revoked implements Events (m3-design §5.3). Only a subscription known in
+// twitch_subscriptions on one of our callbacks counts (review H3): a late revocation of one a
+// reconnect or a rotation has replaced must not touch the connection.
 func (s *Service) Revoked(ctx context.Context, sub eventsub.Subscription) error {
+	if sub.Transport.Callback != "" && !s.ourCallback(sub.Transport.Callback) {
+		return nil // another deployment's (same client id)
+	}
 	if sub.Type == eventsub.TypeAuthorizationRevoke {
 		if s.jobs == nil {
 			return nil
 		}
 		return s.enqueue(ctx, nil, AppSetupArgs{}) // our app-wide subscription: make it again
 	}
-	connID, err := s.connForSubscription(ctx, sub)
-	if err != nil || connID == "" {
-		return err
+	var connID string
+	err := s.opts.Pool.QueryRow(ctx, `DELETE FROM twitch_subscriptions WHERE id = $1 RETURNING connection_id::text`, sub.ID).Scan(&connID)
+	if isNoRows(err) {
+		return nil
 	}
-	if _, err := s.opts.Pool.Exec(ctx, `DELETE FROM twitch_subscriptions WHERE id = $1`, sub.ID); err != nil {
+	if err != nil {
 		return err
 	}
 	switch sub.Status {
 	case eventsub.StatusAuthorizationRevoked, eventsub.StatusUserRemoved:
-		return s.needsReauth(ctx, connID, codeTokenRevoked)
+		return s.recheckGrant(ctx, connID, sub.Status)
 	case eventsub.StatusVerificationFailed:
 		return s.setStatus(ctx, connID, StatusError, codeCallbackUnreachable)
-	default: // notification_failures_exceeded, version_removed, verification failed, …
-		s.opts.Logger.InfoContext(ctx, "twitch subscription revoked; resubscribing", "connection_id", connID, "reason", sub.Status)
-		if err := s.setStatus(ctx, connID, StatusReconnecting, ""); err != nil {
-			return err
-		}
-		return s.enqueueSetup(ctx, nil, connID, true)
+	default: // notification_failures_exceeded, version_removed, …
+		return s.resubscribe(ctx, connID, sub.Status)
 	}
 }
 
-// connForSubscription finds the connection of a subscription by its id, else by the
-// broadcaster in its condition.
-func (s *Service) connForSubscription(ctx context.Context, sub eventsub.Subscription) (string, error) {
-	var connID string
-	err := s.opts.Pool.QueryRow(ctx, `SELECT connection_id::text FROM twitch_subscriptions WHERE id = $1`, sub.ID).Scan(&connID)
-	if err == nil {
-		return connID, nil
-	}
-	if !isNoRows(err) {
-		return "", err
-	}
-	if sub.Condition.BroadcasterUserID == "" {
-		return "", nil
-	}
-	c, err := s.connByBroadcaster(ctx, s.opts.Pool, sub.Condition.BroadcasterUserID)
-	if errors.Is(err, errNoConnection) {
-		return "", nil
-	}
-	return c.ID, err
+// recheckGrant answers a revoked authorization (a revocation message or
+// user.authorization.revoke): the connection shows reconnecting and a setup (with backfill)
+// runs now. The setup validates the stored grant first, so a dead grant becomes needs_reauth
+// token_revoked within seconds, while a message that arrives after the streamer reconnected
+// (it concerns the old grant) leaves the new grant alone and restores the subscriptions
+// (review H3; reconcile treats a listed revocation the same way). Nothing slow runs in the
+// webhook.
+func (s *Service) recheckGrant(ctx context.Context, connID, reason string) error {
+	return s.resubscribe(ctx, connID, reason)
 }
 
 // AuthorizationRevoked implements Events.
@@ -526,7 +709,10 @@ func (s *Service) AuthorizationRevoked(ctx context.Context, ev eventsub.RevokeEv
 	if err != nil {
 		return err
 	}
-	return s.needsReauth(ctx, c.ID, codeTokenRevoked)
+	if !c.hasTokens() {
+		return nil
+	}
+	return s.recheckGrant(ctx, c.ID, eventsub.TypeAuthorizationRevoke)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -583,25 +769,15 @@ func (s *Service) ValidateAll(ctx context.Context) error {
 const proactiveRefresh = 75 * time.Minute
 
 func (s *Service) validateOne(ctx context.Context, connID string) error {
-	tok, _, err := s.tokens.AccessToken(ctx, connID)
+	tok, v, err := s.checkGrant(ctx, connID)
 	if errors.Is(err, twitch.ErrNeedsReauth) {
-		return nil // already marked
-	}
-	if err != nil {
-		return err
-	}
-	v, err := s.client.Validate(ctx, tok)
-	if errors.Is(err, twitch.ErrNeedsReauth) {
-		if _, err := s.tokens.ForceRefresh(ctx, connID, tok); err != nil {
-			return nil // ErrNeedsReauth marked the connection
-		}
-		return nil
+		return nil // a dead grant is marked by the token store
 	}
 	if err != nil {
 		return err
 	}
 	if !hasScopes(v.Scopes) {
-		return s.needsReauth(ctx, connID, codeMissingScopes)
+		return s.missingScopes(ctx, connID, tok)
 	}
 	if _, err := s.opts.Pool.Exec(ctx, `UPDATE integration_connections SET validated_at = now() WHERE id = $1`, connID); err != nil {
 		return err
@@ -661,21 +837,26 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			return err
 		}
 	}
+	// Connections that lost their tokens but show another status: needs_reauth (review H3).
+	if err := s.repairTokenless(ctx, ""); err != nil {
+		return err
+	}
 	// Per connection first (database only): it must run while Twitch is down too, so that
-	// failing syncs show in the status (QA-2).
-	rows, err := s.opts.Pool.Query(ctx, `SELECT id::text, status, COALESCE(error_code, ''), status_since
+	// failing syncs show in the status (QA-2). Read before Twitch's subscriptions are listed:
+	// a connection active by then has its subscriptions enabled.
+	rows, err := s.opts.Pool.Query(ctx, `SELECT id::text, status, COALESCE(error_code, ''), status_since, provider_user_id
 		FROM integration_connections WHERE provider = 'twitch' AND access_token IS NOT NULL`)
 	if err != nil {
 		return err
 	}
 	type item struct {
-		id, status, code string
-		since            time.Time
+		id, status, code, broadcaster string
+		since                         time.Time
 	}
 	var items []item
 	for rows.Next() {
 		var it item
-		if err := rows.Scan(&it.id, &it.status, &it.code, &it.since); err != nil {
+		if err := rows.Scan(&it.id, &it.status, &it.code, &it.since, &it.broadcaster); err != nil {
 			rows.Close()
 			return err
 		}
@@ -685,14 +866,23 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	listening := map[string]string{} // active or paused connection id → broadcaster id
 	for _, it := range items {
 		var err error
 		switch it.status {
 		case StatusError:
 			// An unreachable callback is a configuration problem: retried hourly (and by
 			// "Check again"), not every pass; the status stays error until a setup succeeds.
-			if it.code == codeCallbackUnreachable && s.now().Sub(it.since) < time.Hour {
-				continue
+			if it.code == codeCallbackUnreachable {
+				if s.now().Sub(it.since) < time.Hour {
+					continue
+				}
+				// A failed retry leaves status and code as they are, so status_since is moved
+				// here: for this code it is the last retry (review M13).
+				if _, err := s.opts.Pool.Exec(ctx, `UPDATE integration_connections SET status_since = now()
+					WHERE id = $1 AND status = 'error' AND error_code = 'callback_unreachable'`, it.id); err != nil {
+					return err
+				}
 			}
 			err = s.enqueueSetupNow(ctx, nil, it.id, true)
 		case StatusReconnecting:
@@ -703,6 +893,9 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			// A full reward sync adopts edits we missed and deletes retiring rewards whose
 			// redemptions are settled.
 			err = s.enqueueApplyFull(ctx, it.id)
+			if it.status == StatusActive || it.status == StatusPaused {
+				listening[it.id] = it.broadcaster
+			}
 		}
 		if err != nil {
 			return err
@@ -726,8 +919,49 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			}
 		}
 	}
-	if err := s.resubscribeStale(ctx); err != nil {
+	enabled, err := s.client.ListSubscriptions(ctx, twitch.SubscriptionFilter{Status: eventsub.StatusEnabled})
+	if err != nil {
 		return s.jobResult(ctx, err)
+	}
+	if err := s.resubscribeStaleIn(ctx, enabled); err != nil {
+		return s.jobResult(ctx, err)
+	}
+	return s.resubscribeMissing(ctx, listening, enabled)
+}
+
+// resubscribeMissing finds active or paused connections (id → broadcaster) that lack an
+// enabled subscription of ours for one of the four types — gone at Twitch without a
+// revocation reaching us, so no redemption would arrive while the card says "Listening" —
+// and resubscribes them (review M13); likewise the app-wide revoke subscription.
+func (s *Service) resubscribeMissing(ctx context.Context, conns map[string]string, enabled []eventsub.Subscription) error {
+	have := map[string]map[string]bool{} // broadcaster → types
+	app := false
+	for _, sub := range enabled {
+		if !s.ourCallback(sub.Transport.Callback) {
+			continue
+		}
+		if sub.Type == eventsub.TypeAuthorizationRevoke {
+			app = app || sub.Condition.ClientID == s.opts.ClientID
+			continue
+		}
+		b := sub.Condition.BroadcasterUserID
+		if have[b] == nil {
+			have[b] = map[string]bool{}
+		}
+		have[b][sub.Type] = true
+	}
+	for id, b := range conns {
+		for _, typ := range eventsub.ConnectionTypes {
+			if !have[b][typ] {
+				if err := s.resubscribe(ctx, id, "subscription missing"); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+	if !app && s.opts.EventSubCallbackURL != "" && s.jobs != nil {
+		return s.enqueue(ctx, nil, AppSetupArgs{})
 	}
 	return nil
 }
@@ -761,10 +995,23 @@ func (s *Service) reconcileSubscription(ctx context.Context, sub eventsub.Subscr
 		if err := s.validateOne(ctx, connID); err != nil {
 			s.opts.Logger.WarnContext(ctx, "twitch reconcile: validate", "connection_id", connID, "err", err)
 		}
+		// The subscription is gone either way: a live grant gets it back.
+		if c, err := s.connByID(ctx, s.opts.Pool, connID); err == nil && c.hasTokens() {
+			return s.resubscribe(ctx, connID, sub.Status)
+		}
 		return nil
 	default:
-		return s.Revoked(ctx, sub)
+		return s.resubscribe(ctx, connID, sub.Status)
 	}
+}
+
+// resubscribe shows reconnecting and runs a setup with backfill now.
+func (s *Service) resubscribe(ctx context.Context, connID, reason string) error {
+	s.opts.Logger.InfoContext(ctx, "twitch subscription gone; resubscribing", "connection_id", connID, "reason", reason)
+	if err := s.setStatus(ctx, connID, StatusReconnecting, ""); err != nil {
+		return err
+	}
+	return s.enqueueSetupNow(ctx, nil, connID, true)
 }
 
 func (s *Service) refreshGauge(ctx context.Context) error {

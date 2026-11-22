@@ -177,7 +177,7 @@ func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.C
 		// Commands that create participants are validated against the current state first,
 		// so a rejected command leaves no participant row behind (review finding 9).
 		if refs := auction.ParticipantRefs(cmd); len(refs) > 0 && !prechecked {
-			err := e.precheck(ctx, a, userID, req.ClientCmdID, cmd, len(refs))
+			err := e.precheck(ctx, a, userID, req.ClientCmdID, req.ExpectSeq, cmd, len(refs))
 			if errors.Is(err, errActorGone) {
 				continue
 			}
@@ -235,7 +235,9 @@ const placeholderParticipant = "00000000-0000-7000-8000-000000000000"
 // discards the result; it only reports whether the command would be rejected. A retry of a
 // command the actor already answered (idempotency hit) is not prechecked: the actor returns
 // the original answer, even when the state has moved on, e.g. to MaxBids (M1 review M5).
-func (e *Engine) precheck(ctx context.Context, a *actor, userID, clientCmdID string, cmd auction.Command, refs int) error {
+// It checks expectSeq and decides with the actor's intake rules like the actor does, so a
+// command the actor would refuse creates no participant (M3 review L4).
+func (e *Engine) precheck(ctx context.Context, a *actor, userID, clientCmdID string, expectSeq int64, cmd auction.Command, refs int) error {
 	ids := make([]string, refs)
 	for i := range ids {
 		ids[i] = placeholderParticipant
@@ -250,20 +252,30 @@ func (e *Engine) precheck(ctx context.Context, a *actor, userID, clientCmdID str
 		if _, hit := a.idem.get(userID, clientCmdID, e.now()); hit {
 			return
 		}
+		if expectSeq != 0 && expectSeq != seq {
+			derr = errStaleSeq
+			return
+		}
 		_, derr = auction.DecideCommand(a.state, probe, auction.DecideContext{
 			Now: e.now(), Actor: streamerActor(userID), Entitlements: e.opts.Entitlements, Rules: a.rules,
 			ActorParticipantID: placeholderParticipant, NewID: e.opts.NewID,
-			Random: e.opts.Random, Wheel: a.wheel,
+			Random: e.opts.Random, Wheel: a.wheel, Intake: a.intake,
 		})
 	})
 	if err != nil {
 		return err
+	}
+	if errors.Is(derr, errStaleSeq) {
+		return &ConflictError{Seq: seq} // exactly the actor's answer to a stale expectSeq
 	}
 	if auction.CodeOf(derr) == auction.CodeConflict {
 		return &ConflictError{Seq: seq, Err: derr} // with the seq, like the actor's answer
 	}
 	return derr
 }
+
+// errStaleSeq marks a precheck refused for its expectSeq.
+var errStaleSeq = errors.New("engine: stale expectSeq")
 
 // prepare resolves participants outside the actor (m1-design §4.3 step 5).
 func (e *Engine) prepare(ctx context.Context, a *actor, userID string, req dto.CommandRequest, cmd auction.Command) (*envelope, error) {

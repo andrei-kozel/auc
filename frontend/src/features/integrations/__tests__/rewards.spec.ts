@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   draftFrom,
   newRow,
+  nextCost,
   parseCost,
   retiringRewards,
   titleOf,
@@ -74,6 +75,33 @@ describe('reward set rules (M3-02, m3-design §5.4)', () => {
     expect(validateDraft(draft({ inputRequired: false, prompt: '' })).ok).toBe(true)
   })
 
+  it('refuses the characters the server refuses in the prefix and the prompt (review L33)', () => {
+    const prefixKey = (prefix: string) => validateDraft(draft({ prefix })).prefix?.key
+    const promptKey = (prompt: string) => validateDraft(draft({ prompt })).prompt?.key
+    // Prefix: control characters (C0, DEL, C1) and bidi overrides/isolates, as CleanText.
+    const badPrefixes = [
+      'Auc\ttion',
+      'Auc\u0000',
+      'Auc\u007f',
+      'Auc\u0085x',
+      'A\u202eB',
+      'A\u2068B',
+    ]
+    expect(badPrefixes.map(prefixKey)).toEqual(badPrefixes.map(() => 'twitchRewards.invalidChars'))
+    // Only invisible format characters: empty to the server.
+    expect(prefixKey('\u200b\u200d')).toBe('twitchRewards.prefixRequired')
+    // Fine: surrounding spaces are trimmed, a joiner inside an emoji is a format character.
+    expect(prefixKey('  Auction  ')).toBeUndefined()
+    expect(prefixKey('👩\u200d💻 Auction')).toBeUndefined()
+    // Prompt: C0 and DEL only; the server takes bidi characters and C1 there.
+    const badPrompts = ['Write\nthe lot', 'Write\tthe lot', 'Lot\u007f']
+    expect(badPrompts.map(promptKey)).toEqual(badPrompts.map(() => 'twitchRewards.invalidChars'))
+    expect(promptKey('Lot \u202eB')).toBeUndefined()
+    expect(promptKey('  Write the lot  ')).toBeUndefined()
+    // Even when no message is required, the prompt is checked (the server always checks it).
+    expect(validateDraft(draft({ inputRequired: false, prompt: 'a\u0001' })).ok).toBe(false)
+  })
+
   it('counts the prompt in characters like the server (emoji are one each; review N1)', () => {
     expect(validateDraft(draft({ prompt: '🎮'.repeat(200) })).prompt).toBeUndefined()
     expect(validateDraft(draft({ prompt: '🎮'.repeat(201) })).prompt?.key).toBe(
@@ -117,5 +145,13 @@ describe('reward set rules (M3-02, m3-design §5.4)', () => {
     })
     expect(draftFrom(set).rows.map((r) => r.cost)).toEqual(['100', '500', '1000', '5000'])
     expect(retiringRewards(set).map((r) => r.cost)).toEqual([25_000])
+  })
+
+  it('an added row doubles the largest cost, capped and distinct (review L33)', () => {
+    expect(nextCost([])).toBe(100)
+    expect(nextCost([newRow('abc')])).toBe(100)
+    expect(nextCost([newRow('100'), newRow('500')])).toBe(1000)
+    expect(nextCost([newRow('600000000')])).toBe(1_000_000_000)
+    expect(nextCost([newRow('1000000000'), newRow('999999999')])).toBe(999_999_998)
   })
 })

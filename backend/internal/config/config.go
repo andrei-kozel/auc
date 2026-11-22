@@ -51,6 +51,11 @@ const (
 // DefaultDBMaxConns is the pool size per process (DB_MAX_CONNS).
 const DefaultDBMaxConns = 20
 
+// MinDBMaxConns is the smallest DB_MAX_CONNS: a twitch.* job or a disconnect holds two pooled
+// connections at once (its advisory lock's and a query's or the token lock's), and River and
+// the HTTP handlers need one each beside it. A pool of 1 would stall them until they time out.
+const MinDBMaxConns = 4
+
 // DefaultTwitchIssuer is Twitch's OpenID Connect issuer.
 const DefaultTwitchIssuer = "https://id.twitch.tv/oauth2"
 
@@ -211,7 +216,7 @@ func load(lookup lookupFunc) (Config, error) {
 		e.fail("TWITCH_EVENTSUB_CALLBACK_URL", errors.New("must be an http(s) URL without credentials, query or fragment"))
 	}
 	if u, err := url.Parse(cfg.TwitchAPIURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
 		e.fail("TWITCH_API_URL", errors.New("must be an http(s) URL without credentials, query or fragment"))
 	}
 
@@ -233,8 +238,9 @@ func load(lookup lookupFunc) (Config, error) {
 	// Checked before the int32 conversion, so a huge value cannot wrap to a valid one.
 	// 20 since M3: the inbox and twitch job queues, the webhook and the engine share it
 	// (each sized from it: inbox workers half, twitch a fifth, webhook in-flight half).
-	if n := e.int("DB_MAX_CONNS", DefaultDBMaxConns); n <= 0 || n > math.MaxInt32 {
-		e.fail("DB_MAX_CONNS", fmt.Errorf("must be between 1 and %d", math.MaxInt32))
+	// At least MinDBMaxConns: a Twitch job or disconnect holds two at once.
+	if n := e.int("DB_MAX_CONNS", DefaultDBMaxConns); n < MinDBMaxConns || n > math.MaxInt32 {
+		e.fail("DB_MAX_CONNS", fmt.Errorf("must be between %d and %d", MinDBMaxConns, math.MaxInt32))
 	} else {
 		cfg.DBMaxConns = int32(n)
 	}
@@ -274,8 +280,10 @@ func (c Config) validateProd(e *envReader) {
 			e.fail("ALLOWED_ORIGINS", fmt.Errorf("%q must be https in prod", o))
 		}
 	}
-	if c.Has(RoleAPI) && (c.TwitchClientID == "" || c.TwitchClientSecret == "") {
-		e.fail("TWITCH_CLIENT_ID", errors.New("TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET are required for the api role in prod"))
+	// The worker role calls Twitch too (subscriptions, rewards, redemption statuses): without
+	// the credentials its Twitch jobs would be dropped as done (M3 review M5).
+	if (c.Has(RoleAPI) || c.Has(RoleWorker)) && (c.TwitchClientID == "" || c.TwitchClientSecret == "") {
+		e.fail("TWITCH_CLIENT_ID", errors.New("TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET are required for the api and worker roles in prod"))
 	}
 	if c.TwitchIssuer != DefaultTwitchIssuer {
 		e.fail("TWITCH_ISSUER", errors.New("may only be overridden in dev"))

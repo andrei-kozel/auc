@@ -179,8 +179,8 @@ func TestLiveDeliveryWithinTwoSecondsExactlyOnce(t *testing.T) {
 	if v, err := eng.Verify(f.ctx, f.streamer, auctionID); err != nil || !v.OK {
 		t.Fatalf("verify: %+v %v", v, err)
 	}
-	if metricValue(f.svc.m.delivery) < 0 {
-		t.Fatal("no delivery histogram")
+	if got := metricValue(f.svc.m.delivery); got != n {
+		t.Fatalf("delivery histogram has %v samples, want one per delivered row (%d)", got, n)
 	}
 }
 

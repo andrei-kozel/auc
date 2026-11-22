@@ -80,6 +80,9 @@ function chanceText(lotId: string): string {
 async function confirm() {
   if (blocked.value) return
   const winnerLotId = choice.value === none ? null : choice.value
+  // The auction this end is for, read before awaiting: leaving the board meanwhile clears
+  // `store.current`, and another tab may start a new auction (review M25).
+  const auctionId = store.current?.id
   const result = await run(
     'auction.end',
     { winnerLotId },
@@ -97,7 +100,6 @@ async function confirm() {
   if (result) {
     open.value = false
     // Open channel-point redemptions: offer to settle them now (M3-05).
-    const auctionId = store.current?.id
     if (auctionId) void useSettleStore().offer({ auctionId })
   }
   // After a conflict the user has now seen the current board: the next confirm may go through.

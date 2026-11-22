@@ -85,6 +85,13 @@ describe('bid queue', () => {
     expect(lastOf(useToast().toasts)?.message).toBe('Added 1,500 pts to Elden Ring')
   })
 
+  it('a message over two lines matches the lot as one line, as the server does (review nit)', async () => {
+    const state = sampleState()
+    state.pending = [{ ...state.pending[0]!, message: 'Elden\nRing' }]
+    const { wrapper } = await mountBoard({ state })
+    expect(cards(wrapper)[0]!.get('[data-test="bid-to-lot"]').text()).toBe('To Elden Ring')
+  })
+
   it('places a bid with the keyboard menu, creates a lot from it, picks a random lot and deletes', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.99)
     const { wrapper, api } = await mountBoard()
