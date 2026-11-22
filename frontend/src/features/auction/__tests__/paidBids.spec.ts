@@ -5,7 +5,7 @@ import { json, lastOf, type Handler } from '@/__tests__/fetchMock'
 import { disposeStores } from '@/__tests__/pinia'
 import type { AuctionState, Bid } from '@/shared/api/contract'
 import { cleanup, commands, mountBoard, page } from './boardHarness'
-import { bid, lot, state } from '../__fixtures__/builders'
+import { bid, lot, meta, state } from '../__fixtures__/builders'
 import { fromState } from '../ops'
 import { affectedPaid, paidCountOf } from '../paidBids'
 import { usePaidPromptStore } from '../usePaidRemoval'
@@ -292,7 +292,7 @@ describe('PaidBidsDialog (M3-05)', () => {
       createdAt: '2026-11-21T18:00:00Z',
       updatedAt: '2026-11-21T18:00:00Z',
     }
-    const { wrapper, api } = await board({
+    const { wrapper, api, router } = await board({
       routes: {
         'GET /api/v1/saves': () => json(200, { items: [save] }),
         'GET /api/v1/saves/s1': () => json(200, { ...save, lots: [{ name: 'A', amount: 100 }] }),
@@ -316,9 +316,32 @@ describe('PaidBidsDialog (M3-05)', () => {
         },
       },
     ])
-    expect(lastOf(useToast().toasts)?.message).toBe(
-      'Loaded “Friday”. Removed 2 bids and asked Twitch to refund them.',
-    )
+    const toast = lastOf(useToast().toasts)
+    expect(toast?.message).toBe('Loaded “Friday”. Removed 2 bids and asked Twitch to refund them.')
+    // The refund links to its result, as for a single bid (review L30).
+    expect(toast?.actionLabel).toBe('See result')
+    toast?.onAction?.()
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/redemptions?tab=recent')
+
+    // Appending keeps the paid bids: no dialog, no choice (the test's title, review weak
+    // assertion).
+    useToast().clearAll()
+    await wrapper.get('[data-test="tools-saves"]').trigger('click')
+    await flushPromises()
+    await click('[data-test="save-load"]')
+    await click('[data-test="save-load-append"]')
+    expect(dialog().exists()).toBe(false)
+    expect(commands(api.requests)[1]).toEqual({
+      type: 'lots.replace',
+      payload: {
+        mode: 'append',
+        reason: 'load',
+        sourceName: 'Friday',
+        lots: [{ name: 'A', amount: 100 }],
+      },
+    })
+    expect(lastOf(useToast().toasts)?.actionLabel).toBeUndefined()
   })
 
   it('import replacing the table asks too', async () => {
@@ -350,6 +373,36 @@ describe('PaidBidsDialog (M3-05)', () => {
         },
       },
     ])
+    // Removed without refund: nothing to follow up on Twitch, so no "See result".
+    expect(lastOf(useToast().toasts)?.actionLabel).toBeUndefined()
+  })
+
+  it('import and clear with Refund points link the toast to the result (review L30)', async () => {
+    const { wrapper } = await board()
+    await wrapper.get('[data-test="tools-import"]').trigger('click')
+    await flushPromises()
+    page()
+      .findAll('[role="tab"]')
+      .find((t) => t.text() === 'Pasted list')
+      ?.element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+    await page().get('textarea[data-test="import-list"]').setValue('Silksong, 100')
+    await page()
+      .findAll('button')
+      .find((b) => b.text() === 'Replace the table')
+      ?.trigger('click')
+    await flushPromises()
+    await click('[data-test="import-submit"]')
+    await click('[data-test="paid-refund"]')
+    expect(lastOf(useToast().toasts)?.actionLabel).toBe('See result')
+
+    useToast().clearAll()
+    await wrapper.get('[data-test="tools-clear"]').trigger('click')
+    await flushPromises()
+    await click('[data-test="paid-refund"]')
+    const toast = lastOf(useToast().toasts)
+    expect(toast?.message).toContain('All lots cleared.')
+    expect(toast?.actionLabel).toBe('See result')
   })
 
   it('paid_choice_required (a paid bid arrived meanwhile) opens the dialog with the server count', async () => {
@@ -368,6 +421,8 @@ describe('PaidBidsDialog (M3-05)', () => {
     await click('[data-test="lot-delete"]')
     await click('[data-test="lot-delete"]')
     expect(dialog().exists()).toBe(true)
+    // The lot menu closed first: the dialog does not open behind it (review L31).
+    expect(page().find('[data-test="lot-delete"]').exists()).toBe(false)
     expect(summary()).toBe('The auction changed meanwhile: 1 channel-point bid is affected now.')
     // No error toast for the refusal itself: the dialog is the answer.
     expect(useToast().toasts.some((t) => t.tone === 'danger')).toBe(false)
@@ -472,5 +527,61 @@ describe('PaidBidsDialog (M3-05)', () => {
     const active = document.activeElement
     expect(active).not.toBe(document.body)
     expect(active?.closest('[data-test="lot-row"]')?.textContent).toContain('Hades II')
+  })
+
+  it('closes without sending when the auction ends meanwhile, e.g. in another tab (review L32)', async () => {
+    const { wrapper, api, fake } = await board()
+    let answered: unknown = 'pending'
+    const prompts = usePaidPromptStore()
+    void prompts
+      .ask({ target: { kind: 'queueBid', bidId: 'q-paid' }, canRefund: true })
+      .then((choice) => (answered = choice))
+    await flushPromises()
+    expect(dialog().exists()).toBe(true)
+    fake.events('auc-1', [
+      {
+        seq: 21,
+        type: 'AuctionEnded',
+        at: '',
+        actor: { kind: 'streamer' },
+        ops: [
+          { op: 'auction', auction: meta({ status: 'ended', endedAt: '2026-11-21T20:00:00Z' }) },
+        ],
+      },
+    ])
+    await flushPromises()
+    expect(answered).toBeNull()
+    expect(dialog().exists()).toBe(false)
+    expect(commands(api.requests)).toEqual([])
+    expect(wrapper.exists()).toBe(true)
+  })
+
+  it('a refund that would take a lot below zero says what to do (CodeConflict)', async () => {
+    const { wrapper } = await board({
+      routes: {
+        'POST /api/v1/auctions/auc-1/commands': () =>
+          json(409, { code: 'conflict', message: 'x', seq: 20 }),
+      },
+    })
+    await queueCard(wrapper, 'night_owl_ru').get('[data-test="bid-delete"]').trigger('click')
+    await flushPromises()
+    await click('[data-test="paid-refund"]')
+    expect(lastOf(useToast().toasts)?.message).toBe(
+      'A lot’s total would go below zero. Lower that lot’s manual correction first.',
+    )
+  })
+
+  it('a paid bid from a source that cannot refund offers only removal', async () => {
+    const paidOnly = state({
+      seq: 20,
+      lots: [lot('lot-1', 1, 'Elden Ring', [])],
+      pending: [paid('q-don', 700, 'donor', { source: 'donationalerts' })],
+    })
+    const { wrapper } = await mountBoard({ state: paidOnly })
+    await queueCard(wrapper, 'donor').get('[data-test="bid-delete"]').trigger('click')
+    await flushPromises()
+    expect(dialog().exists()).toBe(true)
+    expect(page().find('[data-test="paid-refund"]').exists()).toBe(false)
+    expect(page().find('[data-test="paid-accept"]').exists()).toBe(true)
   })
 })

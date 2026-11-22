@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ATabs } from '@/shared/ui'
 import type { RedemptionView } from '@/shared/api/contract'
 import { getRealtimeClient } from '@/shared/api/ws'
@@ -17,8 +17,32 @@ import RedemptionsTable from './components/RedemptionsTable.vue'
 const { t } = useI18n()
 const settings = useSettingsStore()
 const route = useRoute()
-/** `?tab=recent` (the refund toast's "See result") opens the Recent list. */
-const tab = ref<RedemptionView>(route.query.tab === 'recent' ? 'recent' : 'unsettled')
+const router = useRouter()
+const tabOf = (query: unknown): RedemptionView => (query === 'recent' ? 'recent' : 'unsettled')
+/**
+ * `?tab=recent` (the refund toast's "See result") opens the Recent list, also when this page is
+ * already open or the browser goes back/forward (review L26). The address follows the tab, so
+ * the toast's link always navigates.
+ */
+const tab = ref<RedemptionView>(tabOf(route.query.tab))
+watch(
+  () => route.query.tab,
+  (query) => {
+    tab.value = tabOf(query)
+  },
+)
+watch(tab, (value) => {
+  if (tabOf(route.query.tab) === value) return
+  const query = { ...route.query }
+  if (value === 'recent') query.tab = 'recent'
+  else delete query.tab
+  void router.replace({ query })
+})
+/** A list is mounted the first time its tab is shown, and kept (review L34). */
+const shown = ref<ReadonlySet<RedemptionView>>(new Set([tab.value]))
+watch(tab, (value) => {
+  if (!shown.value.has(value)) shown.value = new Set([...shown.value, value])
+})
 const unsettled = ref<number | undefined>()
 
 const tabs = computed(() => [
@@ -51,11 +75,22 @@ onBeforeUnmount(() => releaseSocket?.())
       <SettingsFailedNotice />
       <section class="redemptions__card">
         <ATabs v-model="tab" :tabs="tabs" :label="t('redemptions.tabsLabel')">
+          <!-- Both lists carry the unsettled count (the first tab's badge). -->
           <template #unsettled>
-            <RedemptionsTable view="unsettled" @unsettled="(n) => (unsettled = n)" />
+            <RedemptionsTable
+              v-if="shown.has('unsettled')"
+              view="unsettled"
+              :active="tab === 'unsettled'"
+              @unsettled="(n) => (unsettled = n)"
+            />
           </template>
           <template #recent>
-            <RedemptionsTable view="recent" />
+            <RedemptionsTable
+              v-if="shown.has('recent')"
+              view="recent"
+              :active="tab === 'recent'"
+              @unsettled="(n) => (unsettled = n)"
+            />
           </template>
         </ATabs>
       </section>

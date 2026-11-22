@@ -3,8 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
 import { ABanner, AButton, AModal, ASkeleton, AStatusPill, ASwitch, useToast } from '@/shared/ui'
-import { isApiError } from '@/shared/api/http'
-import { CodeUnsettledRedemptions } from '@/shared/api/contract'
+import { api, isApiError } from '@/shared/api/http'
+import { CodeUnsettledRedemptions, type CurrentAuction } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { commandErrorMessage } from '@/features/auction/commandErrors'
 import { twitchConnectUrl, useIntegrationsStore } from '../store'
@@ -98,18 +98,38 @@ const disconnectOpen = ref(false)
 const disconnecting = ref(false)
 /** The server's count of open redemptions after a refused disconnect; null = first step. */
 const unsettledCount = ref<number | null>(null)
+/** Whether a live auction exists, asked after a refused disconnect (null: unknown). */
+const liveAuction = ref<boolean | null>(null)
 
 function askDisconnect() {
   unsettledCount.value = null
+  liveAuction.value = null
   disconnectOpen.value = true
 }
 
 /**
- * The server counts open redemptions of ended auctions (the redemptions page) and paid bids
- * still in the live auction (removed on the board, or settled when it ends). Review L4.
+ * The server counts every redemption still open at Twitch: those of ended auctions (the
+ * redemptions page, `store.unsettled`), paid bids in the live auction, and ones whose refund or
+ * accept is still in progress. Only the first number is known apart (review L4, M22): the rest
+ * is called "in the live auction" only when there is one, never inferred from the difference
+ * alone.
  */
 const ended = computed(() => Math.min(unsettledCount.value ?? 0, store.unsettled))
-const inLive = computed(() => Math.max(0, (unsettledCount.value ?? 0) - store.unsettled))
+const inLive = computed(() =>
+  liveAuction.value === true ? Math.max(0, (unsettledCount.value ?? 0) - store.unsettled) : 0,
+)
+
+/** Fresh numbers for the refused dialog: the unsettled count, and whether an auction is live. */
+async function explainRefusal(): Promise<void> {
+  const [, live] = await Promise.all([
+    store.load().catch(() => {}),
+    api.get<CurrentAuction>('/api/v1/auctions/current').then(
+      (result) => !!result?.auction && result.auction.status !== 'ended',
+      () => null,
+    ),
+  ])
+  liveAuction.value = live
+}
 
 function goTo(path: string) {
   disconnectOpen.value = false
@@ -124,6 +144,7 @@ async function disconnect(force: boolean) {
     toast.show({ message: t('integrations.disconnected'), tone: 'success' })
   } catch (error) {
     if (isApiError(error, CodeUnsettledRedemptions)) {
+      await explainRefusal()
       unsettledCount.value = error.count ?? store.unsettled
       return
     }

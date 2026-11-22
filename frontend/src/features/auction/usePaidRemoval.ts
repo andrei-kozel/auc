@@ -71,6 +71,11 @@ export type RemovalOutcome =
       count: number
       /** "Points refunded for 3 bids." and the like, for a combined toast. */
       paidText?: string
+      /**
+       * The "See result" action for a refund toast (spread into `toast.show`): a refund is a
+       * request to Twitch, its outcome shows on /redemptions (QA-8, review L30).
+       */
+      toastAction?: { actionLabel: string; onAction: () => void }
     }
   | { status: 'cancelled' }
   | { status: 'failed' }
@@ -82,6 +87,11 @@ type RunOptions = SendOptions & {
   lotName?: string
   /** Toast what happened to the paid bids (default); off when the caller toasts `paidText`. */
   announce?: boolean
+  /**
+   * Runs before the paid-bids dialog opens, e.g. to close the menu the removal started from so
+   * the dialog does not open behind it (review L31).
+   */
+  beforeAsk?: () => void | Promise<void>
 }
 
 /**
@@ -103,14 +113,16 @@ export function usePaidRemoval(command: ReturnType<typeof useCommand>) {
     target: RemovalTarget,
     options: RunOptions = {},
   ): Promise<RemovalOutcome> {
-    const { lotName, announce = true, ...runOptions } = options
-    const ask = (serverCount?: number) =>
-      prompts.ask({
+    const { lotName, announce = true, beforeAsk, ...runOptions } = options
+    const ask = async (serverCount?: number) => {
+      await beforeAsk?.()
+      return prompts.ask({
         target,
         canRefund: store.canRefund,
         ...(lotName !== undefined ? { lotName } : {}),
         ...(serverCount !== undefined ? { serverCount } : {}),
       })
+    }
 
     let choice: PaidChoice | undefined
     let count = affectedPaid(store.live, target).count
@@ -146,18 +158,22 @@ export function usePaidRemoval(command: ReturnType<typeof useCommand>) {
         const paidText = count > 0 ? t(key, { n: fmt.num(count) }, count) : undefined
         // A refund is a request to Twitch (it may already have been settled there, QA-8): the
         // toast says so and links to where the outcome shows.
-        if (announce && paidText)
-          toast.show({
-            message: paidText,
-            tone: 'success',
-            ...(choice === 'refund'
-              ? {
-                  actionLabel: t('paidBids.refundedAction'),
-                  onAction: () => void router.push('/redemptions?tab=recent'),
-                }
-              : {}),
-          })
-        return { status: 'done', result, choice, count, ...(paidText ? { paidText } : {}) }
+        const toastAction =
+          choice === 'refund' && paidText
+            ? {
+                actionLabel: t('paidBids.refundedAction'),
+                onAction: () => void router.push('/redemptions?tab=recent'),
+              }
+            : undefined
+        if (announce && paidText) toast.show({ message: paidText, tone: 'success', ...toastAction })
+        return {
+          status: 'done',
+          result,
+          choice,
+          count,
+          ...(paidText ? { paidText } : {}),
+          ...(toastAction ? { toastAction } : {}),
+        }
       }
       const picked = await ask(required)
       if (!picked) return { status: 'cancelled' }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   draftFrom,
   newRow,
+  nextCost,
   parseCost,
   retiringRewards,
   titleOf,
@@ -117,5 +118,13 @@ describe('reward set rules (M3-02, m3-design §5.4)', () => {
     })
     expect(draftFrom(set).rows.map((r) => r.cost)).toEqual(['100', '500', '1000', '5000'])
     expect(retiringRewards(set).map((r) => r.cost)).toEqual([25_000])
+  })
+
+  it('an added row doubles the largest cost, capped and distinct (review L33)', () => {
+    expect(nextCost([])).toBe(100)
+    expect(nextCost([newRow('abc')])).toBe(100)
+    expect(nextCost([newRow('100'), newRow('500')])).toBe(1000)
+    expect(nextCost([newRow('600000000')])).toBe(1_000_000_000)
+    expect(nextCost([newRow('1000000000'), newRow('999999999')])).toBe(999_999_998)
   })
 })

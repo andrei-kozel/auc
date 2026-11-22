@@ -48,6 +48,15 @@ watch(
   },
 )
 
+// The auction ended meanwhile (another tab, the timer's end by wheel elsewhere): nothing can be
+// removed from it any more, so the question is cancelled and nothing is sent (review L32).
+watch(
+  () => store.isLive,
+  (live) => {
+    if (!live && prompts.prompt) prompts.answer(null)
+  },
+)
+
 // The board went away (another auction, leaving): an open question is cancelled.
 onBeforeUnmount(() => {
   if (prompts.prompt) prompts.answer(null)

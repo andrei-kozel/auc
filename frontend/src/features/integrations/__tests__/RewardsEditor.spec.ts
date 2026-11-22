@@ -168,14 +168,47 @@ describe('RewardsEditor (M3-02)', () => {
     expect(rows[1]?.get('[data-test="rewards-state"]').text()).toBe('Not saved yet')
   })
 
+  it('a 409 whose reload fails keeps the edits instead of showing the old set (review L27)', async () => {
+    let gets = 0
+    const { wrapper, api } = await mountEditor({
+      'GET /api/v1/integrations/twitch/rewards': () =>
+        ++gets === 1 ? json(200, rewardSet()) : json(503, { code: 'unavailable', message: 'x' }),
+      'PUT /api/v1/integrations/twitch/rewards': () =>
+        json(409, { code: 'conflict', message: 'x', seq: 2 }),
+    })
+    await wrapper.get('input[data-test="rewards-prefix"]').setValue('Mine')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(titles(wrapper)[0]).toBe('Mine 100')
+    expect(lastOf(useToast().toasts)?.message).toBe('Couldn’t load the rewards.')
+    expect(api.requests.filter((r) => r.method === 'GET')).toHaveLength(2)
+  })
+
+  it('adding a reward never goes past the largest cost (review L33)', async () => {
+    const set = rewardSet()
+    set.rewards = [{ ...set.rewards[0]!, cost: 900_000_000 }]
+    const { wrapper } = await mountEditor({}, set)
+    await wrapper.get('[data-test="rewards-add"]').trigger('click')
+    await wrapper.get('[data-test="rewards-add"]').trigger('click')
+    const costs = wrapper
+      .findAll<HTMLInputElement>('input[data-test="rewards-cost"]')
+      .map((input) => input.element.value)
+    expect(costs).toEqual(['900000000', '1000000000', '999999999'])
+    expect(wrapper.find('[data-test="rewards-title-error"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Enter whole points')
+  })
+
   it('shows a title renamed on Twitch and what Save sets it to (QA-11)', async () => {
     const set = rewardSet()
     set.rewards[0] = { ...set.rewards[0]!, title: 'Big bid' }
     const { wrapper } = await mountEditor({}, set)
     expect(titles(wrapper)[0]).toBe('Big bid')
-    expect(wrapper.get('[data-test="rewards-renamed"]').text()).toBe(
-      'Renamed on Twitch. Saving sets it back to “Auction 100”.',
-    )
+    const renamed = wrapper.get('[data-test="rewards-renamed"]')
+    expect(renamed.text()).toContain('Renamed on Twitch. Saving sets it back to “Auction 100”.')
+    // The counter counts the title Save sets, so it stands with it (review nit), not with
+    // "Big bid".
+    expect(renamed.get('[data-test="rewards-title-count"]').text()).toBe('11/45')
+    expect(wrapper.findAll('[data-test="rewards-title-count"]')).toHaveLength(4)
     // Editing the prefix previews the new title instead.
     await wrapper.get('input[data-test="rewards-prefix"]').setValue('Bid')
     expect(titles(wrapper)[0]).toBe('Bid 100')

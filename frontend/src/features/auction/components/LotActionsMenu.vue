@@ -65,19 +65,24 @@ async function submitTotal(close: () => void) {
 
 async function deleteLot(close: () => void) {
   const lotId = props.lot.id
-  // Channel-point bids in the lot: the paid-bids dialog is the confirmation (M3-05).
-  if (paidCountOf(props.lot) > 0) {
+  /**
+   * Before the paid-bids dialog opens: close this menu and focus its button. The dialog returns
+   * focus to what was focused when it opened: make that this row's menu button (not the menu
+   * item that is going away), so focus recovery of the lot table moves it to the next row once
+   * this one is deleted (review N5).
+   */
+  const beforeAsk = async () => {
     close()
-    // The dialog returns focus to what was focused when it opened: make that this row's menu
-    // button (not the menu item that is going away), so focus recovery of the lot table moves it
-    // to the next row once this one is deleted (review N5).
     await nextTick()
     ;(menuButton.value?.$el as HTMLElement | undefined)?.focus()
+  }
+  // Channel-point bids in the lot: the paid-bids dialog is the confirmation (M3-05).
+  if (paidCountOf(props.lot) > 0) {
     await removal.remove(
       'lot.delete',
       { lotId },
       { kind: 'lot', lotId },
-      { lotName: props.lot.name },
+      { lotName: props.lot.name, beforeAsk },
     )
     return
   }
@@ -85,12 +90,13 @@ async function deleteLot(close: () => void) {
     confirming.value = true
     return
   }
-  // A paid bid may have arrived since: the server then asks for the choice and the dialog opens.
+  // A paid bid may have arrived since: the server then asks for the choice, and the dialog opens
+  // with this menu closed, not behind it (review L31).
   const outcome = await removal.remove(
     'lot.delete',
     { lotId },
     { kind: 'lot', lotId },
-    { lotName: props.lot.name },
+    { lotName: props.lot.name, beforeAsk },
   )
   if (outcome.status !== 'failed') close()
 }

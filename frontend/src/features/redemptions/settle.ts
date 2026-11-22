@@ -5,8 +5,8 @@
  * navigation that often follows an end.
  */
 import { defineStore } from 'pinia'
-import { onScopeDispose, ref, shallowRef } from 'vue'
-import { onRedemptions } from '@/shared/api/ws'
+import { onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { getRealtimeClient, onRealtimeOpen, onRedemptions } from '@/shared/api/ws'
 import type {
   SettleMode,
   SettleModeSummary,
@@ -109,6 +109,18 @@ export const useSettleStore = defineStore('settleRedemptions', () => {
     return refresher.load().catch(() => {})
   }
 
+  /** The dialog's Retry after a failed load: shows loading again while it asks (review L29). */
+  function retry(): Promise<void> {
+    if (!preview.value) status.value = 'loading'
+    return refresher.load().then(
+      () => {
+        // The answer was dropped (target changed meanwhile): do not stay on a skeleton.
+        if (status.value === 'loading' && !preview.value) status.value = 'error'
+      },
+      () => {},
+    )
+  }
+
   /** Settles up to the limit; stays open (refreshed) while more remain. Rejects with ApiError. */
   async function settle(mode: SettleMode): Promise<SettleResult> {
     const current = target.value
@@ -116,8 +128,19 @@ export const useSettleStore = defineStore('settleRedemptions', () => {
     settling.value = true
     try {
       const result = await redemptionsApi.settle(current.auctionId, mode)
-      if (result.remaining > 0) await refresh()
-      else {
+      if (result.remaining > 0) {
+        // More than the limit (9,999): the dialog stays for the rest. If its counts cannot be
+        // refreshed they are the ones before this settle: show the error and Retry instead of
+        // stale numbers (review L29).
+        const refreshed = await refresher.load().then(
+          () => true,
+          () => false,
+        )
+        if (!refreshed && target.value === current && open.value) {
+          preview.value = null
+          status.value = 'error'
+        }
+      } else {
         // A refresh still on its way must not reopen or repaint a settled dialog.
         refresher.invalidate()
         open.value = false
@@ -142,13 +165,49 @@ export const useSettleStore = defineStore('settleRedemptions', () => {
     open.value = false
   }
 
-  const stop = onRedemptions(() => {
+  function changed(): void {
     if (open.value && !settling.value) refresher.schedule()
-  })
+  }
+  const stop = onRedemptions(changed)
+  // A reconnect may have missed a message.
+  const stopOpen = onRealtimeOpen(changed)
+
+  // The dialog is app-wide: on pages that do not hold the socket (/history, /account, an empty
+  // board) it would close after a few seconds and the dialog would stop hearing about settles
+  // elsewhere (review M27). Hold it while the dialog is open.
+  let releaseSocket: (() => void) | undefined
+  watch(
+    open,
+    (isOpen) => {
+      if (isOpen && !releaseSocket) releaseSocket = getRealtimeClient().hold()
+      else if (!isOpen && releaseSocket) {
+        releaseSocket()
+        releaseSocket = undefined
+      }
+    },
+    { flush: 'sync' },
+  )
+
   onScopeDispose(() => {
     stop()
+    stopOpen()
+    releaseSocket?.()
+    releaseSocket = undefined
     refresher.dispose()
   })
 
-  return { target, open, preview, status, settling, offer, show, refresh, settle, dismiss, reset }
+  return {
+    target,
+    open,
+    preview,
+    status,
+    settling,
+    offer,
+    show,
+    refresh,
+    retry,
+    settle,
+    dismiss,
+    reset,
+  }
 })

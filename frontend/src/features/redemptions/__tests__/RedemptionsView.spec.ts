@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
-import { json, mockApi, type Handler } from '@/__tests__/fetchMock'
+import { deferred, json, mockApi, type Handler } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
 import { reloadThrottle } from '@/shared/lib/reloader'
 import { disposeStores } from '@/__tests__/pinia'
@@ -38,6 +38,8 @@ function row(id: string, overrides: Partial<Redemption> = {}): Redemption {
 
 const page = () => new DOMWrapper(document.body)
 let fake: FakeRealtimeClient
+/** Mounted pages, unmounted after each test (a leftover page would still answer messages). */
+const mountedPages: { unmount(): void }[] = []
 
 beforeEach(() => {
   reloadThrottle.ms = 0
@@ -46,6 +48,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const wrapper of mountedPages.splice(0)) wrapper.unmount()
   reloadThrottle.ms = 500
   disposeStores()
   setRealtimeClient(undefined)
@@ -63,8 +66,15 @@ async function mountPage(routes: Record<string, Handler>, hideAmounts = false) {
     ...routes,
   })
   const mounted = await mountView(RedemptionsView, '/redemptions', { me, attach: true })
+  mountedPages.push(mounted.wrapper)
   await flushPromises()
   return { ...mounted, api }
+}
+
+/** Shows the Recent tab (its list mounts the first time it is shown, review L34). */
+async function showRecent() {
+  await page().findAll('[role="tab"]')[1]?.trigger('click')
+  await flushPromises()
 }
 
 const unsettledRows = () =>
@@ -103,6 +113,7 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
           unsettled: 0,
         }),
     })
+    await showRecent()
     const recent = page().findAll('[role="tabpanel"]')[1]
     const rows = recent?.findAll('[data-test="redemption-row"]') ?? []
     expect(rows[0]?.get('[data-test="redemption-state"]').text()).toBe(
@@ -111,7 +122,7 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
     expect(rows[0]?.get('[data-test="redemption-twitch"]').text()).toBe('Refunded')
     expect(rows[1]?.get('[data-test="redemption-error"]').text()).toBe('Already accepted on Twitch')
     expect(rows[2]?.get('[data-test="redemption-error"]').text()).toBe('Twitch reported a problem')
-    expect(page().get('[data-test="redemptions-empty"]').text()).toContain('Nothing to settle.')
+    expect(page().findAll('[role="tabpanel"]')[0]?.text()).toContain('Nothing to settle.')
   })
 
   it('refunds the selected rows after a confirm and explains skipped ones', async () => {
@@ -162,6 +173,7 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
           unsettled: 0,
         }),
     })
+    await showRecent()
     const recent = page().findAll('[role="tabpanel"]')[1]
     expect(recent?.get('[data-test="redemption-state"]').text()).toBe(
       'Refunded at once — the auction refused it',
@@ -283,7 +295,11 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
       'GET /api/v1/redemptions?view=unsettled': () => json(200, { items: [], unsettled: 0 }),
       'GET /api/v1/redemptions?view=recent': () => json(200, { items: [row('a')], unsettled: 0 }),
     })
-    await mountView(RedemptionsView, '/redemptions?tab=recent', { me, attach: true })
+    const { wrapper } = await mountView(RedemptionsView, '/redemptions?tab=recent', {
+      me,
+      attach: true,
+    })
+    mountedPages.push(wrapper)
     await flushPromises()
     const selected = page().find('[role="tab"][aria-selected="true"]')
     expect(selected.text()).toContain('Recent')
@@ -299,5 +315,194 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
     )
     const amount = unsettledRows()[0]?.get('[data-test="redemption-amount"]').text()
     expect(amount).toBe('•••••')
+  })
+
+  describe('M3 review fixes', () => {
+    it('a later chunk failing keeps what the first chunks did (M23)', async () => {
+      const many = Array.from({ length: 501 }, (_, i) => row(`r${i}`))
+      let listed = many
+      let posts = 0
+      const { api } = await mountPage({
+        'GET /api/v1/redemptions?view=unsettled': () =>
+          json(200, { items: listed, unsettled: listed.length }),
+        'POST /api/v1/redemptions/actions': () => {
+          posts += 1
+          if (posts === 1) {
+            listed = many.slice(500)
+            return json(200, { accepted: 0, refunded: 500, skipped: [] })
+          }
+          return json(503, { code: 'unavailable', message: 'busy' }, { 'Retry-After': '1' })
+        },
+      })
+      await page().findAll('[data-test="redemptions-select-all"] input')[0]?.setValue(true)
+      await page().findAll('[data-test="redemptions-refund"]')[0]?.trigger('click')
+      await flushPromises()
+      await page().get('[data-test="redemptions-confirm-submit"]').trigger('click')
+      await flushPromises()
+
+      const posted = api.requests.filter((r) => r.method === 'POST')
+      expect(posted).toHaveLength(2)
+      expect(posted[1]?.body).toMatchObject({ ids: ['r500'] })
+      // The dialog closed; the result tells what was done and what was not.
+      expect(page().find('[data-test="redemptions-confirm"]').exists()).toBe(false)
+      const result = page().get('[data-test="redemptions-result"]')
+      expect(result.attributes('role')).toBe('alert')
+      expect(result.text()).toContain('Accepted 0, refunded 500.')
+      expect(result.text()).toContain('1 not refunded: the refund stopped part way.')
+      expect(result.text()).toContain('Why it stopped: The service is briefly unavailable.')
+      // Selection cleared and the list refetched (the 500 refunded rows are gone).
+      expect(page().text()).toContain('0 selected')
+      expect(unsettledRows()).toHaveLength(1)
+    })
+
+    it('an accept whose first chunk fails keeps the dialog for a retry (M23)', async () => {
+      const { api } = await mountPage({
+        'GET /api/v1/redemptions?view=unsettled': () =>
+          json(200, { items: [row('a')], unsettled: 1 }),
+        'POST /api/v1/redemptions/actions': () =>
+          json(503, { code: 'unavailable', message: 'busy' }, { 'Retry-After': '1' }),
+      })
+      await page().findAll('[data-test="redemptions-select-all"] input')[0]?.setValue(true)
+      await page().findAll('[data-test="redemptions-accept"]')[0]?.trigger('click')
+      await flushPromises()
+      await page().get('[data-test="redemptions-confirm-submit"]').trigger('click')
+      await flushPromises()
+      expect(api.requests.filter((r) => r.method === 'POST')).toHaveLength(1)
+      expect(page().find('[data-test="redemptions-confirm"]').exists()).toBe(true)
+      expect(page().find('[data-test="redemptions-result"]').exists()).toBe(false)
+      expect(page().text()).toContain('1 selected')
+    })
+
+    it('"Load more" answering after a refetch does not append a stale page (M24)', async () => {
+      let first = [row('a'), row('b')]
+      const more = deferred<Response>()
+      let cursorCalls = 0
+      const { api } = await mountPage({
+        'GET /api/v1/redemptions?view=unsettled': () =>
+          json(200, { items: first, nextCursor: 'c1', unsettled: 4 }),
+        'GET /api/v1/redemptions?view=unsettled&cursor=c1': () => {
+          cursorCalls += 1
+          if (cursorCalls === 1) return more.promise
+          return json(200, { items: [row('d')], unsettled: 3 })
+        },
+      })
+      await page().findAll('[data-test="redemptions-more"]')[0]?.trigger('click')
+      await flushPromises()
+
+      first = [row('a')] // b settled elsewhere while "Load more" is out
+      emitRedemptions()
+      await flushPromises()
+      expect(unsettledRows()).toHaveLength(1)
+
+      // The old page still has c (settled meanwhile too): it must not show up.
+      more.resolve(json(200, { items: [row('c'), row('d')], unsettled: 4 }))
+      await flushPromises()
+      const ids = unsettledRows().map((r) => r.attributes('data-test') && r.text())
+      expect(unsettledRows()).toHaveLength(2)
+      expect(ids.join(' ')).not.toContain('viewer_c')
+      // Both pages were fetched again with fresh data.
+      expect(api.requests.filter((r) => r.url.endsWith('cursor=c1'))).toHaveLength(2)
+    })
+
+    it('leaving the page aborts list requests and stays quiet (M24)', async () => {
+      const signals: AbortSignal[] = []
+      const { wrapper } = await mountPage({
+        'GET /api/v1/redemptions?view=unsettled': () =>
+          json(200, { items: [row('a')], nextCursor: 'c1', unsettled: 2 }),
+      })
+      vi.stubGlobal('fetch', (_input: RequestInfo, init: RequestInit = {}) => {
+        const signal = init.signal!
+        signals.push(signal)
+        return new Promise<Response>((_resolve, reject) => {
+          signal.addEventListener('abort', () =>
+            reject(new DOMException('The operation was aborted.', 'AbortError')),
+          )
+        })
+      })
+      await page().findAll('[data-test="redemptions-more"]')[0]?.trigger('click')
+      await flushPromises()
+      expect(signals).toHaveLength(1)
+      mountedPages.splice(0)
+      wrapper.unmount()
+      await flushPromises()
+      expect(signals[0]?.aborted).toBe(true)
+      expect(useToast().toasts).toHaveLength(0)
+    })
+
+    it('cancelling the confirm drops rows that vanished meanwhile from the selection (M26)', async () => {
+      let items = [row('a'), row('b')]
+      const { api } = await mountPage({
+        'GET /api/v1/redemptions?view=unsettled': () =>
+          json(200, { items, unsettled: items.length }),
+        'POST /api/v1/redemptions/actions': () =>
+          json(200, { accepted: 1, refunded: 0, skipped: [] }),
+      })
+      await page().findAll('[data-test="redemptions-select-all"] input')[0]?.setValue(true)
+      await page().findAll('[data-test="redemptions-accept"]')[0]?.trigger('click')
+      await flushPromises()
+      items = [row('a')]
+      emitRedemptions()
+      await flushPromises()
+      await page()
+        .findAll('[data-test="redemptions-confirm"] button')
+        .find((b) => b.text() === 'Cancel')
+        ?.trigger('click')
+      await flushPromises()
+      expect(page().text()).toContain('1 selected')
+      await page().findAll('[data-test="redemptions-accept"]')[0]?.trigger('click')
+      await flushPromises()
+      await page().get('[data-test="redemptions-confirm-submit"]').trigger('click')
+      await flushPromises()
+      expect(api.requests.find((r) => r.method === 'POST')?.body).toEqual({
+        action: 'accept',
+        ids: ['a'],
+      })
+    })
+
+    it('follows ?tab= while the page is open, and the address follows the tab (L26)', async () => {
+      const { router } = await mountPage({
+        'GET /api/v1/redemptions?view=unsettled': () => json(200, { items: [], unsettled: 0 }),
+      })
+      const selectedTab = () => page().get('[role="tab"][aria-selected="true"]').text()
+      expect(selectedTab()).toContain('Unsettled')
+      await router.push('/redemptions?tab=recent')
+      await flushPromises()
+      expect(selectedTab()).toContain('Recent')
+      await page().findAll('[role="tab"]')[0]?.trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.query.tab).toBeUndefined()
+      // So the toast's "See result" link navigates again.
+      await router.push('/redemptions?tab=recent')
+      await flushPromises()
+      expect(selectedTab()).toContain('Recent')
+      router.back()
+      await flushPromises()
+      expect(selectedTab()).toContain('Unsettled')
+    })
+
+    it('a hidden list is not fetched until shown, and refetches only when shown again (L34)', async () => {
+      const { api } = await mountPage({
+        'GET /api/v1/redemptions?view=unsettled': () =>
+          json(200, { items: [row('a')], unsettled: 1 }),
+      })
+      const recentGets = () =>
+        api.requests.filter((r) => r.url === '/api/v1/redemptions?view=recent').length
+      const unsettledGets = () =>
+        api.requests.filter((r) => r.url === '/api/v1/redemptions?view=unsettled').length
+      expect(recentGets()).toBe(0)
+
+      await showRecent()
+      expect(recentGets()).toBe(1)
+      // Recent is shown: Unsettled (hidden) waits; the badge still updates from Recent's answer.
+      emitRedemptions()
+      await flushPromises()
+      expect(recentGets()).toBe(2)
+      expect(unsettledGets()).toBe(1)
+
+      await page().findAll('[role="tab"]')[0]?.trigger('click')
+      await flushPromises()
+      expect(unsettledGets()).toBe(2)
+      expect(recentGets()).toBe(2)
+    })
   })
 })
