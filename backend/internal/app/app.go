@@ -241,7 +241,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	settingsHandler := &settings.Handler{
 		Logger: a.logger, Store: settingsStore,
 		OnChange: func(userID string, s dto.Settings) {
-			eng.SettingsChanged(userID, s.Version, settings.TimerRules(s), settings.WheelRules(s), auction.IntakeRules{}) // B: settings.IntakeRules(s)
+			eng.SettingsChanged(userID, s.Version, settings.TimerRules(s), settings.WheelRules(s), settings.IntakeRules(s))
 			hub.PublishUser(userID, realtime.ServerMessage{Type: realtime.MsgSettings, Version: s.Version})
 		},
 	}

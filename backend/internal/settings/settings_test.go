@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/db/dbtest"
@@ -320,6 +321,25 @@ func TestBidsSettings(t *testing.T) {
 		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%+v: err = %v, want %q", c.bids, err, c.want)
 		}
+	}
+}
+
+func TestIntakeRules(t *testing.T) {
+	s := Defaults()
+	if r := IntakeRules(s); r.AutoAdd != auction.AutoAddWhenMatches || r.NameFrom != auction.NameFromMessage {
+		t.Fatalf("default intake = %+v", r)
+	}
+	s.Bids = dto.BidsSettings{AutoAdd: "always", NameFrom: "username"}
+	if r := IntakeRules(s); r.AutoAdd != auction.AutoAddAlways || r.NameFrom != auction.NameFromUsername {
+		t.Fatalf("intake = %+v", r)
+	}
+	s.Bids = dto.BidsSettings{AutoAdd: "never", NameFrom: "message"}
+	if r := IntakeRules(s); r.AutoAdd != auction.AutoAddNever {
+		t.Fatalf("intake = %+v", r)
+	}
+	s.Bids = dto.BidsSettings{}
+	if r := IntakeRules(s); r != IntakeRules(Defaults()) {
+		t.Fatalf("empty section = %+v", r)
 	}
 }
 

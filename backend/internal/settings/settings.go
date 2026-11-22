@@ -270,6 +270,24 @@ func WheelRules(s dto.Settings) auction.WheelRules {
 	return r
 }
 
+// IntakeRules maps the bids section to the rules the auction actor applies to incoming paid
+// bids (m3-design §2.2, §4.4). Unknown values (a row that predates validation) fall back to
+// the defaults.
+func IntakeRules(s dto.Settings) auction.IntakeRules {
+	r := auction.IntakeRules{AutoAdd: auction.AutoAdd(s.Bids.AutoAdd), NameFrom: auction.NameFrom(s.Bids.NameFrom)}
+	switch r.AutoAdd {
+	case auction.AutoAddAlways, auction.AutoAddWhenMatches, auction.AutoAddNever:
+	default:
+		r.AutoAdd = auction.AutoAdd(Defaults().Bids.AutoAdd)
+	}
+	switch r.NameFrom {
+	case auction.NameFromMessage, auction.NameFromUsername:
+	default:
+		r.NameFrom = auction.NameFrom(Defaults().Bids.NameFrom)
+	}
+	return r
+}
+
 // CustomTypeLabel returns the name of custom type id ("custom:<id>" without the prefix).
 func CustomTypeLabel(s dto.Settings, id string) (string, bool) {
 	for _, t := range s.AuctionTypes {
