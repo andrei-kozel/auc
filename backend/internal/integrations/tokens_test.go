@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -250,6 +251,24 @@ func TestSecretRotationResubscribes(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldCallback := e.svc.callback
+	base := e.opts.EventSubCallbackURL
+	if want := base + "/"; !strings.HasPrefix(oldCallback, want) || strings.ContainsAny(oldCallback[len(want):], "/?") {
+		t.Fatalf("callback %q is not %s<key id>", oldCallback, want)
+	}
+	// Subscriptions from before the key id moved into the path (bare base, ?k=) are ours on
+	// another key id too: replaced like any older secret's.
+	for _, cb := range []string{base, base + "?k=0123abcd"} {
+		if _, err := e.svc.client.CreateSubscription(e.ctx, eventsub.TypeRedemptionUpdate, "1",
+			eventsub.Condition{BroadcasterUserID: twitchtest.DefaultUserID}, cb, testSecret); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for cb, want := range map[string]bool{base: true, base + "?k=1": true, base + "/abc": true, base + "/a/b": false,
+		base + "x": false, "http://elsewhere.test/webhooks/twitch/abc": false} {
+		if got := e.svc.ourCallback(cb); got != want {
+			t.Fatalf("ourCallback(%q) = %v", cb, got)
+		}
+	}
 	// Another deployment's subscription on the same client is never touched.
 	foreign := "http://elsewhere.test/webhooks/twitch"
 	if _, err := e.svc.client.CreateSubscription(e.ctx, eventsub.TypeRedemptionAdd, "1",
