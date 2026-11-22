@@ -384,6 +384,7 @@ type fakeTwitch struct {
 	reward   map[string]string // external id → reward id
 	calls    []string          // "update reward n status" / "get reward n"
 	failNext error
+	getErr   error           // returned by every GetRedemptions while set
 	missing  map[string]bool // reward ids deleted
 }
 
@@ -412,6 +413,15 @@ func (f *fakeTwitch) UpdateRedemptionStatus(_ context.Context, _, rewardID strin
 		return nil, twitch.ErrNotFound
 	}
 	out := map[string]string{}
+	found := 0
+	for _, id := range ids {
+		if f.reward[id] == rewardID {
+			found++
+		}
+	}
+	if found == 0 {
+		return nil, twitch.ErrNotFound // like Twitch: none of the ids exist
+	}
 	for _, id := range ids {
 		if st, ok := f.status[id]; ok && st == "unfulfilled" && f.reward[id] == rewardID {
 			f.status[id] = status
@@ -425,6 +435,12 @@ func (f *fakeTwitch) GetRedemptions(_ context.Context, _, rewardID string, ids [
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, fmt.Sprintf("get %s %d", rewardID, len(ids)))
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
+	if f.missing[rewardID] {
+		return nil, twitch.ErrNotFound
+	}
 	out := map[string]string{}
 	for _, id := range ids {
 		if st, ok := f.status[id]; ok && f.reward[id] == rewardID {
