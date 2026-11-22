@@ -84,6 +84,10 @@ var errBusy = errors.New("integrations: connection busy")
 // up to 10 s each when Twitch is slow). A variable for tests.
 var disconnectBudget = 15 * time.Second
 
+// disconnectReadTimeout bounds each of a disconnect's own database reads, which run however
+// much of disconnectBudget the Twitch calls before them used. A variable for tests.
+var disconnectReadTimeout = 5 * time.Second
+
 // enqueueCleanup inserts twitch.cleanup for subscriptions a disconnect could not delete.
 func (s *Service) enqueueCleanup(ctx context.Context, tx pgx.Tx, ids []string) error {
 	if len(ids) == 0 || s.jobs == nil {
@@ -98,15 +102,19 @@ func (s *Service) enqueueCleanup(ctx context.Context, tx pgx.Tx, ids []string) e
 // Twitch is found unavailable the optional reward deletes are skipped (the rewards stay
 // hidden and are adopted on the next connect).
 func (s *Service) disconnectTwitch(ctx context.Context, c conn) []string {
-	// ctx bounds the Twitch calls; our own reads must not fail with it.
-	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
+	// ctx bounds the Twitch calls; our own reads must not fail with it, nor with a deadline
+	// shared across the calls: after slow Twitch calls they still run (review follow-up 11).
+	dctx := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.WithoutCancel(ctx), disconnectReadTimeout)
+	}
 	var u *twitch.User
 	var rewards []reward
 	down := false
 	if c.hasTokens() {
 		u = s.client.ForConnection(c.ID)
-		rows, err := s.rewards(dctx, s.opts.Pool, c.ID)
+		rctx, cancel := dctx()
+		rows, err := s.rewards(rctx, s.opts.Pool, c.ID)
+		cancel()
 		if err != nil {
 			s.opts.Logger.WarnContext(ctx, "integrations: disconnect rewards", "err", err)
 		}
@@ -135,11 +143,18 @@ func (s *Service) disconnectTwitch(ctx context.Context, c conn) []string {
 			left = append(left, id)
 		}
 	}
-	if rows, err := s.opts.Pool.Query(dctx, `SELECT id FROM twitch_subscriptions WHERE connection_id = $1`, c.ID); err == nil {
-		ids, _ := pgx.CollectRows(rows, pgx.RowTo[string])
-		for _, id := range ids {
-			del(id)
-		}
+	rctx, cancel := dctx()
+	var ids []string
+	rows, err := s.opts.Pool.Query(rctx, `SELECT id FROM twitch_subscriptions WHERE connection_id = $1`, c.ID)
+	if err == nil {
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	cancel()
+	if err != nil {
+		s.opts.Logger.WarnContext(ctx, "integrations: disconnect subscriptions", "err", err)
+	}
+	for _, id := range ids {
+		del(id)
 	}
 	// Subscriptions Twitch has but we lost track of.
 	if subs, err := s.client.ListSubscriptions(ctx, twitch.SubscriptionFilter{UserID: c.BroadcasterID}); err == nil {
@@ -156,9 +171,11 @@ func (s *Service) disconnectTwitch(ctx context.Context, c conn) []string {
 		}
 		open := 1
 		if s.ingest != nil {
-			if n, err := s.ingest.OpenCount(dctx, c.ID, r.TwitchID); err == nil {
+			rctx, cancel := dctx()
+			if n, err := s.ingest.OpenCount(rctx, c.ID, r.TwitchID); err == nil {
 				open = n
 			}
+			cancel()
 		}
 		if open > 0 {
 			continue // stays hidden; Twitch would fulfil its open redemptions on delete
@@ -174,9 +191,11 @@ func (s *Service) disconnectTwitch(ctx context.Context, c conn) []string {
 	if c.hasTokens() {
 		// The pair as stored now: a refresh during the calls above may have rotated it (review
 		// L17).
-		if cur, err := s.connByID(dctx, s.opts.Pool, c.ID); err == nil && cur.hasTokens() {
+		rctx, cancel := dctx()
+		if cur, err := s.connByID(rctx, s.opts.Pool, c.ID); err == nil && cur.hasTokens() {
 			c = cur
 		}
+		cancel()
 		for _, kind := range []string{"refresh", "access"} {
 			sealed := c.RefreshToken
 			if kind == "access" {
