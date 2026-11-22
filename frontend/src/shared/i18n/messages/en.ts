@@ -899,6 +899,7 @@ const en = {
     },
     urlLabel: 'Image address (https)',
     urlPlaceholder: 'https://…',
+    urlRequired: 'Enter the https:// address of an image, or pick another centre image.',
     urlInvalid: 'Use an https:// address without spaces or a user name, at most {max} characters.',
     preview: 'Preview',
     previewFailed: 'The image couldn’t be loaded. The wheel shows the logo instead.',

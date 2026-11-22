@@ -903,6 +903,7 @@ const ru: MessageSchema = {
     },
     urlLabel: 'Адрес картинки (https)',
     urlPlaceholder: 'https://…',
+    urlRequired: 'Укажите адрес картинки https:// или выберите другую картинку в центре.',
     urlInvalid:
       'Нужен адрес https:// без пробелов и имени пользователя, не длиннее {max} символов.',
     preview: 'Предпросмотр',

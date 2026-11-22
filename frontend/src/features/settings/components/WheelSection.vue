@@ -42,7 +42,14 @@ function patch(change: (draft: WheelSettings) => void) {
 
 const mode = computed({
   get: () => (model.value.duration.mode === 'random' ? 'random' : 'fixed'),
-  set: (value: 'fixed' | 'random') => patch((d) => (d.duration.mode = value)),
+  set: (value: 'fixed' | 'random') =>
+    patch((d) => {
+      d.duration.mode = value
+      // The server checks the range in either mode (M3 review M18): leaving Random with an
+      // inverted range must not hide an error the user can no longer see or fix.
+      if (value === 'fixed' && d.duration.maxMs < d.duration.minMs)
+        d.duration.maxMs = d.duration.minMs
+    }),
 })
 const modeOptions = computed(() => [
   { value: 'fixed' as const, label: t('wheelSettings.fixed') },
@@ -58,9 +65,8 @@ function seconds(key: 'fixedMs' | 'minMs' | 'maxMs') {
 const fixedSeconds = seconds('fixedMs')
 const minRandom = seconds('minMs')
 const maxRandom = seconds('maxMs')
-const rangeInvalid = computed(
-  () => mode.value === 'random' && model.value.duration.maxMs < model.value.duration.minMs,
-)
+/** Checked in either mode, as the server does (the message shows in either mode too). */
+const rangeInvalid = computed(() => model.value.duration.maxMs < model.value.duration.minMs)
 const secondsText = (n: number) => t('wheelSettings.secondsValue', { n: fmt.num(n) })
 
 const dividing = computed({
@@ -101,11 +107,12 @@ watch(
   },
 )
 const urlValid = computed(() => validCentreUrl(urlText.value.trim()))
-const urlError = computed(() =>
-  kind.value === 'url' && urlText.value.trim() !== '' && !urlValid.value
-    ? t('wheelSettings.urlInvalid', { max: fmt.num(MaxCenterImageUrlLength) })
-    : undefined,
-)
+const urlError = computed(() => {
+  if (kind.value !== 'url' || urlValid.value) return undefined
+  // An empty address blocks saving too: say so where it is (M3 review M18).
+  if (urlText.value.trim() === '') return t('wheelSettings.urlRequired')
+  return t('wheelSettings.urlInvalid', { max: fmt.num(MaxCenterImageUrlLength) })
+})
 watch(urlText, (text) => {
   const url = text.trim()
   if (validCentreUrl(url) && url !== model.value.centerImage.url)
@@ -197,10 +204,10 @@ watch(previewUrl, () => (previewState.value = 'loading'))
           :format="secondsText"
           data-test="wheel-max"
         />
-        <p v-if="rangeInvalid" class="wheel-settings__error" role="alert">
-          {{ t('wheelSettings.rangeError') }}
-        </p>
       </template>
+      <p v-if="rangeInvalid" class="wheel-settings__error" role="alert" data-test="wheel-range-error">
+        {{ t('wheelSettings.rangeError') }}
+      </p>
     </SettingRow>
 
     <SettingRow
