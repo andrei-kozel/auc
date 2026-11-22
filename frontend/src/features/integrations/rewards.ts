@@ -53,6 +53,16 @@ export interface DraftProblems {
   ok: boolean
 }
 
+/**
+ * Characters the server refuses in the prefix (`auction.CleanText`): control characters (Unicode
+ * Cc: C0, DEL, C1) and bidi embeddings, overrides and isolates (review L33).
+ */
+const prefixRefused = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u
+/** In the prompt the server refuses only C0 and DEL (`validateSet`). */
+const promptRefused = /[\u0000-\u001f\u007f]/
+/** Invisible format characters (Cf): a prefix of only these is empty to the server. */
+const formatChars = /\p{Cf}/gu
+
 /** Characters as the server counts them (runes / code points). */
 export function runeLength(text: string): number {
   return [...text].length
@@ -131,12 +141,16 @@ export function draftShape(draft: RewardDraft) {
 export function validateDraft(draft: RewardDraft): DraftProblems {
   const problems: DraftProblems = { rows: {}, ok: true }
   const prefix = draft.prefix.trim()
-  if (!prefix) problems.prefix = { key: 'twitchRewards.prefixRequired' }
+  if (prefixRefused.test(prefix)) problems.prefix = { key: 'twitchRewards.invalidChars' }
+  else if (!prefix.replace(formatChars, '').trim())
+    problems.prefix = { key: 'twitchRewards.prefixRequired' }
   else if (runeLength(prefix) > MaxRewardPrefixLength)
     problems.prefix = { key: 'twitchRewards.tooLong', params: { max: MaxRewardPrefixLength } }
 
   const prompt = draft.prompt.trim()
-  if (draft.inputRequired && !prompt) problems.prompt = { key: 'twitchRewards.promptRequired' }
+  if (promptRefused.test(prompt)) problems.prompt = { key: 'twitchRewards.invalidChars' }
+  else if (draft.inputRequired && !prompt)
+    problems.prompt = { key: 'twitchRewards.promptRequired' }
   else if (runeLength(prompt) > MaxRewardPromptLength)
     problems.prompt = { key: 'twitchRewards.tooLong', params: { max: MaxRewardPromptLength } }
 

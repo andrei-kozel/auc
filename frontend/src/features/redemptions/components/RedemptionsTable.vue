@@ -254,7 +254,7 @@ async function act() {
 
 /**
  * The skip reason for rows a failed request did not get to: `failed` reads "not refunded: the
- * refund stopped part way", which is wrong for accepting (that one counts as skipped).
+ * refund stopped part way", `not_sent` "not accepted: accepting stopped part way".
  */
 function notDone(action: RedemptionActionKind): string {
   return action === 'refund' ? 'failed' : 'not_sent'

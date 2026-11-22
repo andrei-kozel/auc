@@ -982,6 +982,7 @@ const en = {
     prefix: 'Title prefix',
     prefixHint: 'Up to {max} characters, for example “Auction”.',
     prefixRequired: 'Enter a prefix.',
+    invalidChars: 'Remove control or text-direction characters.',
     tooLong: 'At most {max} characters.',
     rewardsLabel: 'Rewards',
     cost: 'Cost',
@@ -1009,6 +1010,8 @@ const en = {
     saved: 'Rewards saved to Twitch.',
     savedWithErrors: 'Saved, but some rewards need attention.',
     conflict: 'The rewards were changed elsewhere. The latest version is shown.',
+    conflictLoadFailed:
+      'The rewards were changed elsewhere, and the latest version couldn’t be loaded. Your edits are kept: try Save again.',
     fixErrors: 'Fix the highlighted fields first.',
     state: {
       ok: 'On Twitch',
@@ -1159,6 +1162,8 @@ const en = {
         '{n} in the live auction: refund it on the board; accepting happens at the end. | {n} in the live auction: refund them on the board; accepting happens at the end.',
       failed:
         '{n} not refunded: the refund stopped part way. | {n} not refunded: the refund stopped part way.',
+      not_sent:
+        '{n} not accepted: accepting stopped part way. | {n} not accepted: accepting stopped part way.',
       other: '{n} skipped. | {n} skipped.',
     },
     failedBecause: 'Why it stopped: {reason} Select them and try again.',

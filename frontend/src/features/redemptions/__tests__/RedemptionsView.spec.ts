@@ -355,6 +355,35 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
       expect(unsettledRows()).toHaveLength(1)
     })
 
+    it('an accept whose later chunk fails says the rest was not accepted (M23)', async () => {
+      const many = Array.from({ length: 502 }, (_, i) => row(`r${i}`))
+      let listed = many
+      let posts = 0
+      await mountPage({
+        'GET /api/v1/redemptions?view=unsettled': () =>
+          json(200, { items: listed, unsettled: listed.length }),
+        'POST /api/v1/redemptions/actions': () => {
+          posts += 1
+          if (posts === 1) {
+            listed = many.slice(500)
+            return json(200, { accepted: 500, refunded: 0, skipped: [] })
+          }
+          return json(503, { code: 'unavailable', message: 'busy' }, { 'Retry-After': '1' })
+        },
+      })
+      await page().findAll('[data-test="redemptions-select-all"] input')[0]?.setValue(true)
+      await page().findAll('[data-test="redemptions-accept"]')[0]?.trigger('click')
+      await flushPromises()
+      await page().get('[data-test="redemptions-confirm-submit"]').trigger('click')
+      await flushPromises()
+
+      const result = page().get('[data-test="redemptions-result"]')
+      expect(result.text()).toContain('Accepted 500, refunded 0.')
+      expect(result.text()).toContain('2 not accepted: accepting stopped part way.')
+      expect(result.text()).not.toContain('skipped')
+      expect(result.text()).toContain('Why it stopped: The service is briefly unavailable.')
+    })
+
     it('an accept whose first chunk fails keeps the dialog for a retry (M23)', async () => {
       const { api } = await mountPage({
         'GET /api/v1/redemptions?view=unsettled': () =>

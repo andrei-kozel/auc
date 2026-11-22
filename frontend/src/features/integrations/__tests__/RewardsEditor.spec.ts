@@ -180,7 +180,9 @@ describe('RewardsEditor (M3-02)', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(titles(wrapper)[0]).toBe('Mine 100')
-    expect(lastOf(useToast().toasts)?.message).toBe('Couldn’t load the rewards.')
+    expect(lastOf(useToast().toasts)?.message).toBe(
+      'The rewards were changed elsewhere, and the latest version couldn’t be loaded. Your edits are kept: try Save again.',
+    )
     expect(api.requests.filter((r) => r.method === 'GET')).toHaveLength(2)
   })
 
