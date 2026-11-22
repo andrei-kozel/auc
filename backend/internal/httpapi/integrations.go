@@ -47,6 +47,7 @@ const webhookMaxBody = 64 << 10
 type RouteLimits struct {
 	Actions *httpx.KeyLimiter // 2 per second, burst 10
 	Settle  *httpx.KeyLimiter // 1 per 5 s per user and auction
+	Preview *httpx.KeyLimiter // 2 per second, burst 5, per user (it reads every open row)
 }
 
 // NewRouteLimits returns the limits of m3-design §7.1.
@@ -54,12 +55,13 @@ func NewRouteLimits() *RouteLimits {
 	return &RouteLimits{
 		Actions: httpx.NewKeyLimiter(500*time.Millisecond, 10),
 		Settle:  httpx.NewKeyLimiter(5*time.Second, 1),
+		Preview: httpx.NewKeyLimiter(500*time.Millisecond, 5),
 	}
 }
 
 // Run evicts idle buckets until ctx is done.
 func (l *RouteLimits) Run(ctx context.Context) {
-	for _, k := range []*httpx.KeyLimiter{l.Actions, l.Settle} {
+	for _, k := range []*httpx.KeyLimiter{l.Actions, l.Settle, l.Preview} {
 		go k.Run(ctx)
 	}
 }
@@ -104,7 +106,7 @@ func mountIntegrations(root, v1 *http.ServeMux, d Deps) {
 	if h := d.Redemptions; h != nil {
 		v1.Handle("GET /api/v1/redemptions", user(http.HandlerFunc(h.List)))
 		v1.Handle("POST /api/v1/redemptions/actions", user(perUser(limits.Actions, "", http.HandlerFunc(h.Actions))))
-		v1.Handle("GET /api/v1/auctions/{id}/redemptions", user(http.HandlerFunc(h.Preview)))
+		v1.Handle("GET /api/v1/auctions/{id}/redemptions", user(perUser(limits.Preview, "", http.HandlerFunc(h.Preview))))
 		v1.Handle("POST /api/v1/auctions/{id}/redemptions/settle", user(perUser(limits.Settle, "id", http.HandlerFunc(h.Settle))))
 	}
 	if d.TwitchWebhook != nil {

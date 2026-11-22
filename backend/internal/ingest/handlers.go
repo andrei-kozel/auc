@@ -288,13 +288,31 @@ func (s *Service) act(ctx context.Context, uid, action string, ids []string) (dt
 		}
 	}
 	// Refunds of bids in the live auction: the same as removing them on the board with
-	// "Refund points" (the commit sets status_wanted and the engine's hook applies it).
-	for _, auctionID := range liveOrder {
+	// "Refund points" (the commit sets status_wanted and the engine's hook applies it). A
+	// failure after some chunks committed reports those with the rest skipped as failed.
+	for ai, auctionID := range liveOrder {
 		list := liveRefunds[auctionID]
 		for len(list) > 0 {
 			n := min(len(list), refundPerCall)
 			if _, err := s.engine.SubmitCommand(ctx, uid, auctionID, uuid.NewString(), auction.RefundCommand(list[:n])); err != nil {
-				return res, &engineErr{err: err}
+				if res.Refunded == 0 && res.Accepted == 0 {
+					return res, &engineErr{err: err} // nothing changed: the plain error
+				}
+				_, body := engine.ErrorResponse(err)
+				res.Error = body.Code
+				for _, id := range list {
+					res.Skipped = append(res.Skipped, dto.RedemptionSkip{ID: id, Reason: dto.SkipFailed})
+				}
+				for _, later := range liveOrder[ai+1:] {
+					for _, id := range liveRefunds[later] {
+						res.Skipped = append(res.Skipped, dto.RedemptionSkip{ID: id, Reason: dto.SkipFailed})
+					}
+				}
+				s.log.WarnContext(ctx, "redemptions: a live refund failed part way", "err", err)
+				if len(direct) > 0 {
+					s.RedemptionsWanted(uid)
+				}
+				return res, nil
 			}
 			res.Refunded += n
 			list = list[n:]

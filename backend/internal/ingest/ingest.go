@@ -10,15 +10,19 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
@@ -131,6 +135,73 @@ func (s *Service) insert(ctx context.Context, conn integrations.Connection, ev e
 	if s.jobs == nil {
 		return false, errors.New("ingest: no job client")
 	}
+	// NUL cannot be stored in text or jsonb (22P05/22021): strip it from the keys and the
+	// raw payload; the texts are cleaned below anyway (I4).
+	ev.ID, ev.UserID, ev.Reward.ID = stripNUL(ev.ID), stripNUL(ev.UserID), stripNUL(ev.Reward.ID)
+	raw = cleanRaw(raw)
+	inserted, err := s.insertTx(ctx, conn, ev, raw)
+	if isDataError(err) && raw != nil {
+		// Something in the payload the database refuses: store the payment without it.
+		s.log.ErrorContext(ctx, "ingest: storing a redemption without its raw payload", "connection_id", conn.ID, "err", err)
+		inserted, err = s.insertTx(ctx, conn, ev, nil)
+	}
+	if isDataError(err) {
+		// Retrying cannot help, and a 500 would make Twitch resend it forever (and revoke the
+		// subscription): log it with ids only and acknowledge.
+		s.log.ErrorContext(ctx, "ingest: redemption refused by the database; dropped", "connection_id", conn.ID, "external_id", ev.ID, "err", err)
+		return false, errIgnored
+	}
+	return inserted, err
+}
+
+// isDataError reports a database error that a retry of the same data cannot cure: data
+// exceptions (class 22) and integrity violations (class 23).
+func isDataError(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23"))
+}
+
+func stripNUL(s string) string { return strings.ReplaceAll(s, "\x00", "") }
+
+// cleanRaw returns raw without NUL characters in its strings (jsonb refuses \u0000), or nil
+// when it is not valid JSON.
+func cleanRaw(raw []byte) []byte {
+	if len(raw) == 0 {
+		return nil
+	}
+	if !bytes.Contains(raw, []byte(`\u0000`)) {
+		return raw
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil
+	}
+	out, err := json.Marshal(stripNULs(v))
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+func stripNULs(v any) any {
+	switch x := v.(type) {
+	case string:
+		return stripNUL(x)
+	case []any:
+		for i := range x {
+			x[i] = stripNULs(x[i])
+		}
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[stripNUL(k)] = stripNULs(e)
+		}
+		return out
+	}
+	return v
+}
+
+func (s *Service) insertTx(ctx context.Context, conn integrations.Connection, ev eventsub.RedemptionEvent, raw []byte) (bool, error) {
 	amount := ev.Reward.Cost
 	if amount < 1 || amount > auction.MaxBidAmount {
 		s.log.ErrorContext(ctx, "ingest: redemption cost out of range; ignored", "connection_id", conn.ID, "cost", amount)
@@ -158,7 +229,7 @@ func (s *Service) insert(ctx context.Context, conn integrations.Connection, ev e
 	}
 	var rawArg any
 	if len(raw) > 0 {
-		rawArg = raw
+		rawArg = string(raw) // as text, so pgx sends it to jsonb as is
 	}
 
 	inserted := false

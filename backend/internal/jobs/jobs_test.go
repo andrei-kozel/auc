@@ -22,6 +22,15 @@ func TestMaxWorkersLeavesConnectionsForHTTP(t *testing.T) {
 	}
 }
 
+// M3 review M4: the inbox and twitch queues are sized from the pool too.
+func TestM3QueuesFollowThePool(t *testing.T) {
+	for pool, want := range map[int32][2]int{1: {2, 1}, 10: {5, 2}, 20: {10, 4}, 40: {20, 4}, 200: {20, 4}} {
+		if got := [2]int{inboxWorkers(pool), twitchWorkers(pool)}; got != want {
+			t.Errorf("pool %d: inbox, twitch = %v, want %v", pool, got, want)
+		}
+	}
+}
+
 // The daily wheel.expire job wipes own wheel lists past their expiry and keeps the rest.
 func TestWheelExpireDeletesExpiredLists(t *testing.T) {
 	pool := dbtest.New(t)

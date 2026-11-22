@@ -297,7 +297,8 @@ CREATE UNIQUE INDEX twitch_rewards_twitch_id_key ON twitch_rewards (twitch_rewar
 
 -- Every incoming payment (ADR-0007). The message is in bid_texts (bid_id = inbox.id); raw is the
 -- provider event for debugging, nulled after 14 days. 'dropped' rows never reached an auction and
--- were refunded (no live auction, over the bid cap, or canceled on Twitch before delivery).
+-- were refunded (no live auction, over the bid cap, canceled on Twitch before delivery, or
+-- rejected by the auction for good).
 CREATE TABLE inbox (
     id                  uuid PRIMARY KEY,               -- UUIDv7; the delivered bid's id
     streamer_id         uuid NOT NULL REFERENCES streamers (user_id) ON DELETE CASCADE,
@@ -314,7 +315,7 @@ CREATE TABLE inbox (
     raw                 jsonb,
     state               text NOT NULL DEFAULT 'pending' CONSTRAINT inbox_state_check
                         CHECK (state IN ('pending','delivered','dropped')),
-    reason              text CONSTRAINT inbox_reason_check CHECK (reason IN ('no_auction','cap','canceled')),
+    reason              text CONSTRAINT inbox_reason_check CHECK (reason IN ('no_auction','cap','canceled','rejected')),
     auction_id          uuid,
     consumed_seq        bigint,
     delivered_at        timestamptz,
@@ -341,6 +342,11 @@ CREATE INDEX inbox_wanted_idx ON inbox (connection_id) WHERE status_wanted IS NO
 CREATE INDEX inbox_reward_open_idx ON inbox (connection_id, reward_id) WHERE redemption_status = 'unfulfilled';
 CREATE INDEX inbox_recent_idx ON inbox (streamer_id, received_at DESC, id DESC);
 CREATE INDEX inbox_raw_idx ON inbox (created_at) WHERE raw IS NOT NULL;
+-- connection_id ON DELETE SET NULL: a disconnect must not scan the whole table.
+CREATE INDEX inbox_connection_idx ON inbox (connection_id) WHERE connection_id IS NOT NULL;
+-- The unsettled count of the redemptions page and the top bar (m3-design §6.6).
+CREATE INDEX inbox_unsettled_idx ON inbox (streamer_id, auction_id)
+    WHERE state = 'delivered' AND redemption_status = 'unfulfilled' AND status_wanted IS NULL;
 
 -- +goose Down
 DROP TABLE inbox;
@@ -679,7 +685,7 @@ separate in-process wake-up path** (one path to test).
 
 | Job | Args | Does |
 | --- | --- | --- |
-| `inbox.deliver` | `{inboxId}` | row not `pending` → done. Read nickname/message (participants, bid_texts), `engine.Deliver`. `delivered`/`duplicate` → done. `noAuction` → `dropped/no_auction` + `status_wanted canceled` (decided: no holding). `limit` → `dropped/cap` + `canceled` (decided). Both guarded by `WHERE state='pending'`, then `redemptions.apply` and a `redemptions` message. `ErrUnavailable`/`ErrBusy`/context → `river.JobSnooze(1s)` |
+| `inbox.deliver` | `{inboxId}` | row not `pending` → done. Read nickname/message (participants, bid_texts), `engine.Deliver`. `delivered`/`duplicate` → done. `noAuction` → `dropped/no_auction` + `status_wanted canceled` (decided: no holding). `limit` → `dropped/cap` + `canceled` (decided). A final engine rejection (`invalid`/`conflict`, e.g. a bid with that id already exists) → `dropped/rejected` + `canceled`, so a row never stays pending forever. All guarded by `WHERE state='pending'`, then `redemptions.apply` and a `redemptions` message. `ErrUnavailable`/`ErrBusy`/context → `river.JobSnooze(1s)` |
 | `inbox.recover` | periodic 1 min | `pending` rows older than 30 s without a live job → `inbox.deliver` (crash between webhook commit and job start cannot happen with `InsertTx`, but a discarded job can) |
 | `inbox.cancel` | `{inboxId}` | §6.5 |
 | `inbox.cleanup` | periodic 24 h | `raw = NULL` after 14 days |
@@ -852,7 +858,7 @@ type Redemption struct {
     Amount      int64     `json:"amount"`
     ReceivedAt  time.Time `json:"receivedAt"`
     State       string    `json:"state"`            // pending|delivered|dropped
-    Reason      string    `json:"reason,omitempty"` // dropped: no_auction|cap|canceled
+    Reason      string    `json:"reason,omitempty"` // dropped: no_auction|cap|canceled|rejected
     AuctionID   string    `json:"auctionId,omitempty"`
     AuctionName string    `json:"auctionName,omitempty"`
     Status      string    `json:"status"`           // unfulfilled|fulfilled|canceled|unknown
@@ -861,8 +867,10 @@ type Redemption struct {
 }
 type RedemptionList struct { Items []Redemption `json:"items"`; NextCursor string `json:"nextCursor,omitempty"`; Unsettled int `json:"unsettled"` }
 type RedemptionAction struct { Action string `json:"action"`; IDs []string `json:"ids"` } // accept|refund; 1..500
-type RedemptionActionResult struct { Accepted int `json:"accepted"`; Refunded int `json:"refunded"`; Skipped []RedemptionSkip `json:"skipped"` }
-type RedemptionSkip struct { ID string `json:"id"`; Reason string `json:"reason"` } // not_found|settled|in_progress|live_auction
+// Error: set when a refund of live bids failed part way (200 with what was committed; the ids
+// of the failed and later chunks are skipped with reason failed); the code is an ErrorBody code
+type RedemptionActionResult struct { Accepted int `json:"accepted"`; Refunded int `json:"refunded"`; Skipped []RedemptionSkip `json:"skipped"`; Error string `json:"error,omitempty"` }
+type RedemptionSkip struct { ID string `json:"id"`; Reason string `json:"reason"` } // not_found|settled|in_progress|live_auction|failed
 type SettlePreview struct { AuctionID string `json:"auctionId"`; Count int `json:"count"`; Limit int `json:"limit"`; HasWinner bool `json:"hasWinner"`; Groups []SettleGroupSummary `json:"groups"`; Modes []SettleModeSummary `json:"modes"` }
 type SettleGroupSummary struct { Group string `json:"group"`; Count int `json:"count"`; Amount int64 `json:"amount"`; TopNickname string `json:"topNickname,omitempty"`; TopAmount int64 `json:"topAmount,omitempty"` } // winner|first|other
 // one per settle mode (in SettleRequest order), from the same per-redemption flags the settle

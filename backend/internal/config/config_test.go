@@ -302,8 +302,19 @@ func TestTwitchChannelPointsConfig(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "TWITCH_EVENTSUB_CALLBACK_URL") {
 		t.Errorf("bad callback: err = %v", err)
 	}
-	// A worker-only prod process needs no EventSub secret.
-	if _, err := load(lookupFrom(prodEnv(map[string]string{"ROLES": "worker", "TWITCH_EVENTSUB_SECRET": ""}))); err != nil {
+	// M3 review L3: workers sign new subscriptions, so a worker-only prod process needs a real
+	// secret too; an ingest-only one does not.
+	if _, err := load(lookupFrom(prodEnv(map[string]string{"ROLES": "worker", "TWITCH_EVENTSUB_SECRET": ""}))); err == nil ||
+		!strings.Contains(err.Error(), "TWITCH_EVENTSUB_SECRET") {
+		t.Errorf("worker-only prod with the dev secret: %v", err)
+	}
+	if _, err := load(lookupFrom(prodEnv(map[string]string{"ROLES": "worker"}))); err != nil {
 		t.Errorf("worker-only prod: %v", err)
+	}
+	if _, err := load(lookupFrom(prodEnv(map[string]string{"ROLES": "ingest", "TWITCH_EVENTSUB_SECRET": ""}))); err != nil {
+		t.Errorf("ingest-only prod: %v", err)
+	}
+	if cfg, _ := load(lookupFrom(nil)); cfg.DBMaxConns != DefaultDBMaxConns {
+		t.Errorf("DB_MAX_CONNS default = %d", cfg.DBMaxConns)
 	}
 }

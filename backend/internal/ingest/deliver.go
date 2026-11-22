@@ -186,6 +186,13 @@ func (s *Service) deliver(ctx context.Context, inboxID string) error {
 		return err // gone (streamer deleted) or already delivered/dropped: done
 	}
 	res, err := s.engine.Deliver(ctx, row.streamerID, row.connectionID, row.in)
+	var de *auction.Error
+	if errors.As(err, &de) && (de.Code == auction.CodeInvalid || de.Code == auction.CodeConflict) {
+		// A final rejection: retrying cannot change it, and a pending row would wait forever.
+		// Refund it like the other drops (logged with ids only).
+		s.log.ErrorContext(ctx, "ingest: the auction rejected an inbox row; refunded", "inbox_id", inboxID, "code", de.Code, "msg", de.Msg)
+		return s.drop(ctx, row, dto.DropRejected)
+	}
 	if err != nil {
 		return err
 	}
@@ -232,7 +239,11 @@ func (s *Service) drop(ctx context.Context, row inboxRow, reason string) error {
 	}
 	if dropped {
 		s.m.dropped.WithLabelValues(reason).Inc()
-		s.m.deliveries.WithLabelValues(map[string]string{dto.DropNoAuction: string(engine.DeliverNoAuction), dto.DropCap: string(engine.DeliverLimit)}[reason]).Inc()
+		outcome := map[string]string{dto.DropNoAuction: string(engine.DeliverNoAuction), dto.DropCap: string(engine.DeliverLimit)}[reason]
+		if outcome == "" {
+			outcome = reason
+		}
+		s.m.deliveries.WithLabelValues(outcome).Inc()
 		s.changed(row.streamerID)
 	}
 	return nil
@@ -333,6 +344,37 @@ func (s *Service) cleanupRaw(ctx context.Context) (int64, error) {
 	}
 }
 
+// UpdateFromTwitch handles a redemption.update (m3-design §6.5). A known row gets the new
+// status (StatusFromTwitch). An unknown one — the update overtook the add (Twitch does not
+// order across subscription types; an add can fail once and be retried after a moderator
+// acted) — is stored from the update's own fields, with its status, if the reward is ours:
+// canceled → dropped (never counted), fulfilled → delivered as a bid and recorded as
+// accepted (the points are spent). The later add is then a harmless duplicate.
+func (s *Service) UpdateFromTwitch(ctx context.Context, conn integrations.Connection, ev eventsub.RedemptionEvent, raw []byte) (bool, error) {
+	for range 2 {
+		found, err := s.StatusFromTwitch(ctx, conn, ev)
+		if err != nil || found {
+			return found, err
+		}
+		owns, err := s.opts.Directory.OwnsReward(ctx, conn.ID, ev.Reward.ID)
+		if err != nil || !owns {
+			return false, err
+		}
+		inserted, err := s.insert(ctx, conn, ev, raw)
+		if errors.Is(err, errIgnored) {
+			return false, nil
+		}
+		if err != nil || inserted {
+			if inserted {
+				s.changed(conn.StreamerID)
+			}
+			return inserted, err
+		}
+		// The add won the race between our lookup and insert: update that row.
+	}
+	return false, nil
+}
+
 // StatusFromTwitch records a redemption.update (m3-design §6.5): the status at Twitch, a
 // matching status_wanted cleared (a different one cannot be applied any more:
 // settled_on_twitch). A cancel of a pending row drops it; of a row delivered to the live
@@ -346,7 +388,14 @@ func (s *Service) StatusFromTwitch(ctx context.Context, conn integrations.Connec
 	case eventsub.RedemptionCanceled:
 		status = dto.StatusCanceled
 	default:
-		return false, nil // unfulfilled or unknown: nothing changed that we act on
+		// unfulfilled or unknown: nothing to change, but report whether the row exists.
+		var exists bool
+		err := s.opts.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbox WHERE streamer_id = $1 AND source = $2 AND external_id = $3)`,
+			conn.StreamerID, string(auction.SourceTwitch), stripNUL(ev.ID)).Scan(&exists)
+		if err != nil {
+			return false, fmt.Errorf("ingest: status from twitch: %w", err)
+		}
+		return exists, nil
 	}
 	found := false
 	err := pgx.BeginFunc(ctx, s.opts.Pool, func(tx pgx.Tx) error {
@@ -358,7 +407,7 @@ func (s *Service) StatusFromTwitch(ctx context.Context, conn integrations.Connec
 			  FROM inbox i
 			 WHERE i.streamer_id = $1 AND i.source = $2 AND i.external_id = $3
 			   FOR UPDATE OF i`,
-			conn.StreamerID, string(auction.SourceTwitch), ev.ID).Scan(&id, &state, &current, &wanted, &live)
+			conn.StreamerID, string(auction.SourceTwitch), stripNUL(ev.ID)).Scan(&id, &state, &current, &wanted, &live)
 		if db.IsNoRows(err) {
 			return nil
 		}

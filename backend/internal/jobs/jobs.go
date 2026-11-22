@@ -84,7 +84,7 @@ const (
 	QueueTwitch = "twitch"
 )
 
-// Worker counts of the M3 queues (m3-design §6.3).
+// Upper bounds of the M3 queues' workers (m3-design §6.3); the pool size lowers them.
 const (
 	inboxMaxWorkers  = 20
 	twitchMaxWorkers = 4
@@ -126,12 +126,13 @@ func NewWorkerClient(d Deps) (*river.Client[pgx.Tx], error) {
 		register(workers)
 	}
 
+	conns := d.Pool.Config().MaxConns
 	queues := map[string]river.QueueConfig{
-		river.QueueDefault: {MaxWorkers: maxWorkers(d.Pool.Config().MaxConns)},
-		QueueTwitch:        {MaxWorkers: twitchMaxWorkers},
+		river.QueueDefault: {MaxWorkers: maxWorkers(conns)},
+		QueueTwitch:        {MaxWorkers: twitchWorkers(conns)},
 	}
 	if d.Inbox {
-		queues[QueueInbox] = river.QueueConfig{MaxWorkers: inboxMaxWorkers}
+		queues[QueueInbox] = river.QueueConfig{MaxWorkers: inboxWorkers(conns)}
 	}
 	client, err := river.NewClient(riverpgxv5.New(d.Pool), &river.Config{
 		Logger:     d.Logger,
@@ -155,6 +156,19 @@ func NewWorkerClient(d Deps) (*river.Client[pgx.Tx], error) {
 		return nil, fmt.Errorf("jobs: new client: %w", err)
 	}
 	return client, nil
+}
+
+// inboxWorkers sizes the inbox queue from the pool: half of it, between 2 and 20. A
+// delivery holds a connection only for its reads and the drop; it waits for the engine's
+// commit without one.
+func inboxWorkers(poolMaxConns int32) int {
+	return min(inboxMaxWorkers, max(2, int(poolMaxConns)/2))
+}
+
+// twitchWorkers sizes the twitch queue: a fifth of the pool, between 1 and 4. Its jobs
+// mostly wait for Twitch.
+func twitchWorkers(poolMaxConns int32) int {
+	return min(twitchMaxWorkers, max(1, int(poolMaxConns)/5))
 }
 
 // maxWorkers bounds River's concurrency well below the shared pool size: with all roles in

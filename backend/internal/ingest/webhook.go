@@ -23,7 +23,7 @@ import (
 const (
 	failLimit        = 20          // failed verifications per IP and minute before 429
 	failWindow       = time.Minute // the window, and how long the 429 lasts
-	maxInFlight      = 256         // verified requests in progress per instance (→ 503)
+	maxInFlight      = 256         // verified requests in progress per instance (→ 503), at most
 	broadcasterRate  = 200         // verified requests per second per broadcaster (→ 429)
 	broadcasterBurst = 2_000
 	seenSize         = 10_000           // message ids remembered per instance
@@ -50,7 +50,10 @@ type WebhookOptions struct {
 	Ingest  *Service
 	// Events handles the messages that concern connections rather than payments.
 	Events integrations.Events
-	Now    func() time.Time // nil: time.Now
+	// MaxInFlight bounds verified requests in progress (→ 503); each holds a database
+	// connection, so keep it near half the pool. 0: 256.
+	MaxInFlight int
+	Now         func() time.Time // nil: time.Now
 }
 
 // Webhook serves POST /webhooks/twitch (m3-design §6.1). The router gives it its own chain
@@ -79,10 +82,17 @@ func NewWebhook(opts WebhookOptions) *Webhook {
 		opts: opts, log: opts.Logger,
 		fails:    newFailLimiter(),
 		seen:     newSeenIDs(seenSize, seenTTL),
-		inFlight: make(chan struct{}, maxInFlight),
+		inFlight: make(chan struct{}, inFlightLimit(opts.MaxInFlight)),
 		buckets:  map[string]*rate.Limiter{},
 		bucketAt: map[string]time.Time{},
 	}
+}
+
+func inFlightLimit(n int) int {
+	if n <= 0 || n > maxInFlight {
+		return maxInFlight
+	}
+	return n
 }
 
 // Run evicts idle limiter state until ctx is done.
@@ -109,7 +119,15 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := h.opts.Now()
 	ip := httpx.ClientIP(r.Context())
 
-	// 1. The raw body (the signature covers it byte for byte) and the required headers.
+	// An IP with too many failed verifications is refused before anything is read.
+	if wait := h.fails.blocked(ip, now); wait > 0 {
+		h.count(resultFailureLimited)
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(wait.Seconds()+0.999))))
+		httpx.WriteError(w, http.StatusTooManyRequests, "rate_limited", "too many failed verifications")
+		return
+	}
+
+	// The raw body (the signature covers it byte for byte) and the required headers.
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -131,18 +149,11 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2. An IP with too many failed verifications is refused before verifying.
-	if wait := h.fails.blocked(ip, now); wait > 0 {
-		h.count(resultFailureLimited)
-		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(wait.Seconds()+0.999))))
-		httpx.WriteError(w, http.StatusTooManyRequests, "rate_limited", "too many failed verifications")
-		return
-	}
-
-	// 3. Signature and replay window.
+	// Signature and replay window. Only forgeries count against the IP (bad signature,
+	// missing or malformed headers): a stale timestamp is Twitch's own resend after an
+	// outage, or clock drift, and Twitch sends from shared IPs.
 	switch err := eventsub.Verify(r.Header, body, h.opts.Secrets, now); {
 	case errors.Is(err, eventsub.ErrStale):
-		h.fails.fail(ip, now)
 		h.count(resultStale)
 		httpx.WriteError(w, http.StatusForbidden, "forbidden", "stale message")
 		return
@@ -158,6 +169,9 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The message type header is not signed (Twitch's design); it only selects the
+	// challenge answer and revocations. Notifications are dispatched on the subscription type
+	// from the signed body.
 	env, err := eventsub.ParseEnvelope(body)
 	if err != nil {
 		// Signed by Twitch, so not an attack; nothing to do with it.
@@ -168,7 +182,7 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	msgType := r.Header.Get(eventsub.HeaderMessageType)
 
-	// 4. Bounds after verification; they only matter with a leaked secret. Twitch retries
+	// Bounds after verification; they only matter with a leaked secret. Twitch retries
 	// 5xx and 429.
 	select {
 	case h.inFlight <- struct{}{}:
@@ -192,7 +206,7 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 5. Fast path for resends; correctness rests on the inbox key, not on this.
+	// Fast path for resends; correctness rests on the inbox key, not on this.
 	if h.seen.has(id, now) {
 		h.count(resultDuplicate)
 		w.WriteHeader(http.StatusNoContent)
@@ -266,11 +280,12 @@ func (h *Webhook) dispatch(ctx context.Context, msgType string, env eventsub.Env
 			h.log.ErrorContext(ctx, "webhook: undecodable redemption update", "err", err)
 			return resultIgnored, nil
 		}
-		conn, ok, err := h.connection(ctx, ev)
+		// A known row is updated by its external id, whatever happened to the reward since.
+		conn, ok, err := h.opts.Ingest.opts.Directory.ByBroadcaster(ctx, ev.BroadcasterUserID)
 		if err != nil || !ok {
 			return resultIgnored, err
 		}
-		changed, err := h.opts.Ingest.StatusFromTwitch(ctx, conn, ev)
+		changed, err := h.opts.Ingest.UpdateFromTwitch(ctx, conn, ev, env.Event)
 		if err != nil || !changed {
 			return resultIgnored, err
 		}
