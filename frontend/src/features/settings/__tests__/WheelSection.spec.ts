@@ -37,6 +37,21 @@ describe('validCentreUrl', () => {
     ['https://example.com/\u0007.png', false],
     [`https://example.com/${'a'.repeat(2048)}`, false],
     ['', false],
+    // M3 review M18: what Go's CheckImageURL refuses but the browser's URL parser takes.
+    ['HTTPS://cdn.example.com/a.png', true],
+    ['https://@example.com/a.png', false],
+    ['https:example.com/a.png', false],
+    ['https:/example.com/a.png', false],
+    ['https://example.com/\u200ba.png', false],
+    ['https://example.com/\u202ea.png', false],
+    ['https://example.com\\evil.com/a.png', false],
+    ['https://%41.com/a.png', false],
+    ['https://example.com/%zz.png', false],
+    ['https://example.com/a.png#%zz', false],
+    ['https://example.com/a.png?x=%zz', true],
+    ['https://example.com/a\\b.png', true],
+    [`https://example.com/${'é'.repeat(1015)}`, false], // 2,050 bytes, 1,035 characters
+    [`https://example.com/${'é'.repeat(1014)}`, true], // 2,048 bytes
   ])('%s → %s', (url, ok) => {
     expect(validCentreUrl(url)).toBe(ok)
   })
@@ -63,6 +78,40 @@ describe('WheelSection', () => {
     await flushPromises()
     expect(lastValid(wrapper)).toBe(false)
     expect(wrapper.text()).toContain('can’t be shorter')
+  })
+
+  it('leaving Random with an inverted range fixes it, as the server checks it in either mode (M3 review M18)', async () => {
+    const wrapper = mountSection({
+      ...defaultSettings().wheel,
+      duration: { mode: 'random', fixedMs: 12_000, minMs: 9_000, maxMs: 8_000 },
+    })
+    await flushPromises()
+    expect(lastValid(wrapper)).toBe(false)
+    const modes = wrapper.findAll('[data-test="wheel-duration-mode"] [role="radio"]')
+    await modes[0]?.trigger('click')
+    await flushPromises()
+    expect(current(wrapper).duration).toMatchObject({ mode: 'fixed', minMs: 9_000, maxMs: 9_000 })
+    expect(lastValid(wrapper)).toBe(true)
+    expect(wrapper.find('[data-test="wheel-range-error"]').exists()).toBe(false)
+  })
+
+  it('an inverted range in Fixed mode is invalid and says so (M3 review M18)', async () => {
+    const wrapper = mountSection({
+      ...defaultSettings().wheel,
+      duration: { mode: 'fixed', fixedMs: 12_000, minMs: 9_000, maxMs: 8_000 },
+    })
+    await flushPromises()
+    expect(lastValid(wrapper)).toBe(false)
+    expect(wrapper.find('[data-test="wheel-range-error"]').exists()).toBe(true)
+  })
+
+  it('says an empty image address is what blocks saving (M3 review M18)', async () => {
+    const wrapper = mountSection()
+    const kinds = wrapper.findAll('[data-test="wheel-centre-kind"] [role="radio"]')
+    await kinds[1]?.trigger('click')
+    await flushPromises()
+    expect(lastValid(wrapper)).toBe(false)
+    expect(wrapper.text()).toContain('Enter the https:// address of an image')
   })
 
   it('picks a built-in image and validates an image address', async () => {

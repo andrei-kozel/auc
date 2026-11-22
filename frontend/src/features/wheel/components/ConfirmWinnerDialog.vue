@@ -40,6 +40,11 @@ watch(open, (isOpen) => {
   refusedStale.value = false
 })
 
+// The queue the refusal was about has been worked through (M3 review L21).
+watch(waiting, (now, before) => {
+  if (now === 0 && before > 0) refusedCount.value = 0
+})
+
 const summary = computed(() =>
   props.hidden
     ? t('confirmWinner.summaryHidden', { name: props.name })
@@ -53,6 +58,9 @@ const summary = computed(() =>
 
 async function confirm() {
   if (blocked.value || stale.value || props.spin.seq === undefined) return
+  // Taken now (M3 review M25): leaving the page or a new auction in another tab while the
+  // command is out changes `store.current`.
+  const auctionId = store.current?.id
   const result = await run(
     'wheel.confirm',
     { spinSeq: props.spin.seq },
@@ -71,7 +79,6 @@ async function confirm() {
   open.value = false
   toast.show({ message: t('confirmWinner.done', { name: props.name }), tone: 'success' })
   // Open channel-point redemptions: offer to settle them now (M3-05).
-  const auctionId = store.current?.id
   if (auctionId) void useSettleStore().offer({ auctionId })
 }
 

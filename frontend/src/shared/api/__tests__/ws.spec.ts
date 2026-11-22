@@ -953,6 +953,56 @@ describe('realtime client', () => {
     expect(last().closedWith).toBeDefined()
   })
 
+  it('M3 review H5: a release after close() does not stop a later hold from connecting', () => {
+    const { client, sockets, last } = setup({ idleCloseMs: 5000 })
+    const releaseWheel = client.hold()
+    const releaseSettings = client.hold()
+    last().open()
+    client.close() // logout
+    releaseWheel() // the held page unmounts after the logout
+    releaseSettings()
+    releaseWheel()
+    client.hold() // logged in again
+    expect(sockets).toHaveLength(2)
+    expect(client.status.value).toBe('connecting')
+    last().open()
+    vi.advanceTimersByTime(10_000)
+    expect(last().closedWith).toBeUndefined()
+    client.close()
+  })
+
+  it('M3 review L25: probes a held socket (no subscription) with a ping', async () => {
+    const onError = vi.fn<(error: RealtimeError) => void>()
+    const { client, sockets, last } = setup({ liveness, onError })
+    client.hold()
+    last().open()
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(last().sent).toEqual([{ type: 'ping' }])
+    // Today's server answers an unknown type with bad_request: proof of life, not an error.
+    last().receive({ type: 'error', code: 'bad_request', message: 'unknown message type' })
+    expect(onError).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(600)
+    expect(sockets).toHaveLength(1)
+    // Other errors still reach onError.
+    last().receive({ type: 'error', code: 'bad_request', message: 'x' })
+    expect(onError).toHaveBeenCalledTimes(1)
+    client.close()
+  })
+
+  it('M3 review L25: replaces a held socket whose ping goes unanswered', async () => {
+    const { client, sockets, last } = setup({ liveness })
+    client.hold()
+    const first = last()
+    first.open()
+    await vi.advanceTimersByTimeAsync(1100) // ping out
+    await vi.advanceTimersByTimeAsync(500) // no answer
+    expect(first.closedWith).toEqual({ code: 1000, reason: undefined })
+    expect(client.status.value).toBe('reconnecting')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(sockets).toHaveLength(2)
+    client.close()
+  })
+
   describe('M1 review M18: backoff and network coordination', () => {
     it('1012: a huge reconnect hint is capped at the backoff maximum', async () => {
       const { client, sockets, last } = setup()

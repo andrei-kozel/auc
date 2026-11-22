@@ -21,6 +21,7 @@ import {
   CloseResync,
   CloseServiceRestart,
   CloseUnauthorized,
+  ErrCodeBadRequest,
   MsgAuction,
   MsgError,
   MsgHello,
@@ -330,10 +331,14 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 
   const status = shallowRef<ConnectionStatus>('idle')
   const subs = new Map<string, Subscription>()
-  /** Holders that want the connection without a subscription (`hold()`). */
-  let holds = 0
+  /**
+   * Holders that want the connection without a subscription (`hold()`). A set of tokens rather
+   * than a count (M3 review H5): `close()` clears it, and a release after that finds its token
+   * gone and does nothing, so a later `hold()` still connects.
+   */
+  const holds = new Set<symbol>()
   /** Something wants a connection: a subscription or a hold. */
-  const wanted = () => subs.size > 0 || holds > 0
+  const wanted = () => subs.size > 0 || holds.size > 0
 
   let socket: WebSocketLike | undefined
   let socketOpen = false
@@ -346,6 +351,8 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   let lastMessageAt = 0
   /** When the pending probe times out (0 = no probe out). */
   let probeDeadline = 0
+  /** A `ping` probe is out on a held socket; its `bad_request` answer is not an error. */
+  let pingOut = false
   let watchdogTimer: ReturnType<typeof setInterval> | undefined
   /** When the tab was hidden (0 = visible). */
   let hiddenAt = 0
@@ -411,16 +418,26 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     if (watchdogTimer !== undefined) clearInterval(watchdogTimer)
     watchdogTimer = undefined
     probeDeadline = 0
+    pingOut = false
   }
 
-  /** Re-subscribes one followed auction with a baseline; its answer proves the socket alive. */
+  /**
+   * Re-subscribes one followed auction with a baseline; its answer proves the socket alive.
+   * A socket only held (own wheel list, settings, redemptions: no subscription) sends a `ping`
+   * instead (M3 review L25). Today's server answers any unknown message type with
+   * `error{bad_request}` without closing (m1-design §6.1 lists an app-level `ping`/`pong` as a
+   * follow-up; a `pong` will work unchanged, as any frame proves the socket alive).
+   */
   function probe(): boolean {
     for (const sub of subs.values()) {
       if (sub.lastSeq === undefined || sub.sentOn !== socket) continue
       sendSubscribe(sub)
       return true
     }
-    return false
+    if (subs.size > 0 || holds.size === 0 || !socket || !socketOpen) return false
+    socket.send(JSON.stringify({ type: 'ping' }))
+    pingOut = true
+    return true
   }
 
   function checkLiveness(): void {
@@ -666,6 +683,8 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     // Any frame proves the socket alive.
     lastMessageAt = now()
     probeDeadline = 0
+    const pinged = pingOut
+    pingOut = false
     const sub = message.auctionId ? subs.get(message.auctionId) : undefined
     switch (message.type) {
       case MsgHello:
@@ -718,6 +737,8 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
         if (options.onRedemptions) safely(() => options.onRedemptions?.())
         return
       case MsgError: {
+        // The answer to a held socket's `ping` probe (see probe()).
+        if (pinged && !message.auctionId && message.code === ErrCodeBadRequest) return
         const error = { code: message.code ?? 'unknown', message: message.message ?? '' }
         if (sub) {
           if (sub.subscriber.onError) safely(() => sub.subscriber.onError?.(error))
@@ -831,14 +852,13 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   }
 
   function hold(): () => void {
-    holds += 1
+    const token = Symbol('hold')
+    holds.add(token)
     if (socketOpen) clearIdle()
     else ensureConnected()
-    let released = false
     return () => {
-      if (released) return
-      released = true
-      holds -= 1
+      // Released already, or close() dropped every hold since: nothing to give back.
+      if (!holds.delete(token)) return
       releaseIfUnwanted()
     }
   }
@@ -863,7 +883,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     clearIdle()
     for (const sub of subs.values()) dropSubscription(sub)
     subs.clear()
-    holds = 0
+    holds.clear()
     closeSocket()
     unwatchNetwork()
     unauthorized = false
@@ -912,7 +932,7 @@ export function getRealtimeClient(): RealtimeClient {
     onWheel: emitWheelMessage,
     onIntegrations: emitIntegrations,
     onRedemptions: emitRedemptions,
-    onOpen: () => notify(openListeners),
+    onOpen: emitRealtimeOpen,
     onClockChange: emitServerClockChange,
   })
   return shared
@@ -979,6 +999,11 @@ export function emitWheelMessage(message: WheelMessage): void {
 export function onWheelMessage(listener: (message: WheelMessage) => void): () => void {
   wheelListeners.add(listener)
   return () => wheelListeners.delete(listener)
+}
+
+/** Tells every listener that the tab's socket opened (the shared client calls this). */
+export function emitRealtimeOpen(): void {
+  notify(openListeners)
 }
 
 /**

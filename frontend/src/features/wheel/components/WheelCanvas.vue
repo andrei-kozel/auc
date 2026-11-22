@@ -144,6 +144,24 @@ function setRotation(deg: number) {
 watch(() => [props.model.signature, props.focus], queueDraw)
 watch([theme.theme, theme.palette], queueDraw)
 
+/**
+ * Browser zoom or a move to a screen with another pixel density changes devicePixelRatio, often
+ * without a size change: redraw sharp for the new density (M3 review nit). The query matches
+ * only the current ratio, so it is renewed on every change.
+ */
+let pixelRatioQuery: MediaQueryList | undefined
+function watchPixelRatio() {
+  pixelRatioQuery?.removeEventListener('change', onPixelRatioChange)
+  pixelRatioQuery = undefined
+  if (typeof window.matchMedia !== 'function') return
+  pixelRatioQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+  pixelRatioQuery.addEventListener('change', onPixelRatioChange)
+}
+function onPixelRatioChange() {
+  watchPixelRatio()
+  queueDraw()
+}
+
 onMounted(() => {
   const el = canvas.value
   if (!el) return
@@ -157,6 +175,7 @@ onMounted(() => {
     })
     resizeObserver.observe(el)
   }
+  watchPixelRatio()
   queueDraw()
   // Fonts load after the first paint: redraw the labels once they are ready.
   void document.fonts?.ready.then(queueDraw)
@@ -164,6 +183,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
+  pixelRatioQuery?.removeEventListener('change', onPixelRatioChange)
   if (drawQueued !== undefined) cancelFrame(drawQueued)
 })
 
