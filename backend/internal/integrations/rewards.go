@@ -1,11 +1,13 @@
 package integrations
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -352,6 +354,10 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 	}
 
 	// Pre-checks: the 50-reward limit and title collisions with rewards that are not ours.
+	// Retiring rewards first: deleting them frees slots for new ones.
+	slices.SortStableFunc(rows, func(a, b reward) int {
+		return cmp.Compare(boolRank(a.State != rewardRetiring), boolRank(b.State != rewardRetiring))
+	})
 	slots := twitchLimit - len(all)
 	retry := false
 	for i := range rows {
@@ -364,12 +370,17 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 			break
 		}
 		if r.State == rewardRetiring {
-			if err := s.retire(ctx, c, *r, onTwitch, u); err != nil {
+			deleted, err := s.retire(ctx, c, *r, onTwitch, u)
+			if err != nil {
 				if retryable(err) {
 					retry = true
 					continue
 				}
 				return err
+			}
+			if deleted {
+				slots++
+				all = slices.DeleteFunc(all, func(t twitch.Reward) bool { return t.ID == r.TwitchID })
 			}
 			continue
 		}
@@ -404,6 +415,12 @@ func (s *Service) syncRewards(ctx context.Context, connID string, mode syncMode,
 			continue
 		}
 		t := onTwitch[r.TwitchID]
+		if mode&syncRecreate == 0 && r.State == rewardOK {
+			// Not a save: Twitch wins for title, cost and colour (m3-design §5.4).
+			if err := s.adopt(ctx, r, t); err != nil {
+				return err
+			}
+		}
 		if taken(all, r.Title, r.TwitchID) {
 			s.setRewardError(ctx, r.ID, rewardTitleTaken)
 			continue
@@ -595,36 +612,43 @@ func (s *Service) applyFlags(ctx context.Context, c conn, rows []reward, u *twit
 
 // retire deletes a retiring reward once Twitch has no open redemptions of it (deleting
 // earlier would make Twitch fulfil them); until then it is hidden.
-func (s *Service) retire(ctx context.Context, c conn, r reward, onTwitch map[string]twitch.Reward, u *twitch.User) error {
+func (s *Service) retire(ctx context.Context, c conn, r reward, onTwitch map[string]twitch.Reward, u *twitch.User) (deleted bool, err error) {
 	open := -1
 	if s.ingest != nil {
 		n, err := s.ingest.OpenCount(ctx, c.ID, r.TwitchID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		open = n
 	}
 	if open == 0 {
 		if err := u.DeleteCustomReward(ctx, r.TwitchID); err != nil && !errors.Is(err, twitch.ErrNotFound) {
 			if code, _ := rewardErrorCode(err); code == rewardNotManageable {
-				return s.deleteRewardRow(ctx, r.ID) // not ours to delete: forget it
+				return false, s.deleteRewardRow(ctx, r.ID) // not ours to delete: forget it
 			}
-			return err
+			return false, err
 		}
-		return s.deleteRewardRow(ctx, r.ID)
+		return true, s.deleteRewardRow(ctx, r.ID)
 	}
 	t, ok := onTwitch[r.TwitchID]
 	if ok && !t.IsEnabled {
-		return s.saveReward(ctx, r, &t)
+		return false, s.saveReward(ctx, r, &t)
 	}
 	updated, err := u.UpdateCustomReward(ctx, r.TwitchID, twitch.RewardFields{IsEnabled: twitch.Ptr(false)})
 	if errors.Is(err, twitch.ErrNotFound) {
-		return s.deleteRewardRow(ctx, r.ID)
+		return true, s.deleteRewardRow(ctx, r.ID)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	return s.saveReward(ctx, r, &updated)
+	return false, s.saveReward(ctx, r, &updated)
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // saveReward writes a row's sync state; seen (if given) is the reward as Twitch returned it.
@@ -656,6 +680,36 @@ func (s *Service) setRewardError(ctx context.Context, rowID, code string) {
 func (s *Service) deleteRewardRow(ctx context.Context, rowID string) error {
 	_, err := s.opts.Pool.Exec(ctx, `DELETE FROM twitch_rewards WHERE id = $1`, rowID)
 	return err
+}
+
+// adopt copies a reward's title, cost and colour from Twitch into the row (a cost that is
+// another row's is not adopted).
+func (s *Service) adopt(ctx context.Context, r *reward, t twitch.Reward) error {
+	title, cost, color := r.Title, r.Cost, r.Color
+	if t.Title != "" && utf8.RuneCountInString(t.Title) <= maxTitle {
+		title = t.Title
+	}
+	if t.Cost >= minCost && t.Cost <= maxCost {
+		cost = t.Cost
+	}
+	if c := strings.ToUpper(t.BackgroundColor); colorPattern.MatchString(c) {
+		color = c
+	}
+	if title == r.Title && cost == r.Cost && color == r.Color {
+		return nil
+	}
+	_, err := s.opts.Pool.Exec(ctx, `UPDATE twitch_rewards SET title = $2, cost = $3, color = $4, updated_at = now() WHERE id = $1`,
+		r.ID, title, cost, color)
+	if db.IsUniqueViolation(err, "twitch_rewards_connection_cost_key") {
+		cost = r.Cost
+		_, err = s.opts.Pool.Exec(ctx, `UPDATE twitch_rewards SET title = $2, color = $3, updated_at = now() WHERE id = $1`,
+			r.ID, title, color)
+	}
+	if err != nil {
+		return err
+	}
+	r.Title, r.Cost, r.Color = title, cost, color
+	return nil
 }
 
 // ---------------------------------------------------------------------------------------
