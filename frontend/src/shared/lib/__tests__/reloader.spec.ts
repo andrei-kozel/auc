@@ -94,6 +94,57 @@ describe('createReloader (M3 review M2, L1, L2)', () => {
       loader.dispose()
     })
 
+    it('the throttle counts from the end of a request slower than the throttle (follow-up 14)', async () => {
+      vi.useFakeTimers()
+      const starts: number[] = []
+      const ends: number[] = []
+      const t0 = Date.now()
+      const loader = createReloader(
+        () => {
+          starts.push(Date.now() - t0)
+          return new Promise<number>((resolve) =>
+            setTimeout(() => {
+              ends.push(Date.now() - t0)
+              resolve(1)
+            }, 800),
+          )
+        },
+        () => {},
+      )
+      for (let i = 0; i < 400; i++) {
+        loader.schedule()
+        await vi.advanceTimersByTimeAsync(10) // 400 messages over 4 s, each request takes 800 ms
+      }
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(starts.length).toBeGreaterThanOrEqual(3)
+      // A pause of at least the throttle between one answer and the next request.
+      for (let i = 1; i < starts.length; i++)
+        expect(starts[i]! - ends[i - 1]!).toBeGreaterThanOrEqual(500)
+      // The last message (at about 4 s) is still covered by a request that started after it.
+      expect(starts[starts.length - 1]!).toBeGreaterThanOrEqual(3990)
+      loader.dispose()
+    })
+
+    it('a message soon after a slow answer waits out the throttle from that answer', async () => {
+      vi.useFakeTimers()
+      let calls = 0
+      const loader = createReloader(
+        () => {
+          calls++
+          return new Promise<number>((resolve) => setTimeout(() => resolve(1), 800))
+        },
+        () => {},
+      )
+      loader.schedule() // leading, at once
+      await vi.advanceTimersByTimeAsync(900) // answered at 800 ms
+      loader.schedule()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(calls).toBe(1) // not back to back with the answer
+      await vi.advanceTimersByTimeAsync(400) // 500 ms after the answer
+      expect(calls).toBe(2)
+      loader.dispose()
+    })
+
     it('an explicit load during a request still runs right after it (not throttled)', async () => {
       const answers = [deferred<number>(), deferred<number>()]
       let calls = 0

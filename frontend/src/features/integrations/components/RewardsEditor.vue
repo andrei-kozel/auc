@@ -224,7 +224,7 @@ async function save() {
         () => false,
       )
       if (!loaded) {
-        toast.show({ message: t('twitchRewards.loadFailed'), tone: 'danger' })
+        toast.show({ message: t('twitchRewards.conflictLoadFailed'), tone: 'danger' })
         return
       }
       reset()

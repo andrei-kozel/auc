@@ -19,7 +19,15 @@ const statusErrors = new Set([
   'unchanged_on_twitch',
   'not_found_on_twitch',
 ])
-const skipReasons = new Set(['not_found', 'settled', 'in_progress', 'live_auction', 'failed'])
+// `not_sent` is the client's own: an accept that stopped part way (review M23).
+const skipReasons = new Set([
+  'not_found',
+  'settled',
+  'in_progress',
+  'live_auction',
+  'failed',
+  'not_sent',
+])
 
 /** Where the redemption went: "In the auction", "Refunded at once — no live auction". */
 export function stateText(row: Redemption, t: Translate): string {

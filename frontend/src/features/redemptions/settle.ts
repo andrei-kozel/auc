@@ -158,7 +158,8 @@ export const useSettleStore = defineStore('settleRedemptions', () => {
   /** Logout: forget the dialog of that account. */
   function reset(): void {
     generation += 1
-    refresher.invalidate()
+    // Also drops a refresh waiting out the throttle (review M16).
+    refresher.cancel()
     target.value = null
     preview.value = null
     status.value = 'idle'
