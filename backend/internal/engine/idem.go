@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"time"
 
 	"auc/backend/internal/httpapi/dto"
@@ -49,12 +50,19 @@ func (m *idem) put(userID, cmdID string, e idemEntry) {
 	if cmdID == "" {
 		return
 	}
-	k := idemKey{userID, cmdID}
-	if _, ok := m.entries[k]; !ok {
-		m.order = append(m.order, k)
-	}
-	m.entries[k] = e
 	m.expire(e.at)
+	k := idemKey{userID, cmdID}
+	if _, ok := m.entries[k]; ok {
+		// Still remembered (an id reused after its TTL whose entry was not evicted yet): move
+		// it to the end, so order stays chronological and expire stops at the first live
+		// entry for the right reason (M3 review L3).
+		if i := slices.Index(m.order, k); i >= 0 {
+			m.order = slices.Delete(m.order, i, i+1)
+		}
+	}
+	m.order = append(m.order, k)
+	m.entries[k] = e
+	m.expire(e.at) // trim to max
 }
 
 // seed records a committed command found in the log: its events span firstSeq..seq.
