@@ -152,8 +152,8 @@ func (s *Service) SaveRewards(ctx context.Context, streamerID string, in RewardS
 			}
 		}
 		for _, r := range rows {
-			if want[r.Cost] {
-				continue
+			if want[r.Cost] || r.State == rewardRetiring {
+				continue // kept, or already retiring (a PUT that omits it leaves it as it is)
 			}
 			if r.TwitchID == "" {
 				if _, err := tx.Exec(ctx, `DELETE FROM twitch_rewards WHERE id = $1`, r.ID); err != nil {

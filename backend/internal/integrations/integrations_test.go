@@ -23,6 +23,7 @@ import (
 	"auc/backend/internal/auth"
 	"auc/backend/internal/platform/crypto"
 	"auc/backend/internal/platform/db/dbtest"
+	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/twitch/eventsub"
 	"auc/backend/internal/twitch/twitchtest"
 )
@@ -106,6 +107,8 @@ func newEnv(t *testing.T) *env {
 		ClientID: e.fake.ClientID, ClientSecret: e.fake.ClientSecret, Issuer: e.fake.Issuer(), APIURL: e.fake.APIURL(),
 		PKCE: true, PublicBaseURL: e.srv.URL, EventSubCallbackURL: sink.URL + "/webhooks/twitch",
 		EventSubSecrets: []string{testSecret},
+		// Tests save and connect in quick succession; TestRateLimits checks the real limits.
+		ConnectLimit: httpx.NewKeyLimiter(time.Millisecond, 1000), RewardsLimit: httpx.NewKeyLimiter(time.Millisecond, 1000),
 		OnChange: func(streamerID string, _ int) {
 			e.mu.Lock()
 			e.changes = append(e.changes, streamerID)

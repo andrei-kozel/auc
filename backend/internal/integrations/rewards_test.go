@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/twitch/eventsub"
 	"auc/backend/internal/twitch/twitchtest"
 )
@@ -93,6 +95,21 @@ func TestRewardSetSync(t *testing.T) {
 	}
 	if r, ok := fr["Auction 5000"]; !ok || r.IsEnabled {
 		t.Fatalf("retiring reward: %+v (%v)", r, ok)
+	}
+	// A save that leaves the retiring reward out (the editor shows it read-only) keeps it
+	// retiring: not re-created, not an error. GET still lists it.
+	cur = e.getRewards()
+	var keep []dto.TwitchRewardSpec
+	for _, r := range cur.Rewards {
+		if r.State != rewardRetiring {
+			keep = append(keep, dto.TwitchRewardSpec{Cost: r.Cost, Color: r.Color})
+		}
+	}
+	if status, got, bad := e.putRewards(write(cur, keep...)); status != http.StatusOK || byCost(got.Rewards)[5000].State != rewardRetiring {
+		t.Fatalf("save without the retiring reward: %d %+v %+v", status, got, bad)
+	}
+	if r := e.fakeRewards()["Auction 5000"]; r.IsEnabled {
+		t.Fatal("retiring reward visible again")
 	}
 	// Once settled, the next pass deletes it.
 	e.ingest.setOpen(r5000.ID, 0)
@@ -455,4 +472,31 @@ func TestDisconnect(t *testing.T) {
 		t.Fatalf("after reconnect: %+v", fr)
 	}
 	_ = c
+}
+
+func TestRateLimits(t *testing.T) {
+	e := newEnv(t)
+	e.connect()
+	e.svc.rewardsLimit = httpx.NewKeyLimiter(2*time.Second, 3)
+	e.svc.connectLimit = httpx.NewKeyLimiter(12*time.Second, 5)
+	cur := e.getRewards()
+	codes := []int{}
+	for range 4 {
+		status, got, _ := e.putRewards(write(cur, dto.TwitchRewardSpec{Cost: 100, Color: "#9147FF"}))
+		codes = append(codes, status)
+		if status == http.StatusOK {
+			cur = got
+		}
+	}
+	if codes[2] != http.StatusOK || codes[3] != http.StatusTooManyRequests {
+		t.Fatalf("rewards PUT statuses %v", codes)
+	}
+	b := e.browser()
+	for i := range 6 {
+		resp := e.get(b, e.srv.URL+"/api/v1/integrations/twitch/connect")
+		loc := resp.Header.Get("Location")
+		if limited := contains(loc, "twitch_error=rate_limited"); limited != (i == 5) {
+			t.Fatalf("connect %d → %s", i+1, loc)
+		}
+	}
 }

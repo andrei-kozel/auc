@@ -517,8 +517,10 @@ then status `active` (or `paused` if `listening=false`). Idempotent; rerun by "C
 - **User token:** `tokens.Get(ctx, connID)`: valid for > 5 min → use; else in a transaction
   `SELECT … FOR UPDATE` the row, re-check, refresh at `{issuer}/token`, store the new pair
   (refresh tokens may rotate), commit. One refresh per connection at a time across instances.
-  Proactive refresh at 80 % of `expires_in`; on Helix 401 refresh once and retry. Refresh 400/401
-  → tokens NULL, status `needs_reauth`, `error_code token_revoked`.
+  Proactive refresh: the hourly `twitch.validate` refreshes a token with < 75 min left (the issue
+  time is not stored, so not "80 % of `expires_in`"); together with the 5-min rule on use a
+  token never runs out. On Helix 401 refresh once and retry. Refresh 400/401 → tokens NULL,
+  status `needs_reauth`, `error_code token_revoked`.
 - **App token:** in memory per process (single-flight), refreshed before expiry or on 401.
 - **Hourly validation:** periodic `twitch.validate` (1 h) validates the app token and every
   connection with tokens (spread over the hour); 401 → refresh → `needs_reauth` on failure.
@@ -526,8 +528,9 @@ then status `active` (or `paused` if `listening=false`). Idempotent; rerun by "C
   `TWITCH_EVENTSUB_CALLBACK_URL` and the first secret): `…custom_reward_redemption.add`,
   `…custom_reward_redemption.update`, `…custom_reward.update`, `…custom_reward.remove`. App-wide,
   once: `user.authorization.revoke {client_id}` (periodic `twitch.app_setup`, run on start). 202 →
-  row `webhook_callback_verification_pending`; the challenge marks it `enabled`. 409 → adopt the id
-  in `message`. 4 per connected streamer, all free (`capacity.md` updated).
+  row `webhook_callback_verification_pending`; the challenge marks it `enabled`. 409 → adopt the
+  existing subscription: its id from `message` if it holds one (not documented, not relied on),
+  else found by listing `type` and matching condition and callback. 4 per connected streamer, all free (`capacity.md` updated).
 - **Revocation** (message or reconcile): `authorization_revoked`/`user_removed` and
   `user.authorization.revoke` → tokens NULL, `needs_reauth`; `notification_failures_exceeded`/
   `version_removed`/`webhook_callback_verification_failed` → `reconnecting`, resubscribe, then
@@ -557,7 +560,7 @@ position). Defaults (decided): prefix `Auction`, rewards 100 / 500 / 1,000 / 5,0
 
 | Rule | Value |
 | --- | --- |
-| Title | `prefix + " " + cost` (plain digits), 1..45 runes; prefix 1..30 runes, `CleanText` rules |
+| Title | `prefix + " " + cost` (plain digits), 1..45 runes; prefix 1..30 runes, `CleanText` rules. With prefix ≤ 30 and cost ≤ 10⁹ a title is ≤ 41, so a save never hits `title_too_long`; a longer prefix is 400 `invalid` |
 | Rewards in our set | 1..20, distinct costs 1..10⁹; colour `#RRGGBB` (stored upper-case) |
 | Prompt | ≤ 200 runes (our cap; Twitch documents none), required when `inputRequired` |
 | Fixed Twitch fields | `should_redemptions_skip_request_queue=false` (refunds need UNFULFILLED), no cooldown/limits |
@@ -586,8 +589,12 @@ Twitch's message is logged, not shown), `twitch_unavailable` (5xx/429/network, r
 Desired flags per reward: `listening=false` → `is_enabled=false` (hidden, decided); else
 `is_enabled=true` and `is_paused = bindToTimer && !open`. `open` is written by `OnAuctionOpen`
 (§4.1) through `integrations.SetOpen(streamerID, open)` (UPDATE + enqueue).
-`twitch.rewards.apply{connectionId}` PATCHes only rewards whose stored flags differ, then re-reads
-`open`/`listening` and repeats until stable (≤ 5 rounds). Expected lag from timer start to
+`twitch.rewards.apply{connectionId, seq}` PATCHes only rewards whose stored flags differ, then
+re-reads `open`/`listening` and repeats until stable (≤ 5 rounds). River's unique options must
+include `running`, so "unique while not yet running" is not possible: each change enqueues a job
+with its own `seq` (unix ns of the change; identical args dedupe), and setup, reward sync and
+disconnect of one connection are serialised across instances by a session advisory lock on the
+connection id. Expected lag from timer start to
 redeemable: ≈ 1 s. With binding on, a redemption with no live auction can only come from this lag
 or a pause racing a viewer; with binding off it is any redemption between auctions — both are
 refunded (§6.3).
@@ -606,8 +613,11 @@ Metrics: `auc_twitch_requests_total{endpoint, class}`, `auc_twitch_token_refresh
 `DELETE /api/v1/integrations/twitch`: unsettled redemptions (open in ended auctions, or in the live
 auction) > 0 and no `?force=true` → 409 `unsettled_redemptions` with `count`. Otherwise: delete our
 EventSub subscriptions; delete rewards without open redemptions, disable the rest; revoke both
-tokens (best effort); delete the row (inbox rows keep `connection_id NULL`). Failures are left to a
-`twitch.cleanup{subscriptionIds, rewardIds}` job (ids only, no personal data). With `force`, open
+tokens (best effort); delete the row (inbox rows keep `connection_id NULL`). Subscriptions that
+could not be deleted are left to a `twitch.cleanup{subscriptionIds}` job (ids only, app token).
+Rewards cannot be cleaned up later (the user token is revoked): any left on Twitch (disabled with
+open redemptions, or Twitch down) are ours and manageable, so the next connect adopts them by
+title instead of creating duplicates. With `force`, open
 redemptions stay unfulfilled; paid bids in a live auction stay and can no longer be refunded
 (refunds then end with `status_error needs_reauth`).
 
