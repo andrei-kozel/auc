@@ -76,7 +76,8 @@ const verifyWait = 2 * time.Minute
 // setup runs twitch.setup; since is when the job was created (database clock). Failed
 // subscriptions created before since are recreated; one created by this setup that fails
 // (our callback did not answer the challenge), or verification still pending verifyWait after
-// since, ends the job with error callback_unreachable instead of recreating forever.
+// since or after the newest subscription was stored (whichever is later, see awaitEnabled),
+// ends the job with error callback_unreachable instead of recreating forever.
 func (s *Service) setup(ctx context.Context, connID string, backfill bool, since time.Time) error {
 	if !s.Configured() {
 		return errNotConfigured
@@ -133,15 +134,11 @@ func (s *Service) setupLocked(ctx context.Context, connID string, backfill bool,
 		return nil, nil
 	}
 	guard := c.RefreshToken
-	var dbNow time.Time
-	if err := s.opts.Pool.QueryRow(ctx, `SELECT now()`).Scan(&dbNow); err != nil {
-		return guard, err
-	}
 	superseded, err := s.ensureSubscriptions(ctx, c, since)
 	if err != nil {
 		return guard, err
 	}
-	if err := s.awaitEnabled(ctx, c, since, dbNow); err != nil {
+	if err := s.awaitEnabled(ctx, c, since); err != nil {
 		return guard, err
 	}
 	// The new subscriptions deliver: the ones they replace (another key id, duplicates) go.
@@ -405,11 +402,26 @@ func (s *Service) signingSecret() string {
 
 // awaitEnabled returns nil once each of the four types has an enabled subscription on the
 // current callback; while any is pending it snoozes; a failed verification, or pending for
-// longer than verifyWait after since (dbNow is the database's now), is callback_unreachable.
-func (s *Service) awaitEnabled(ctx context.Context, c conn, since, dbNow time.Time) error {
+// longer than verifyWait, is callback_unreachable.
+//
+// The wait runs from the later of since (the job's creation) and the newest of the
+// connection's stored subscriptions, both on the database's clock: a job that was retried
+// through a long Twitch outage keeps its creation time, and the subscriptions it creates
+// once Twitch answers again still get the whole wait (review follow-up 10).
+func (s *Service) awaitEnabled(ctx context.Context, c conn, since time.Time) error {
 	subs, err := s.client.ListSubscriptions(ctx, twitch.SubscriptionFilter{UserID: c.BroadcasterID})
 	if err != nil {
 		return err
+	}
+	var dbNow time.Time
+	var newest *time.Time
+	if err := s.opts.Pool.QueryRow(ctx, `SELECT now(), max(created_at) FROM twitch_subscriptions WHERE connection_id = $1`,
+		c.ID).Scan(&dbNow, &newest); err != nil {
+		return err
+	}
+	start := since
+	if newest != nil && newest.After(start) {
+		start = *newest
 	}
 	enabled, failed := map[string]bool{}, false
 	for _, sub := range subs {
@@ -429,7 +441,7 @@ func (s *Service) awaitEnabled(ctx context.Context, c conn, since, dbNow time.Ti
 		}
 	}
 	switch {
-	case failed, len(enabled) < len(eventsub.ConnectionTypes) && dbNow.Sub(since) > verifyWait:
+	case failed, len(enabled) < len(eventsub.ConnectionTypes) && dbNow.Sub(start) > verifyWait:
 		return errCallbackUnreachable
 	case len(enabled) < len(eventsub.ConnectionTypes):
 		return errSnooze{after: 2 * time.Second}
@@ -506,9 +518,9 @@ func (s *Service) AppSetup(ctx context.Context) error {
 	return s.appSetup(ctx, s.now())
 }
 
-// appSetup is twitch.app_setup; since is when the job was created. Ours on another key id are
-// deleted only once the one on the current callback is enabled (waiting up to verifyWait,
-// then left to the next run: reconcile schedules one while they remain).
+// appSetup is twitch.app_setup; since is when the job was created (database clock). Ours on
+// another key id are deleted only once the one on the current callback is enabled (waiting up
+// to verifyWait, then left to the next run: reconcile schedules one while they remain).
 func (s *Service) appSetup(ctx context.Context, since time.Time) error {
 	if !s.Configured() || s.opts.EventSubCallbackURL == "" {
 		return errNotConfigured
@@ -558,7 +570,12 @@ func (s *Service) appSetup(ctx context.Context, since time.Time) error {
 		return nil
 	}
 	if keep.Status != eventsub.StatusEnabled {
-		if s.now().Sub(since) < verifyWait {
+		// since is on the database's clock (the job's creation): compare with that clock.
+		var dbNow time.Time
+		if err := s.opts.Pool.QueryRow(ctx, `SELECT now()`).Scan(&dbNow); err != nil {
+			return err
+		}
+		if dbNow.Sub(since) < verifyWait {
 			return errSnooze{after: 2 * time.Second}
 		}
 		s.opts.Logger.WarnContext(ctx, "twitch app subscription not verified; the older one is kept")

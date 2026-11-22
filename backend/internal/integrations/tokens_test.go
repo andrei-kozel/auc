@@ -494,7 +494,15 @@ func TestSetupStopsOnSlowFailingCallback(t *testing.T) {
 	e2.fake.SetAutoVerify(false)
 	e2.opts.EventSubCallbackURL = silent.URL + "/webhooks/twitch"
 	svc2 := e2.newService(e2.svc.jobs)
-	if err := svc2.setup(e2.ctx, e2.conn().ID, false, svc2.now().Add(-3*time.Minute)); err != nil {
+	// The wait runs from when the subscriptions were stored, not from the (old) job.
+	old := svc2.now().Add(-3 * time.Minute)
+	if err := svc2.setup(e2.ctx, e2.conn().ID, false, old); !errors.As(err, &sn) {
+		t.Fatalf("just created: %v", err)
+	}
+	if _, err := e2.pool.Exec(e2.ctx, `UPDATE twitch_subscriptions SET created_at = created_at - interval '3 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc2.setup(e2.ctx, e2.conn().ID, false, old); err != nil {
 		t.Fatal(err)
 	}
 	if got := e2.conn(); got.ErrorCode != codeCallbackUnreachable {
