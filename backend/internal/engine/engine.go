@@ -217,7 +217,7 @@ func (e *Engine) sweepCaches(now time.Time) {
 // hooks let tests inject failures into the database paths.
 type hooks struct {
 	commit func(ctx context.Context, b commitBatch, real func(context.Context, commitBatch) error) error
-	renew  func() error
+	renew  func(ctx context.Context) error // runs inside the renewal's deadline, before the query
 	load   func() error
 }
 
@@ -267,7 +267,7 @@ func (e *Engine) renewLoop(ctx context.Context) {
 	t := time.NewTicker(e.opts.RenewEvery)
 	defer t.Stop()
 	lastOK := time.Now()
-	unhealthyAfter := e.opts.LeaseTTL - min(3*time.Second, e.opts.LeaseTTL/3)
+	unhealthyAfter := e.unhealthyAfter()
 	for {
 		select {
 		case <-ctx.Done():
@@ -292,14 +292,14 @@ func (e *Engine) renewLoop(ctx context.Context) {
 			held map[string]int64
 			err  error
 		)
+		rctx, cancel := context.WithDeadline(ctx, e.renewDeadline(lastOK))
 		if e.hooks.renew != nil {
-			err = e.hooks.renew()
+			err = e.hooks.renew(rctx)
 		}
 		if err == nil {
-			rctx, cancel := context.WithTimeout(ctx, e.opts.RenewEvery)
 			held, err = e.st.renewLeases(rctx, e.opts.InstanceID, ids, epochs, e.opts.LeaseTTL)
-			cancel()
 		}
+		cancel()
 		if err != nil {
 			e.logger.Warn("engine: lease renewal failed", "err", err, "actors", len(ids))
 			if time.Since(lastOK) > unhealthyAfter {
@@ -321,6 +321,27 @@ func (e *Engine) renewLoop(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// unhealthyAfter is how long renewals may fail before commands answer unavailable: a margin
+// before the leases expire (m1-design §4.6).
+func (e *Engine) unhealthyAfter() time.Duration {
+	return e.opts.LeaseTTL - min(3*time.Second, e.opts.LeaseTTL/3)
+}
+
+// renewDeadline bounds one renewal. A slow database must not fail a renewal while the leases
+// are still well within their validity: the query may run until the health budget since the
+// last success is used up (lastOK + unhealthyAfter), and at least one RenewEvery. It used to
+// be RenewEvery alone, so a single response slower than the tick (common under -race on a
+// loaded test database, where RenewEvery is 500 ms) failed renewals back to back and made
+// commands answer unavailable although every lease was valid. A late renewal never revives an
+// expired lease: the UPDATE checks expires_at > now() itself.
+func (e *Engine) renewDeadline(lastOK time.Time) time.Time {
+	d := lastOK.Add(e.unhealthyAfter())
+	if floor := time.Now().Add(e.opts.RenewEvery); d.Before(floor) {
+		d = floor
+	}
+	return d
 }
 
 func (e *Engine) liveActors() []*actor {

@@ -215,6 +215,7 @@ func (e *Engine) renewWhileLoading(ctx context.Context, id string, epoch int64) 
 		defer close(exited)
 		t := time.NewTicker(e.opts.RenewEvery)
 		defer t.Stop()
+		lastOK := time.Now()
 		for {
 			select {
 			case <-done:
@@ -222,9 +223,11 @@ func (e *Engine) renewWhileLoading(ctx context.Context, id string, epoch int64) 
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				rctx, cancel := context.WithTimeout(ctx, e.opts.RenewEvery)
+				rctx, cancel := context.WithDeadline(ctx, e.renewDeadline(lastOK))
 				if _, err := e.st.renewLeases(rctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL); err != nil {
 					e.logger.Warn("engine: renew lease while loading", "auction", id, "err", err)
+				} else {
+					lastOK = time.Now()
 				}
 				cancel()
 			}

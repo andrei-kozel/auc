@@ -368,3 +368,35 @@ func TestNotifierCloseDoesNotWaitForAHungHook(t *testing.T) {
 		t.Fatalf("close with a hung hook: err = %v", err)
 	}
 }
+
+// A database that answers renewals slower than RenewEvery (but well within the lease) must
+// not make commands unavailable. Before the fix every renewal got RenewEvery (500 ms in the
+// harness) and failed, so after 1.33 s commands answered unavailable although every lease was
+// valid: the cause of the TestWheelSpinRefusals flake ("submit lot.add: engine: auction
+// unavailable") in full -race runs on a loaded test database.
+func TestSlowRenewalsKeepLeasesHealthy(t *testing.T) {
+	h := newHarness(t)
+	var slow atomic.Bool
+	e := h.engineHooks("inst-1", hooks{renew: func(ctx context.Context) error {
+		if !slow.Load() {
+			return nil
+		}
+		select {
+		case <-time.After(600 * time.Millisecond): // > RenewEvery, < the lease's margin
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}})
+	id := h.create(e, "Slow DB", "games")
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "A"}))
+	slow.Store(true)
+	for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
+		if !e.leaseHealthy.Load() {
+			t.Fatal("slow but successful renewals marked the leases unhealthy")
+		}
+		h.submit(e, id, cmdReq(auction.CmdLotAddCost, auction.AddCost{LotID: lotByName(h.state(e, id), "A").ID, Amount: 1}))
+		time.Sleep(100 * time.Millisecond)
+	}
+	h.verify(e, id)
+}

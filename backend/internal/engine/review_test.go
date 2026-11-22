@@ -448,7 +448,7 @@ func TestDrainWithCommandsInFlight(t *testing.T) {
 func TestRenewalFailureMakesCommandsUnavailable(t *testing.T) {
 	h := newHarness(t)
 	var failing atomic.Bool
-	e := h.engineHooks("inst-1", hooks{renew: func() error {
+	e := h.engineHooks("inst-1", hooks{renew: func(context.Context) error {
 		if failing.Load() {
 			return errors.New("injected: database unreachable")
 		}
