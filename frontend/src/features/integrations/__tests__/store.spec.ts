@@ -228,6 +228,25 @@ describe('integrations store (M3-01, M3-07)', () => {
     ])
   })
 
+  it('after a disconnect the connection is gone even if the refetch fails (review L28)', async () => {
+    let gets = 0
+    mockApi({
+      'GET /api/v1/integrations': () =>
+        ++gets === 1 ? json(200, { items: [twitchItem({ unsettled: 2 })] }) : json(503, {}),
+      'GET /api/v1/integrations/twitch/rewards': () => json(200, rewardSet()),
+      'DELETE /api/v1/integrations/twitch?force=true': () => noContent(),
+    })
+    const store = useIntegrationsStore()
+    await store.load()
+    await store.loadRewards()
+    await store.disconnect(true)
+    expect(store.connected).toBe(false)
+    expect(store.unsettled).toBe(0)
+    expect(store.status).toBe('ready')
+    expect(store.rewards).toBeNull()
+    expect(store.rewardsStatus).toBe('idle')
+  })
+
   it('builds the connect URL for a top-level navigation', () => {
     expect(twitchConnectUrl('/settings#twitch')).toBe(
       '/api/v1/integrations/twitch/connect?returnTo=%2Fsettings%23twitch',

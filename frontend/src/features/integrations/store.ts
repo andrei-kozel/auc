@@ -133,6 +133,9 @@ export const useIntegrationsStore = defineStore('integrations', () => {
    */
   async function disconnect(force = false): Promise<void> {
     await api.delete(force ? `${twitchPath}?force=true` : twitchPath)
+    // Gone now, whether or not the refetch below works: screens that show the connection (the
+    // rewards editor) must not wait for it (review L28). A read in flight is older.
+    replace({ provider: 'twitch', connected: false, listening: false, version: 0, unsettled: 0 })
     clearRewards()
     await load().catch(() => {})
   }
