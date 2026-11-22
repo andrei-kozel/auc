@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -82,13 +83,25 @@ func TestPerUserLimit(t *testing.T) {
 		mux.ServeHTTP(rec, r)
 		return rec.Code
 	}
+	const x, y = "0193a000-0000-7000-8000-000000000001", "0193a000-0000-7000-8000-000000000002"
 	for i, want := range []int{204, 204, 429} {
-		if got := call("u1", "x"); got != want {
+		if got := call("u1", x); got != want {
 			t.Fatalf("u1/x request %d: %d, want %d", i, got, want)
 		}
 	}
-	if call("u1", "y") != 204 || call("u2", "x") != 204 || call("", "x") != 204 {
+	if call("u1", y) != 204 || call("u2", x) != 204 || call("", x) != 204 {
 		t.Fatal("another auction, another user or no user shares the bucket")
+	}
+	// M3 review M4: ids that are not UUIDs share one bucket per user instead of each
+	// allocating its own.
+	before := l.Len()
+	for i, want := range []int{204, 204, 429, 429} {
+		if got := call("u3", fmt.Sprintf("junk-%d", i)); got != want {
+			t.Fatalf("u3 junk request %d: %d, want %d", i, got, want)
+		}
+	}
+	if n := l.Len(); n != before+1 {
+		t.Fatalf("%d buckets after junk ids, want %d", n, before+1)
 	}
 }
 
