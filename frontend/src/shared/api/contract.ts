@@ -184,6 +184,8 @@ export type {
   RedemptionList,
   RedemptionSkip,
   SettleGroupSummary,
+  SettleModeSummary,
+  SettlePreview,
   SettleRequest,
   SettleResult,
   TwitchReward,
@@ -198,7 +200,6 @@ export {
   CodeUnsettledRedemptions,
 } from './generated/dto'
 export { MsgIntegrations, MsgRedemptions } from './generated/realtime'
-import type { SettlePreview as GeneratedSettlePreview } from './generated/dto'
 
 /**
  * What happens to channel-point bids a removal takes out of the auction (§2.2): `refund`
@@ -231,19 +232,6 @@ export const SettleModes: readonly SettleMode[] = [
   'refundAllExceptFirst',
 ]
 export type SettleGroup = 'winner' | 'first' | 'other'
-
-/**
- * Exact per-mode totals of a settle preview. Proposed addition to §7.2 (the groups alone cannot
- * say how many "refund all except first" accepts after a wheel end); used when present.
- */
-export interface SettleModeSummary {
-  mode: SettleMode | string
-  accepted: number
-  acceptedAmount: number
-  refunded: number
-  refundedAmount: number
-}
-export type SettlePreview = GeneratedSettlePreview & { modes?: SettleModeSummary[] }
 
 /** Reward set rules (§5.4); the server checks them again. */
 export const MaxRewardTitleLength = 45

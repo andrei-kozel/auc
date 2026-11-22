@@ -72,7 +72,7 @@ async function confirm() {
   toast.show({ message: t('confirmWinner.done', { name: props.name }), tone: 'success' })
   // Open channel-point redemptions: offer to settle them now (M3-05).
   const auctionId = store.current?.id
-  if (auctionId) void useSettleStore().offer({ auctionId, winnerMethod: 'wheel' })
+  if (auctionId) void useSettleStore().offer({ auctionId })
 }
 
 function respin() {
