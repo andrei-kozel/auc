@@ -705,6 +705,10 @@ export const DropCap = "cap"; // the auction was at its bid cap
  */
 export const DropCanceled = "canceled"; // canceled on Twitch before delivery
 /**
+ * Reasons of a dropped row (Redemption.Reason).
+ */
+export const DropRejected = "rejected"; // the auction refused it for good (e.g. a bid with that id exists)
+/**
  * Redemption statuses at the provider (Redemption.Status, Redemption.Wanted).
  */
 export const StatusUnfulfilled = "unfulfilled";
@@ -731,7 +735,7 @@ export interface Redemption {
   amount: number /* int64 */;
   receivedAt: string /* RFC 3339 */;
   state: string; // pending|delivered|dropped
-  reason?: string; // dropped: no_auction|cap|canceled
+  reason?: string; // dropped: no_auction|cap|canceled|rejected
   auctionId?: string;
   auctionName?: string;
   status: string; // unfulfilled|fulfilled|canceled|unknown
@@ -786,19 +790,26 @@ export const SkipInProgress = "in_progress";
  */
 export const SkipLiveAuction = "live_auction"; // accept a bid of the live auction: it is accepted at the end
 /**
- * RedemptionActionResult counts what a RedemptionAction changed.
+ * Reasons a row of a RedemptionAction was skipped.
+ */
+export const SkipFailed = "failed"; // a live refund failed part way, see RedemptionActionResult.Error
+/**
+ * RedemptionActionResult counts what a RedemptionAction changed. Error is set when a refund
+ * of live bids failed part way: the response is still 200 with what was committed, and the
+ * ids that were not refunded are skipped with reason failed. It is an ErrorBody code.
  */
 export interface RedemptionActionResult {
   accepted: number /* int */;
   refunded: number /* int */;
   skipped: RedemptionSkip[];
+  error?: string;
 }
 /**
  * RedemptionSkip is a row a RedemptionAction did not change.
  */
 export interface RedemptionSkip {
   id: string;
-  reason: string; // not_found|settled|in_progress|live_auction
+  reason: string; // not_found|settled|in_progress|live_auction|failed
 }
 /**
  * Settle groups of a SettlePreview.

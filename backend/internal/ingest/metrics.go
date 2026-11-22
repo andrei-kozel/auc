@@ -26,7 +26,7 @@ func NewMetrics() *Metrics {
 		}, []string{"source"}),
 		deliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "auc_inbox_delivery_jobs_total",
-			Help: "inbox.deliver jobs by outcome (delivered, duplicate, limit, noAuction).",
+			Help: "inbox.deliver jobs by outcome (delivered, duplicate, limit, noAuction, rejected).",
 		}, []string{"outcome"}),
 		delivery: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "auc_inbox_delivery_seconds",

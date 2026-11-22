@@ -136,3 +136,49 @@ func TestTwitchWebhookChain(t *testing.T) {
 		t.Fatalf("other webhook keeps the public limiter: %d", rec.Code)
 	}
 }
+
+// fakeRedemptions answers every redemptions route with 299.
+type fakeRedemptions struct{}
+
+func (fakeRedemptions) List(w http.ResponseWriter, r *http.Request)    { reply("List")(w, r) }
+func (fakeRedemptions) Actions(w http.ResponseWriter, r *http.Request) { reply("Actions")(w, r) }
+func (fakeRedemptions) Preview(w http.ResponseWriter, r *http.Request) { reply("Preview")(w, r) }
+func (fakeRedemptions) Settle(w http.ResponseWriter, r *http.Request)  { reply("Settle")(w, r) }
+
+// §7.1 and review L5: per-user limits on actions, settle (per auction) and the preview.
+func TestRedemptionRouteLimits(t *testing.T) {
+	root, v1 := http.NewServeMux(), http.NewServeMux()
+	mountIntegrations(root, v1, Deps{Redemptions: fakeRedemptions{}})
+	call := func(method, path string) int {
+		r := httptest.NewRequest(method, path, nil).WithContext(auth.WithUser(context.Background(), auth.User{ID: "u1"}))
+		rec := httptest.NewRecorder()
+		v1.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	const a, b = "/api/v1/auctions/0190aaaa-0000-7000-8000-000000000001", "/api/v1/auctions/0190aaaa-0000-7000-8000-000000000002"
+	for i := range 5 {
+		if code := call("GET", a+"/redemptions"); code != 299 {
+			t.Fatalf("preview %d: %d", i, code)
+		}
+	}
+	if code := call("GET", a+"/redemptions"); code != http.StatusTooManyRequests {
+		t.Fatalf("6th preview: %d", code)
+	}
+	if code := call("POST", a+"/redemptions/settle"); code != 299 {
+		t.Fatalf("settle: %d", code)
+	}
+	if code := call("POST", a+"/redemptions/settle"); code != http.StatusTooManyRequests {
+		t.Fatalf("second settle of one auction: %d", code)
+	}
+	if code := call("POST", b+"/redemptions/settle"); code != 299 {
+		t.Fatalf("settle of another auction: %d", code)
+	}
+	for i := range 10 {
+		if code := call("POST", "/api/v1/redemptions/actions"); code != 299 {
+			t.Fatalf("action %d: %d", i, code)
+		}
+	}
+	if code := call("POST", "/api/v1/redemptions/actions"); code != http.StatusTooManyRequests {
+		t.Fatalf("11th action: %d", code)
+	}
+}

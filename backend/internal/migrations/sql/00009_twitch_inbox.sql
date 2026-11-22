@@ -62,7 +62,8 @@ CREATE UNIQUE INDEX twitch_rewards_twitch_id_key ON twitch_rewards (twitch_rewar
 
 -- Every incoming payment (ADR-0007). The message is in bid_texts (bid_id = inbox.id); raw is the
 -- provider event for debugging, nulled after 14 days. 'dropped' rows never reached an auction and
--- were refunded (no live auction, over the bid cap, or canceled on Twitch before delivery).
+-- were refunded (no live auction, over the bid cap, canceled on Twitch before delivery, or
+-- rejected by the auction for good).
 CREATE TABLE inbox (
     id                  uuid PRIMARY KEY,               -- UUIDv7; the delivered bid's id
     streamer_id         uuid NOT NULL REFERENCES streamers (user_id) ON DELETE CASCADE,
@@ -79,7 +80,7 @@ CREATE TABLE inbox (
     raw                 jsonb,
     state               text NOT NULL DEFAULT 'pending' CONSTRAINT inbox_state_check
                         CHECK (state IN ('pending','delivered','dropped')),
-    reason              text CONSTRAINT inbox_reason_check CHECK (reason IN ('no_auction','cap','canceled')),
+    reason              text CONSTRAINT inbox_reason_check CHECK (reason IN ('no_auction','cap','canceled','rejected')),
     auction_id          uuid,
     consumed_seq        bigint,
     delivered_at        timestamptz,
@@ -106,6 +107,11 @@ CREATE INDEX inbox_wanted_idx ON inbox (connection_id) WHERE status_wanted IS NO
 CREATE INDEX inbox_reward_open_idx ON inbox (connection_id, reward_id) WHERE redemption_status = 'unfulfilled';
 CREATE INDEX inbox_recent_idx ON inbox (streamer_id, received_at DESC, id DESC);
 CREATE INDEX inbox_raw_idx ON inbox (created_at) WHERE raw IS NOT NULL;
+-- connection_id ON DELETE SET NULL: a disconnect must not scan the whole table.
+CREATE INDEX inbox_connection_idx ON inbox (connection_id) WHERE connection_id IS NOT NULL;
+-- The unsettled count of the redemptions page and the top bar (m3-design §6.6).
+CREATE INDEX inbox_unsettled_idx ON inbox (streamer_id, auction_id)
+    WHERE state = 'delivered' AND redemption_status = 'unfulfilled' AND status_wanted IS NULL;
 
 -- +goose Down
 DROP TABLE inbox;

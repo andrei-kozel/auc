@@ -186,6 +186,13 @@ func (s *Service) deliver(ctx context.Context, inboxID string) error {
 		return err // gone (streamer deleted) or already delivered/dropped: done
 	}
 	res, err := s.engine.Deliver(ctx, row.streamerID, row.connectionID, row.in)
+	var de *auction.Error
+	if errors.As(err, &de) && (de.Code == auction.CodeInvalid || de.Code == auction.CodeConflict) {
+		// A final rejection: retrying cannot change it, and a pending row would wait forever.
+		// Refund it like the other drops (logged with ids only).
+		s.log.ErrorContext(ctx, "ingest: the auction rejected an inbox row; refunded", "inbox_id", inboxID, "code", de.Code, "msg", de.Msg)
+		return s.drop(ctx, row, dto.DropRejected)
+	}
 	if err != nil {
 		return err
 	}
@@ -232,7 +239,11 @@ func (s *Service) drop(ctx context.Context, row inboxRow, reason string) error {
 	}
 	if dropped {
 		s.m.dropped.WithLabelValues(reason).Inc()
-		s.m.deliveries.WithLabelValues(map[string]string{dto.DropNoAuction: string(engine.DeliverNoAuction), dto.DropCap: string(engine.DeliverLimit)}[reason]).Inc()
+		outcome := map[string]string{dto.DropNoAuction: string(engine.DeliverNoAuction), dto.DropCap: string(engine.DeliverLimit)}[reason]
+		if outcome == "" {
+			outcome = reason
+		}
+		s.m.deliveries.WithLabelValues(outcome).Inc()
 		s.changed(row.streamerID)
 	}
 	return nil

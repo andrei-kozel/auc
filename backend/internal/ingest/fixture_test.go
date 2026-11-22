@@ -112,8 +112,10 @@ type fakeEngine struct {
 	submits   []string // "user|auction|n ids"
 	integ     []string
 	integErr  error
-	groups    map[string]auction.SettleFlags
-	winner    *auction.Winner
+	// failSubmitAt makes the n-th and later SubmitCommand calls fail (0: never).
+	failSubmitAt int
+	groups       map[string]auction.SettleFlags
+	winner       *auction.Winner
 }
 
 func (f *fakeEngine) Deliver(_ context.Context, _, _ string, in auction.IncomingBid) (engine.DeliverResult, error) {
@@ -130,6 +132,9 @@ func (f *fakeEngine) SubmitCommand(_ context.Context, userID, auctionID, _ strin
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.submits = append(f.submits, userID+"|"+auctionID)
+	if f.failSubmitAt > 0 && len(f.submits) >= f.failSubmitAt {
+		return dto.CommandResult{}, engine.ErrBusy
+	}
 	return dto.CommandResult{}, f.err
 }
 
