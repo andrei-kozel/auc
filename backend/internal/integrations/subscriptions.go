@@ -445,10 +445,10 @@ func (s *Service) ValidateAll(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	// Spread over (most of) the hour.
+	// Spread a little (validate has no documented bucket), within the job timeout.
 	gap := time.Duration(0)
 	if len(ids) > 1 {
-		gap = min(time.Second, 45*time.Minute/time.Duration(len(ids)))
+		gap = min(100*time.Millisecond, 4*time.Minute/time.Duration(len(ids)))
 	}
 	for i, id := range ids {
 		if i > 0 && gap > 0 {
