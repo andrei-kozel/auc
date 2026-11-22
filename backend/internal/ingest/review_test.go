@@ -156,3 +156,23 @@ func TestCleanRaw(t *testing.T) {
 		t.Fatal("isDataError")
 	}
 }
+
+// Review M1: a payload jsonb refuses for another reason (a lone surrogate) is retried
+// without it; the payment is stored and nothing is counted as unstorable.
+func TestRawRefusedByJSONBIsStoredWithoutIt(t *testing.T) {
+	f := newFixture(t)
+	b := body(t, eventsub.TypeRedemptionAdd, redemption("r-sur", "A", "x", 100, ourReward))
+	b = []byte(strings.Replace(string(b), `"user_input":"x"`, `"user_input":"x\ud800"`, 1))
+	if !strings.Contains(string(b), `\ud800`) {
+		t.Fatal("no surrogate in the body")
+	}
+	if rec := f.send(b, req{}); rec.Code != 204 {
+		t.Fatalf("lone surrogate: %d %s", rec.Code, rec.Body)
+	}
+	if n := f.count(`SELECT count(*) FROM inbox WHERE external_id = 'r-sur' AND raw IS NULL`); n != 1 {
+		t.Fatalf("%d rows", n)
+	}
+	if got := metricValue(f.svc.m.unstorable.WithLabelValues("twitch")); got != 0 {
+		t.Fatalf("unstorable = %v", got)
+	}
+}

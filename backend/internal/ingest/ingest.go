@@ -148,7 +148,11 @@ func (s *Service) insert(ctx context.Context, conn integrations.Connection, ev e
 	if isDataError(err) {
 		// Retrying cannot help, and a 500 would make Twitch resend it forever (and revoke the
 		// subscription): log it with ids only and acknowledge.
-		s.log.ErrorContext(ctx, "ingest: redemption refused by the database; dropped", "connection_id", conn.ID, "external_id", ev.ID, "err", err)
+		// The redemption stays UNFULFILLED on Twitch, where the streamer can still act on it.
+		s.log.ErrorContext(ctx, "ingest: redemption refused by the database; not stored",
+			"connection_id", conn.ID, "broadcaster_id", conn.BroadcasterID, "reward_id", ev.Reward.ID,
+			"redemption_id", ev.ID, "err", err)
+		s.m.unstorable.WithLabelValues(string(auction.SourceTwitch)).Inc()
 		return false, errIgnored
 	}
 	return inserted, err

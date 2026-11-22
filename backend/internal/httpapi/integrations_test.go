@@ -123,6 +123,19 @@ func TestTwitchWebhookChain(t *testing.T) {
 			t.Fatalf("webhook %d from one IP: %d, want 204 (no per-IP limit)", i, code)
 		}
 	}
+	// The form with a secret key id in the path (D's rotation) reaches the same chain.
+	for i := range 5 {
+		r := httptest.NewRequest("POST", "/webhooks/twitch/k2", strings.NewReader("{}"))
+		r.RemoteAddr = "203.0.113.9:4444"
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, r)
+		if rec.Code != 204 {
+			t.Fatalf("/webhooks/twitch/k2 %d: %d, want 204 (no per-IP limit)", i, rec.Code)
+		}
+	}
+	if len(sizes) != 10 {
+		t.Fatalf("%d requests reached the receiver, want 10", len(sizes))
+	}
 	if code := post(strings.Repeat("x", 64<<10)); code != 204 {
 		t.Fatalf("64 KiB body: %d", code)
 	}
