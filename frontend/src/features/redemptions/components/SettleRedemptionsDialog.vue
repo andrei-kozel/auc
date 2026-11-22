@@ -24,13 +24,11 @@ const hideAmounts = computed(() => settings.effectiveHideAmounts)
 const preview = computed(() => store.preview)
 const mode = ref<SettleMode>('acceptAll')
 
-// Every opening starts from "Accept all" (decided, §11 decision 4).
-watch(
-  () => store.open,
-  (open) => {
-    if (open) mode.value = 'acceptAll'
-  },
-)
+// Every opening starts from "Accept all" (decided, §11 decision 4) — also when the dialog,
+// still open, switches to another auction (review L29).
+watch([() => store.open, () => store.target?.auctionId], ([open]) => {
+  if (open) mode.value = 'acceptAll'
+})
 
 /**
  * Another dialog is open (the wheel's winner dialog right after a wheel end): wait for it to
@@ -178,7 +176,7 @@ async function settle() {
       <ABanner v-else-if="store.status === 'error' && !preview" tone="danger" compact>
         {{ t('settleRedemptions.loadFailed') }}
         <template #actions>
-          <AButton variant="secondary" size="sm" @click="store.refresh()">{{
+          <AButton variant="secondary" size="sm" data-test="settle-retry" @click="store.retry()">{{
             t('common.retry')
           }}</AButton>
         </template>
