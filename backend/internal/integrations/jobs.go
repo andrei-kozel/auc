@@ -195,3 +195,29 @@ func (s *Service) enqueueApplyFull(ctx context.Context, connID string) error {
 func (s *Service) enqueueSetup(ctx context.Context, tx pgx.Tx, connID string, backfill bool) error {
 	return s.enqueue(ctx, tx, SetupArgs{ConnectionID: connID, Backfill: backfill})
 }
+
+// enqueueSetupNow enqueues twitch.setup to run now: when an identical job already waits
+// (e.g. in retry backoff after a Twitch outage), that job is made available at once instead
+// of the insert being dropped as a duplicate (QA-3). A running job is left alone.
+func (s *Service) enqueueSetupNow(ctx context.Context, tx pgx.Tx, connID string, backfill bool) error {
+	if s.jobs == nil {
+		return errors.New("integrations: no job client")
+	}
+	args := SetupArgs{ConnectionID: connID, Backfill: backfill}
+	var res *rivertype.JobInsertResult
+	var err error
+	if tx != nil {
+		res, err = s.jobs.InsertTx(ctx, tx, args, nil)
+	} else {
+		res, err = s.jobs.Insert(ctx, args, nil)
+	}
+	if err != nil || !res.UniqueSkippedAsDuplicate || res.Job == nil || res.Job.State == rivertype.JobStateRunning {
+		return err
+	}
+	if tx != nil {
+		_, err = s.jobs.JobRetryTx(ctx, tx, res.Job.ID)
+	} else {
+		_, err = s.jobs.JobRetry(ctx, res.Job.ID)
+	}
+	return err
+}

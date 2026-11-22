@@ -183,12 +183,11 @@ func (s *Service) Check(ctx context.Context, streamerID string) error {
 	if !c.hasTokens() {
 		return nil // needs_reauth: only reconnecting helps
 	}
-	if c.Status == StatusError {
-		if err := s.setStatus(ctx, c.ID, StatusReconnecting, ""); err != nil {
-			return err
-		}
+	// The card shows "Reconnecting…" until the setup succeeds (or fails visibly).
+	if err := s.setStatus(ctx, c.ID, StatusReconnecting, ""); err != nil {
+		return err
 	}
-	return s.enqueueSetup(ctx, nil, c.ID, true)
+	return s.enqueueSetupNow(ctx, nil, c.ID, true)
 }
 
 // Disconnect handles DELETE /api/v1/integrations/twitch[?force=true] → 204.

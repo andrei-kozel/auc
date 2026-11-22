@@ -242,6 +242,9 @@ func (s *Service) ApplyRewards(ctx context.Context, connID string, full bool) er
 	if errors.Is(syncErr, twitch.ErrNeedsReauth) {
 		return s.needsReauth(ctx, connID, codeTokenRevoked)
 	}
+	if errors.Is(syncErr, twitch.ErrUnavailable) {
+		s.markUnavailable(ctx, connID)
+	}
 	if errors.Is(syncErr, errRewardsRetry) {
 		return errSnooze{after: 30 * time.Second}
 	}
