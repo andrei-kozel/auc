@@ -7,7 +7,15 @@ const states = new Set(['pending', 'delivered', 'dropped'])
 const reasons = new Set(['no_auction', 'cap', 'canceled'])
 const statuses = new Set(['unfulfilled', 'fulfilled', 'canceled', 'unknown'])
 const wanted = new Set(['fulfilled', 'canceled'])
-const statusErrors = new Set(['reward_deleted', 'not_manageable', 'needs_reauth', 'still_counted'])
+const statusErrors = new Set([
+  'reward_deleted',
+  'not_manageable',
+  'needs_reauth',
+  'still_counted',
+  'rejected_by_twitch',
+  'unchanged_on_twitch',
+  'not_found_on_twitch',
+])
 const skipReasons = new Set(['not_found', 'settled', 'in_progress', 'live_auction'])
 
 /** Where the redemption went: "In the auction", "Refunded at once — no live auction". */

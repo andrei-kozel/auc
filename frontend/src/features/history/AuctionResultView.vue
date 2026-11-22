@@ -114,7 +114,7 @@ watch(
 )
 
 function openSettle() {
-  void settle.show({ auctionId: props.id, winnerMethod: winner.value?.method })
+  void settle.show({ auctionId: props.id })
 }
 
 let stopRedemptions: (() => void) | undefined

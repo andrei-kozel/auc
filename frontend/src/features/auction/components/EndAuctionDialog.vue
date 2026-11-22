@@ -98,8 +98,7 @@ async function confirm() {
     open.value = false
     // Open channel-point redemptions: offer to settle them now (M3-05).
     const auctionId = store.current?.id
-    if (auctionId)
-      void useSettleStore().offer({ auctionId, winnerMethod: winnerLotId ? 'topBid' : 'none' })
+    if (auctionId) void useSettleStore().offer({ auctionId })
   }
   // After a conflict the user has now seen the current board: the next confirm may go through.
   else seenSeq.value = store.live?.seq

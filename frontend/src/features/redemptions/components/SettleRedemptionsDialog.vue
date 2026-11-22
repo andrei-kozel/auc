@@ -45,25 +45,26 @@ const modes = computed(() => {
   const current = preview.value
   if (!current) return []
   return SettleModes.map((value) => {
-    const totals = modeTotals(current, value, store.target?.winnerMethod)
+    const totals = modeTotals(current, value)
     const disabled = value === 'refundAllExceptWinner' && !current.hasWinner
-    const counts = hideAmounts.value
-      ? t('settleRedemptions.countsHidden', {
-          accepted: fmt.num(totals.accepted),
-          refunded: fmt.num(totals.refunded),
-        })
-      : t('settleRedemptions.counts', {
-          accepted: fmt.num(totals.accepted),
-          acceptedPoints: fmt.num(totals.acceptedAmount),
-          refunded: fmt.num(totals.refunded),
-          refundedPoints: fmt.num(totals.refundedAmount),
-        })
+    const counts = !totals
+      ? ''
+      : hideAmounts.value
+        ? t('settleRedemptions.countsHidden', {
+            accepted: fmt.num(totals.accepted),
+            refunded: fmt.num(totals.refunded),
+          })
+        : t('settleRedemptions.counts', {
+            accepted: fmt.num(totals.accepted),
+            acceptedPoints: fmt.num(totals.acceptedAmount),
+            refunded: fmt.num(totals.refunded),
+            refundedPoints: fmt.num(totals.refundedAmount),
+          })
     return {
       value,
       label: t(`settleRedemptions.modes.${value}`),
       hint: disabled ? t('settleRedemptions.noWinner') : t(`settleRedemptions.hints.${value}`),
       counts,
-      approx: totals.approx,
       disabled,
     }
   })
@@ -176,16 +177,16 @@ async function settle() {
               <span class="settle__mode-title">{{ option.label }}</span>
               <span :id="`${uid}-${option.value}`" class="settle__mode-hint">
                 {{ option.hint }}
-                <span v-if="!option.disabled" class="settle__counts a-num" data-test="settle-counts"
-                  >{{ option.counts }}<template v-if="option.approx"> *</template></span
+                <span
+                  v-if="!option.disabled && option.counts"
+                  class="settle__counts a-num"
+                  data-test="settle-counts"
+                  >{{ option.counts }}</span
                 >
               </span>
             </span>
           </label>
         </fieldset>
-        <p v-if="modes.some((m) => m.approx)" class="settle__muted">
-          * {{ t('settleRedemptions.approx') }}
-        </p>
 
         <div v-if="groups.length" class="settle__groups">
           <p class="settle__groups-title">{{ t('settleRedemptions.groupsTitle') }}</p>
