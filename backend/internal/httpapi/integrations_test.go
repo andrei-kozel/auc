@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"auc/backend/internal/auth"
+	"auc/backend/internal/integrations"
 	"auc/backend/internal/platform/httpx"
 )
 
@@ -29,20 +30,21 @@ func (fakeIntegrations) Connect(w http.ResponseWriter, r *http.Request) { reply(
 func (fakeIntegrations) Callback(w http.ResponseWriter, r *http.Request) {
 	reply("Callback")(w, r)
 }
-func (fakeIntegrations) SetListening(w http.ResponseWriter, r *http.Request) {
-	reply("SetListening")(w, r)
+func (fakeIntegrations) PutListening(w http.ResponseWriter, r *http.Request) {
+	reply("PutListening")(w, r)
 }
 func (fakeIntegrations) Check(w http.ResponseWriter, r *http.Request) { reply("Check")(w, r) }
 func (fakeIntegrations) Disconnect(w http.ResponseWriter, r *http.Request) {
 	reply("Disconnect")(w, r)
 }
-func (fakeIntegrations) Rewards(w http.ResponseWriter, r *http.Request)    { reply("Rewards")(w, r) }
+func (fakeIntegrations) GetRewards(w http.ResponseWriter, r *http.Request) { reply("GetRewards")(w, r) }
 func (fakeIntegrations) PutRewards(w http.ResponseWriter, r *http.Request) { reply("PutRewards")(w, r) }
 
 // M3 routes: Connect and Callback reach the handler without a user (it redirects to /login
 // itself); every other integration route needs one.
 func TestIntegrationRoutesMounted(t *testing.T) {
 	f := newRouterFixture(t, func(d *Deps) { d.Integrations = fakeIntegrations{} })
+	var _ IntegrationHandlers = (*integrations.Handler)(nil) // D's handler fits the mount
 	for _, c := range []struct{ method, path, handler string }{
 		{"GET", "/api/v1/integrations/twitch/connect?returnTo=/settings", "Connect"},
 		{"GET", "/api/v1/integrations/twitch/callback?code=x&state=y", "Callback"},
