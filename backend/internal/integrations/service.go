@@ -70,7 +70,7 @@ type Service struct {
 	gauge   *prometheus.GaugeVec
 	// staleSubs is auc_twitch_stale_subscriptions (set by twitch.reconcile).
 	staleSubs prometheus.Gauge
-	// callback is EventSubCallbackURL plus "?k=<key id of the signing secret>" (§5.3).
+	// callback is EventSubCallbackURL + "/<key id of the signing secret>" (§5.3).
 	callback string
 
 	ingest Ingest
@@ -165,13 +165,22 @@ func callbackWithKey(base, secret string) string {
 		return ""
 	}
 	sum := sha256.Sum256([]byte("auc/eventsub-key-id/v1:" + secret))
-	return base + "?k=" + hex.EncodeToString(sum[:4])
+	return strings.TrimRight(base, "/") + "/" + hex.EncodeToString(sum[:4])
 }
 
-// ourCallback reports whether cb is this deployment's callback, with any key id.
+// ourCallback reports whether cb is this deployment's callback with any key id: the bare
+// base, base/<key id> (one path segment), or the earlier base?k=<key id>. Everything but the
+// current callback is then replaced as "another key id".
 func (s *Service) ourCallback(cb string) bool {
-	base := s.opts.EventSubCallbackURL
-	return base != "" && (cb == base || strings.HasPrefix(cb, base+"?"))
+	base := strings.TrimRight(s.opts.EventSubCallbackURL, "/")
+	if base == "" {
+		return false
+	}
+	if cb == base || strings.HasPrefix(cb, base+"?") {
+		return true
+	}
+	key, ok := strings.CutPrefix(cb, base+"/")
+	return ok && key != "" && !strings.ContainsAny(key, "/?#")
 }
 
 // Configured reports whether Twitch credentials are set.
