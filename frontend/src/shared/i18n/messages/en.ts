@@ -1165,6 +1165,7 @@ const en = {
       delivered: 'In the auction',
       dropped: 'Refunded at once',
     },
+    stateReason: '{state} — {reason}',
     reason: {
       no_auction: 'no live auction',
       cap: 'over the bid limit',

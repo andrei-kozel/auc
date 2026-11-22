@@ -1176,6 +1176,7 @@ const ru: MessageSchema = {
       delivered: 'В аукционе',
       dropped: 'Сразу возвращена',
     },
+    stateReason: '{state} — {reason}',
     reason: {
       no_auction: 'нет идущего аукциона',
       cap: 'больше лимита ставок',

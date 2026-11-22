@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
 import { ABanner, AButton, AChip, ASkeleton, ATable, ATd, ATh, ATr } from '@/shared/ui'
@@ -15,6 +15,9 @@ import { auctionTypeLabel, chipType, lotTypeLabel } from '@/features/auction/auc
 import { chanceOf, sumEffective, tableOf, visibleLots } from '@/features/auction/derive'
 import { downloadText, lotsFileName, toLotsFile } from '@/features/auction/lotsFile'
 import { winnerChances } from './winnerFacts'
+import { onRedemptions } from '@/shared/api/ws'
+import { redemptionsApi } from '@/features/redemptions/api'
+import { useSettleStore } from '@/features/redemptions/settle'
 
 /** /history/:id — the final, read-only table of one auction (M1-08). */
 const props = defineProps<{ id: string }>()
@@ -86,7 +89,41 @@ watch(
   { immediate: true },
 )
 
+// ── open channel-point redemptions of this auction (M3-05: "N unsettled → Settle") ──
+const unsettled = ref(0)
+const settle = useSettleStore()
+
+async function loadUnsettled() {
+  const id = props.id
+  if (meta.value?.status !== 'ended' || meta.value.id !== id) {
+    unsettled.value = 0
+    return
+  }
+  try {
+    const preview = await redemptionsApi.preview(id)
+    if (props.id === id) unsettled.value = preview.count
+  } catch {
+    // Unknown (offline, no Twitch history): show nothing rather than a guess.
+    if (props.id === id) unsettled.value = 0
+  }
+}
+
+watch(
+  () => [meta.value?.id, meta.value?.status],
+  () => void loadUnsettled(),
+)
+
+function openSettle() {
+  void settle.show({ auctionId: props.id, winnerMethod: winner.value?.method })
+}
+
+let stopRedemptions: (() => void) | undefined
+onMounted(() => {
+  stopRedemptions = onRedemptions(() => void loadUnsettled())
+})
+
 onBeforeUnmount(() => {
+  stopRedemptions?.()
   request?.abort()
   request = undefined
 })
@@ -198,6 +235,17 @@ function chanceText(lot: Lot): string {
               }}</span>
             </template>
             <template v-else-if="!hideAmounts"> · {{ t('history.chanceUnknown') }}</template>
+          </template>
+        </ABanner>
+
+        <ABanner v-if="unsettled > 0" tone="warning" icon="coins" data-test="result-unsettled">
+          <span class="a-num">{{
+            t('settleRedemptions.historyBanner', { n: fmt.num(unsettled) }, unsettled)
+          }}</span>
+          <template #actions>
+            <AButton variant="secondary" size="sm" data-test="result-settle" @click="openSettle">{{
+              t('settleRedemptions.historySettle')
+            }}</AButton>
           </template>
         </ABanner>
 

@@ -21,6 +21,7 @@ import { useFormat } from '@/shared/i18n/format'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { auctionTypeLabel, chipType, customPrefix } from '../auctionTypes'
+import TwitchStatusPill from '@/features/integrations/components/TwitchStatusPill.vue'
 
 /** Board header (design 1): name, type, status, connection and the auction-level actions. */
 const props = withDefaults(defineProps<{ customTypes?: CustomAuctionType[] }>(), {
@@ -238,6 +239,7 @@ async function applyType(close: () => void) {
     >
       {{ connection.text }}
     </AStatusPill>
+    <TwitchStatusPill />
 
     <div class="top-bar__actions">
       <AButton
