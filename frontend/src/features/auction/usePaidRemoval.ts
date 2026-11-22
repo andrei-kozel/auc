@@ -87,6 +87,11 @@ type RunOptions = SendOptions & {
   lotName?: string
   /** Toast what happened to the paid bids (default); off when the caller toasts `paidText`. */
   announce?: boolean
+  /**
+   * Runs before the paid-bids dialog opens, e.g. to close the menu the removal started from so
+   * the dialog does not open behind it (review L31).
+   */
+  beforeAsk?: () => void | Promise<void>
 }
 
 /**
@@ -108,14 +113,16 @@ export function usePaidRemoval(command: ReturnType<typeof useCommand>) {
     target: RemovalTarget,
     options: RunOptions = {},
   ): Promise<RemovalOutcome> {
-    const { lotName, announce = true, ...runOptions } = options
-    const ask = (serverCount?: number) =>
-      prompts.ask({
+    const { lotName, announce = true, beforeAsk, ...runOptions } = options
+    const ask = async (serverCount?: number) => {
+      await beforeAsk?.()
+      return prompts.ask({
         target,
         canRefund: store.canRefund,
         ...(lotName !== undefined ? { lotName } : {}),
         ...(serverCount !== undefined ? { serverCount } : {}),
       })
+    }
 
     let choice: PaidChoice | undefined
     let count = affectedPaid(store.live, target).count

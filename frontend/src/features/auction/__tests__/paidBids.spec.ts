@@ -5,7 +5,7 @@ import { json, lastOf, type Handler } from '@/__tests__/fetchMock'
 import { disposeStores } from '@/__tests__/pinia'
 import type { AuctionState, Bid } from '@/shared/api/contract'
 import { cleanup, commands, mountBoard, page } from './boardHarness'
-import { bid, lot, state } from '../__fixtures__/builders'
+import { bid, lot, meta, state } from '../__fixtures__/builders'
 import { fromState } from '../ops'
 import { affectedPaid, paidCountOf } from '../paidBids'
 import { usePaidPromptStore } from '../usePaidRemoval'
@@ -421,6 +421,8 @@ describe('PaidBidsDialog (M3-05)', () => {
     await click('[data-test="lot-delete"]')
     await click('[data-test="lot-delete"]')
     expect(dialog().exists()).toBe(true)
+    // The lot menu closed first: the dialog does not open behind it (review L31).
+    expect(page().find('[data-test="lot-delete"]').exists()).toBe(false)
     expect(summary()).toBe('The auction changed meanwhile: 1 channel-point bid is affected now.')
     // No error toast for the refusal itself: the dialog is the answer.
     expect(useToast().toasts.some((t) => t.tone === 'danger')).toBe(false)
@@ -525,5 +527,32 @@ describe('PaidBidsDialog (M3-05)', () => {
     const active = document.activeElement
     expect(active).not.toBe(document.body)
     expect(active?.closest('[data-test="lot-row"]')?.textContent).toContain('Hades II')
+  })
+
+  it('closes without sending when the auction ends meanwhile, e.g. in another tab (review L32)', async () => {
+    const { wrapper, api, fake } = await board()
+    let answered: unknown = 'pending'
+    const prompts = usePaidPromptStore()
+    void prompts
+      .ask({ target: { kind: 'queueBid', bidId: 'q-paid' }, canRefund: true })
+      .then((choice) => (answered = choice))
+    await flushPromises()
+    expect(dialog().exists()).toBe(true)
+    fake.events('auc-1', [
+      {
+        seq: 21,
+        type: 'AuctionEnded',
+        at: '',
+        actor: { kind: 'streamer' },
+        ops: [
+          { op: 'auction', auction: meta({ status: 'ended', endedAt: '2026-11-21T20:00:00Z' }) },
+        ],
+      },
+    ])
+    await flushPromises()
+    expect(answered).toBeNull()
+    expect(dialog().exists()).toBe(false)
+    expect(commands(api.requests)).toEqual([])
+    expect(wrapper.exists()).toBe(true)
   })
 })
