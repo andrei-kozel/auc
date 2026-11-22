@@ -122,6 +122,7 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// An IP with too many failed verifications is refused before anything is read.
 	if wait := h.fails.blocked(ip, now); wait > 0 {
 		h.count(resultFailureLimited)
+		httpx.Shed(r)
 		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(wait.Seconds()+0.999))))
 		httpx.WriteError(w, http.StatusTooManyRequests, "rate_limited", "too many failed verifications")
 		return
@@ -189,12 +190,14 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-h.inFlight }()
 	default:
 		h.count(resultRateLimited)
+		httpx.Shed(r)
 		w.Header().Set("Retry-After", "1")
 		httpx.WriteError(w, http.StatusServiceUnavailable, "unavailable", "busy")
 		return
 	}
 	if b := env.Subscription.Condition.BroadcasterUserID; b != "" && !h.allowBroadcaster(b, now) {
 		h.count(resultRateLimited)
+		httpx.Shed(r)
 		w.Header().Set("Retry-After", "1")
 		httpx.WriteError(w, http.StatusTooManyRequests, "rate_limited", "too many events")
 		return
@@ -217,8 +220,12 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	result, err := h.dispatch(ctx, msgType, env, body)
 	if err != nil {
-		// Nothing was acknowledged: Twitch resends (I2).
-		h.log.ErrorContext(ctx, "webhook: handling failed", "err", err, "message_type", msgType,
+		// Nothing was acknowledged: Twitch resends (I2). Twitch hanging up is not our error.
+		level := slog.LevelError
+		if r.Context().Err() != nil {
+			level = slog.LevelWarn
+		}
+		h.log.Log(ctx, level, "webhook: handling failed", "err", err, "message_type", msgType,
 			"subscription_type", env.Subscription.Type, "request_id", httpx.RequestID(r.Context()))
 		h.count(resultError)
 		httpx.WriteError(w, http.StatusInternalServerError, "internal", "try again")

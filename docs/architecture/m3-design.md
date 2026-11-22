@@ -774,6 +774,16 @@ the milliseconds before an auction is created, or after `AuctionEnded`, is refun
 gets the points back; nothing waits, so nothing can block the next auction. A redemption arriving
 just before an end is in the queue and makes `auction.end` answer `queue_not_empty` (M1 rule).
 
+**Order (decided 2026-11-22, QA-10): arrival order is not guaranteed.** The queue holds paid
+bids in the order their deliveries commit, and an auto-placed bid joins its lot in that order.
+Redemptions that arrive within tens of milliseconds of each other can commit in a different
+order than `redeemed_at`, because Twitch does not order webhook deliveries (at least once, no
+sequence across messages or subscriptions) and `inbox.deliver` jobs run in parallel. Each paid
+bid's `createdAt` is Twitch's `redeemed_at`, so the true time is always shown. Serialising
+deliveries per streamer would not restore Twitch's order and would cost throughput, so it is
+not done. "Oldest first" in the queue is the commit order (m1 §6.3: the queue is in arrival
+order at the server).
+
 ### 6.4 Exactly once
 
 | Duplicate source | Stopped by |
