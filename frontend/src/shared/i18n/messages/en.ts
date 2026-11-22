@@ -1160,8 +1160,11 @@ const en = {
       in_progress: '{n} already in progress. | {n} already in progress.',
       live_auction:
         '{n} in the live auction: refund it on the board; accepting happens at the end. | {n} in the live auction: refund them on the board; accepting happens at the end.',
+      failed:
+        '{n} not refunded: the refund stopped part way. | {n} not refunded: the refund stopped part way.',
       other: '{n} skipped. | {n} skipped.',
     },
+    failedBecause: 'Why it stopped: {reason} Select them and try again.',
     emptyUnsettled: 'Nothing to settle.',
     emptyUnsettledHint: 'Redemptions of ended auctions that are still open on Twitch show up here.',
     emptyRecent: 'No redemptions yet.',
@@ -1179,6 +1182,7 @@ const en = {
       no_auction: 'no live auction',
       cap: 'over the bid limit',
       canceled: 'cancelled on Twitch',
+      rejected: 'the auction refused it',
     },
     status: {
       unfulfilled: 'Open',

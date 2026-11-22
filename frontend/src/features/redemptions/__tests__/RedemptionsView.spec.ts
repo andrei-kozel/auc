@@ -153,6 +153,50 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
     expect(unsettledRows()).toHaveLength(1)
   })
 
+  it('labels a redemption the auction refused (dropped, reason rejected)', async () => {
+    await mountPage({
+      'GET /api/v1/redemptions?view=unsettled': () => json(200, { items: [], unsettled: 0 }),
+      'GET /api/v1/redemptions?view=recent': () =>
+        json(200, {
+          items: [row('r', { state: 'dropped', reason: 'rejected', status: 'canceled' })],
+          unsettled: 0,
+        }),
+    })
+    const recent = page().findAll('[role="tabpanel"]')[1]
+    expect(recent?.get('[data-test="redemption-state"]').text()).toBe(
+      'Refunded at once — the auction refused it',
+    )
+  })
+
+  it('a refund that stopped part way shows what was done and why the rest failed', async () => {
+    await mountPage({
+      'GET /api/v1/redemptions?view=unsettled': () =>
+        json(200, { items: [row('a'), row('b'), row('c')], unsettled: 3 }),
+      'POST /api/v1/redemptions/actions': () =>
+        json(200, {
+          accepted: 0,
+          refunded: 1,
+          skipped: [
+            { id: 'b', reason: 'failed' },
+            { id: 'c', reason: 'failed' },
+          ],
+          error: 'unavailable',
+        }),
+    })
+    await page().findAll('[data-test="redemptions-select-all"] input')[0]?.setValue(true)
+    await page().findAll('[data-test="redemptions-refund"]')[0]?.trigger('click')
+    await flushPromises()
+    await page().get('[data-test="redemptions-confirm-submit"]').trigger('click')
+    await flushPromises()
+    const result = page().get('[data-test="redemptions-result"]')
+    expect(result.attributes('role')).toBe('alert')
+    expect(result.text()).toContain('Accepted 0, refunded 1.')
+    expect(result.text()).toContain('2 not refunded: the refund stopped part way.')
+    expect(result.text()).toContain(
+      'Why it stopped: The service is briefly unavailable. Try again in a moment. Select them and try again.',
+    )
+  })
+
   it('select all picks every shown row', async () => {
     await mountPage({
       'GET /api/v1/redemptions?view=unsettled': () =>

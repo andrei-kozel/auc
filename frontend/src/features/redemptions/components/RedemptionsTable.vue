@@ -28,7 +28,7 @@ import { useSettingsStore } from '@/features/settings/store'
 import { commandErrorMessage } from '@/features/auction/commandErrors'
 import { createReloader } from '@/shared/lib/reloader'
 import { redemptionsApi } from '../api'
-import { skippedSummary, stateText, twitchText } from '../wording'
+import { actionErrorText, skippedSummary, stateText, twitchText } from '../wording'
 
 /**
  * One list of the redemptions page (M3-05, M3-06): newest first, 50 a page, multi-select →
@@ -172,6 +172,12 @@ async function act() {
       total.accepted += part.accepted
       total.refunded += part.refunded
       total.skipped.push(...(part.skipped ?? []))
+      // A refund of live bids stopped part way: the rest of the ids are not sent.
+      if (part.error) {
+        total.error = part.error
+        total.skipped.push(...ids.slice(i + 500).map((id) => ({ id, reason: 'failed' })))
+        break
+      }
     }
     result.value = total
     selected.value = new Set()
@@ -184,9 +190,14 @@ async function act() {
   }
 }
 
-const skippedLines = computed(() =>
-  result.value ? skippedSummary(result.value.skipped, t, fmt.num) : [],
-)
+const skippedLines = computed(() => {
+  const current = result.value
+  if (!current) return []
+  const lines = skippedSummary(current.skipped, t, fmt.num)
+  if (current.error)
+    lines.push(t('redemptions.failedBecause', { reason: actionErrorText(current.error, t) }))
+  return lines
+})
 
 function amountText(row: Redemption): string {
   return fmt.amount(row.amount, hideAmounts.value)
@@ -197,7 +208,7 @@ function amountText(row: Redemption): string {
   <div class="redemptions-table">
     <ABanner
       v-if="result"
-      :tone="result.skipped.length ? 'warning' : 'success'"
+      :tone="result.error ? 'danger' : result.skipped.length ? 'warning' : 'success'"
       compact
       data-test="redemptions-result"
     >
