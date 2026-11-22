@@ -112,14 +112,15 @@ func (h *Handlers) List(w http.ResponseWriter, r *http.Request) {
 	}
 	var (
 		afterAt time.Time
-		afterID = ""
+		afterID *string // nil: the first page
 	)
 	if c := q.Get("cursor"); c != "" {
-		var ok bool
-		if afterAt, afterID, ok = decodeCursor(c); !ok {
+		at, id, ok := decodeCursor(c)
+		if !ok {
 			httpx.WriteError(w, http.StatusBadRequest, dto.CodeInvalid, "bad cursor")
 			return
 		}
+		afterAt, afterID = at, &id
 	}
 	where := "TRUE"
 	if view == dto.RedemptionViewUnsettled {
@@ -134,7 +135,7 @@ func (h *Handlers) List(w http.ResponseWriter, r *http.Request) {
 		  LEFT JOIN bid_texts t ON t.bid_id = i.id
 		  LEFT JOIN auctions a ON a.id = i.auction_id
 		 WHERE i.streamer_id = $1 AND (`+where+`)
-		   AND ($2 = '' OR (i.received_at, i.id) < ($3, $2::uuid))
+		   AND ($2::uuid IS NULL OR (i.received_at, i.id) < ($3, $2::uuid))
 		 ORDER BY i.received_at DESC, i.id DESC
 		 LIMIT $4`, uid, afterID, afterAt, limit+1)
 	if err != nil {
