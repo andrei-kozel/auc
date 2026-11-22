@@ -32,6 +32,7 @@ const (
 	ConnectNotAffiliate   = "not_affiliate"   // channel points need Affiliate or Partner
 	ConnectHandleRequired = "handle_required" // pick a handle first (no streamer yet)
 	ConnectNotConfigured  = "not_configured"  // Twitch credentials are not set on the server
+	ConnectRateLimited    = "rate_limited"    // more than 5 connects a minute
 )
 
 const (
@@ -76,6 +77,10 @@ func (h *Handler) Connect(w http.ResponseWriter, r *http.Request) {
 		returnTo = defaultReturnTo
 	}
 	returnTo = auth.SafeReturnTo(returnTo)
+	if ok, _ := s.connectLimit.Allow(u.ID, time.Now()); !ok {
+		redirectResult(w, r, returnTo, ConnectRateLimited) // a top-level navigation: no JSON 429
+		return
+	}
 	if !s.Configured() {
 		redirectResult(w, r, returnTo, ConnectNotConfigured)
 		return

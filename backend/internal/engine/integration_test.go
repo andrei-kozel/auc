@@ -396,10 +396,62 @@ func TestSubmitIntegrationCancel(t *testing.T) {
 	if res, err := e.SubmitIntegration(ctx, h.user, conn, auction.CanceledOnTwitchCommand(in.InboxID)); !errors.Is(err, ErrStillCounted) || res.Seq != seq {
 		t.Fatalf("again: %+v, %v", res, err)
 	}
-	if _, err := e.SubmitIntegration(ctx, h.user, conn, auction.CanceledOnTwitchCommand("unknown")); err != nil {
-		t.Fatalf("unknown id: %v", err)
+	// Empty: no records of the id (unknown, or already gone) → success, nothing written.
+	seq = h.state(e, id).Seq
+	if res, err := e.SubmitIntegration(ctx, h.user, conn, auction.CanceledOnTwitchCommand("unknown")); err != nil || res.Seq != seq || res.FirstSeq != 0 {
+		t.Fatalf("unknown id: %+v, %v", res, err)
+	}
+	// Full: every record leaves → success with the PaidBidsRemoved committed.
+	full := h.inboxRow(70, "w", "")
+	h.deliver(e, full)
+	h.submit(e, id, cmdReq(auction.CmdQueuePlace, auction.PlacePendingBid{BidID: full.InboxID, LotID: a}))
+	res, err := e.SubmitIntegration(ctx, h.user, conn, auction.CanceledOnTwitchCommand(full.InboxID))
+	if err != nil || res.FirstSeq == 0 || res.Seq != res.FirstSeq {
+		t.Fatalf("full cancel: %+v, %v", res, err)
+	}
+	if st := h.state(e, id); lotByName(st, "A").Total != 0 || h.countEvents(id, auction.EventPaidBidsRemoved) != 2 {
+		t.Fatalf("after full cancel: A %d", lotByName(st, "A").Total)
 	}
 	h.verify(e, id)
+}
+
+// TestPartialCancelResultIsCommitted: with ErrStillCounted the result is valid — the
+// removable part is committed and its seq is returned (m3-design §4.1).
+func TestPartialCancelResultIsCommitted(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("a")
+	ctx := context.Background()
+	id := h.create(e, "Friday", "games")
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "A"}))
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "B"}))
+	st := h.state(e, id)
+	a, b := lotByName(st, "A").ID, lotByName(st, "B").ID
+	in := h.inboxRow(100, "v", "")
+	h.deliver(e, in)
+	h.submit(e, id, cmdReq(auction.CmdQueueSplit, auction.SplitBid{BidID: in.InboxID, Parts: []auction.SplitPart{{LotID: a, Amount: 40}, {LotID: b, Amount: 60}}}))
+	h.submit(e, id, cmdReq(auction.CmdLotSetAmount, map[string]any{"lotId": b, "amount": 10}))
+	before := h.state(e, id).Seq
+	res, err := e.SubmitIntegration(ctx, h.user, conn, auction.CanceledOnTwitchCommand(in.InboxID))
+	if !errors.Is(err, ErrStillCounted) || res.FirstSeq != before+1 || res.Seq != before+1 {
+		t.Fatalf("partial cancel: %+v, %v (seq before %d)", res, err, before)
+	}
+	var stored int
+	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM auction_events WHERE auction_id = $1 AND seq = $2 AND type = 'PaidBidsRemoved'`, id, res.FirstSeq).Scan(&stored); err != nil || stored != 1 {
+		t.Fatalf("the partial removal is not committed: %d, %v", stored, err)
+	}
+}
+
+// TestActivationReadsTheStoredIntakeRules: a freshly activated actor uses the streamer's
+// stored bids settings (default: when matches), not never.
+func TestActivationReadsTheStoredIntakeRules(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("a")
+	id := h.create(e, "Friday", "games")
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "Silksong"}))
+	h.deliver(e, h.inboxRow(100, "v", " SILKSONG "))
+	if st := h.state(e, id); len(st.Pending) != 0 || lotByName(st, "Silksong").Total != 100 {
+		t.Fatalf("default intake did not auto-add: %+v", st)
+	}
 }
 
 func TestRedemptionGroups(t *testing.T) {

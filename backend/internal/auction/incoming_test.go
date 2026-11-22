@@ -2,29 +2,71 @@ package auction
 
 import (
 	"encoding/json"
+	"flag"
 	"os"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
 
-// TestLotNameKeyVectors checks LotNameKey against the vectors the frontend's nameKey test
-// reads too (testdata/namekey.json, keys computed by JavaScript's trim + toLocaleLowerCase).
+var updateNameKeys = flag.Bool("update-namekey", false, "rewrite the keys in testdata/namekey.json from LotNameKey")
+
+// nameKeyInputs are the shared vectors (m3-design §2.1): LotNameKey defines each key, the
+// frontend's nameKey test reads the same file.
+var nameKeyInputs = []string{
+	"Silksong", "silksong", "SILKSONG", " Silksong ", "  Silksong  ", " x ", "\tSilksong\n", "\n\t x \r\n",
+	"Hollow Knight: Silksong", "hollow  knight", "  Mixed CaSe Name ",
+	"Ведьмак 3", "ВЕДЬМАК 3", " ведьмак 3 ", "Ёлки", "ЁЛКИ-ПАЛКИ", "Witcher Ведьмак", "  WITCHER ВЕДЬМАК  ",
+	"Ångström", "ÉCOLE", "Straße", "ΑΘΗΝΑ ΠΟΛΗ", "ΟΔΟΣ", "日本語のゲーム", "ゼルダの伝説",
+	"Pokémon", "POKÉMON  ", "\u00a0Non-breaking\u00a0", "\u3000Ideographic space\u3000",
+	"\u0085x", "\uFEFFx", "x\uFEFF", "İstanbul", "Çağ", "Emoji 🎮 Game", "123", "A", " ", "",
+}
+
+// TestLotNameKeyVectors checks testdata/namekey.json ([{input, key}]) against LotNameKey;
+// -update-namekey rewrites it from nameKeyInputs.
 func TestLotNameKeyVectors(t *testing.T) {
-	raw, err := os.ReadFile("testdata/namekey.json")
+	const path = "testdata/namekey.json"
+	type vector struct {
+		Input string `json:"input"`
+		Key   string `json:"key"`
+	}
+	if *updateNameKeys {
+		out := make([]vector, len(nameKeyInputs))
+		for i, in := range nameKeyInputs {
+			out[i] = vector{Input: in, Key: LotNameKey(in)}
+		}
+		raw, err := json.MarshalIndent(out, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(raw, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cases []struct{ Input, Key string }
+	var cases []vector
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases) < 20 {
-		t.Fatalf("only %d vectors, want ≥ 20", len(cases))
+	if len(cases) != len(nameKeyInputs) {
+		t.Fatalf("%s has %d vectors, nameKeyInputs %d; run go test -run TestLotNameKeyVectors -update-namekey", path, len(cases), len(nameKeyInputs))
 	}
-	for _, c := range cases {
+	for i, c := range cases {
+		if c.Input != nameKeyInputs[i] {
+			t.Fatalf("vector %d is %q, want %q; regenerate the file", i, c.Input, nameKeyInputs[i])
+		}
 		if got := LotNameKey(c.Input); got != c.Key {
 			t.Errorf("LotNameKey(%q) = %q, want %q", c.Input, got, c.Key)
+		}
+	}
+	// The cases where JavaScript's trim/toLowerCase differ are pinned here, so a change to
+	// LotNameKey that drifts towards either side is noticed.
+	for in, want := range map[string]string{"\u0085x": "x", "\uFEFFx": "x", "x\uFEFF ": "x", "İstanbul": "istanbul", "ΟΔΟΣ": "οδοσ"} {
+		if got := LotNameKey(in); got != want {
+			t.Errorf("LotNameKey(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
