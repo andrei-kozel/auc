@@ -5,8 +5,8 @@
  *   request marks the data stale, and one more request runs right after the current one. Every
  *   caller's promise settles after a request that started after its call (or after `cancel()`).
  * - `schedule()` is for messages: throttled (leading and trailing), so a burst of messages (a
- *   large settle sends one per apply round) costs a few requests, not hundreds. A message during
- *   a request waits out the throttle after it ends, so a slow server cannot turn a burst into
+ *   large settle sends one per apply round) costs a few requests, not hundreds. The throttle
+ *   counts from the end of the last request, so a slow server cannot turn a burst into
  *   back-to-back requests.
  * - `invalidate()` drops the answer of a request in flight (a write just stored newer data); its
  *   failure is dropped too, so neither `onError` nor the caller sees it.
@@ -35,7 +35,8 @@ export function createReloader<T>(
   /** A `schedule()` came during the request: one more runs after it, throttled. */
   let trailing = false
   let generation = 0
-  let lastStart = -Infinity
+  /** When the last request ended: the throttle counts from there (follow-up 14). */
+  let lastEnd = -Infinity
   let timer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
 
@@ -52,13 +53,14 @@ export function createReloader<T>(
       again = false
       failed = false
       mine = ++generation
-      lastStart = Date.now()
       try {
         const value = await fetch()
         if (mine === generation && !disposed) apply(value)
       } catch (error) {
         failed = true
         failure = error
+      } finally {
+        lastEnd = Date.now()
       }
     } while (again && !disposed)
     // An invalidated or disposed request's failure is as irrelevant as its answer.
@@ -93,7 +95,9 @@ export function createReloader<T>(
       trailing = true
       return
     }
-    const wait = lastStart + reloadThrottle.ms - Date.now()
+    // From the end, not the start: a request slower than the throttle would otherwise be
+    // followed at once by the next one, and a burst on a slow server would run back to back.
+    const wait = lastEnd + reloadThrottle.ms - Date.now()
     if (wait <= 0) {
       void load().catch(() => {})
       return
