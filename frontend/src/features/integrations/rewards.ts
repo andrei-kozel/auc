@@ -81,6 +81,18 @@ export function isColor(value: string): boolean {
   return /^#[0-9a-f]{6}$/i.test(value)
 }
 
+/**
+ * The cost of an added row: twice the largest (100 for none), at most MaxRewardCost; when that is
+ * taken too, the largest free cost below it (review L33).
+ */
+export function nextCost(rows: readonly RewardRow[]): number {
+  const costs = new Set(rows.map((r) => parseCost(r.cost) ?? 0))
+  const largest = Math.max(0, ...costs)
+  let next = largest > 0 ? Math.min(largest * 2, MaxRewardCost) : 100
+  while (costs.has(next) && next > 1) next -= 1
+  return next
+}
+
 let nextKey = 1
 export function newRow(cost = '', color = defaultRewardColor): RewardRow {
   return { key: nextKey++, cost, color }
