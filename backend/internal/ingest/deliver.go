@@ -424,35 +424,31 @@ func (s *Service) cancelBid(ctx context.Context, inboxID string) error {
 	if s.engine == nil {
 		return errors.New("ingest: no engine in this process")
 	}
-	var streamerID, connectionID, auctionID string
+	var streamerID, connectionID string
 	var live bool
 	err := s.opts.Pool.QueryRow(ctx, `
-		SELECT i.streamer_id::text, coalesce(i.connection_id::text, ''), coalesce(i.auction_id::text, ''),
-		       coalesce(a.status = 'live', false)
+		SELECT i.streamer_id::text, coalesce(i.connection_id::text, ''), coalesce(a.status = 'live', false)
 		  FROM inbox i LEFT JOIN auctions a ON a.id = i.auction_id
-		 WHERE i.id = $1 AND i.state = 'delivered'`, inboxID).Scan(&streamerID, &connectionID, &auctionID, &live)
+		 WHERE i.id = $1 AND i.state = 'delivered'`, inboxID).Scan(&streamerID, &connectionID, &live)
 	if db.IsNoRows(err) || (err == nil && !live) {
 		return nil // not delivered, or the auction has ended: ended auctions are not changed
 	}
 	if err != nil {
 		return fmt.Errorf("ingest: cancel: load: %w", err)
 	}
-	if _, err := s.engine.SubmitIntegration(ctx, streamerID, connectionID, auction.CanceledOnTwitchCommand(inboxID)); err != nil {
-		var de *auction.Error
-		if errors.As(err, &de) && de.Code == auction.CodeEnded {
-			return nil
-		}
-		return err
-	}
-	groups, _, err := s.engine.RedemptionGroups(ctx, streamerID, auctionID)
-	if err != nil {
-		return err
-	}
-	if _, still := groups[inboxID]; still {
+	_, err = s.engine.SubmitIntegration(ctx, streamerID, connectionID, auction.CanceledOnTwitchCommand(inboxID))
+	var de *auction.Error
+	switch {
+	case errors.Is(err, engine.ErrStillCounted):
+		// The removable parts are out; the rest stays (a negative manual correction).
 		if _, err := s.opts.Pool.Exec(ctx, `UPDATE inbox SET status_error = 'still_counted' WHERE id = $1`, inboxID); err != nil {
 			return fmt.Errorf("ingest: cancel: mark still counted: %w", err)
 		}
 		s.changed(streamerID)
+	case errors.As(err, &de) && de.Code == auction.CodeEnded:
+		// Ended meanwhile: ended auctions are not changed.
+	case err != nil:
+		return err
 	}
 	return nil
 }
