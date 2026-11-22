@@ -495,42 +495,64 @@ Login scopes stay `openid` only. Connect asks for `channel:read:redemptions chan
    `"auc/connect-state/v1:twitch:" + userID`, 10 min, `{state, verifier, returnTo, exp}`; 302 to
    `{TWITCH_ISSUER}/authorize?response_type=code&client_id&redirect_uri={PUBLIC_BASE_URL}/api/v1/integrations/twitch/callback&scope=…&state&force_verify=true`
    (+ PKCE when `TWITCH_PKCE`).
-2. `GET /api/v1/integrations/twitch/callback`: clear cookie; `error=access_denied` → `twitch_error=cancelled`;
-   state must match and the cookie must open with **this session's** user id; exchange the code
+2. `GET /api/v1/integrations/twitch/callback`: the cookie must open with **this session's** user
+   id and `state` must match — checked first, also for `?error=` (a forged link neither shows
+   "cancelled" nor clears the cookie); then clear the cookie; `error=access_denied` →
+   `twitch_error=cancelled`; exchange the code
    (`{issuer}/token`, `client_secret_post`); `GET {issuer}/validate`.
-3. Checks (decided, §11): `validate.user_id` equals the user's Twitch login id (`user_logins`), else
+3. Checks (decided, §11): `validate.user_id` is one of the user's Twitch logins (`user_logins`), else
    `wrong_account`; both scopes granted, else `missing_scopes`; Affiliate/Partner:
    `GET /helix/channel_points/custom_rewards?broadcaster_id=…` → 403 means not Affiliate →
-   `not_affiliate`. On any failed check **nothing is stored** and the token is revoked.
+   `not_affiliate`. On any failed check **nothing is stored** and the new grant is revoked —
+   except while the streamer already has a connection to that channel: whether revoking one
+   grant can reach the user's other grant of our client is undocumented, so a working
+   connection is never risked (the refused grant expires unused). For the same reason a
+   reconnect does not revoke the grant it replaces. Connecting a different channel (a user
+   with several Twitch logins) first cleans the old channel up on Twitch as §5.7 does.
 4. One transaction: upsert `integration_connections` (status `reconnecting`, tokens sealed with AAD
    `"auc/integration-token/v1:" + id + ":access"|":refresh"`, default `config` §5.4 on first
-   connect) + River `twitch.setup{connectionId}`. Plan gate: none in M3 (Free includes channel
+   connect; `INSERT … ON CONFLICT DO NOTHING`, then update, so two tabs end with one row) + River
+   `twitch.setup{connectionId, backfill}` (always with backfill: rewards left on Twitch by an
+   earlier connection are adopted by title, and their open redemptions must come in). Plan gate: none in M3 (Free includes channel
    points); M9-04 adds the check inside this transaction.
 5. 303 to `returnTo` with `?twitch=connected` or `?twitch_error=<code>`. Codes are never Twitch's
    raw text. Never log codes, tokens or the query string.
 
 `twitch.setup`: ensure the four subscriptions (§5.3), sync rewards (§5.4), apply binding (§5.5),
 then status `active` (or `paused` if `listening=false`). Idempotent; rerun by "Check again".
+Failed subscriptions created before the job are recreated; one that fails during the job, or
+verification still pending 2 min after the job was created, ends it with `error`
+`callback_unreachable` (River snoozes do not count attempts, so a snooze loop must end by
+itself). Reconcile retries `callback_unreachable` hourly, other errors every pass, and never
+moves `error` back to `reconnecting` by itself; "Check again" does, and retries at once.
 
 ### 5.3 Tokens, subscriptions, status
 
-- **User token:** `tokens.Get(ctx, connID)`: valid for > 5 min → use; else in a transaction
-  `SELECT … FOR UPDATE` the row, re-check, refresh at `{issuer}/token`, store the new pair
-  (refresh tokens may rotate), commit. One refresh per connection at a time across instances.
+- **User token:** `tokens.Get(ctx, connID)`: valid for > 5 min → use; else take the session
+  advisory lock `auc/twitch-token:<id>` (no transaction or row lock across the Twitch call),
+  re-read, refresh at `{issuer}/token`, store the new pair with `WHERE refresh_token = <the one
+  refreshed>` (a reconnect's newer grant is never overwritten). The call and the write run on a
+  context detached from the caller's: a rotated pair is stored even if the caller gives up. One
+  refresh per connection at a time across instances; a waiter holds a pooled connection idle
+  (≤ 15 s).
   Proactive refresh: the hourly `twitch.validate` refreshes a token with < 75 min left (the issue
   time is not stored, so not "80 % of `expires_in`"); together with the 5-min rule on use a
-  token never runs out. On Helix 401 refresh once and retry. Refresh 400/401 → tokens NULL,
-  status `needs_reauth`, `error_code token_revoked`.
+  token never runs out. On Helix 401 refresh once and retry. Only a refresh answered 400
+  "Invalid refresh token" (or `invalid_grant`) → tokens NULL (guarded the same way), status
+  `needs_reauth`, `error_code token_revoked`; any other 4xx is our misconfiguration and is
+  retried, never a reason to drop every streamer's grant.
 - **App token:** in memory per process (single-flight), refreshed before expiry or on 401.
 - **Hourly validation:** periodic `twitch.validate` (1 h) validates the app token and every
-  connection with tokens (spread over the hour); 401 → refresh → `needs_reauth` on failure.
+  connection with tokens (≤ 100 ms apart, within the 5-min job timeout); 401 → refresh →
+  `needs_reauth` on failure.
 - **Subscriptions per connection** (v1, condition `{broadcaster_user_id}`, webhook transport with
   `TWITCH_EVENTSUB_CALLBACK_URL` and the first secret): `…custom_reward_redemption.add`,
   `…custom_reward_redemption.update`, `…custom_reward.update`, `…custom_reward.remove`. App-wide,
   once: `user.authorization.revoke {client_id}` (periodic `twitch.app_setup`, run on start). 202 →
   row `webhook_callback_verification_pending`; the challenge marks it `enabled`. 409 → adopt the
   existing subscription: its id from `message` if it holds one (not documented, not relied on),
-  else found by listing `type` and matching condition and callback.
+  else found by listing `type` and matching condition and callback (not found → retry shortly).
+  4 per connected streamer, all free (`capacity.md` updated).
 - **Secret rotation** (`TWITCH_EVENTSUB_SECRET`: prepend the new secret, wait, drop the old one).
   Twitch never returns a subscription's secret, so the callback we register is
   `TWITCH_EVENTSUB_CALLBACK_URL?k=<key id>`, the key id being 8 hex digits of
@@ -542,7 +564,8 @@ then status `active` (or `paused` if `listening=false`). Idempotent; rerun by "C
   `auc_twitch_stale_subscriptions`. **Drop the old secret only when that gauge is 0** (about one
   reconcile period after the deploy). Subscriptions on another deployment's callback (same client
   id) are never touched. Twitch accepting a query string in the callback is assumed, not yet
-  checked against real Twitch. 4 per connected streamer, all free (`capacity.md` updated).
+  checked against real Twitch. Two deployments may share a client id (each touches only its own
+  callback), but one per client id is the supported setup.
 - **Revocation** (message or reconcile): `authorization_revoked`/`user_removed` and
   `user.authorization.revoke` → tokens NULL, `needs_reauth`; `notification_failures_exceeded`/
   `version_removed`/`webhook_callback_verification_failed` → `reconnecting`, resubscribe, then
@@ -550,7 +573,12 @@ then status `active` (or `paused` if `listening=false`). Idempotent; rerun by "C
   pages) for each of our rewards → B's `ingest.Insert` (idempotent; a backfilled redemption is
   routed like any other, so with no live auction it is refunded).
 - **Reconcile** (periodic `twitch.reconcile`, 10 min): list app subscriptions with
-  `status=` each non-enabled status, act as above; retry `reconnecting` connections; compare
+  `status=` each non-enabled status and act only on ours known in `twitch_subscriptions` (a
+  stale entry listed after a reconnect must not touch the new grant): verification failed →
+  `error/callback_unreachable`; `authorization_revoked`/`user_removed` → validate the current
+  token (not Twitch's list) — a dead grant then becomes `needs_reauth`; the rest as above. Ours
+  are deleted at Twitch, others' never. Reset a stale `open` (no live auction) only on rows
+  unchanged since found; retry `reconnecting` connections; compare
   `GET custom_rewards?only_manageable_rewards=true` with our rows (§5.4). A connection
   `reconnecting` for more than 10 min → `error` with `twitch_unavailable` (still retried).
 - **Status** (stored; `version` +1 and WS `integrations` on every change):
@@ -584,8 +612,17 @@ remove → respond with every row's state. Budget 15 s; rows not reached stay `p
 `twitch.rewards.apply` job finishes them.
 
 **Removing a reward** with open (UNFULFILLED, unsettled) redemptions would let Twitch auto-accept
-them, so it is disabled (`is_enabled=false`), marked `retiring`, and deleted by
-`twitch.rewards.apply` once `ingest.OpenCount(conn, rewardID) == 0`.
+them, so it is disabled (`is_enabled=false`), marked `retiring`, and deleted by a full
+`twitch.rewards.apply` (a save, reconcile) only when **both** `ingest.OpenCount(conn, rewardID)
+== 0` **and** Twitch lists no UNFULFILLED redemption of it (`GET …/redemptions?status=UNFULFILLED`):
+our inbox alone misses redemptions whose webhook never arrived. Ones Twitch lists are ingested
+(`Ingest.Insert`, then delivered or refunded like any other) and the reward stays retiring.
+
+**Budget:** the synchronous part of `PUT /rewards` is 9 s including the lock wait (the server's
+write timeout is 15 s); rows not reached are answered `pending` and a full `twitch.rewards.apply`
+finishes them. **Binding first:** every reward on Twitch follows §5.5 whatever its state — a
+reward whose last full update was refused (e.g. AutoMod on the prompt, a title collision) gets a
+flags-only PATCH.
 
 **Twitch-side changes:** `reward.update` adopts title/cost/colour/flags into the row (Twitch wins;
 the next save re-titles it); `reward.remove` → `missing` ("deleted on Twitch — Save to recreate").
@@ -623,9 +660,13 @@ Metrics: `auc_twitch_requests_total{endpoint, class}`, `auc_twitch_token_refresh
 ### 5.7 Disconnect
 
 `DELETE /api/v1/integrations/twitch`: unsettled redemptions (open in ended auctions, or in the live
-auction) > 0 and no `?force=true` → 409 `unsettled_redemptions` with `count`. Otherwise: delete our
-EventSub subscriptions; delete rewards without open redemptions, disable the rest; revoke both
-tokens (best effort); delete the row (inbox rows keep `connection_id NULL`). Subscriptions that
+auction) > 0 and no `?force=true` → 409 `unsettled_redemptions` with `count`. Otherwise, under the
+connection lock (busy for 5 s → 503 `busy`, nothing changed), in this order: hide every reward
+(`is_enabled=false`), so none can be redeemed unseen; delete our EventSub subscriptions; delete
+the rewards that neither our inbox nor Twitch shows with an UNFULFILLED redemption (the rest stay
+hidden — deleting them would fulfil those redemptions); revoke both tokens (best effort); delete
+the row (inbox rows keep `connection_id NULL`), still under the lock so no queued job runs
+against a half-removed connection. Subscriptions that
 could not be deleted are left to a `twitch.cleanup{subscriptionIds}` job (ids only, app token).
 Rewards cannot be cleaned up later (the user token is revoked): any left on Twitch (disabled with
 open redemptions, or Twitch down) are ours and manageable, so the next connect adopts them by
