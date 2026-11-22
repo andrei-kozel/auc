@@ -821,7 +821,11 @@ failure and is never retried. A `pending` row →
 **On the board** every removal of paid bids (`queue.delete`, `bid.remove`, `lot.delete`,
 `lots.clear`, `lots.replace{replace}` with `paidBids`) goes through the normal commands endpoint
 (§2.2); the commit sets `status_wanted` (`canceled` or `fulfilled`) and `OnRedemptions` enqueues
-`redemptions.apply`.
+`redemptions.apply`. When one commit batch holds two requests for the same row (a board removal and
+a redemptions-page refund racing), the first in batch order wins and the later one is reported
+`in_progress` (review M3R H1). A settle that reaches the wanted status clears a `still_counted`
+mark on the row (L2). The periodic sweep skips connections without tokens and marks their rows
+`needs_reauth` instead of retrying them every minute (M7).
 
 **Redemptions page:** `POST /api/v1/redemptions/actions {action, ids}` (1..500 inbox ids of the
 user's streamer):

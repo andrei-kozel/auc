@@ -105,11 +105,13 @@ const unsettledCount = ref<number | null>(null)
  */
 const ended = ref(0)
 const inLive = ref(0)
+const inProgress = ref(0)
 
 function askDisconnect() {
   unsettledCount.value = null
   ended.value = 0
   inLive.value = 0
+  inProgress.value = 0
   disconnectOpen.value = true
 }
 
@@ -131,6 +133,7 @@ async function disconnect(force: boolean) {
       // A server without the split: only the ended auctions' number is known (no live line).
       ended.value = error.ended ?? Math.min(count, store.unsettled)
       inLive.value = error.live ?? 0
+      inProgress.value = error.inProgress ?? 0
       unsettledCount.value = count
       return
     }
@@ -272,6 +275,13 @@ async function disconnect(force: boolean) {
           data-test="twitch-disconnect-live"
         >
           {{ t('integrations.disconnectLive', { n: fmt.num(inLive) }, inLive) }}
+        </p>
+        <p
+          v-if="unsettledCount !== null && inProgress > 0"
+          class="a-num"
+          data-test="twitch-disconnect-in-progress"
+        >
+          {{ t('integrations.disconnectInProgress', { n: fmt.num(inProgress) }, inProgress) }}
         </p>
         <div class="twitch-card__confirm-actions">
           <AButton variant="ghost" :disabled="disconnecting" @click="disconnectOpen = false">

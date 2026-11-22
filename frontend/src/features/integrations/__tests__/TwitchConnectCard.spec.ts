@@ -208,6 +208,9 @@ describe('TwitchConnectCard (M3-01, M3-07)', () => {
       '3 redemptions are still open.',
     )
     expect(page().find('[data-test="twitch-disconnect-live"]').exists()).toBe(false)
+    expect(page().get('[data-test="twitch-disconnect-in-progress"]').text()).toBe(
+      '2 of them are being refunded or accepted on Twitch right now.',
+    )
     expect(page().find('[data-test="twitch-open-board"]').exists()).toBe(false)
     // The count was refreshed: the ended auction's one is offered on the redemptions page.
     expect(page().find('[data-test="twitch-settle-first"]').exists()).toBe(true)

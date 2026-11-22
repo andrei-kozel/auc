@@ -934,6 +934,8 @@ const en = {
     settleFirst: 'Settle them first',
     disconnectLive:
       '{n} of them is a bid in the live auction: remove it on the board (refund or remove without refund), or end the auction and settle. | {n} of them are bids in the live auction: remove them on the board (refund or remove without refund), or end the auction and settle.',
+    disconnectInProgress:
+      '{n} of them is being refunded or accepted on Twitch right now. | {n} of them are being refunded or accepted on Twitch right now.',
     openBoard: 'Open the board',
     disconnected: 'Twitch channel points disconnected.',
     cancel: 'Cancel',
