@@ -90,10 +90,20 @@ export interface RenameLot {
   name: string;
 }
 /**
- * DeleteLot removes a lot; its paid bids and queue entries go back to the pending queue.
+ * PaidChoice says what happens to paid bids a command takes out of the auction (m3-design
+ * §2.2): refund them, or remove them without a refund (the payments are accepted). A command
+ * that would remove paid bids without it is refused with paid_choice_required.
+ */
+export type PaidChoice = string;
+export const PaidRefund: PaidChoice = "refund"; // points returned: redemptions canceled at the provider
+export const PaidAccept: PaidChoice = "accept"; // "remove without refund": points stay spent, redemptions fulfilled
+/**
+ * DeleteLot removes a lot; its queue entries go back to the pending queue, other manual bids
+ * are discarded, and its paid bids (whole redemptions) leave as PaidBids says.
  */
 export interface DeleteLot {
   lotId: string;
+  paidBids?: PaidChoice;
 }
 /**
  * AddCost places a manual bid on a lot ("Add Cost").
@@ -131,9 +141,11 @@ export interface MergeLots {
   sourceLotIds: string[];
 }
 /**
- * ClearLots removes every lot ("clear all"); queue bids go back to the queue.
+ * ClearLots removes every lot ("clear all"); queue entries go back to the queue, paid bids
+ * leave as PaidBids says.
  */
 export interface ClearLots {
+  paidBids?: PaidChoice;
 }
 /**
  * ReplaceLots loads a saved or imported lot table, replacing the current one or appending.
@@ -143,13 +155,16 @@ export interface ReplaceLots {
   reason: 'load' | 'import';
   sourceName?: string;
   lots: SavedLot[];
+  paidBids?: PaidChoice; // mode replace: what happens to paid bids
 }
 /**
- * RemoveBid deletes one bid record from a lot.
+ * RemoveBid deletes one bid record from a lot; a paid bid leaves with all parts of its
+ * redemption, as PaidBids says.
  */
 export interface RemoveBid {
   lotId: string;
   bidId: string;
+  paidBids?: PaidChoice;
 }
 /**
  * AddPendingBid adds a manual entry to the pending queue.
@@ -181,10 +196,11 @@ export interface SplitBid {
   parts: SplitPart[];
 }
 /**
- * DeletePendingBid removes a bid from the pending queue.
+ * DeletePendingBid removes a bid from the pending queue; a paid bid leaves as PaidBids says.
  */
 export interface DeletePendingBid {
   bidId: string;
+  paidBids?: PaidChoice;
 }
 /**
  * StartTimer starts or resumes the timer.
