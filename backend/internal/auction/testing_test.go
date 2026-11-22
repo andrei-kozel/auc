@@ -30,6 +30,10 @@ type harness struct {
 	// through the production sampler (RandomFrom over ChaCha8).
 	wheel  WheelRules
 	random func(n int64) (int64, error)
+	// intake is the streamer's auto-add rules for receiveBid (M3).
+	intake IntakeRules
+	// redemptions collects Decision.Redemptions of every applied command.
+	redemptions []RedemptionRequest
 }
 
 // seededRandom is the production sampler over a deterministic ChaCha8 stream.
@@ -63,6 +67,7 @@ func (h *harness) ctx(actor Actor) DecideContext {
 		Entitlements:       h.ent,
 		Rules:              h.rules,
 		Wheel:              h.wheel,
+		Intake:             h.intake,
 		Random:             h.random,
 		ActorParticipantID: pid,
 		Log:                h.log,
@@ -106,6 +111,7 @@ func (h *harness) try(actor Actor, cmd Command) ([]Event, error) {
 		return nil, err
 	}
 	h.texts = append(h.texts, d.Texts...)
+	h.redemptions = append(h.redemptions, d.Redemptions...)
 	if d.Autosave != nil {
 		h.saves = append(h.saves, d.Autosave)
 	}
@@ -134,14 +140,19 @@ func (h *harness) applyAll(events []Event) {
 		if err := checkTouches(h.state, next, e); err != nil {
 			h.t.Fatalf("touches incomplete (seq %d): %v", e.Seq, err)
 		}
-		if limit := h.ent.maxBids(); next.BidCount > limit {
-			h.t.Fatalf("bid cap broken after %s: %d > %d", e.Type, next.BidCount, limit)
-		}
-		if limit := h.ent.maxLots(); len(next.Lots) > limit {
-			h.t.Fatalf("lot cap broken after %s: %d > %d", e.Type, len(next.Lots), limit)
-		}
 		h.state = next
 		h.log = append(h.log, e)
+	}
+	// Caps hold after every command; a command may pass through a state above one between
+	// its events (an undo, a lots.replace whose paid bids leave last).
+	if len(events) == 0 {
+		return
+	}
+	if limit := h.ent.maxBids(); h.state.BidCount > limit {
+		h.t.Fatalf("bid cap broken after %s: %d > %d", events[len(events)-1].Type, h.state.BidCount, limit)
+	}
+	if limit := h.ent.maxLots(); len(h.state.Lots) > limit {
+		h.t.Fatalf("lot cap broken after %s: %d > %d", events[len(events)-1].Type, len(h.state.Lots), limit)
 	}
 }
 

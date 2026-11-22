@@ -171,6 +171,9 @@ func autoExtend(before Auction, cmd Command, events []Event, ctx DecideContext) 
 		return Event{}, false
 	}
 
+	if slices.ContainsFunc(events, func(e Event) bool { return e.Type == EventPaidBidsRemoved }) {
+		return Event{}, false // removing paid bids never extends (m3-design §2.2)
+	}
 	var ext int64
 	switch cmd.(type) {
 	case AddLot, CreateLotFromBid:
@@ -179,6 +182,11 @@ func autoExtend(before Auction, cmd Command, events []Event, ctx DecideContext) 
 		}
 	case AddPendingBid:
 		ext = max(ext, r.ExtendOnBidMs)
+	case receiveBid:
+		ext = max(ext, r.ExtendOnBidMs)
+		if addsLot(events) {
+			ext = max(ext, r.ExtendOnNewLotMs)
+		}
 	}
 	if r.ExtendOnLeaderChangeMs > ext && mayChangeLeader(cmd) && leaderChanged(before, events) {
 		ext = r.ExtendOnLeaderChangeMs
@@ -211,7 +219,7 @@ func addsLot(events []Event) bool {
 func mayChangeLeader(cmd Command) bool {
 	switch cmd.(type) {
 	case AddLot, DeleteLot, AddCost, SetLotAmount, RemoveBid, PlacePendingBid, CreateLotFromBid,
-		SplitBid, MergeLots, LockLot:
+		SplitBid, MergeLots, LockLot, receiveBid:
 		return true
 	}
 	return false

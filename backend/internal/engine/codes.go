@@ -71,6 +71,8 @@ func ErrorCode(err error) string {
 		return dto.CodeSpinStale
 	case auction.CodeTimerRunning:
 		return dto.CodeTimerRunning
+	case auction.CodePaidChoiceRequired:
+		return dto.CodePaidChoiceRequired
 	}
 	return dto.CodeInternal
 }
@@ -92,7 +94,7 @@ func ErrorResponse(err error) (int, dto.ErrorBody) {
 		// Domain messages name ids and rules only, never personal data or internals.
 		body.Message = de.Msg
 		body.Limit = de.Limit
-		if de.Code == auction.CodeQueueNotEmpty {
+		if de.Code == auction.CodeQueueNotEmpty || de.Code == auction.CodePaidChoiceRequired {
 			n := de.Count
 			body.Count = &n
 		}
@@ -111,7 +113,7 @@ func ErrorResponse(err error) (int, dto.ErrorBody) {
 	case dto.CodeForbidden, dto.CodeHandleRequired:
 		status = http.StatusForbidden
 	case dto.CodeNotFound, dto.CodeLimit, dto.CodeEnded, dto.CodeNotInvertible, dto.CodeLiveAuctionExists, dto.CodeQueueNotEmpty,
-		dto.CodeWheelEmpty, dto.CodeSpinInProgress, dto.CodeSpinStale, dto.CodeTimerRunning:
+		dto.CodeWheelEmpty, dto.CodeSpinInProgress, dto.CodeSpinStale, dto.CodeTimerRunning, dto.CodePaidChoiceRequired:
 		status = http.StatusConflict
 	case dto.CodeConflict:
 		status = http.StatusConflict
