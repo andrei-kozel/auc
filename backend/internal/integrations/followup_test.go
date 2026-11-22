@@ -210,3 +210,47 @@ func TestCallbackOutlivesTheWriteTimeout(t *testing.T) {
 		t.Fatalf("%d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }
+
+// deleteOnPatch deletes the patched reward on the fake just before the PATCH reaches it (the
+// streamer deleted it on Twitch after our listing): Twitch answers 404.
+type deleteOnPatch struct {
+	fake *twitchtest.Fake
+	id   string
+}
+
+func (d deleteOnPatch) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodPatch && r.URL.Query().Get("id") == d.id {
+		_ = d.fake.DeleteReward(d.id)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Follow-up 15: on a full channel, a saved reward that a PATCH finds deleted frees its slot,
+// so it is created again in the same pass instead of failing with the limit.
+func TestRewardDeletedDuringSaveFreesItsSlot(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	for i := len(e.fake.Rewards(twitchtest.DefaultUserID)); i < twitchLimit; i++ {
+		if _, err := e.fake.CreateForeignReward(twitchtest.DefaultUserID, "Other "+itoa(i), 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r500 := e.fakeRewards()["Auction 500"]
+	// A save changed its colour: pending, so the sync PATCHes it.
+	if _, err := e.pool.Exec(e.ctx, `UPDATE twitch_rewards SET color = '#123456', state = 'pending'
+		WHERE connection_id = $1 AND twitch_reward_id = $2`, c.ID, r500.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.opts.HTTPClient = &http.Client{Transport: deleteOnPatch{fake: e.fake, id: r500.ID}}
+	svc := e.newService(e.svc.jobs)
+	if err := svc.syncRewards(e.ctx, c.ID, syncFull|syncRecreate, time.Time{}); err != nil { // the save's pass
+		t.Fatal(err)
+	}
+	got := byCost(e.getRewards().Rewards)[500]
+	if got.State != rewardOK || got.ErrorCode != "" {
+		t.Fatalf("reward 500: %s/%s", got.State, got.ErrorCode)
+	}
+	if r, ok := e.fakeRewards()["Auction 500"]; !ok || r.ID == r500.ID {
+		t.Fatal("not created again on Twitch")
+	}
+}
