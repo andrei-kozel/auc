@@ -254,3 +254,42 @@ func TestRewardDeletedDuringSaveFreesItsSlot(t *testing.T) {
 		t.Fatal("not created again on Twitch")
 	}
 }
+
+// Follow-up 7 (review M22): the 409 of a disconnect splits its count into bids of ended
+// auctions, bids in the live auction and the rest (in progress).
+func TestDisconnectRefusalSplitsTheCount(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	for _, q := range []string{
+		`INSERT INTO participants (id, streamer_id, source, source_user_key, nickname)
+			VALUES ('00000000-0000-7000-8000-0000000000a1', $1, 'twitch', 'viewer', 'viewer')`,
+		`INSERT INTO auctions (id, streamer_id, name, type, status, created_at, ended_at, end_method, final_seq) VALUES
+			('00000000-0000-7000-8000-0000000000e1', $1, 'old', 'games', 'ended', now(), now(), 'none', 1),
+			('00000000-0000-7000-8000-0000000000e2', $1, 'now', 'games', 'live', now(), NULL, NULL, NULL)`,
+	} {
+		if _, err := e.pool.Exec(e.ctx, q, e.userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(n int, state, auction, wanted string) {
+		for range n {
+			if _, err := e.pool.Exec(e.ctx, `INSERT INTO inbox (id, streamer_id, connection_id, source, external_id,
+				participant_id, amount, received_at, state, auction_id, consumed_seq, status_wanted)
+				VALUES (gen_random_uuid(), $1, $2, 'twitch', gen_random_uuid()::text, '00000000-0000-7000-8000-0000000000a1',
+				100, now(), $3, NULLIF($4, '')::uuid, CASE WHEN $3 = 'delivered' THEN 1 END, NULLIF($5, ''))`,
+				e.userID, c.ID, state, auction, wanted); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add(3, "delivered", "00000000-0000-7000-8000-0000000000e1", "")         // ended: to settle
+	add(2, "delivered", "00000000-0000-7000-8000-0000000000e2", "")         // live auction
+	add(1, "delivered", "00000000-0000-7000-8000-0000000000e1", "canceled") // refund being applied
+	add(1, "pending", "", "")                                               // not delivered yet
+	e.ingest.setOpen("", 7)
+	_, err := e.svc.Disconnect(e.ctx, e.userID, false)
+	var open *errUnsettled
+	if !errors.As(err, &open) || open.n != 7 || open.ended != 3 || open.live != 2 || open.inProgress != 2 {
+		t.Fatalf("%v %+v", err, open)
+	}
+}

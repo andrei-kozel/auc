@@ -31,7 +31,7 @@ func (s *Service) Disconnect(ctx context.Context, streamerID string, force bool)
 			return 0, err
 		}
 		if n > 0 {
-			return n, &errUnsettled{n: n}
+			return n, s.unsettledSplit(ctx, c.ID, n)
 		}
 	}
 	var version int
@@ -75,6 +75,26 @@ func (s *Service) Disconnect(ctx context.Context, streamerID string, force bool)
 	s.opts.Logger.InfoContext(ctx, "twitch disconnected", "connection_id", c.ID, "forced", force)
 	s.notify(streamerID, version+1)
 	return 0, nil
+}
+
+// unsettledSplit splits the n open redemptions that refuse a disconnect (review M22): those
+// delivered to an ended auction with nothing requested (what the redemptions page settles),
+// those in the live auction, and the rest, in progress. The rest is n minus the first two, so
+// the three always add up to n. If the split cannot be read, all n count as in progress.
+func (s *Service) unsettledSplit(ctx context.Context, connID string, n int) *errUnsettled {
+	out := &errUnsettled{n: n}
+	err := s.opts.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE a.status = 'ended'), count(*) FILTER (WHERE a.status = 'live')
+		FROM inbox i JOIN auctions a ON a.id = i.auction_id
+		WHERE i.connection_id = $1 AND i.state = 'delivered' AND i.redemption_status = 'unfulfilled'
+		  AND i.status_wanted IS NULL`, connID).Scan(&out.ended, &out.live)
+	if err != nil {
+		s.opts.Logger.WarnContext(ctx, "integrations: unsettled split", "err", err)
+		out.ended, out.live = 0, 0
+	}
+	out.ended = min(out.ended, n)
+	out.live = min(out.live, n-out.ended)
+	out.inProgress = n - out.ended - out.live
+	return out
 }
 
 // errBusy: the connection is being set up or synced; try again in a few seconds.
