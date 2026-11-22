@@ -1,6 +1,9 @@
 package engine
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 // notifier calls OnAuctionOpen and OnRedemptions off the actors' goroutines (m3-design §4.1):
 // actors record what happened and return at once; one goroutine makes the calls in order.
@@ -39,6 +42,10 @@ func (n *notifier) open(streamerID, auctionID string, open bool) {
 		return
 	}
 	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		return
+	}
 	if _, pending := n.opens[streamerID]; !pending && !n.reds[streamerID] {
 		n.order = append(n.order, streamerID)
 	}
@@ -52,6 +59,10 @@ func (n *notifier) redemptions(streamerID string) {
 		return
 	}
 	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		return
+	}
 	if _, pending := n.opens[streamerID]; !pending && !n.reds[streamerID] {
 		n.order = append(n.order, streamerID)
 	}
@@ -67,17 +78,24 @@ func (n *notifier) poke() {
 	}
 }
 
-// close tells what is still pending, then stops the goroutine.
-func (n *notifier) close() {
+// close tells what is still pending, then stops the goroutine. It waits at most until ctx is
+// done: a hung hook never blocks shutdown (the goroutine then ends when the hook returns).
+// Signals after close are dropped.
+func (n *notifier) close(ctx context.Context) error {
 	n.mu.Lock()
-	if n.closed {
+	if !n.closed {
+		n.closed = true
 		n.mu.Unlock()
-		return
+		n.poke()
+	} else {
+		n.mu.Unlock()
 	}
-	n.closed = true
-	n.mu.Unlock()
-	n.poke()
-	<-n.done
+	select {
+	case <-n.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (n *notifier) run() {

@@ -362,10 +362,15 @@ DROP TABLE integration_connections;
 type DeliverOutcome string // "delivered" | "duplicate" | "limit" | "noAuction"
 type DeliverResult struct { Outcome DeliverOutcome; AuctionID string; Seq int64 }
 
-// Deliver hands one inbox row to the streamer's live auction (I1). Transient failures return
-// ErrUnavailable / ErrBusy; the caller retries.
+// Deliver hands one inbox row to the streamer's live auction (I1). noAuction only when the
+// streamer has no live auction. Every transient or internal failure (incl. attempts running out
+// while an auction is live) returns ErrUnavailable / ErrBusy, never noAuction; the caller retries.
 func (e *Engine) Deliver(ctx context.Context, streamerID, connectionID string, in auction.IncomingBid) (DeliverResult, error)
 // SubmitCommand runs an internal command as the user (permissions as Submit), idempotent by clientCmdID.
+// Ids of a RefundCommand the commit did not refund come back as *RedemptionsSkippedError{Skipped
+// []dto.RedemptionSkip} with the committed result (success with a warning, never retried):
+// not_found (not delivered to this auction), in_progress (another status already wanted, e.g. a
+// pending "remove without refund"), settled (already settled at Twitch).
 func (e *Engine) SubmitCommand(ctx context.Context, userID, auctionID, clientCmdID string, cmd auction.Command) (dto.CommandResult, error)
 // SubmitIntegration runs an internal command (twitchCanceled) as the integration actor of
 // connectionID in the streamer's live auction; no live auction → domain error ended. When records
@@ -410,12 +415,14 @@ RETURNING inbox.id;
 --   ON CONFLICT (bid_id) DO UPDATE SET auction_id = EXCLUDED.auction_id WHERE bid_texts.auction_id IS NULL
 -- Decision.Redemptions (refund → canceled, remove without refund → fulfilled): never rolls back
 UPDATE inbox SET
-       status_wanted       = CASE WHEN redemption_status = 'unfulfilled' THEN r.status ELSE status_wanted END,
-       status_error        = CASE WHEN redemption_status = 'unfulfilled' OR redemption_status = r.status
+       status_wanted       = CASE WHEN redemption_status IN ('unfulfilled','unknown') THEN r.status ELSE status_wanted END,
+       status_error        = CASE WHEN redemption_status IN ('unfulfilled','unknown') OR redemption_status = r.status
                                   THEN status_error ELSE 'settled_on_twitch' END,
-       status_requested_by = $user, status_requested_at = now()
-  FROM unnest($5::uuid[], $6::text[]) AS r(id, status)
- WHERE inbox.id = r.id AND inbox.streamer_id = $4;
+       status_requested_by = r.requested_by, status_requested_at = now()
+  FROM unnest($5::uuid[], $6::text[], $7::uuid[]) AS r(id, status, requested_by)
+ WHERE inbox.id = r.id AND inbox.streamer_id = $4 AND inbox.auction_id = $1 AND inbox.state = 'delivered'
+   AND (inbox.status_wanted IS NULL OR inbox.status_wanted = r.status)
+RETURNING inbox.id, inbox.redemption_status;
 ```
 
 - A short count on the **consume** update → `errInboxConflict`: the batch is rolled back and handled
@@ -423,10 +430,18 @@ UPDATE inbox SET
   repeated job races a consumed row; the retry finds the new state.
 - The **settle** update is not count-guarded: the bid leaves the auction even if the redemption was
   already settled on Twitch out of band (a different status → `status_error settled_on_twitch`,
-  shown on the redemptions page). A removal never gets stuck, so it can never block ending.
+  shown on the redemptions page). A removal never gets stuck, so it can never block ending. It
+  writes only rows delivered to this auction whose wanted status is unset or the same (engine
+  review M1): a refund never overrides a pending "remove without refund" (two tabs) and never
+  touches another auction's rows. `unknown` is settled like `unfulfilled` (L2). Requests not
+  applied as asked are reported to `SubmitCommand` callers (`RedemptionsSkippedError`) and
+  logged for board commands.
 - A batch with no events but `Decision.Redemptions` (`refundBids` of bids already gone) still
   commits (fencing check + the inbox update).
 - After commit: `a.inbox` updated; `OnRedemptions` if any; `OnAuctionOpen` if `open` changed.
+  Also after every reload (a commit reported as failed may have landed, incl. an end), and
+  `open=false` when an actor that was open stops ended or broken (a drained or fenced one leaves
+  it to the next owner, which tells it on activation).
 
 ### 4.4 Rules and metrics
 

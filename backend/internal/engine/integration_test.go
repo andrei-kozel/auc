@@ -323,8 +323,10 @@ func TestRefundAndRemovalSettleRedemptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := e.SubmitCommand(ctx, h.user, id, "refund-1", auction.RefundCommand([]string{b.InboxID, c.InboxID})); err != nil {
-		t.Fatal(err)
+	_, err = e.SubmitCommand(ctx, h.user, id, "refund-1", auction.RefundCommand([]string{b.InboxID, c.InboxID}))
+	var skipped *RedemptionsSkippedError
+	if !errors.As(err, &skipped) || len(skipped.Skipped) != 1 || skipped.Skipped[0] != (dto.RedemptionSkip{ID: b.InboxID, Reason: dto.SkipSettled}) {
+		t.Fatalf("refund of a settled row: err = %v, want it skipped as settled", err)
 	}
 	if row := h.inbox(b.InboxID); row.Wanted != nil || str(row.StatusError) != "settled_on_twitch" {
 		t.Fatalf("settled-on-twitch row = %+v", row)

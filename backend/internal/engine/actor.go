@@ -35,6 +35,9 @@ type envelope struct {
 	// post runs on the state after the command's events (in the actor goroutine); its error
 	// is the answer once the batch is committed (SubmitIntegration's ErrStillCounted).
 	post func(*auction.Auction) error
+	// reportSkipped: answer redemption requests the commit did not apply as asked with a
+	// RedemptionsSkippedError (SubmitCommand); other commands only log them.
+	reportSkipped bool
 
 	res      reply // filled while the batch runs
 	postErr  error // post's answer, given once the batch is committed
@@ -407,6 +410,12 @@ func (a *actor) pruneSubs() {
 func (a *actor) exit() {
 	a.exiting.Store(true)
 	a.timer.Stop()
+	if (a.stop == stopEnded || a.stop == stopBroken) && a.open {
+		// Nobody serves the auction any more (or it ended): close the reward binding. A
+		// drained or fenced actor leaves it as is; the next owner tells it on activation.
+		a.open = false
+		a.e.notify.open(a.streamerID, a.id, false)
+	}
 	switch a.stop {
 	case stopDrain, stopIdle:
 		if !a.dirty && a.state.Seq > a.lastSnapshotSeq.Load() {
@@ -642,7 +651,7 @@ fill:
 			inboxInBatch[env.inboxID] = d.Events[0].Seq
 		}
 		for _, r := range d.Redemptions {
-			settle = append(settle, redemptionWrite{InboxID: r.InboxID, Status: r.Status, UserID: env.userID})
+			settle = append(settle, redemptionWrite{InboxID: r.InboxID, Status: r.Status, UserID: env.userID, env: env})
 		}
 		env.res = reply{res: dto.CommandResult{Seq: a.state.Seq}}
 		if len(d.Events) > 0 {
@@ -665,6 +674,7 @@ fill:
 		cb := commitBatch{
 			AuctionID: a.id, StreamerID: a.streamerID, Instance: e.opts.InstanceID, Epoch: a.epoch,
 			Events: stored, Texts: texts, Consumed: consumed, Redemptions: settle,
+			Result: &commitResult{},
 		}
 		if after := auction.SummaryOf(a.state); !after.Equal(summaryBefore) {
 			cb.Summary = &after
@@ -716,6 +726,7 @@ fill:
 		}
 		if len(settle) > 0 {
 			e.notify.redemptions(a.streamerID)
+			a.reportSkipped(settle, cb.Result.Skipped)
 		}
 		for i, se := range stored {
 			if se.Event.Type == auction.EventWheelSpun {
@@ -761,6 +772,29 @@ fill:
 	a.maybeSnapshot()
 }
 
+// reportSkipped hands each command the redemption requests the commit did not apply as
+// asked: SubmitCommand answers them (success with a warning), other commands log them.
+func (a *actor) reportSkipped(settle []redemptionWrite, skipped map[string]string) {
+	if len(skipped) == 0 {
+		return
+	}
+	byEnv := map[*envelope][]dto.RedemptionSkip{}
+	for _, r := range settle {
+		if reason, ok := skipped[r.InboxID]; ok {
+			byEnv[r.env] = append(byEnv[r.env], dto.RedemptionSkip{ID: r.InboxID, Reason: reason})
+		}
+	}
+	for env, list := range byEnv {
+		if env.reportSkipped {
+			if env.postErr == nil {
+				env.postErr = &RedemptionsSkippedError{Skipped: list}
+			}
+			continue
+		}
+		a.e.logger.Warn("engine: redemption statuses not applied as asked", "auction", a.id, "count", len(list))
+	}
+}
+
 // signalOpen tells OnAuctionOpen whether the auction is open for redemptions (live with a
 // running timer) when that changed since the last call, or always with force (activation).
 func (a *actor) signalOpen(force bool) {
@@ -784,6 +818,7 @@ func (a *actor) reload() bool {
 		a.e.logger.Warn("engine: the auction ended in a commit reported as failed", "auction", a.id)
 		a.resyncSubscribers()
 		a.e.auctionChanged(a.streamerID, a.id, auction.StatusEnded)
+		a.signalOpen(false) // closed: the reward binding must not stay open after the end
 		a.stop = stopEnded
 		return false
 	}
@@ -792,6 +827,9 @@ func (a *actor) reload() bool {
 		return false
 	}
 	a.armTimer()
+	// A commit reported as failed may have landed (a lost acknowledgement): tell the reward
+	// binding the state as reloaded, not as last told.
+	a.signalOpen(false)
 	return true
 }
 

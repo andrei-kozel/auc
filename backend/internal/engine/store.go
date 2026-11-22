@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"auc/backend/internal/auction"
+	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/db"
 )
 
@@ -390,6 +391,12 @@ type commitBatch struct {
 	Final                           *auction.Auction // set when the batch ended the auction
 	Consumed                        []consumedRow    // inbox rows this batch delivered (I1)
 	Redemptions                     []redemptionWrite
+	Result                          *commitResult // filled by a successful commit
+}
+
+// commitResult is what a commit reports back besides success.
+type commitResult struct {
+	Skipped map[string]string // redemption requests not applied as asked: inbox id → dto.Skip* reason
 }
 
 // consumedRow is an inbox row a batch delivered and the seq of its BidQueued.
@@ -404,6 +411,7 @@ type redemptionWrite struct {
 	InboxID string
 	Status  auction.RedemptionStatus
 	UserID  string
+	env     *envelope // the command that asked, for skipped requests
 }
 
 // errInboxConflict: an inbox row this batch would consume is no longer pending (a stale or
@@ -451,8 +459,12 @@ func (s *store) commit(ctx context.Context, b commitBatch) error {
 				return fmt.Errorf("insert bid text: %w", err)
 			}
 		}
-		if err := settleRedemptions(ctx, tx, b); err != nil {
+		skipped, err := settleRedemptions(ctx, tx, b)
+		if err != nil {
 			return err
+		}
+		if b.Result != nil {
+			b.Result.Skipped = skipped
 		}
 		if b.Summary != nil {
 			if err := updateSummary(ctx, tx, *b.Summary); err != nil {
@@ -525,11 +537,16 @@ func consumeInbox(ctx context.Context, tx pgx.Tx, b commitBatch) error {
 
 // settleRedemptions writes the provider statuses the batch asks for (refund → canceled,
 // remove without refund → fulfilled). It is not count-guarded: a bid leaves the auction even
-// when its redemption was settled at the provider meanwhile, which is recorded as
-// settled_on_twitch (m3-design §4.3).
-func settleRedemptions(ctx context.Context, tx pgx.Tx, b commitBatch) error {
+// when its redemption cannot be settled as asked (m3-design §4.3). A row is written only when
+// it was delivered to this auction and no other status is wanted for it yet: a refund never
+// overrides an earlier "remove without refund" whose provider call is still pending, and never
+// touches rows of another auction. A redemption already settled at the provider keeps its
+// wanted status and is marked settled_on_twitch; "unknown" (not yet learned) is settled like
+// an open one. Requests that were not applied as asked are returned with the reason the
+// redemptions page shows (dto.SkipNotFound, dto.SkipInProgress, dto.SkipSettled).
+func settleRedemptions(ctx context.Context, tx pgx.Tx, b commitBatch) (map[string]string, error) {
 	if len(b.Redemptions) == 0 {
-		return nil
+		return nil, nil
 	}
 	ids := make([]string, len(b.Redemptions))
 	statuses := make([]string, len(b.Redemptions))
@@ -537,19 +554,54 @@ func settleRedemptions(ctx context.Context, tx pgx.Tx, b commitBatch) error {
 	for i, r := range b.Redemptions {
 		ids[i], statuses[i], users[i] = r.InboxID, string(r.Status), nullIfEmpty(r.UserID)
 	}
-	_, err := tx.Exec(ctx, `
+	rows, err := tx.Query(ctx, `
 		UPDATE inbox SET
-		       status_wanted       = CASE WHEN redemption_status = 'unfulfilled' THEN r.status ELSE status_wanted END,
-		       status_error        = CASE WHEN redemption_status = 'unfulfilled' OR redemption_status = r.status
+		       status_wanted       = CASE WHEN redemption_status IN ('unfulfilled', 'unknown') THEN r.status ELSE status_wanted END,
+		       status_error        = CASE WHEN redemption_status IN ('unfulfilled', 'unknown') OR redemption_status = r.status
 		                                  THEN status_error ELSE 'settled_on_twitch' END,
 		       status_requested_by = r.requested_by, status_requested_at = now()
 		  FROM unnest($1::uuid[], $2::text[], $3::uuid[]) AS r(id, status, requested_by)
-		 WHERE inbox.id = r.id AND inbox.streamer_id = $4`,
-		ids, statuses, users, b.StreamerID)
+		 WHERE inbox.id = r.id AND inbox.streamer_id = $4 AND inbox.auction_id = $5 AND inbox.state = 'delivered'
+		   AND (inbox.status_wanted IS NULL OR inbox.status_wanted = r.status)
+		RETURNING inbox.id::text, inbox.redemption_status`,
+		ids, statuses, users, b.StreamerID, b.AuctionID)
 	if err != nil {
-		return fmt.Errorf("settle redemptions: %w", err)
+		return nil, fmt.Errorf("settle redemptions: %w", err)
 	}
-	return nil
+	written := map[string]string{} // id → redemption_status
+	var id, status string
+	if _, err := pgx.ForEachRow(rows, []any{&id, &status}, func() error { written[id] = status; return nil }); err != nil {
+		return nil, fmt.Errorf("settle redemptions: %w", err)
+	}
+	skipped := map[string]string{}
+	var missing []string
+	for _, id := range ids {
+		st, ok := written[id]
+		switch {
+		case !ok:
+			missing = append(missing, id)
+		case st != "unfulfilled" && st != "unknown":
+			skipped[id] = dto.SkipSettled
+		}
+	}
+	if len(missing) == 0 {
+		return skipped, nil
+	}
+	// Why the others were not written: another auction, not delivered, or unknown → not
+	// found; another status already wanted → in progress.
+	for _, id := range missing {
+		skipped[id] = dto.SkipNotFound
+	}
+	rows, err = tx.Query(ctx, `SELECT id::text FROM inbox
+		 WHERE id = ANY($1::uuid[]) AND streamer_id = $2 AND auction_id = $3 AND state = 'delivered'`,
+		missing, b.StreamerID, b.AuctionID)
+	if err != nil {
+		return nil, fmt.Errorf("settle redemptions: %w", err)
+	}
+	if _, err := pgx.ForEachRow(rows, []any{&id}, func() error { skipped[id] = dto.SkipInProgress; return nil }); err != nil {
+		return nil, fmt.Errorf("settle redemptions: %w", err)
+	}
+	return skipped, nil
 }
 
 // consumedInbox returns the inbox rows an auction consumed and the seq of each one's
