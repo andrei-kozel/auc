@@ -81,6 +81,9 @@ func (CleanupArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{UniqueOpts: river.UniqueOpts{ByPeriod: 20 * time.Hour}}
 }
 
+// recoverPerRow bounds one inline delivery of inbox.recover (a variable for tests).
+var recoverPerRow = 5 * time.Second
+
 // Timing of the inbox jobs (m3-design §6.3).
 const (
 	recoverEvery   = 15 * time.Second
@@ -105,7 +108,7 @@ func (s *Service) AddWorkers(w *river.Workers) {
 	river.AddWorker(w, &sweepWorker{s: s})
 }
 
-// PeriodicJobs are inbox.recover (1 min), inbox.cleanup (24 h) and redemptions.sweep
+// PeriodicJobs are inbox.recover (15 s), inbox.cleanup (24 h) and redemptions.sweep
 // (1 min).
 func (s *Service) PeriodicJobs() []*river.PeriodicJob {
 	return []*river.PeriodicJob{
@@ -221,16 +224,23 @@ func (s *Service) deliver(ctx context.Context, inboxID string) error {
 func (s *Service) drop(ctx context.Context, row inboxRow, reason string) error {
 	dropped := false
 	err := pgx.BeginFunc(ctx, s.opts.Pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `
+		dropped = false // BeginFunc does not retry, but keep the result of this attempt only
+		var wanted bool
+		err := tx.QueryRow(ctx, `
 			UPDATE inbox SET state = 'dropped', reason = $2,
 			       status_wanted = CASE WHEN redemption_status = 'unfulfilled' THEN 'canceled' ELSE status_wanted END,
 			       status_requested_at = CASE WHEN redemption_status = 'unfulfilled' THEN now() ELSE status_requested_at END
-			 WHERE id = $1 AND state = 'pending'`, row.in.InboxID, reason)
+			 WHERE id = $1 AND state = 'pending'
+			RETURNING status_wanted IS NOT NULL`, row.in.InboxID, reason).Scan(&wanted)
+		if db.IsNoRows(err) {
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("drop inbox row: %w", err)
 		}
-		dropped = tag.RowsAffected() == 1
-		if dropped && row.connectionID != "" {
+		dropped = true
+		// A redemption already settled on Twitch has nothing to apply (M3 review nit).
+		if wanted && row.connectionID != "" {
 			if _, err := s.jobs.InsertTx(ctx, tx, ApplyArgs{ConnectionID: row.connectionID}, nil); err != nil {
 				return fmt.Errorf("insert apply job: %w", err)
 			}
@@ -318,7 +328,12 @@ func (s *Service) recoverPending(ctx context.Context) error {
 			continue
 		}
 		inline++
-		if err := s.deliver(budget, ids[i]); err != nil {
+		// One slow auction must not use up the run's budget for everyone else's rows (M3
+		// review L9): each row gets a slice of it; the next run tries again.
+		one, cancelOne := context.WithTimeout(budget, recoverPerRow)
+		err := s.deliver(one, ids[i])
+		cancelOne()
+		if err != nil {
 			s.log.WarnContext(ctx, "ingest: recover: delivery failed; tried again next run", "inbox_id", ids[i], "err", err)
 			continue
 		}
@@ -415,7 +430,7 @@ func (s *Service) StatusFromTwitch(ctx context.Context, conn integrations.Connec
 		}
 		return exists, nil
 	}
-	found := false
+	found, updated, dropped := false, false, false // counted once committed (M3 review nit)
 	err := pgx.BeginFunc(ctx, s.opts.Pool, func(tx pgx.Tx) error {
 		var id, state, current, wanted string
 		var live bool
@@ -450,10 +465,7 @@ func (s *Service) StatusFromTwitch(ctx context.Context, conn integrations.Connec
 			 WHERE id = $1`, id, status, statusError, drop); err != nil {
 			return fmt.Errorf("update redemption status: %w", err)
 		}
-		s.m.updates.WithLabelValues(status, "twitch").Inc()
-		if drop {
-			s.m.dropped.WithLabelValues(dto.DropCanceled).Inc()
-		}
+		updated, dropped = true, drop
 		// Canceled on Twitch (not by our own refund, which already took the bid out): the
 		// refunded payment must not count in the live auction.
 		if status == dto.StatusCanceled && wanted != dto.StatusCanceled && state == dto.RedemptionDelivered && live {
@@ -465,6 +477,12 @@ func (s *Service) StatusFromTwitch(ctx context.Context, conn integrations.Connec
 	})
 	if err != nil {
 		return false, fmt.Errorf("ingest: status from twitch: %w", err)
+	}
+	if updated {
+		s.m.updates.WithLabelValues(status, "twitch").Inc()
+	}
+	if dropped {
+		s.m.dropped.WithLabelValues(dto.DropCanceled).Inc()
 	}
 	if found {
 		s.changed(conn.StreamerID)

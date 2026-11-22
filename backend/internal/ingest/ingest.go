@@ -140,6 +140,14 @@ func (s *Service) insert(ctx context.Context, conn integrations.Connection, ev e
 	ev.ID, ev.UserID, ev.Reward.ID = stripNUL(ev.ID), stripNUL(ev.UserID), stripNUL(ev.Reward.ID)
 	raw = cleanRaw(raw)
 	inserted, err := s.insertTx(ctx, conn, ev, raw)
+	if isOwnerGone(err) {
+		// The connection (or the streamer) was deleted after it was looked up: a disconnect
+		// racing the event. Like an event for a channel nobody connected, it is not ours to
+		// store; not an unstorable payment (M3 review L11). It stays UNFULFILLED on Twitch.
+		s.log.WarnContext(ctx, "ingest: redemption for a connection deleted meanwhile; ignored",
+			"connection_id", conn.ID, "redemption_id", ev.ID)
+		return false, errIgnored
+	}
 	if isDataError(err) && raw != nil {
 		// Something in the payload the database refuses: store the payment without it.
 		s.log.ErrorContext(ctx, "ingest: storing a redemption without its raw payload", "connection_id", conn.ID, "err", err)
@@ -156,6 +164,13 @@ func (s *Service) insert(ctx context.Context, conn integrations.Connection, ev e
 		return false, errIgnored
 	}
 	return inserted, err
+}
+
+// isOwnerGone reports a foreign key violation: in Insert only the connection or the streamer
+// a row refers to can be missing (the participant is upserted in the same transaction).
+func isOwnerGone(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }
 
 // isDataError reports a database error that a retry of the same data cannot cure: data

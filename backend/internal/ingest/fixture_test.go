@@ -70,12 +70,17 @@ type fakeEvents struct {
 	verified []string
 	revoked  []string
 	calls    []string
+	// verifiedUnbounded counts Verified calls without a deadline (M3 review L10).
+	verifiedUnbounded int
 }
 
-func (e *fakeEvents) Verified(_ context.Context, id string) error {
+func (e *fakeEvents) Verified(ctx context.Context, id string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.verified = append(e.verified, id)
+	if _, ok := ctx.Deadline(); !ok {
+		e.verifiedUnbounded++
+	}
 	return nil
 }
 func (e *fakeEvents) Revoked(_ context.Context, s eventsub.Subscription) error {
@@ -118,9 +123,19 @@ type fakeEngine struct {
 	failSubmitAt int
 	groups       map[string]auction.SettleFlags
 	winner       *auction.Winner
+	// deliverHook runs first in Deliver (outside mu); an error is Deliver's answer.
+	deliverHook func(ctx context.Context, in auction.IncomingBid) error
 }
 
-func (f *fakeEngine) Deliver(_ context.Context, _, _ string, in auction.IncomingBid) (engine.DeliverResult, error) {
+func (f *fakeEngine) Deliver(ctx context.Context, _, _ string, in auction.IncomingBid) (engine.DeliverResult, error) {
+	f.mu.Lock()
+	hook := f.deliverHook
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, in); err != nil {
+			return engine.DeliverResult{}, err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -232,8 +247,10 @@ func (f *fixture) addStreamer() string {
 
 func (f *fixture) addConnection(streamer, broadcasterID string) string {
 	id := uuid.Must(uuid.NewV7()).String()
-	f.exec(`INSERT INTO integration_connections (id, streamer_id, provider, provider_user_id, provider_login, status, config)
-		VALUES ($1, $2, 'twitch', $3, 'chan', 'active', '{}')`, id, streamer, broadcasterID)
+	// Tokens are opaque here (the fake Twitch client never reads them); a connection with
+	// tokens is one the apply job can serve.
+	f.exec(`INSERT INTO integration_connections (id, streamer_id, provider, provider_user_id, provider_login, status, config, access_token, refresh_token)
+		VALUES ($1, $2, 'twitch', $3, 'chan', 'active', '{}', '\x01', '\x01')`, id, streamer, broadcasterID)
 	return id
 }
 
@@ -486,7 +503,7 @@ func (f *fixture) runWorker() *river.Client[pgx.Tx] {
 	return c
 }
 
-// metricValue reads a counter or gauge.
+// metricValue reads a counter or gauge, or a histogram's sample count.
 func metricValue(m prometheus.Metric) float64 {
 	var d clientmodel.Metric
 	if err := m.Write(&d); err != nil {
@@ -494,6 +511,9 @@ func metricValue(m prometheus.Metric) float64 {
 	}
 	if c := d.GetCounter(); c != nil {
 		return c.GetValue()
+	}
+	if h := d.GetHistogram(); h != nil {
+		return float64(h.GetSampleCount())
 	}
 	return d.GetGauge().GetValue()
 }

@@ -12,8 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	"auc/backend/internal/integrations"
 	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/twitch/eventsub"
@@ -65,9 +63,8 @@ type Webhook struct {
 	seen  *seenIDs
 
 	inFlight chan struct{}
-	bucketMu sync.Mutex
-	buckets  map[string]*rate.Limiter
-	bucketAt map[string]time.Time
+	// buckets limit verified requests per broadcaster; the table is bounded (M3 review M4).
+	buckets *httpx.KeyLimiter
 }
 
 // NewWebhook returns the receiver; run Run for its janitor.
@@ -83,8 +80,7 @@ func NewWebhook(opts WebhookOptions) *Webhook {
 		fails:    newFailLimiter(),
 		seen:     newSeenIDs(seenSize, seenTTL),
 		inFlight: make(chan struct{}, inFlightLimit(opts.MaxInFlight)),
-		buckets:  map[string]*rate.Limiter{},
-		bucketAt: map[string]time.Time{},
+		buckets:  httpx.NewKeyLimiter(time.Second/broadcasterRate, broadcasterBurst),
 	}
 }
 
@@ -97,6 +93,7 @@ func inFlightLimit(n int) int {
 
 // Run evicts idle limiter state until ctx is done.
 func (h *Webhook) Run(ctx context.Context) {
+	go h.buckets.Run(ctx)
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
@@ -105,7 +102,6 @@ func (h *Webhook) Run(ctx context.Context) {
 			return
 		case now := <-t.C:
 			h.fails.evict(now)
-			h.evictBuckets(now)
 		}
 	}
 }
@@ -129,15 +125,18 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The raw body (the signature covers it byte for byte) and the required headers.
+	// An oversized or unreadable body counts as a failure too: Twitch sends small bodies in
+	// one go, so this is a flood that must not get around the failure limit (M3 review M3).
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		h.fails.fail(ip, now)
+		h.count(resultError)
+		httpx.Shed(r)
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			h.count(resultError)
 			httpx.WriteError(w, http.StatusRequestEntityTooLarge, "bad_request", "body too large")
 			return
 		}
-		h.count(resultError)
 		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "unreadable body")
 		return
 	}
@@ -203,9 +202,13 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The challenge is answered every time it comes (a resend needs the body again).
+	ctx, cancel := context.WithTimeout(r.Context(), webhookTimeout)
+	defer cancel()
+
+	// The challenge is answered every time it comes (a resend needs the body again). It is
+	// bounded like a notification (M3 review L10).
 	if msgType == eventsub.MessageVerification {
-		h.verification(w, r, env)
+		h.verification(ctx, w, env)
 		return
 	}
 
@@ -216,8 +219,6 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), webhookTimeout)
-	defer cancel()
 	result, err := h.dispatch(ctx, msgType, env, body)
 	if err != nil {
 		// Nothing was acknowledged: Twitch resends (I2). Twitch hanging up is not our error.
@@ -236,9 +237,9 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Webhook) verification(w http.ResponseWriter, r *http.Request, env eventsub.Envelope) {
-	if err := h.opts.Events.Verified(r.Context(), env.Subscription.ID); err != nil {
-		h.log.ErrorContext(r.Context(), "webhook: verification failed", "err", err)
+func (h *Webhook) verification(ctx context.Context, w http.ResponseWriter, env eventsub.Envelope) {
+	if err := h.opts.Events.Verified(ctx, env.Subscription.ID); err != nil {
+		h.log.ErrorContext(ctx, "webhook: verification failed", "err", err)
 		h.count(resultError)
 		httpx.WriteError(w, http.StatusInternalServerError, "internal", "try again")
 		return
@@ -334,27 +335,8 @@ func (h *Webhook) connection(ctx context.Context, ev eventsub.RedemptionEvent) (
 }
 
 func (h *Webhook) allowBroadcaster(id string, now time.Time) bool {
-	h.bucketMu.Lock()
-	defer h.bucketMu.Unlock()
-	l, ok := h.buckets[id]
-	if !ok {
-		l = rate.NewLimiter(broadcasterRate, broadcasterBurst)
-		h.buckets[id] = l
-	}
-	h.bucketAt[id] = now
-	return l.AllowN(now, 1)
-}
-
-func (h *Webhook) evictBuckets(now time.Time) {
-	h.bucketMu.Lock()
-	defer h.bucketMu.Unlock()
-	for id, at := range h.bucketAt {
-		// Idle long enough to be full again.
-		if now.Sub(at) > 10*time.Second+time.Duration(broadcasterBurst/broadcasterRate)*time.Second {
-			delete(h.buckets, id)
-			delete(h.bucketAt, id)
-		}
-	}
+	ok, _ := h.buckets.Allow(id, now)
+	return ok
 }
 
 // failLimiter counts failed verifications per client network (IPv6 /64) in a fixed
