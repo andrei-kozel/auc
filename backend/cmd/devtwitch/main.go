@@ -1,0 +1,68 @@
+// Command devtwitch is a fake Twitch for local development and QA (m3-design §10.1): the
+// OpenID Connect login (it replaces cmd/devoidc), the channel-points connect consent, Helix
+// custom rewards and redemptions, and EventSub webhook subscriptions with signed deliveries
+// to the backend. Its control page (http://<addr>/) redeems rewards, resends messages,
+// cancels or accepts redemptions "on Twitch", edits or deletes rewards, revokes the
+// authorization and logs every Helix call, so the whole integration can be tried without an
+// Affiliate channel.
+//
+// Development only: the server refuses TWITCH_ISSUER and TWITCH_API_URL overrides when
+// ENV=prod.
+//
+//	go run ./cmd/devtwitch -addr 127.0.0.1:5556
+//
+// then start the backend with the variables it prints (`make dev-login` / `make dev-twitch`).
+package main
+
+import (
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"auc/backend/internal/twitch/twitchtest"
+)
+
+// devEventSubSecret matches the backend's development default of TWITCH_EVENTSUB_SECRET.
+const devEventSubSecret = "auc-dev-eventsub-secret"
+
+func main() {
+	addr := flag.String("addr", "127.0.0.1:5556", "listen address")
+	user := flag.String("user", twitchtest.DefaultUserName, "display name of the account that logs in")
+	id := flag.String("id", twitchtest.DefaultUserID, "Twitch user id of the account that logs in")
+	channel := flag.String("channel", "", "Twitch user id authorised on connect (default: the login account; "+twitchtest.OtherUserID+" is a second channel)")
+	affiliate := flag.Bool("affiliate", true, "whether the connected channel is Affiliate/Partner")
+	scopes := flag.String("scopes", "", "comma-separated scopes to grant on connect (default: what is asked)")
+	backend := flag.String("backend", "http://localhost:8080", "backend base URL, for the printed EventSub callback")
+	flag.Parse()
+
+	f, err := twitchtest.NewFake("http://"+*addr, twitchtest.Options{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if *id != twitchtest.DefaultUserID || *user != twitchtest.DefaultUserName {
+		f.AddUser(twitchtest.User{ID: *id, Login: strings.ToLower(*user), DisplayName: *user, Affiliate: true})
+	}
+	f.SetLoginUser(*id)
+	if *channel != "" {
+		f.SetChannelUser(*channel)
+	}
+	ch := *channel
+	if ch == "" {
+		ch = *id
+	}
+	f.SetAffiliate(ch, *affiliate)
+	if *scopes != "" {
+		f.SetGrantScopes(strings.Split(*scopes, ","))
+	}
+
+	base := "http://" + *addr
+	fmt.Printf("Fake Twitch on %s (logs in as %q, id %s). Control page: %s/\n", base, *user, *id, base)
+	fmt.Println("Start the backend with:")
+	fmt.Printf("  TWITCH_ISSUER=%s TWITCH_API_URL=%s TWITCH_CLIENT_ID=%s TWITCH_CLIENT_SECRET=%s \\\n", f.Issuer(), f.APIURL(), f.ClientID, f.ClientSecret)
+	fmt.Printf("  TWITCH_EVENTSUB_CALLBACK_URL=%s/webhooks/twitch TWITCH_EVENTSUB_SECRET=%s\n", strings.TrimRight(*backend, "/"), devEventSubSecret)
+	srv := &http.Server{Addr: *addr, Handler: f.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	log.Fatal(srv.ListenAndServe())
+}
