@@ -42,12 +42,12 @@ describe('nameKey parity with Go LotNameKey', () => {
   })
 
   it('follows Go semantics where JavaScript differs', () => {
-    // strings.TrimSpace: Unicode White_Space incl. NEL, NBSP, ideographic space; not U+FEFF.
+    // Go unicode.IsSpace (incl. NEL, NBSP, ideographic space) plus U+FEFF, as LotNameKey trims.
     expect(nameKey('  Silksong ')).toBe('silksong')
     expect(nameKey('\t\nElden Ring\r\n')).toBe('elden ring')
     expect(nameKey('\u00a0Hades\u3000')).toBe('hades')
     expect(nameKey('\u0085Hades\u0085')).toBe('hades')
-    expect(nameKey('\ufeffHades')).toBe('\ufeffhades')
+    expect(nameKey('\ufeffHades')).toBe('hades')
     // strings.ToLower: per character, no locale, no final-sigma rule.
     expect(nameKey('ПРИВЕТ Мир')).toBe('привет мир')
     expect(nameKey('İstanbul')).toBe('istanbul')

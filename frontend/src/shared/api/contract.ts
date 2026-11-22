@@ -10,6 +10,7 @@ export type {
   AuctionMeta,
   AuctionState,
   AuctionSummary,
+  Bid,
   CommandRequest,
   CommandResult,
   CreateAuctionRequest,
@@ -24,12 +25,12 @@ export type {
   Lot,
   LotHeader,
   Op,
+  Settings,
   Timer,
   TimerSettings,
   VerifyResult,
   Winner,
 } from './generated/dto'
-import type { Bid as GeneratedBid, Settings as GeneratedSettings } from './generated/dto'
 export {
   CodeAuctionNotFound,
   CodeBusy,
@@ -171,130 +172,55 @@ export const BuiltinAuctionTypes = [
 export type BuiltinAuctionType = (typeof BuiltinAuctionTypes)[number]
 
 // ── M3 Twitch channel points (m3-design §7) ─────────────────────────────────────────────
-//
-// Hand-written from m3-design §7.2 until the backend's generated types land on `m3`; then these
-// become re-exports from ./generated like the sections above.
+
+export type {
+  BidsSettings,
+  Integration,
+  IntegrationList,
+  ListeningRequest,
+  Redemption,
+  RedemptionAction,
+  RedemptionActionResult,
+  RedemptionList,
+  RedemptionSkip,
+  SettleGroupSummary,
+  SettleRequest,
+  SettleResult,
+  TwitchReward,
+  TwitchRewards,
+  TwitchRewardSpec,
+  TwitchRewardsWrite,
+} from './generated/dto'
+export {
+  CodeNotConnected,
+  CodeNotEnded,
+  CodePaidChoiceRequired,
+  CodeUnsettledRedemptions,
+} from './generated/dto'
+export { MsgIntegrations, MsgRedemptions } from './generated/realtime'
+import type { SettlePreview as GeneratedSettlePreview } from './generated/dto'
 
 /**
  * What happens to channel-point bids a removal takes out of the auction (§2.2): `refund`
  * returns the points (redemptions CANCELED), `accept` removes without refund (FULFILLED).
+ * Narrowed from the generated `string`.
  */
 export type PaidChoice = 'refund' | 'accept'
-export const PaidRefund: PaidChoice = 'refund'
-export const PaidAccept: PaidChoice = 'accept'
 
-/** The optional `paidBids` field of the five removal commands (required when paid bids go). */
+/** The `paidBids` field of the five removal commands, narrowed to the two wire values. */
 export interface PaidBidsField {
   paidBids?: PaidChoice
 }
 
-/** A privileged bid; paid bids (and their split parts) carry the inbox id of their redemption. */
-export type Bid = GeneratedBid & { redemptionId?: string }
-
-/** Settings → Bids (§7.2): how channel-point redemptions enter the auction. */
-export interface BidsSettings {
-  autoAdd: AutoAdd | string
-  nameFrom: NameFrom | string
-}
 export type AutoAdd = 'always' | 'whenMatches' | 'never'
 export type NameFrom = 'message' | 'username'
 export const AutoAddModes: readonly AutoAdd[] = ['always', 'whenMatches', 'never']
 export const NameFromModes: readonly NameFrom[] = ['message', 'username']
 
-/** The streamer's server settings; M3 adds `bids` (a PUT without it keeps the stored one). */
-export type Settings = GeneratedSettings & { bids: BidsSettings }
-
 export type IntegrationStatus = 'active' | 'paused' | 'reconnecting' | 'error' | 'needs_reauth'
-
-export interface Integration {
-  provider: string
-  connected: boolean
-  status?: IntegrationStatus | string
-  errorCode?: string
-  login?: string
-  listening: boolean
-  version: number
-  /** Open redemptions of ended auctions. */
-  unsettled: number
-  connectedAt?: string
-}
-export interface IntegrationList {
-  items: Integration[]
-}
-export interface ListeningRequest {
-  listening: boolean
-}
-
 export type TwitchRewardState = 'pending' | 'ok' | 'error' | 'missing' | 'retiring'
-export interface TwitchReward {
-  cost: number
-  color: string
-  title: string
-  state: TwitchRewardState | string
-  errorCode?: string
-  enabled: boolean
-  paused: boolean
-}
-export interface TwitchRewards {
-  version: number
-  prefix: string
-  inputRequired: boolean
-  prompt: string
-  bindToTimer: boolean
-  rewards: TwitchReward[]
-}
-export interface TwitchRewardSpec {
-  cost: number
-  color: string
-}
-export interface TwitchRewardsWrite {
-  version: number
-  prefix: string
-  inputRequired: boolean
-  prompt: string
-  bindToTimer: boolean
-  /** 1..20, order = position. */
-  rewards: TwitchRewardSpec[]
-}
-
-export interface Redemption {
-  id: string
-  source: string
-  nickname: string
-  message?: string
-  amount: number
-  receivedAt: string
-  state: 'pending' | 'delivered' | 'dropped' | string
-  /** dropped: no_auction | cap | canceled */
-  reason?: string
-  auctionId?: string
-  auctionName?: string
-  status: 'unfulfilled' | 'fulfilled' | 'canceled' | 'unknown' | string
-  /** In progress: the status asked of Twitch. */
-  wanted?: string
-  statusError?: string
-}
-export interface RedemptionList {
-  items: Redemption[]
-  nextCursor?: string
-  unsettled: number
-}
 export type RedemptionView = 'unsettled' | 'recent'
 export type RedemptionActionKind = 'accept' | 'refund'
-export interface RedemptionAction {
-  action: RedemptionActionKind
-  ids: string[]
-}
-export interface RedemptionSkip {
-  id: string
-  /** not_found | settled | in_progress | live_auction */
-  reason: string
-}
-export interface RedemptionActionResult {
-  accepted: number
-  refunded: number
-  skipped: RedemptionSkip[]
-}
 
 export type SettleMode =
   'acceptAll' | 'refundAll' | 'refundAllExceptWinner' | 'refundAllExceptFirst'
@@ -305,14 +231,11 @@ export const SettleModes: readonly SettleMode[] = [
   'refundAllExceptFirst',
 ]
 export type SettleGroup = 'winner' | 'first' | 'other'
-export interface SettleGroupSummary {
-  group: SettleGroup | string
-  count: number
-  amount: number
-  topNickname?: string
-  topAmount?: number
-}
-/** Exact per-mode totals, when the server sends them (proposed addition to §7.2). */
+
+/**
+ * Exact per-mode totals of a settle preview. Proposed addition to §7.2 (the groups alone cannot
+ * say how many "refund all except first" accepts after a wheel end); used when present.
+ */
 export interface SettleModeSummary {
   mode: SettleMode | string
   accepted: number
@@ -320,32 +243,7 @@ export interface SettleModeSummary {
   refunded: number
   refundedAmount: number
 }
-export interface SettlePreview {
-  auctionId: string
-  count: number
-  limit: number
-  hasWinner: boolean
-  groups: SettleGroupSummary[]
-  modes?: SettleModeSummary[]
-}
-export interface SettleRequest {
-  mode: SettleMode
-}
-export interface SettleResult {
-  accepted: number
-  refunded: number
-  remaining: number
-}
-
-/** New error codes (§7.2). `count` comes in ErrorBody.count. */
-export const CodePaidChoiceRequired = 'paid_choice_required'
-export const CodeNotConnected = 'not_connected'
-export const CodeUnsettledRedemptions = 'unsettled_redemptions'
-export const CodeNotEnded = 'not_ended'
-
-/** New user messages (§7.3). */
-export const MsgIntegrations = 'integrations'
-export const MsgRedemptions = 'redemptions'
+export type SettlePreview = GeneratedSettlePreview & { modes?: SettleModeSummary[] }
 
 /** Reward set rules (§5.4); the server checks them again. */
 export const MaxRewardTitleLength = 45
@@ -353,5 +251,3 @@ export const MaxRewardPrefixLength = 30
 export const MaxRewardPromptLength = 200
 export const MaxRewards = 20
 export const MaxRewardCost = 1_000_000_000
-/** Most redemptions one settle request covers (SPEC). */
-export const SettleLimit = 9_999

@@ -70,23 +70,24 @@ export interface Contributor {
 const contributorCache = new WeakMap<Lot, Contributor[]>()
 
 /**
- * Go's `unicode.IsSpace` (what `strings.TrimSpace` trims). JS `trim()` differs: it also trims
- * U+FEFF and does not trim U+0085.
+ * What the key trims: Go's `unicode.IsSpace` plus U+FEFF, exactly as the Go `LotNameKey` does
+ * (`strings.TrimFunc(name, unicode.IsSpace || U+FEFF)`). JS `trim()` alone would miss U+0085.
  */
-const goSpaceClass =
-  '[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]'
-const goSpace = new RegExp(`^${goSpaceClass}+|${goSpaceClass}+$`, 'g')
+const keySpaceClass =
+  '[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]'
+const keySpace = new RegExp(`^${keySpaceClass}+|${keySpaceClass}+$`, 'g')
 
 /**
  * Trimmed, lower-cased name: the key for exact-name matches. The twin of the Go `LotNameKey`
- * (`strings.ToLower(strings.TrimSpace(name))`, m3-design §2.1), so the "To {lot}" button and the
- * server's auto-add agree: Go's space set, and per-character lower-casing (no locale, no
- * context: "Σ" is always "σ"; "İ" is "i" as in Go's simple case mapping).
+ * (m3-design §2.1; shared vectors in backend/internal/auction/testdata/namekey.json), so the
+ * "To {lot}" button and the server's auto-add agree: the same trimmed characters, and
+ * per-character lower-casing like Go's `strings.ToLower` (no locale, no context: "Σ" is always
+ * "σ"; "İ" is "i").
  */
 export function nameKey(name: string | undefined): string {
-  const trimmed = (name ?? '').replace(goSpace, '')
+  const trimmed = (name ?? '').replace(keySpace, '')
   let key = ''
-  for (const char of trimmed) key += char === 'İ' ? 'i' : char.toLowerCase()
+  for (const char of trimmed) key += char === '\u0130' ? 'i' : char.toLowerCase()
   return key
 }
 
