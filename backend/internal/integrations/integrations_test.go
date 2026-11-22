@@ -109,6 +109,7 @@ func newEnv(t *testing.T) *env {
 		EventSubSecrets: []string{testSecret},
 		// Tests save and connect in quick succession; TestRateLimits checks the real limits.
 		ConnectLimit: httpx.NewKeyLimiter(time.Millisecond, 1000), RewardsLimit: httpx.NewKeyLimiter(time.Millisecond, 1000),
+		CheckLimit: httpx.NewKeyLimiter(time.Millisecond, 1000), ListeningLimit: httpx.NewKeyLimiter(time.Millisecond, 1000),
 		OnChange: func(streamerID string, _ int) {
 			e.mu.Lock()
 			e.changes = append(e.changes, streamerID)

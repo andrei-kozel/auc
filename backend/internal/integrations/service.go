@@ -55,6 +55,9 @@ type Options struct {
 	// routes; nil = m3-design §7.1 (connect 5 per minute; rewards burst 3, then 1 per 2 s).
 	ConnectLimit *httpx.KeyLimiter
 	RewardsLimit *httpx.KeyLimiter
+	// CheckLimit and ListeningLimit: nil = check 1 per 10 s, listening burst 3 then 1 per 2 s.
+	CheckLimit     *httpx.KeyLimiter
+	ListeningLimit *httpx.KeyLimiter
 }
 
 // Service is the Twitch integration. It implements Events and Directory.
@@ -76,8 +79,10 @@ type Service struct {
 	dir   map[string]dirEntry // broadcaster id → cached lookup
 
 	// Per-user limits of the connect and rewards PUT routes (m3-design §7.1).
-	connectLimit *httpx.KeyLimiter
-	rewardsLimit *httpx.KeyLimiter
+	connectLimit   *httpx.KeyLimiter
+	rewardsLimit   *httpx.KeyLimiter
+	checkLimit     *httpx.KeyLimiter
+	listeningLimit *httpx.KeyLimiter
 
 	openMu   sync.Mutex
 	openWant map[string]bool // streamer id → latest SetOpen value not yet written
@@ -117,6 +122,7 @@ func New(opts Options) (*Service, error) {
 		opts: opts, metrics: twitch.NewMetrics(), dir: map[string]dirEntry{},
 		openWant: map[string]bool{}, openWake: make(chan struct{}, 1),
 		connectLimit: opts.ConnectLimit, rewardsLimit: opts.RewardsLimit,
+		checkLimit: opts.CheckLimit, listeningLimit: opts.ListeningLimit,
 		gauge: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "auc_integrations",
 			Help: "Integration connections by provider and status (refreshed by twitch.reconcile).",
@@ -132,6 +138,12 @@ func New(opts Options) (*Service, error) {
 	}
 	if s.rewardsLimit == nil {
 		s.rewardsLimit = httpx.NewKeyLimiter(2*time.Second, 3)
+	}
+	if s.checkLimit == nil {
+		s.checkLimit = httpx.NewKeyLimiter(10*time.Second, 1)
+	}
+	if s.listeningLimit == nil {
+		s.listeningLimit = httpx.NewKeyLimiter(2*time.Second, 3)
 	}
 	s.tokens = &tokenStore{s: s, cache: map[string]cachedToken{}}
 	s.client = twitch.New(twitch.Config{
@@ -206,6 +218,8 @@ func (s *Service) SetOpen(_ context.Context, streamerID string, open bool) {
 func (s *Service) Run(ctx context.Context) {
 	go s.connectLimit.Run(ctx)
 	go s.rewardsLimit.Run(ctx)
+	go s.checkLimit.Run(ctx)
+	go s.listeningLimit.Run(ctx)
 	retry := time.NewTicker(time.Second)
 	defer retry.Stop()
 	for {

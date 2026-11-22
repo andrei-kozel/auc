@@ -16,8 +16,9 @@ import (
 // Handler serves /api/v1/integrations (m3-design §7.1); it implements
 // httpapi.IntegrationHandlers. The router mounts it behind the session middleware and the
 // origin check and requires a user on every route but Connect and Callback, which redirect
-// to /login themselves. The per-user limits of §7.1 are applied here: connect 5 per minute,
-// rewards PUT burst 3 then 1 per 2 s (in memory, per instance).
+// to /login themselves. Per-user limits are applied here (in memory, per instance): connect
+// 5 per minute, rewards PUT burst 3 then 1 per 2 s (§7.1), check 1 per 10 s, listening
+// burst 3 then 1 per 2 s.
 type Handler struct {
 	svc *Service
 }
@@ -104,6 +105,9 @@ func (h *Handler) PutListening(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if h.limited(w, h.svc.listeningLimit, u.ID) {
+		return
+	}
 	var req dto.ListeningRequest
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteDecodeError(w, err)
@@ -147,6 +151,9 @@ func (s *Service) SetListening(ctx context.Context, streamerID string, listening
 func (h *Handler) Check(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
 	if !ok {
+		return
+	}
+	if h.limited(w, h.svc.checkLimit, u.ID) {
 		return
 	}
 	if err := h.svc.Check(r.Context(), u.ID); err != nil {
