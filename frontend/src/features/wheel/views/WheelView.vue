@@ -108,14 +108,20 @@ const debugEl = ref<HTMLElement>()
 const announcement = ref('')
 let lastRotation = 0
 
+let lastDebug = ''
+
 function onFrame(frame: PlaybackFrame) {
   lastRotation = frame.rotation
   canvas.value?.setRotation(frame.rotation)
   pointer.value?.follow(frame.rotation)
+  lastDebug = `p ${frame.p.toFixed(4)}  rotation ${frame.rotation.toFixed(3)}°  serverNow−startAt ${Math.round(frame.elapsedMs)} ms`
   const el = debugEl.value
-  if (el)
-    el.textContent = `p ${frame.p.toFixed(4)}  rotation ${frame.rotation.toFixed(3)}°  serverNow−startAt ${Math.round(frame.elapsedMs)} ms`
+  if (el) el.textContent = lastDebug
 }
+// The overlay may appear after the last frame (a finished spin loaded while deciding): show it.
+watch(debugEl, (el) => {
+  if (el) el.textContent = lastDebug
+})
 
 async function onReveal(spin: Spin) {
   // Announce exactly what the result card shows: an own spin whose list changed meanwhile
@@ -214,7 +220,9 @@ const blockedReason = computed<string | undefined>(() => {
     if (!auction.orderedLots.some((lot) => lot.effective > 0)) return t('wheel.reasons.empty')
     return undefined
   }
-  if (own.phase !== 'ready') return t('wheel.reasons.loading')
+  // The own list's own words (M3 review L20): no auction is involved here.
+  if (own.phase === 'error') return t('wheel.reasons.ownFailed')
+  if (own.phase !== 'ready') return t('wheel.reasons.ownLoading')
   if (own.items.length === 0) return t('wheel.reasons.ownEmpty')
   return undefined
 })

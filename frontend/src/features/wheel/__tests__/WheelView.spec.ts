@@ -436,6 +436,16 @@ describe('WheelView — review regressions', () => {
     )
   })
 
+  it('explains a list that failed to load in own-list words (M3 review L20)', async () => {
+    const { wrapper } = await mountWheel({
+      noAuction: true,
+      routes: { 'GET /api/v1/wheel': () => json(503, { code: 'unavailable', message: 'x' }) },
+    })
+    const reason = wrapper.find('[data-test="wheel-spin-reason"]').text()
+    expect(reason).toContain('Your list didn’t load')
+    expect(reason).not.toContain('auction')
+  })
+
   describe('M3 review M19: one result dialog, for the wheel on screen', () => {
     const endedBy = (state: AuctionState): LiveEvent => ({
       seq: 11,
@@ -639,6 +649,15 @@ describe('WheelView — review regressions', () => {
     await remove()[1]!.trigger('click') // the last row: focus moves to the new last row
     await flushPromises()
     expect(document.activeElement).toBe(remove()[0]!.element)
+  })
+
+  it('the debug overlay shows a spin that finished before the page loaded (nit)', async () => {
+    const spun = buildSpin(lots, 0, { seq: 9, startAtMs: T0_MS - 60_000 })
+    const { wrapper } = await mountWheel({
+      path: '/wheel?wheelDebug=1',
+      state: buildState({ seq: 10, lots, spin: spun }),
+    })
+    expect(wrapper.find('[data-test="wheel-debug"]').text()).toContain('p 1.0000')
   })
 
   it('shows the debug overlay only in dev builds and drops the flag when switching source', async () => {

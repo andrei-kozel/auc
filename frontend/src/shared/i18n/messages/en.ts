@@ -736,6 +736,8 @@ const en = {
       queue:
         '{n} bid is still waiting — place or delete it first. | {n} bids are still waiting — place or delete them first.',
       loading: 'The auction is still loading.',
+      ownLoading: 'Your list is still loading.',
+      ownFailed: 'Your list didn’t load. Try again above.',
     },
     ended: 'This auction has ended.',
     openHistory: 'See it in history',
