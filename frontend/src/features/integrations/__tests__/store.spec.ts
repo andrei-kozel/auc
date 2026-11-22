@@ -189,6 +189,30 @@ describe('integrations store (M3-01, M3-07)', () => {
     expect(store.rewards).toBeNull()
   })
 
+  it('reset() drops refetches waiting out the throttle (review M16, follow-up 3)', async () => {
+    vi.useFakeTimers()
+    try {
+      reloadThrottle.ms = 500
+      const { requests } = mockApi({
+        'GET /api/v1/integrations': () => json(200, { items: [twitchItem()] }),
+        'GET /api/v1/integrations/twitch/rewards': () => json(200, rewardSet()),
+      })
+      const store = useIntegrationsStore()
+      await store.load()
+      store.watchRewards()
+      await store.loadRewards()
+      emitIntegrations(2) // both refetches wait out the throttle
+      store.reset() // logout
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(requests.filter((r) => r.method === 'GET')).toHaveLength(2)
+      expect(store.status).toBe('idle')
+      expect(store.connected).toBe(false)
+      expect(store.rewards).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('switches listening with the server answer', async () => {
     const { requests } = mockApi({
       'GET /api/v1/integrations': () => json(200, { items: [twitchItem()] }),

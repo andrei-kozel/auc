@@ -158,9 +158,13 @@ export const useIntegrationsStore = defineStore('integrations', () => {
     if (rewardWatchers.value > 0 && connected.value) rewardsLoader.schedule()
   }
 
-  /** Logout: nothing of this account stays in memory. */
+  /**
+   * Logout: nothing of this account stays in memory, and no refetch still waiting out the
+   * throttle runs afterwards (review M16).
+   */
   function reset(): void {
-    listLoader.invalidate()
+    listLoader.cancel()
+    rewardsLoader.cancel()
     items.value = []
     status.value = 'idle'
     clearRewards()
