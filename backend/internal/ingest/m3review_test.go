@@ -262,3 +262,24 @@ func TestRedemptionRoutesAreScopedToTheUser(t *testing.T) {
 		t.Fatalf("another streamer changed the row: wanted %q", w)
 	}
 }
+
+// M4 test gap: verified requests are bounded per broadcaster (burst, then the rate), each
+// broadcaster on its own.
+func TestWebhookBroadcasterLimit(t *testing.T) {
+	h := NewWebhook(WebhookOptions{})
+	now := time.Unix(1_000, 0)
+	for i := range broadcasterBurst {
+		if !h.allowBroadcaster("b1", now) {
+			t.Fatalf("request %d of the burst refused", i+1)
+		}
+	}
+	if h.allowBroadcaster("b1", now) {
+		t.Fatal("over the burst allowed")
+	}
+	if !h.allowBroadcaster("b2", now) {
+		t.Fatal("another broadcaster shares the bucket")
+	}
+	if !h.allowBroadcaster("b1", now.Add(time.Second/broadcasterRate)) {
+		t.Fatal("no token after one period")
+	}
+}
