@@ -49,7 +49,8 @@ type Options struct {
 	HTTPClient *http.Client     // nil: a client with a 10 s timeout
 	NewID      func() string    // nil: UUIDv7
 	Now        func() time.Time // nil: time.Now
-	// RewardsBudget bounds the synchronous part of PUT /rewards (default 15 s).
+	// RewardsBudget bounds the synchronous part of PUT /rewards, lock wait included (default
+	// 9 s: well inside the server's 15 s write timeout with the reads around it).
 	RewardsBudget time.Duration
 	// ConnectLimit and RewardsLimit are the per-user limits of the connect and rewards PUT
 	// routes; nil = m3-design §7.1 (connect 5 per minute; rewards burst 3, then 1 per 2 s).
@@ -115,7 +116,7 @@ func New(opts Options) (*Service, error) {
 		opts.Now = time.Now
 	}
 	if opts.RewardsBudget <= 0 {
-		opts.RewardsBudget = 15 * time.Second
+		opts.RewardsBudget = 9 * time.Second
 	}
 	opts.PublicBaseURL = strings.TrimRight(opts.PublicBaseURL, "/")
 	s := &Service{
@@ -203,9 +204,7 @@ func (s *Service) Collectors() []prometheus.Collector {
 // flags applied, by the Run loop.
 func (s *Service) SetOpen(_ context.Context, streamerID string, open bool) {
 	s.openMu.Lock()
-	if len(s.openWant) < 100000 {
-		s.openWant[streamerID] = open
-	}
+	s.openWant[streamerID] = open // one entry per streamer: bounded by the streamers
 	s.openMu.Unlock()
 	select {
 	case s.openWake <- struct{}{}:
@@ -233,18 +232,29 @@ func (s *Service) Run(ctx context.Context) {
 		batch := s.openWant
 		s.openWant = map[string]bool{}
 		s.openMu.Unlock()
+		// A few writes at a time, so one slow write does not hold back every streamer.
+		sem := make(chan struct{}, 8)
+		var wg sync.WaitGroup
 		for streamerID, open := range batch {
-			if err := s.writeOpen(ctx, streamerID, open); err != nil {
-				if ctx.Err() != nil {
-					return
+			sem <- struct{}{}
+			wg.Go(func() {
+				defer func() { <-sem }()
+				if err := s.writeOpen(ctx, streamerID, open); err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					s.opts.Logger.WarnContext(ctx, "integrations: write open", "err", err)
+					s.openMu.Lock()
+					if _, newer := s.openWant[streamerID]; !newer {
+						s.openWant[streamerID] = open
+					}
+					s.openMu.Unlock()
 				}
-				s.opts.Logger.WarnContext(ctx, "integrations: write open", "err", err)
-				s.openMu.Lock()
-				if _, newer := s.openWant[streamerID]; !newer {
-					s.openWant[streamerID] = open
-				}
-				s.openMu.Unlock()
-			}
+			})
+		}
+		wg.Wait()
+		if ctx.Err() != nil {
+			return
 		}
 	}
 }
@@ -271,7 +281,12 @@ func (s *Service) writeOpen(ctx context.Context, streamerID string, open bool) e
 // ---------------------------------------------------------------------------------------
 // Directory
 
-const dirTTL = 30 * time.Second
+// dirTTL caches a connection 30 s (m3-design §6.2); "not connected" only 5 s, so a
+// reconnect is seen quickly by other instances.
+const (
+	dirTTL         = 30 * time.Second
+	dirNegativeTTL = 5 * time.Second
+)
 
 // ByBroadcaster implements Directory.
 func (s *Service) ByBroadcaster(ctx context.Context, broadcasterID string) (Connection, bool, error) {
@@ -279,7 +294,7 @@ func (s *Service) ByBroadcaster(ctx context.Context, broadcasterID string) (Conn
 	s.dirMu.Lock()
 	e, hit := s.dir[broadcasterID]
 	s.dirMu.Unlock()
-	if hit && now.Sub(e.at) < dirTTL {
+	if hit && (e.ok && now.Sub(e.at) < dirTTL || !e.ok && now.Sub(e.at) < dirNegativeTTL) {
 		return e.c, e.ok, nil
 	}
 	c, err := s.connByBroadcaster(ctx, s.opts.Pool, broadcasterID)

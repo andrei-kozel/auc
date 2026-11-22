@@ -602,3 +602,29 @@ func TestErroredRewardFollowsTheBinding(t *testing.T) {
 		}
 	}
 }
+
+// PUT /rewards answers within its budget; what is not applied yet is pending and finished by
+// the job (review M4).
+func TestSaveAnswersWithinBudget(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect()
+	e.svc.opts.RewardsBudget = time.Millisecond
+	cur := e.getRewards()
+	start := time.Now()
+	status, got, _ := e.putRewards(write(cur, dto.TwitchRewardSpec{Cost: 100, Color: "#9147FF"}, dto.TwitchRewardSpec{Cost: 42, Color: "#9147FF"}))
+	if status != http.StatusOK || byCost(got.Rewards)[42].State != rewardPending {
+		t.Fatalf("PUT: %d %+v", status, got)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("took %s", d)
+	}
+	if e.count(`SELECT count(*) FROM river_job WHERE kind = 'twitch.rewards.apply' AND (args->>'full')::boolean`) == 0 {
+		t.Fatal("no job to finish the save")
+	}
+	if err := e.svc.ApplyRewards(e.ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if r := byCost(e.getRewards().Rewards)[42]; r.State != rewardOK {
+		t.Fatalf("after the job: %+v", r)
+	}
+}

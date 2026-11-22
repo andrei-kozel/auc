@@ -599,20 +599,38 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		s.opts.Logger.WarnContext(ctx, "integrations gauge", "err", err)
 	}
 	// open is written by SetOpen from the engine; a crash between an end and that write
-	// would leave the rewards redeemable with no live auction. Close it here.
-	closed, err := s.opts.Pool.Query(ctx, `UPDATE integration_connections c SET open = false, updated_at = now()
+	// would leave the rewards redeemable with no live auction. Close it here — but only rows
+	// unchanged since they were found: a concurrent auction start plus SetOpen(true) bumps
+	// updated_at, so it is never overwritten (an UPDATE's re-check would use the old snapshot
+	// for the auctions subquery).
+	cand, err := s.opts.Pool.Query(ctx, `SELECT c.id::text, c.updated_at FROM integration_connections c
 		WHERE c.provider = 'twitch' AND c.open
-		  AND NOT EXISTS (SELECT 1 FROM auctions a WHERE a.streamer_id = c.streamer_id AND a.status = 'live')
-		RETURNING c.id::text`)
+		  AND NOT EXISTS (SELECT 1 FROM auctions a WHERE a.streamer_id = c.streamer_id AND a.status = 'live')`)
 	if err != nil {
 		return err
 	}
-	closedIDs, err := pgx.CollectRows(closed, pgx.RowTo[string])
+	type candidate struct {
+		id string
+		at time.Time
+	}
+	cands, err := pgx.CollectRows(cand, func(r pgx.CollectableRow) (candidate, error) {
+		var c candidate
+		return c, r.Scan(&c.id, &c.at)
+	})
 	if err != nil {
 		return err
 	}
-	for _, id := range closedIDs {
-		if err := s.enqueueApply(ctx, nil, id); err != nil {
+	for _, c := range cands {
+		err := db.InTx(ctx, s.opts.Pool, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(ctx, `UPDATE integration_connections c SET open = false, updated_at = now()
+				WHERE c.id = $1 AND c.open AND c.updated_at = $2
+				  AND NOT EXISTS (SELECT 1 FROM auctions a WHERE a.streamer_id = c.streamer_id AND a.status = 'live')`, c.id, c.at)
+			if err != nil || tag.RowsAffected() == 0 {
+				return err
+			}
+			return s.enqueueApply(ctx, tx, c.id)
+		})
+		if err != nil {
 			return err
 		}
 	}

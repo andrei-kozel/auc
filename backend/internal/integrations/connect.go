@@ -129,8 +129,6 @@ func redirectResult(w http.ResponseWriter, r *http.Request, returnTo, errCode st
 // and the query string are never logged.
 func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	s := h.svc
-	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: "", Path: "/", MaxAge: -1,
-		Secure: s.opts.SecureCookies, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	u, ok := auth.UserFrom(r.Context())
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusFound)
@@ -142,21 +140,25 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		returnTo = st.ReturnTo
 	}
 	q := r.URL.Query()
-	if e := q.Get("error"); e != "" {
+	// The state is checked first, also for ?error=: a link from elsewhere must neither show
+	// "cancelled" nor end a connect in progress (its cookie is kept).
+	if stErr != nil {
+		redirectResult(w, r, returnTo, ConnectExpired)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(st.State), []byte(q.Get("state"))) != 1 {
+		s.opts.Logger.WarnContext(r.Context(), "twitch connect: state mismatch", "user_id", u.ID)
+		redirectResult(w, r, returnTo, ConnectFailed)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: "", Path: "/", MaxAge: -1,
+		Secure: s.opts.SecureCookies, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	if e := q.Get("error"); e != "" || q.Get("code") == "" {
 		code := ConnectFailed
 		if e == "access_denied" {
 			code = ConnectCancelled
 		}
 		redirectResult(w, r, returnTo, code)
-		return
-	}
-	if stErr != nil {
-		redirectResult(w, r, returnTo, ConnectExpired)
-		return
-	}
-	if subtle.ConstantTimeCompare([]byte(st.State), []byte(q.Get("state"))) != 1 || q.Get("code") == "" {
-		s.opts.Logger.WarnContext(r.Context(), "twitch connect: state mismatch or no code", "user_id", u.ID)
-		redirectResult(w, r, returnTo, ConnectFailed)
 		return
 	}
 	code := s.completeConnect(r.Context(), u.ID, q.Get("code"), st.Verifier)

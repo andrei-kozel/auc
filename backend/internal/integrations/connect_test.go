@@ -131,10 +131,23 @@ func TestCallbackStateChecks(t *testing.T) {
 	if loc := resp.Header.Get("Location"); !contains(loc, "twitch_error=failed") {
 		t.Fatalf("state mismatch → %s", loc)
 	}
+	// ?error= from a link elsewhere (no matching state) neither says "cancelled" nor ends
+	// the connect in progress.
+	resp = e.get(b, e.srv.URL+"/api/v1/integrations/twitch/connect")
+	consentURL := resp.Header.Get("Location")
+	resp = e.get(b, e.srv.URL+"/api/v1/integrations/twitch/callback?error=access_denied&state=forged")
+	if loc := resp.Header.Get("Location"); !contains(loc, "twitch_error=failed") {
+		t.Fatalf("forged error → %s", loc)
+	}
+	consent := e.get(b, consentURL)
+	resp = e.get(b, consent.Header.Get("Location"))
+	if loc := resp.Header.Get("Location"); !contains(loc, "twitch=connected") {
+		t.Fatalf("connect after a forged error → %s", loc)
+	}
 	// A cookie issued to another user does not open for this one.
 	other := e.addStreamer("777", "someone_else", true)
 	resp = e.get(b, e.srv.URL+"/api/v1/integrations/twitch/connect")
-	consent := e.get(b, resp.Header.Get("Location"))
+	consent = e.get(b, resp.Header.Get("Location"))
 	resp = e.get(b, consent.Header.Get("Location"), "X-Test-User", other)
 	if loc := resp.Header.Get("Location"); !contains(loc, "twitch_error=expired") {
 		t.Fatalf("other user's cookie → %s", loc)
