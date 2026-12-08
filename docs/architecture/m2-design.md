@@ -370,6 +370,15 @@ a proxy is added then.
   per frame); labels only for segments ≥ 3°; colours from a fixed palette by lot number (auction)
   or slot index (own list). Above 300 segments labels are off.
 - Dev overlay `?wheelDebug=1`: shows `p`, rotation in degrees and `serverNow − startAtMs` (for QA).
+- **Winner and elimination animations** (added after M4, 2026-12-08; none with reduced motion):
+  at `EndsAt` the wheel stops and the other slices dim, the winner flashes, the pointer taps, the
+  hub pops and a ring and confetti burst from the hub (`WheelEffects.vue`, an overlay canvas that
+  runs frames only while particles fly). The result dialog opens 900 ms later in every animating
+  tab; the subtitle names the winner at `EndsAt`, so a reduced-motion tab still reveals nothing
+  early. When a slice leaves the wheel at rest (an own-list item removed, a lot deleted, merged
+  or emptied) it flashes for 250 ms, breaks into shards, and after 250 ms the others grow into the
+  gap over 650 ms (`removal.ts` decides what counts as a removal). These are the only times the
+  wheel canvas redraws per frame. M7's dropout wheel reuses the elimination.
 
 ### 8.3 Screens (UI design `docs/ui/auc — Twitch auction UI.html`: "3 · Wheel", "3b · Winner reveal")
 

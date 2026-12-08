@@ -78,11 +78,21 @@ watch(
   },
 )
 
+/** The wheel stopped on the winner: the pointer taps down once. */
+function dip() {
+  const node = el.value
+  if (props.reduced || !node || typeof node.animate !== 'function') return
+  node.animate([{ translate: '0 6px' }, { translate: '0 0' }], {
+    duration: 280,
+    easing: 'cubic-bezier(0.2, 0, 0, 1)',
+  })
+}
+
 onBeforeUnmount(() => {
   if (loop !== undefined) cancelFrame(loop)
 })
 
-defineExpose({ follow })
+defineExpose({ follow, dip })
 </script>
 
 <template>
