@@ -318,18 +318,24 @@ func TestRestartAfterCrashReplaysTheLog(t *testing.T) {
 		h.submit(e1, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: fmt.Sprintf("lot %d", i), Amount: int64(i * 10)}))
 	}
 	want := h.state(e1, id)
+	snapshots := func() int {
+		var n int
+		if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM auction_snapshots WHERE auction_id = $1`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// Snapshots are written in the background: wait for one before the crash, or the restart
+	// replays the whole log and the count below sees none (flaked on slow CI runners).
+	waitUntil(t, func() bool { return snapshots() > 0 })
 
 	// kill -9: no drain. The same instance id (a restarted process) re-acquires at once and
 	// loads the newest snapshot plus the events after it.
 	e2 := New(h.pool, testLogger(), nil, Options{InstanceID: "inst-1", CheckInvariants: true})
 	assertSameState(t, h.state(e2, id), want)
 	h.verify(e2, id)
-	var snaps int
-	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM auction_snapshots WHERE auction_id = $1`, id).Scan(&snaps); err != nil {
-		t.Fatal(err)
-	}
-	if snaps == 0 || snaps > 3 {
-		t.Errorf("%d snapshots kept, want 1..3", snaps)
+	if n := snapshots(); n == 0 || n > 3 {
+		t.Errorf("%d snapshots kept, want 1..3", n)
 	}
 }
 
