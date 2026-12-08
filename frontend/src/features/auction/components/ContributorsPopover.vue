@@ -107,7 +107,7 @@ const triggerLabel = computed(() =>
 
 .contrib__top {
   color: var(--color-text);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .contrib__panel {
@@ -142,6 +142,6 @@ const triggerLabel = computed(() =>
 
 .contrib__amount {
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 </style>

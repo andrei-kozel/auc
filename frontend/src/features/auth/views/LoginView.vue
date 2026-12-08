@@ -85,7 +85,7 @@ async function retry() {
           class="login__lot"
           :class="{ 'login__lot--leader': index === 0 }"
         >
-          <span class="a-num">#{{ lot.number }}</span>
+          <span class="a-lot-number">#{{ lot.number }}</span>
           <span class="login__lot-name">{{ lot.name }}</span>
           <span class="login__lot-total a-num">{{ formatPoints(lot.total) }}</span>
         </div>
@@ -164,10 +164,9 @@ async function retry() {
 .login__tagline {
   font-family: var(--font-display);
   font-size: var(--font-size-hero);
-  font-weight: var(--font-weight-extrabold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-hero);
   letter-spacing: var(--letter-spacing-hero);
-  text-transform: uppercase;
   overflow-wrap: break-word;
   max-width: 10ch;
 }
@@ -192,7 +191,7 @@ async function retry() {
   padding: 0 var(--space-4);
   border: var(--border-width-strong) solid var(--color-on-accent);
   border-radius: var(--radius-md);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .login__lot--leader {
@@ -210,7 +209,7 @@ async function retry() {
 
 .login__lot-total {
   font-family: var(--font-display);
-  font-weight: var(--font-weight-extrabold);
+  font-weight: var(--font-weight-semibold);
 }
 
 .login__panel {
@@ -237,7 +236,7 @@ async function retry() {
 .login__title {
   font-family: var(--font-display);
   font-size: var(--font-size-8xl);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-tight);
   letter-spacing: var(--letter-spacing-display);
 }

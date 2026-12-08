@@ -48,7 +48,7 @@ const text = computed(() => formatDuration(props.seconds))
   color: var(--color-text);
   font-family: var(--font-display);
   font-size: var(--text-timer-size);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-none);
   letter-spacing: var(--letter-spacing-timer);
   text-align: center;

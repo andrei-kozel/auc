@@ -419,7 +419,7 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
 .split__total-value {
   font-family: var(--font-display);
   font-size: var(--font-size-7xl);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: 1.1;
 }
 
@@ -436,12 +436,12 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
 }
 
 .split__suggestion-label {
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .split__chip {
   padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   background: var(--color-surface);
   color: var(--color-text);
   line-height: 24px;
@@ -455,7 +455,7 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
 }
 
 .split__label {
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .split__rows {
@@ -495,7 +495,7 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .split__remaining-value {

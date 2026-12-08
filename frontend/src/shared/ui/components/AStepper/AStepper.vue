@@ -96,7 +96,7 @@ function onKeydown(event: KeyboardEvent) {
   flex-direction: column;
   gap: var(--space-1-5);
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .a-stepper__control {
@@ -132,7 +132,7 @@ function onKeydown(event: KeyboardEvent) {
   flex: 1;
   text-align: center;
   font-size: var(--font-size-base);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   border-radius: var(--radius-xs);
 }
 

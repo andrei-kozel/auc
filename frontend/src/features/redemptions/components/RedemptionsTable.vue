@@ -526,14 +526,14 @@ function amountText(row: Redemption): string {
 
 .redemptions-table__link {
   color: var(--color-accent-fg);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .redemptions-table__error {
   display: block;
   color: var(--color-danger);
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .redemptions-table__more {
@@ -552,7 +552,7 @@ function amountText(row: Redemption): string {
   border-radius: var(--radius-md);
   background: var(--color-warning-soft);
   color: var(--color-warning);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .redemptions-table__confirm-actions {

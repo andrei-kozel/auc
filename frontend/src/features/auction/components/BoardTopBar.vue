@@ -294,7 +294,7 @@ async function applyType(close: () => void) {
 .top-bar__name {
   font-family: var(--font-display);
   font-size: var(--font-size-6xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-heading);
   overflow-wrap: anywhere;
 }

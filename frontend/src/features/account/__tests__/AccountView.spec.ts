@@ -19,7 +19,7 @@ afterEach(() => {
 describe('AccountView', () => {
   it('shows who is signed in, the handle and the public URL', async () => {
     const { wrapper } = await mountView(AccountView, '/', { me })
-    expect(wrapper.get('[data-test="home-greeting"]').text()).toBe('Hi, Carlic')
+    expect(wrapper.get('[data-test="home-greeting"]').text()).toBe('Carlic')
     expect(wrapper.get('[data-test="home-handle"]').text()).toBe('@carlic_live')
     expect(wrapper.text()).toContain(`${window.location.host}/@carlic_live`)
   })

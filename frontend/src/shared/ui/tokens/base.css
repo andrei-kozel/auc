@@ -8,6 +8,13 @@
   box-sizing: border-box;
 }
 
+/* Every scroll area in the app, the page included, gets the same thin scrollbar in the border
+   colour (as in dialogs). The colour resolves per element, so nested theme scopes follow. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -93,7 +100,7 @@ a:hover {
 .a-text-timer {
   font-family: var(--font-display);
   font-size: var(--text-timer-size);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-none);
   letter-spacing: var(--letter-spacing-timer);
   font-variant-numeric: tabular-nums;
@@ -102,7 +109,7 @@ a:hover {
 .a-text-display {
   font-family: var(--font-display);
   font-size: var(--text-display-size);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-tight);
   letter-spacing: var(--letter-spacing-display);
 }
@@ -110,7 +117,7 @@ a:hover {
 .a-text-stat {
   font-family: var(--font-display);
   font-size: var(--text-stat-size);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-tight);
   font-variant-numeric: tabular-nums;
 }
@@ -118,14 +125,14 @@ a:hover {
 .a-text-h1 {
   font-family: var(--font-display);
   font-size: var(--text-h1-size);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-heading);
 }
 
 .a-text-h2 {
   font-family: var(--font-display);
   font-size: var(--text-h2-size);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-heading);
 }
 
@@ -142,10 +149,25 @@ a:hover {
 
 .a-text-label {
   font-size: var(--text-label-size);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: var(--letter-spacing-label);
-  text-transform: uppercase;
+  font-weight: var(--font-weight-medium);
   color: var(--color-text-2);
+}
+
+/* Lot numbers (#7): the board's signature, one look wherever a lot is named by number. */
+.a-lot-number {
+  font-family: var(--font-display);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-regular);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* Scroll areas inside panels and dialogs: vertical scroll that stays inside the box, with a
+   stable gutter so content does not shift when the scrollbar appears. */
+.a-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .a-visually-hidden {

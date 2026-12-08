@@ -61,7 +61,7 @@ withDefaults(
 
 .a-empty__title {
   font-size: var(--font-size-3xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .a-empty__description {

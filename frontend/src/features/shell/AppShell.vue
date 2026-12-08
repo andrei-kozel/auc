@@ -153,7 +153,7 @@ const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
   justify-content: center;
   width: var(--control-height-md);
   height: var(--control-height-md);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   color: var(--color-text-2);
   text-decoration: none;
   transition:

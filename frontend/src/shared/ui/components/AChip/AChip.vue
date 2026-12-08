@@ -62,7 +62,7 @@ const interactive = computed(() => props.pressed !== undefined)
   background: var(--color-surface);
   border: var(--border-width) solid var(--color-border);
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   white-space: nowrap;
 }
 

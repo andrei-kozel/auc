@@ -96,7 +96,7 @@ const totalLabel = computed(() =>
 .slots__title {
   font-family: var(--font-display);
   font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .slots__total,
@@ -158,14 +158,14 @@ const totalLabel = computed(() =>
 .slots__name {
   overflow: hidden;
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .slots__chance {
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   text-align: right;
 }
 

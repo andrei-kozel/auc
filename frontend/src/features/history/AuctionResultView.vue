@@ -329,7 +329,7 @@ function chanceText(lot: Lot): string {
                 data-test="result-lot"
               >
                 <ATd v-if="!hideAmounts" muted numeric data-test="result-rank">{{ index + 1 }}</ATd>
-                <ATd muted numeric>#{{ lot.number }}</ATd>
+                <ATd muted numeric class="a-lot-number">#{{ lot.number }}</ATd>
                 <ATd class="result__name">{{ lot.name }}</ATd>
                 <ATd
                   ><AChip :type="chipType(lot.type)">{{
@@ -362,7 +362,7 @@ function chanceText(lot: Lot): string {
 .result__back {
   align-self: flex-start;
   color: var(--color-accent-fg);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .result__header {
@@ -404,6 +404,6 @@ function chanceText(lot: Lot): string {
 .result__h2 {
   font-family: var(--font-display);
   font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 </style>

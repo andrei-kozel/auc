@@ -461,7 +461,7 @@ async function save() {
 .rewards__title {
   font-family: var(--font-display);
   font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .rewards__lead,
@@ -484,7 +484,7 @@ async function save() {
 }
 
 .rewards__color-label {
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   font-size: var(--font-size-md);
 }
 
@@ -539,14 +539,12 @@ async function save() {
 .rewards__preview-label {
   flex: 1 1 100%;
   color: var(--color-text-2);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: var(--letter-spacing-label);
-  text-transform: uppercase;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
 }
 
 .rewards__preview-title {
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   overflow-wrap: anywhere;
 }
 
@@ -563,7 +561,7 @@ async function save() {
 
 .rewards__count--over {
   color: var(--color-danger);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .rewards__state {
@@ -582,7 +580,7 @@ async function save() {
   flex: 1 1 100%;
   color: var(--color-danger);
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .rewards__add,
@@ -610,7 +608,7 @@ async function save() {
 }
 
 .rewards__retiring-title {
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .rewards__retiring ul {

@@ -55,7 +55,7 @@ const label = computed(() => props.text ?? initials(props.name))
   overflow: hidden;
   border-radius: var(--radius-pill);
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: 1;
   user-select: none;
 }
@@ -77,7 +77,7 @@ const label = computed(() => props.text ?? initials(props.name))
   height: 56px;
   font-family: var(--font-display);
   font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-extrabold);
+  font-weight: var(--font-weight-semibold);
 }
 
 .a-avatar--accent {

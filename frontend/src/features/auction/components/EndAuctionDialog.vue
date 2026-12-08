@@ -187,7 +187,7 @@ async function confirm() {
 
 .end__legend {
   margin-bottom: var(--space-1);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .end__note,
@@ -209,7 +209,7 @@ async function confirm() {
   border-radius: var(--radius-md);
   background: var(--color-warning-soft);
   color: var(--color-warning);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .end__queue p {

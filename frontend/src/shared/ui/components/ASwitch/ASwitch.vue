@@ -53,7 +53,7 @@ function toggle() {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .a-switch__text {

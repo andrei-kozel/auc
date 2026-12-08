@@ -64,7 +64,7 @@ function onInput(event: Event) {
   display: flex;
   justify-content: space-between;
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .a-slider--disabled {

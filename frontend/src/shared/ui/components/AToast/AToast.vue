@@ -48,7 +48,7 @@ const emit = defineEmits<{ action: []; dismiss: [] }>()
   background: var(--color-inverse-bg);
   color: var(--color-inverse-fg);
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   box-shadow: var(--shadow-2);
 }
 
@@ -78,7 +78,7 @@ const emit = defineEmits<{ action: []; dismiss: [] }>()
   border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
-  font-weight: var(--font-weight-extrabold);
+  font-weight: var(--font-weight-semibold);
 }
 
 .a-toast__action {

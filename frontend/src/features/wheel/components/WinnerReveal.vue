@@ -158,7 +158,7 @@ function confirm() {
 .winner__name {
   font-family: var(--font-display);
   font-size: var(--font-size-9xl);
-  font-weight: var(--font-weight-extrabold);
+  font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-heading);
   overflow-wrap: anywhere;
 }
@@ -182,7 +182,7 @@ function confirm() {
   border-radius: var(--radius-pill);
   background: var(--color-surface-2);
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .winner__fact,
@@ -193,7 +193,7 @@ function confirm() {
 
 .winner__fact .a-num {
   color: var(--color-text);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .winner__note--warning {
@@ -205,7 +205,7 @@ function confirm() {
 
 .winner__note--done {
   color: var(--color-success);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 @keyframes winner-pop {

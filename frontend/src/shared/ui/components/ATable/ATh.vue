@@ -44,10 +44,8 @@ const emit = defineEmits<{ sort: [] }>()
   padding: 0 var(--space-2);
   border-bottom: var(--border-width) solid var(--color-border);
   color: var(--color-text-2);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: var(--letter-spacing-label);
-  text-transform: uppercase;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
   white-space: nowrap;
 }
 

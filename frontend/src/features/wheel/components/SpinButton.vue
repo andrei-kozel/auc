@@ -42,6 +42,6 @@ function onClick() {
   padding-inline: var(--space-6);
   font-family: var(--font-display);
   font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-extrabold);
+  font-weight: var(--font-weight-semibold);
 }
 </style>

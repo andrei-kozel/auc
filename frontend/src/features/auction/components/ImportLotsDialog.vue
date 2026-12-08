@@ -485,7 +485,7 @@ async function runImport() {
 }
 
 .import__label {
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   font-size: var(--font-size-md);
 }
 
@@ -512,7 +512,7 @@ async function runImport() {
 }
 
 .import__summary {
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .import__lots,

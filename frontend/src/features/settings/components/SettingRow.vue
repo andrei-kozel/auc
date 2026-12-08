@@ -32,7 +32,7 @@ defineProps<{ title?: string; description?: string }>()
 }
 
 .setting-row__title {
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .setting-row__description {

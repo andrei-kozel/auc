@@ -65,7 +65,7 @@ function onClick(event: MouseEvent) {
   height: var(--control-height-md);
   padding: 0;
   border: var(--border-width) solid transparent;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   color: var(--color-text);
   background: transparent;
   transition:
@@ -74,6 +74,7 @@ function onClick(event: MouseEvent) {
 }
 
 .a-icon-button--sm {
+  border-radius: var(--radius-sm);
   width: var(--control-height-sm);
   height: var(--control-height-sm);
 }

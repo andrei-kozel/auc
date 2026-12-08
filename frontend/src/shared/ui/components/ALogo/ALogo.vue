@@ -55,7 +55,7 @@ withDefaults(
 .a-logo__label {
   font-family: var(--font-display);
   font-size: var(--font-size-4xl);
-  font-weight: var(--font-weight-extrabold);
+  font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-none);
   letter-spacing: var(--letter-spacing-display);
 }

@@ -150,7 +150,7 @@ async function unlock(close: () => void) {
 }
 
 .lock__title {
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .lock__description {

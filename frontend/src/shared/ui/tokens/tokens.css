@@ -32,18 +32,15 @@
   --font-weight-regular: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
-  --font-weight-bold: 700;
-  --font-weight-extrabold: 800;
 
   --line-height-none: 1;
   --line-height-tight: 1.1;
   --line-height-heading: 1.25;
   --line-height-body: 1.45;
-  --line-height-hero: 0.95;
+  --line-height-hero: 1.02;
 
   --letter-spacing-timer: -0.03em;
   --letter-spacing-display: -0.01em;
-  --letter-spacing-label: 0.06em;
   --letter-spacing-mask: 0.2em;
   --letter-spacing-hero: -0.02em;
 
@@ -56,7 +53,7 @@
   --text-body-size: var(--font-size-base);
   --text-small-size: var(--font-size-md);
   --text-caption-size: var(--font-size-sm);
-  --text-label-size: var(--font-size-xs);
+  --text-label-size: var(--font-size-sm);
 
   /* ── Spacing · 4 px base ──────────────────────────────── */
   --space-0: 0;
@@ -84,7 +81,7 @@
   --radius-banner: 18px; /* banner, KPI tile */
   --radius-lg: 22px; /* card */
   --radius-xl: 28px; /* panel, modal */
-  --radius-pill: 999px;
+  --radius-pill: 999px; /* status badges, type chips, avatars, thin bars only */
 
   /* ── Sizes ────────────────────────────────────────────── */
   --control-height-xs: 24px;

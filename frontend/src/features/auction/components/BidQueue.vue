@@ -115,7 +115,7 @@ const twitchConnected = computed(() => integrations.connected)
     </template>
 
     <!-- Only this part scrolls: the header, sort and manual entry stay in view. -->
-    <div class="queue__scroll" data-test="queue-scroll">
+    <div class="queue__scroll a-scroll" data-test="queue-scroll">
       <AEmptyState
         v-if="bids.length === 0"
         :title="t('queue.emptyTitle')"
@@ -171,7 +171,7 @@ const twitchConnected = computed(() => integrations.connected)
 .queue__title {
   font-family: var(--font-display);
   font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .queue__spacer {
@@ -189,10 +189,9 @@ const twitchConnected = computed(() => integrations.connected)
   flex-direction: column;
   gap: var(--space-2-5);
   min-height: 0;
-  margin: 0 calc(-1 * var(--space-1));
-  padding: 0 var(--space-1);
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  /* Room for focus rings, and the thin scrollbar sits in the panel's padding like a dialog's. */
+  margin: 0 calc(-1 * var(--space-3)) 0 calc(-1 * var(--space-1));
+  padding: 0 var(--space-1-5) 0 var(--space-1);
 }
 
 .queue__list {

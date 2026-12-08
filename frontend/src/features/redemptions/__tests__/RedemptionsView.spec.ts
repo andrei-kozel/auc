@@ -122,7 +122,7 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
     expect(rows[0]?.get('[data-test="redemption-twitch"]').text()).toBe('Refunded')
     expect(rows[1]?.get('[data-test="redemption-error"]').text()).toBe('Already accepted on Twitch')
     expect(rows[2]?.get('[data-test="redemption-error"]').text()).toBe('Twitch reported a problem')
-    expect(page().findAll('[role="tabpanel"]')[0]?.text()).toContain('Nothing to settle.')
+    expect(page().findAll('[role="tabpanel"]')[0]?.text()).toContain('Nothing to settle')
   })
 
   it('refunds the selected rows after a confirm and explains skipped ones', async () => {

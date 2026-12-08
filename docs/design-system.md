@@ -85,8 +85,11 @@ All values are CSS custom properties. Components use nothing else. Hex values be
 
 \* Changed from the design to pass WCAG AA; see *Inconsistencies*.
 
-Caesar (burgundy `#6D001A`) and Stratos (purple `#AC58E9`) override bg, surfaces, border, text,
-accent family and wheel colours; status colours are shared.
+Caesar (dark red `#650000` · `#8B0000` · `#A40000` on black `#000000` · `#0F0F0F` · `#171717`,
+replaced the burgundy `#6D001A` on 2026-12-08) and Stratos (purple `#AC58E9`) override bg,
+surfaces, border, text, accent family and wheel colours; status colours are shared. Caesar's
+surfaces and text are neutral greys; its lighter steps (`accent-fg` `#F07070` dark /
+`#8B0000` light, `accent-soft`) are derived so text reaches AA.
 
 ### Colour (fixed)
 
@@ -106,26 +109,29 @@ anything shown on stream). Use tabular figures (`.a-num`) for every number that 
 
 | Role | Class | Size / weight / line height | Family |
 | --- | --- | --- | --- |
-| Timer | `.a-text-timer` | 92 / 700 / 1, −0.03em | Outfit |
-| Display | `.a-text-display` | 44 / 700 / 1.1 | Outfit |
-| Stat | `.a-text-stat` | 30 / 700 / 1.1 | Outfit |
-| H1 | `.a-text-h1` | 28 / 600 / 1.25 | Outfit |
-| H2 | `.a-text-h2` | 18 / 600 / 1.25 | Outfit |
+| Timer | `.a-text-timer` | 92 / 500 / 1, −0.03em | Outfit |
+| Display | `.a-text-display` | 44 / 500 / 1.1 | Outfit |
+| Stat | `.a-text-stat` | 30 / 500 / 1.1 | Outfit |
+| H1 | `.a-text-h1` | 28 / 500 / 1.25 | Outfit |
+| H2 | `.a-text-h2` | 18 / 500 / 1.25 | Outfit |
 | Body | `.a-text-body` | 14 / 400 / 1.45 | DM Sans |
 | Small | `.a-text-small` | 13 / 500 | DM Sans |
-| Label | `.a-text-label` | 11 / 700, +0.06em, uppercase | DM Sans |
+| Label | `.a-text-label` | 12 / 500, sentence case | DM Sans |
+| Lot number | `.a-lot-number` | 13 / 400, tabular, muted by its container | Outfit |
 
 Size scale: `--font-size-2xs` 10 · `xs` 11 · `sm` 12 · `md` 13 · `base` 14 · `lg` 15 · `xl` 16 ·
 `2xl` 18 · `3xl` 20 · `4xl` 22 · `5xl` 26 · `6xl` 28 · `7xl` 30 · `8xl` 36 · `9xl` 44 · `timer` 92 ·
-`hero` clamp(40px, 6vw, 88px) (login tagline, with `--line-height-hero` 0.95 and
+`hero` clamp(40px, 6vw, 88px) (login tagline, with `--line-height-hero` 1.02 and
 `--letter-spacing-hero` −0.02em; the board's clamp starts at 48 px, lowered so it fits at 360 px).
-Weights: 400, 500, 600, 700, 800.
+Weights: 400 and 500; 600 only for rare emphasis. Hierarchy comes from size and colour, not
+weight. Labels and table headers are sentence case with no added tracking (unslop pass,
+2026-12-08).
 
 ### Spacing, radius, sizes
 
 | Spacing | `--space-0-5` 2 · `1` 4 · `1-5` 6 · `2` 8 · `2-5` 10 · `3` 12 · `3-5` 14 · `4` 16 · `5` 20 · `6` 24 · `8` 32 · `10` 40 · `12` 48 · `16` 64 |
 | --- | --- |
-| Radius | `--radius-xs` 6 (chip, skeleton) · `sm` 10 (tooltip) · `control` 12 (inputs, rows) · `md` 14 (toast, option card) · `inner` 16 (bid card, popover) · `banner` 18 (banner, KPI) · `lg` 22 (card) · `xl` 28 (panel, modal) · `pill` 999 |
+| Radius | `--radius-xs` 6 (chip, skeleton) · `sm` 10 (tooltip) · `control` 12 (inputs, rows) · `md` 14 (toast, option card) · `inner` 16 (bid card, popover) · `banner` 18 (banner, KPI) · `lg` 22 (card) · `xl` 28 (panel, modal) · `pill` 999 (status badges, type chips, avatars and thin bars only; buttons use `control`, small buttons `sm`) |
 | Control height | `--control-height-xs` 24 · `sm` 32 · `md` 44 · `lg` 52 |
 | Icon size | `--icon-size-xs` 12 · `sm` 14 · `md` 16 · `lg` 18 · `xl` 24 |
 | Logo mark | `--logo-mark-md` 30 (headers, "10b Onboarding") · `--logo-mark-lg` 36 ("10 Login" hero) |
@@ -229,8 +235,9 @@ AChip, initials, useTheme, and a smoke test that the style guide renders without
 | Solid danger text in dark | `#fff` on `#F07A6D` (Event log board) | new `--color-on-danger` = surface | White was 2.6:1 |
 | Disabled button border | dashed `--border` | dashed `--color-border-strong` | Same reason as inputs |
 
-Only the Sage palette was fully audited. Caesar light `--text-3` on surface-3 is 4.45:1 and
-Stratos light is 4.31:1 (both just under 4.5); left as designed for now.
+Sage and Caesar were audited (Caesar after its 2026-12-08 recolour: every text pair ≥ 4.5:1,
+light `--text-3` set to `#666666`, 4.82:1 on surface-3). Stratos light `--text-3` on surface-3 is
+4.31:1 (just under 4.5); left as designed for now.
 
 **Inconsistent between the design-system board and the screens**
 
