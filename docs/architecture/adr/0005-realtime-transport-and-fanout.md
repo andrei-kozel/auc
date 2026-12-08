@@ -6,7 +6,7 @@ Status: accepted · Date: 2026-11-17 · **Revised 2026-11-17** (see note at the 
 
 Two very different audiences need live data:
 
-- **Privileged clients** (streamer, moderators, dashboard): few per auction (1–10), need every
+- **Privileged clients** (streamer, moderators, dashboard): few per auction (1–20 with moderators, m4-design / capacity.md), need every
   event in order, low latency (< 200 ms), and send commands.
 - **Public viewers** of the live board at `/@handle/live` (ships — owner decision, resolves old
   Q1): thousands to tens of thousands per auction, anonymous, read-only, need "roughly live" lot

@@ -98,3 +98,33 @@ by name. Changed because the owner settled: Twitch only at launch, Kick and VK I
 logins per account later; no emails stored; moderators join by a single-use 24 h invite link or by
 importing Twitch channel moderators; plan limits on moderators enforced server-side; public handle
 chosen at signup; an internal admin role.
+
+## Revised 2026-12-08 (M4)
+
+Made concrete for M4 ([`m4-design.md`](../m4-design.md) §2, §3, §6; product decisions 2026-12-08):
+
+- **Invite URL:** `https://{domain}/invite#t={token}` — the token is in the fragment, which browsers
+  never send, so it reaches no access log, no Cloudflare log and no `Referer`. The SPA keeps it in
+  `sessionStorage` across the login redirect and strips it from the address bar. Preview and
+  accept are `POST /api/v1/invites/preview|accept {token}`; unknown, used, revoked and expired
+  tokens get the same 404. At most 10 open invites per streamer. Accepting when already a
+  moderator is refused and leaves the invite unused. (Was: `/invite/{token}` in the path.)
+- **Import:** a separate one-shot consent asking only for `moderation:read`; Helix Get Moderators
+  is paged, then the token is **revoked and nothing is stored** (the channel-points connection is
+  not reused: it exists only for Affiliate/Partner channels). Known users get an active grant at
+  once; others a pending grant keyed by Twitch id (with the Twitch display name), which activates
+  on their next login and is deleted after 30 days unused. Default preset Helper. Re-import only
+  adds.
+- **Grants:** `moderator_grants(id, streamer_id, user_id NULL while pending, twitch_user_id,
+  pending_name, source, preset, permissions, status pending|active, version, …)`; removal deletes
+  the row. The plan limit counts active grants only; until billing (M9) it comes from config
+  `MAX_MODERATORS` (0 = unlimited). `suspended` for downgrades is M9's.
+- **Revocation** ends only the affected subscriptions (`error{auctionId, code:"forbidden"}`) and
+  sends the user an `access` message; it no longer closes every socket of the user with 4403,
+  because the same user may be a streamer or moderate others. `CloseUser` stays for "log out
+  everywhere". The actor resolves the acting user's permissions per batch from the grants it
+  holds and reloads them on every change, so revocation still applies to the next command.
+- **New permission *Roll back*** (bit 13, Co-host only by default). Any removal of paid bids, with
+  or without refund, needs *Refunds* (was: *Refunds* only for a refund).
+- **Data visibility:** two privileged audiences — `full` (streamer, *View amounts*) and `masked`
+  (no per-bid amounts) — for snapshots, live frames and the event log.

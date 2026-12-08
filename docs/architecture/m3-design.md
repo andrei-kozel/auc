@@ -142,7 +142,8 @@ Rules, in order:
    affected redemptions). A stale client can never drop paid bids silently. `paidBids` given with
    an empty affected set is ignored.
 2. Permission: the command's own permission as today, **plus Refunds when `paidBids = refund`**
-   (`forbidden`). "Remove without refund" needs nothing extra.
+   (`forbidden`). "Remove without refund" needs nothing extra. **Amended by M4 (PD-5,
+   [`m4-design.md`](m4-design.md) §4.6): both choices need Refunds.**
 3. Lot totals must stay ≥ 0 after removing parts that sit in surviving lots (`conflict`, "lower
    the lot's manual correction first"); parts in lots the command deletes do not count.
 4. Events (revised during implementation, agreed by the lead): `lot.delete`, `lots.clear` and

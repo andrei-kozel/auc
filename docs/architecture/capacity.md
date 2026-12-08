@@ -16,7 +16,7 @@ feature with a monthly quota.
 | Registered streamers | 2,000 | 10,000 | 50,000 | |
 | Pro (incl. trial) share | 10 % | 15 % | 20 % | drives AI volume; guess until there is data |
 | Concurrent **live** auctions (evening peak) | 300 | 1,500 | 5,000 | ~15 % of active streamers live at peak |
-| Privileged WebSockets (streamer + mods + dashboard tabs) | 1,000 | 5,000 | 15,000 | ≈ 3 per live auction, rounded up |
+| Privileged WebSockets (streamer + mods + dashboard tabs) | 1,000 | 5,000 | 15,000 | ≈ 3 per live auction, rounded up; designed for up to 20 per auction (streamer + moderators, each ≤ 10 sockets per account) since M4 ([m4-design](m4-design.md)) |
 | Twitch EventSub subscriptions (webhook) | 8,000 | 40,000 | 200,000 | 4 per connected streamer (redemption add + update, our rewards' update + remove) + 1 app-wide `user.authorization.revoke`; all free (user-authorised); no sockets ([m3-design](m3-design.md) §5.3) |
 | Socket-based tip-service listeners | 0 at launch → 500 | 5,000 | 30,000 | arrive with StreamElements/Streamlabs/DA adapters (later milestones) |
 | Bids/s, sustained peak (all auctions) | 15 | 75 | 250 | 1 bid per 20 s per live auction |
@@ -71,6 +71,16 @@ feature with a monthly quota.
   < 50 % of that; group commit is what keeps it there.
 - Load time on failover/deploy: snapshot (≤ 2 MB JSON) + ≤ 200 events ⇒ ≤ 100 ms over the network
   *(measure)*.
+- Two audiences since M4 (amounts masked for moderators without *View amounts*): a commit batch
+  is serialised at most twice, the masked copy only when such a moderator is subscribed.
+- **Rollback (M4)** is the most expensive single operation. Preparing `state(N)` reads the log
+  from the nearest snapshot ≤ N, or from seq 1: worst case at the 10,000-bid cap ≈ 50,000 events ×
+  ~1 KB ≈ 50 MB read and decoded, 0.5–2 s, ~15 MB of states in memory *(measure: m4-design §10.2
+  benchmark, budget p99 < 3 s, heap < 200 MB)*. It runs outside the actor (the auction keeps
+  serving), at most 1 per auction and 2 per instance at a time, rate-limited per user. The
+  resulting `RolledBack` event is ≤ ~6 MB (full before and after of changed lots), takes a heavy
+  token and reaches clients as one `reset`. Next step if the budget is missed: keep a snapshot
+  every 2,000 events while an auction is live (pruned at end).
 
 ### Postgres (UpCloud Managed)
 

@@ -421,6 +421,10 @@ Product / owner decisions:
 - **Q13. Trial and downgrade semantics** — app-side trial without card (proposed) or Paddle-managed
   trial; on downgrade, which moderator/integration stays active, and whether a Free account with
   two live auctions (started while Pro) keeps both until they end (proposed: yes, ADR-0012 §6).
+  Since M4 (m4-design §2.1, 2026-12-08) grants are `pending` or `active` and only active ones count
+  toward the limit; the limit comes from config `MAX_MODERATORS` (unlimited) until M9. M9 adds a
+  `suspended` status for grants over the limit after a downgrade; which ones stay active is still
+  this question.
 - **Q14. Bids beyond the 10,000-per-auction cap** — decided for channel points (2026-11-22, m3-design
   §11): refunded at once. Money donations: decided with the first tip service.
 - **Q15. Verifying erasure requests for free-text donor names** (tip services let anyone type any
