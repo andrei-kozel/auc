@@ -30,6 +30,7 @@ import { itemsModel, lotsModel, spinModel, type WheelModel } from '../model'
 import { useSpinPlayback, type PlaybackFrame } from '../useSpinPlayback'
 import WheelCanvas from '../components/WheelCanvas.vue'
 import WheelPointer from '../components/WheelPointer.vue'
+import WheelEffects from '../components/WheelEffects.vue'
 import WheelSlotList from '../components/WheelSlotList.vue'
 import SpinButton from '../components/SpinButton.vue'
 import WinnerReveal from '../components/WinnerReveal.vue'
@@ -104,6 +105,8 @@ const activeSpin = computed<Spin | null>(() => (isAuction.value ? auction.spin :
 
 const canvas = ref<InstanceType<typeof WheelCanvas>>()
 const pointer = ref<InstanceType<typeof WheelPointer>>()
+const effects = ref<InstanceType<typeof WheelEffects>>()
+const hub = ref<HTMLButtonElement>()
 const debugEl = ref<HTMLElement>()
 const announcement = ref('')
 let lastRotation = 0
@@ -123,15 +126,58 @@ watch(debugEl, (el) => {
   if (el) el.textContent = lastDebug
 })
 
-async function onReveal(spin: Spin) {
+/**
+ * The winner gets a moment on the wheel before the result dialog covers it: the other slices
+ * dim, the winner flashes, a ring and confetti burst from the hub. Without motion the dialog
+ * opens at once.
+ */
+const RevealDelayMs = 900
+/** Between the stop and the result dialog. */
+const celebrating = ref(false)
+let revealTimer: ReturnType<typeof setTimeout> | undefined
+
+function stopCelebrating() {
+  clearTimeout(revealTimer)
+  revealTimer = undefined
+  celebrating.value = false
+}
+
+function celebrate() {
+  canvas.value?.celebrate()
+  effects.value?.celebrate()
+  pointer.value?.dip()
+  const el = hub.value
+  if (el && typeof el.animate === 'function')
+    el.animate([{ scale: 1.18 }, { scale: 1 }], {
+      duration: 420,
+      easing: 'cubic-bezier(0.2, 0, 0, 1)',
+    })
+}
+
+async function showResult(name: string) {
+  resultOpen.value = true
+  await nextTick()
+  announcement.value = t('wheel.announce', { name: name || '—' })
+}
+
+function onReveal(spin: Spin) {
   // Announce exactly what the result card shows: an own spin whose list changed meanwhile
   // shows no card, so it is not announced either.
   if (!isAuction.value && !own.spinCurrent) return
   const name = winnerNameOf(spin)
   announcement.value = ''
-  resultOpen.value = true
-  await nextTick()
-  announcement.value = t('wheel.announce', { name: name || '—' })
+  stopCelebrating()
+  if (reduced.value) {
+    void showResult(name)
+    return
+  }
+  celebrating.value = true
+  celebrate()
+  revealTimer = setTimeout(() => {
+    revealTimer = undefined
+    celebrating.value = false
+    if (revealed.value?.spin.id === spin.id) void showResult(name)
+  }, RevealDelayMs)
 }
 
 const playback = useSpinPlayback(activeSpin, { onFrame, onReveal, reducedMotion: reduced })
@@ -194,11 +240,14 @@ const settle = useSettleStore()
 /** The result waits behind the settle dialog, to open when it closes. */
 let resultAfterSettle = false
 watch(revealed, (now) => {
-  if (!now) resultOpen.value = false
+  if (now) return
+  resultOpen.value = false
+  stopCelebrating()
 })
 // The other wheel's result is not this one's (M3 review M19).
 watch(sourceModel, () => {
   resultOpen.value = false
+  stopCelebrating()
   resultAfterSettle = false
 })
 const auctionLive = computed(() => auction.phase === 'live')
@@ -384,6 +433,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopCelebrating()
   auction.leave()
   releaseOwn?.()
   releaseSocket?.()
@@ -429,7 +479,7 @@ onBeforeUnmount(() => {
             {{ durationChip }}
           </button>
           <AButton
-            v-if="revealed && !resultOpen"
+            v-if="revealed && !resultOpen && !celebrating"
             variant="secondary"
             icon-start="trophy"
             data-test="wheel-show-result"
@@ -546,10 +596,13 @@ onBeforeUnmount(() => {
               :model="model"
               :label="wheelLabel"
               missing-name="—"
-              :focus="resultOpen ? winnerSlot : undefined"
+              :focus="resultOpen || celebrating ? winnerSlot : undefined"
+              :motion="!reduced && !spinning"
+              @shatter="effects?.shatter($event)"
             />
             <WheelPointer ref="pointer" :model="model" :reduced="reduced" />
             <button
+              ref="hub"
               type="button"
               class="wheel__hub"
               :class="{
@@ -567,6 +620,7 @@ onBeforeUnmount(() => {
               </span>
               <CenterImage v-else :image="wheelSettings.centerImage" />
             </button>
+            <WheelEffects ref="effects" :reduced="reduced" />
             <p
               v-if="reduced && spinning"
               class="wheel__countdown a-num"

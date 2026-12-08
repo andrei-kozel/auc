@@ -59,4 +59,35 @@ describe('WheelCanvas', () => {
     wrapper.unmount()
     expect(listeners).toEqual([])
   })
+
+  it('a slice that leaves the wheel at rest breaks off after its flash; never without motion', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    vi.stubGlobal('requestAnimationFrame', undefined)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeContext())
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100)
+    const three = [
+      { name: 'A', amount: 1 },
+      { name: 'B', amount: 1 },
+      { name: 'C', amount: 2 },
+    ]
+    const wrapper = mount(WheelCanvas, {
+      props: { model: itemsModel(three, 1), label: 'Wheel', missingName: '—', motion: true },
+    })
+    vi.advanceTimersByTime(20)
+    await wrapper.setProps({ model: itemsModel([three[0]!, three[2]!], 1) })
+    vi.advanceTimersByTime(100)
+    expect(wrapper.emitted('shatter')).toBeUndefined() // still flashing
+    vi.advanceTimersByTime(200)
+    const pieces = wrapper.emitted('shatter')?.[0]?.[0] as { a0: number; a1: number }[]
+    expect(pieces).toHaveLength(1)
+    // B is the second quarter of the wheel, from 12 o'clock (−90°) clockwise.
+    expect(pieces[0]?.a0).toBeCloseTo(0)
+    expect(pieces[0]?.a1).toBeCloseTo(Math.PI / 2)
+    vi.advanceTimersByTime(2000)
+
+    await wrapper.setProps({ motion: false, model: itemsModel([three[0]!], 1) })
+    vi.advanceTimersByTime(1000)
+    expect(wrapper.emitted('shatter')).toHaveLength(1)
+    wrapper.unmount()
+  })
 })

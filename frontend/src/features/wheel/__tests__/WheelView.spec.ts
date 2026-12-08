@@ -164,8 +164,14 @@ describe('WheelView — auction wheel', () => {
     expect(wrapper.find('[data-test="wheel-spin"]').attributes('aria-busy')).toBe('true')
     expect(wrapper.find('[data-test="wheel-subtitle"]').text()).toContain('spinning…')
 
+    // The server clock passes the end; the next frame stops the wheel.
     clock += 4500
-    vi.advanceTimersByTime(4500)
+    vi.advanceTimersByTime(20)
+    await flushPromises()
+    // The wheel celebrates first: the dialog and the toolbar button wait.
+    expect(page().find('[data-test="wheel-winner"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="wheel-show-result"]').exists()).toBe(false)
+    vi.advanceTimersByTime(900)
     await flushPromises()
     // The result opens as a dialog by itself.
     expect(page().find('[data-test="wheel-winner-name"]').text()).toBe('Frieren')
