@@ -321,7 +321,7 @@ async function settle() {
 }
 
 .settle__mode-title {
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .settle__mode-hint,
@@ -333,7 +333,7 @@ async function settle() {
 .settle__counts {
   display: block;
   color: var(--color-text);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .settle__groups {
@@ -344,7 +344,7 @@ async function settle() {
 
 .settle__groups-title {
   margin-bottom: var(--space-1-5);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .settle__groups ul {
@@ -369,7 +369,7 @@ async function settle() {
   border-radius: var(--radius-md);
   background: var(--color-warning-soft);
   color: var(--color-warning);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .settle__actions {

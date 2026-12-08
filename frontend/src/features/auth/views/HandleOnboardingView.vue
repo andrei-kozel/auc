@@ -281,13 +281,13 @@ async function logOut() {
 .onboarding__eyebrow {
   color: var(--color-accent-fg);
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .onboarding__title {
   font-family: var(--font-display);
   font-size: var(--font-size-8xl);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-tight);
   letter-spacing: var(--letter-spacing-display);
 }
@@ -305,7 +305,7 @@ async function logOut() {
 
 .onboarding__at {
   color: var(--color-text-2);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .onboarding__status {
@@ -314,7 +314,7 @@ async function logOut() {
   gap: var(--space-1-5);
   min-height: var(--space-5);
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .onboarding__status-icon,
@@ -347,7 +347,7 @@ async function logOut() {
 
 .onboarding__url strong {
   color: var(--color-text);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .onboarding__actions {

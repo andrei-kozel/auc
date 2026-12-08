@@ -87,12 +87,12 @@ function onClick(event: MouseEvent) {
   justify-content: center;
   flex: none;
   height: var(--control-height-md);
-  padding: 0 18px;
+  padding: 0 var(--space-4);
   border: var(--border-width) solid transparent;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   font-family: var(--font-sans);
   font-size: var(--font-size-base);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: 1;
   text-decoration: none;
   white-space: nowrap;
@@ -112,6 +112,7 @@ function onClick(event: MouseEvent) {
 
 .a-button--sm {
   height: var(--control-height-sm);
+  border-radius: var(--radius-sm);
   padding: 0 var(--space-3);
   font-size: var(--font-size-sm);
 }
@@ -140,7 +141,7 @@ function onClick(event: MouseEvent) {
   background: var(--color-surface);
   border-color: var(--color-border);
   color: var(--color-text);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .a-button--secondary:hover:not(.a-button--inactive, .a-button--loading) {
@@ -160,7 +161,7 @@ function onClick(event: MouseEvent) {
   background: transparent;
   border-color: var(--color-danger);
   color: var(--color-danger);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .a-button--danger:hover:not(.a-button--inactive, .a-button--loading) {

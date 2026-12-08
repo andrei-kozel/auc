@@ -103,6 +103,6 @@ describe('AuctionBoardView', () => {
     fake.snapshot('auc-1', sampleState())
     await flushPromises()
     expect(wrapper.get('[data-test="auction-name"]').text()).toBe('Friday games night')
-    expect(wrapper.get('[data-test="connection-pill"]').text()).toBe('Live')
+    expect(wrapper.get('[data-test="connection-pill"]').text()).toBe('Connected')
   })
 })

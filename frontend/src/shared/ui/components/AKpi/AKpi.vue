@@ -41,13 +41,13 @@ withDefaults(
 .a-kpi__value {
   font-family: var(--font-display);
   font-size: var(--font-size-5xl);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-heading);
 }
 
 .a-kpi__delta {
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .a-kpi__delta--success {

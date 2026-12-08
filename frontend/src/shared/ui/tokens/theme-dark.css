@@ -48,32 +48,34 @@
   --color-on-wheel-4: #ffffff;
 }
 
-/* Caesar — black, burgundy #6D001A, white */
+/* Caesar — dark red and black: #650000 · #8B0000 · #A40000 on #000000 · #0F0F0F · #171717.
+   Surfaces are neutral greys; the reds carry the accent and the wheel. Text and lighter steps
+   (surface-2/3, accent-fg, accent-soft) are derived from these so they reach WCAG AA. */
 [data-palette='caesar'] {
-  --color-wheel-1: #6d001a;
+  --color-wheel-1: #a40000;
   --color-on-wheel-1: #ffffff;
-  --color-wheel-2: #1e1a1b;
+  --color-wheel-2: #333333;
   --color-on-wheel-2: #ffffff;
-  --color-wheel-3: #f2ecec;
-  --color-on-wheel-3: #160f11;
-  --color-wheel-4: #b23a55;
+  --color-wheel-3: #f2f2f2;
+  --color-on-wheel-3: #0f0f0f;
+  --color-wheel-4: #650000;
   --color-on-wheel-4: #ffffff;
 }
 
 [data-palette='caesar']:not([data-theme='light']) {
-  --color-bg: #0a0909;
-  --color-surface: #151213;
-  --color-surface-2: #1d191a;
-  --color-surface-3: #272223;
-  --color-border: #2e2829;
-  --color-text: #f6f2f2;
-  --color-text-2: #b3a8aa;
-  --color-text-3: #978c8e;
-  --color-accent: #9e1a38;
-  --color-accent-2: #6d001a;
+  --color-bg: #0f0f0f;
+  --color-surface: #171717;
+  --color-surface-2: #1f1f1f;
+  --color-surface-3: #292929;
+  --color-border: #2b2b2b;
+  --color-text: #f2f2f2;
+  --color-text-2: #adadad;
+  --color-text-3: #949494;
+  --color-accent: #a40000;
+  --color-accent-2: #8b0000;
   --color-on-accent: #ffffff;
-  --color-accent-fg: #f08a9e;
-  --color-accent-soft: #2b1218;
+  --color-accent-fg: #f07070;
+  --color-accent-soft: #320f0f;
 }
 
 /* Stratos — black, purple #AC58E9, white */

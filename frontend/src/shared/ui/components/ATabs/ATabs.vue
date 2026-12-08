@@ -114,7 +114,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
   border-bottom: var(--border-width-strong) solid transparent;
   background: transparent;
   color: var(--color-text-2);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   transition:
     color var(--duration-fast) var(--ease-standard),
     border-color var(--duration-fast) var(--ease-standard);
@@ -126,7 +126,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
 
 .a-tabs__tab[aria-selected='true'] {
   color: var(--color-text);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   border-bottom-color: var(--color-accent);
 }
 
@@ -147,7 +147,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
   background: var(--color-surface-2);
   color: var(--color-text-2);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: 20px;
 }
 

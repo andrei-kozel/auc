@@ -254,10 +254,15 @@ onBeforeUnmount(() => {
                     :data-test="`settings-${rule.key}`"
                   />
                   <div class="settings__extend-ms">
+                    <!-- The field keeps the full name for screen readers; on screen the row title says it. -->
+                    <span class="settings__extend-label a-text-small" aria-hidden="true">{{
+                      t('settings.timer.extendBy')
+                    }}</span>
                     <DurationField
                       v-model="draft.timer[rule.key].ms"
                       :reset-key="resetKey"
                       :label="`${rule.label}: ${t('settings.timer.extendBy')}`"
+                      hide-label
                       :min-ms="second"
                       :max-ms="10 * minute"
                       :disabled="!draft.timer[rule.key].enabled"
@@ -441,9 +446,9 @@ onBeforeUnmount(() => {
 
 .settings__toc-link {
   padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   color: var(--color-text-2);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   text-decoration: none;
 }
 
@@ -474,7 +479,7 @@ onBeforeUnmount(() => {
   padding-bottom: var(--space-3);
   font-family: var(--font-display);
   font-size: var(--font-size-3xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .settings__rewards {
@@ -486,7 +491,7 @@ onBeforeUnmount(() => {
 .settings__link {
   margin-top: var(--space-2);
   color: var(--color-accent-fg);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .settings__extend {
@@ -501,7 +506,10 @@ onBeforeUnmount(() => {
 }
 
 .settings__extend-ms {
+  display: flex;
   flex: 0 1 300px;
+  flex-direction: column;
+  gap: var(--space-1-5);
 }
 
 .settings__savebar {

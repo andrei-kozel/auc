@@ -233,7 +233,7 @@ onMounted(() => {
 .history__name {
   font-family: var(--font-display);
   font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   overflow-wrap: anywhere;
 }
 
@@ -265,7 +265,7 @@ onMounted(() => {
 }
 
 .history__winner {
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .history__counts {

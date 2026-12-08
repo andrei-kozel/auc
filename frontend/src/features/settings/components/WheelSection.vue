@@ -337,7 +337,7 @@ watch(previewUrl, () => (previewState.value = 'loading'))
   background: var(--color-surface-2);
   cursor: pointer;
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .wheel-settings__builtin--on {

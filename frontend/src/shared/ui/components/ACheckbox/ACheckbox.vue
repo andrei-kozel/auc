@@ -58,7 +58,7 @@ watchEffect(() => {
   align-items: flex-start;
   gap: var(--space-2-5);
   font-size: var(--font-size-base);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   cursor: pointer;
 }
 

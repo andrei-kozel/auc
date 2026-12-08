@@ -265,7 +265,7 @@ defineExpose({ toggle, reset, add })
 .timer__title {
   font-family: var(--font-display);
   font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .timer__clock {

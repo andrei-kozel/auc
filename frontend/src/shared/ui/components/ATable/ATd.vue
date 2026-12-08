@@ -45,6 +45,6 @@ withDefaults(
 
 .a-td--muted {
   color: var(--color-text-2);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 </style>

@@ -123,7 +123,7 @@ const nameFromOptions = computed(() => [
 .bids-section__legend {
   float: left;
   width: 100%;
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .bids-section__hint {
@@ -166,7 +166,7 @@ const nameFromOptions = computed(() => [
 }
 
 .bids-section__option-title {
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .bids-section__option-hint {

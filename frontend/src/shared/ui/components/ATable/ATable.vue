@@ -56,7 +56,7 @@ withDefaults(
 .a-table caption {
   padding-bottom: var(--space-2);
   text-align: left;
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .a-table--sticky :deep(thead th) {

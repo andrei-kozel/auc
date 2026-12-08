@@ -307,8 +307,7 @@ watch(
           <section class="board__lots" aria-labelledby="lots-title">
             <div class="board__lots-head">
               <h2 id="lots-title" class="board__h2">{{ t('lots.title') }}</h2>
-              <span class="board__muted a-num">
-                {{ fmt.count('lots', store.lotCount) }} ·
+              <span class="board__muted">
                 {{
                   display.lotSort === 'number'
                     ? t('lotsPanel.sortedByNumber')
@@ -476,7 +475,7 @@ watch(
 .board__h2 {
   font-family: var(--font-display);
   font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .board__muted {
@@ -514,6 +513,6 @@ watch(
 .board__link {
   align-self: center;
   color: var(--color-accent-fg);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 </style>

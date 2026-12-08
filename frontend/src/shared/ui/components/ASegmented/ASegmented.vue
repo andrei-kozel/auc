@@ -89,7 +89,7 @@ function isTabStop(option: SegmentedOption<T>, index: number) {
   display: inline-flex;
   gap: var(--space-1);
   padding: var(--space-1);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--color-surface-2);
 }
 
@@ -99,17 +99,21 @@ function isTabStop(option: SegmentedOption<T>, index: number) {
 
 .a-segmented__item {
   display: inline-flex;
+  /* When a layout stretches the control (a settings column), the segments start equal and share the width
+     so no empty band is left on the right and every label stays centred in its segment. */
+  flex: 1 1 0;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
+  white-space: nowrap;
   height: var(--control-height-md);
   padding: 0 var(--space-4);
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-2);
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
@@ -131,7 +135,7 @@ function isTabStop(option: SegmentedOption<T>, index: number) {
   background: var(--color-surface);
   box-shadow: var(--shadow-1);
   color: var(--color-text);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .a-segmented__item:disabled {

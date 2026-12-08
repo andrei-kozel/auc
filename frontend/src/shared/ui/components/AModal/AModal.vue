@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
             />
           </header>
           <p v-if="description" :id="descId" class="a-modal__description">{{ description }}</p>
-          <div class="a-modal__body"><slot :close="close" /></div>
+          <div class="a-modal__body a-scroll"><slot :close="close" /></div>
           <footer v-if="$slots['footer']" class="a-modal__footer">
             <slot name="footer" :close="close" />
           </footer>
@@ -253,7 +253,7 @@ onBeforeUnmount(() => {
 .a-modal__title {
   flex: 1;
   font-size: var(--font-size-4xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .a-modal__description {
@@ -273,8 +273,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--space-3-5);
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   /*
    * Room for focus rings (a scroll box clips them) and a gutter in the panel's padding for a
    * thin scrollbar, so it sits inside the dialog instead of on its rounded edge.
@@ -282,9 +280,6 @@ onBeforeUnmount(() => {
   margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-4)) calc(-1 * var(--space-1))
     calc(-1 * var(--space-1));
   padding: var(--space-1) var(--space-1-5) var(--space-1) var(--space-1);
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border-strong) transparent;
 }
 
 .a-modal__footer {

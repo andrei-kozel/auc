@@ -74,7 +74,7 @@ function place(lotId: string, close: () => void) {
               data-test="bid-place-option"
               @click="place(lot.id, close)"
             >
-              <span class="place__number a-num">#{{ lot.number }}</span>
+              <span class="place__number a-lot-number">#{{ lot.number }}</span>
               <span class="place__name">{{ lot.name }}</span>
             </button>
           </li>
@@ -124,7 +124,7 @@ function place(lotId: string, close: () => void) {
 .place__number {
   flex: 0 0 auto;
   color: var(--color-text-2);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .place__name {

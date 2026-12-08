@@ -346,7 +346,7 @@ async function disconnect(force: boolean) {
   background: var(--color-surface-3);
   color: var(--color-text-2);
   font-family: var(--font-display);
-  font-weight: var(--font-weight-extrabold);
+  font-weight: var(--font-weight-semibold);
 }
 
 .twitch-card__tile--on {
@@ -362,7 +362,7 @@ async function disconnect(force: boolean) {
 .twitch-card__title {
   font-family: var(--font-display);
   font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .twitch-card__subtitle,
@@ -373,7 +373,7 @@ async function disconnect(force: boolean) {
 
 .twitch-card__detail--problem {
   color: var(--color-danger);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .twitch-card__unsettled {
@@ -385,7 +385,7 @@ async function disconnect(force: boolean) {
 
 .twitch-card__unsettled a {
   color: var(--color-accent-fg);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .twitch-card__actions,

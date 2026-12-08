@@ -90,7 +90,6 @@ defineExpose({ focus: () => inputEl.value?.focus() })
 <style scoped>
 .a-input--search .a-field__control {
   border-color: transparent;
-  border-radius: var(--radius-pill);
   padding: 0 var(--space-1-5) 0 var(--space-4);
 }
 

@@ -140,7 +140,7 @@ function onDrop(event: DragEvent) {
     @dragleave="onDragLeave"
     @drop="onDrop"
   >
-    <ATd muted numeric class="lot-row__number">#{{ lot.number }}</ATd>
+    <ATd muted numeric class="lot-row__number a-lot-number">#{{ lot.number }}</ATd>
     <ATd class="lot-row__name-cell">
       <form
         v-if="editing"
@@ -277,7 +277,6 @@ function onDrop(event: DragEvent) {
 
 .lot-row__number {
   width: 52px;
-  font-weight: var(--font-weight-semibold);
 }
 
 /* max-width 0: in an auto-layout table the name column takes the remaining width instead of
@@ -309,7 +308,7 @@ function onDrop(event: DragEvent) {
 .lot-row__title {
   min-width: 0;
   overflow: hidden;
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -331,7 +330,7 @@ function onDrop(event: DragEvent) {
   background: var(--color-accent);
   color: var(--color-on-accent);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: 22px;
 }
 
@@ -348,7 +347,7 @@ function onDrop(event: DragEvent) {
 
 .lot-row__total {
   font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .lot-row__chance {
@@ -360,7 +359,7 @@ function onDrop(event: DragEvent) {
   display: inline-block;
   width: 64px;
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .lot-row__bar {

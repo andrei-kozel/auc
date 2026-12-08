@@ -82,7 +82,7 @@ async function apply() {
           @update:model-value="(on: boolean) => toggle(lot.id, on)"
         >
           <span class="merge__option">
-            <span class="merge__number a-num">#{{ lot.number }}</span>
+            <span class="merge__number a-lot-number">#{{ lot.number }}</span>
             <span class="merge__name">{{ lot.name }}</span>
             <span class="merge__amount a-num" :class="{ 'a-hidden-amount': hideAmounts }">{{
               fmt.amount(lot.total, hideAmounts)
@@ -145,7 +145,7 @@ async function apply() {
 
 .merge__number {
   color: var(--color-text-2);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .merge__name {
@@ -155,7 +155,7 @@ async function apply() {
 }
 
 .merge__amount {
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .merge__summary,

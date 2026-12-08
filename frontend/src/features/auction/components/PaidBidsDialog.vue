@@ -174,7 +174,7 @@ const showRefund = computed(() => {
   flex-direction: column;
   gap: var(--space-1);
   font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   overflow-wrap: anywhere;
 }
 
@@ -186,7 +186,7 @@ const showRefund = computed(() => {
   border-radius: var(--radius-md);
   background: var(--color-warning-soft);
   color: var(--color-warning);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .paid__options {

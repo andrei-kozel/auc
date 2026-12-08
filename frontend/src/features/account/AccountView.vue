@@ -53,7 +53,7 @@ async function logOut(scope: 'one' | 'all') {
           <AAvatar :name="name" size="lg" tone="accent" decorative />
           <div class="home__names">
             <h1 id="home-title" class="home__title" data-test="home-greeting">
-              {{ t('account.greeting', { name }) }}
+              {{ name }}
             </h1>
             <p class="home__handle a-num" data-test="home-handle">@{{ handle }}</p>
           </div>
@@ -124,7 +124,7 @@ async function logOut(scope: 'one' | 'all') {
 .home__title {
   font-family: var(--font-display);
   font-size: var(--font-size-6xl);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-heading);
   overflow-wrap: anywhere;
 }
@@ -132,7 +132,7 @@ async function logOut(scope: 'one' | 'all') {
 .home__handle {
   color: var(--color-accent-fg);
   font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   overflow-wrap: anywhere;
 }
 

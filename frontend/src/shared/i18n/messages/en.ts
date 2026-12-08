@@ -29,7 +29,7 @@ const en = {
   },
   login: {
     aboutLabel: 'About {app}',
-    tagline: 'Let chat decide.',
+    tagline: 'Let chat decide',
     pitch:
       'Live auctions funded by channel points and donations. Highest bid wins, or spin the wheel.',
     title: 'Log in to {app}',
@@ -68,7 +68,6 @@ const en = {
     notYou: 'Not you? Log out',
   },
   account: {
-    greeting: 'Hi, {name}',
     publicPageLabel: 'Public page',
     sessionsTitle: 'Sessions',
     logoutAllHint: 'Ends your sessions on every device, including this one.',
@@ -76,7 +75,7 @@ const en = {
     logoutFailed: 'Couldn’t log out.',
   },
   connection: {
-    live: 'Live',
+    live: 'Connected',
     connecting: 'Connecting…',
     reconnecting: 'Reconnecting…',
     offline: 'Offline',
@@ -341,8 +340,8 @@ const en = {
   lotsPanel: {
     search: 'Search lots',
     searchPlaceholder: 'Search by name or #number…',
-    sortedByAmount: 'sorted by amount',
-    sortedByNumber: 'sorted by number',
+    sortedByAmount: 'Sorted by amount',
+    sortedByNumber: 'Sorted by number',
     shown: 'Showing {shown} of {total}',
   },
   ended: {
@@ -720,7 +719,7 @@ const en = {
     settingsDescription: 'Saved to your account. A spin already drawn keeps its own settings.',
     settingsSave: 'Save',
     showResult: 'Result',
-    hubLabel: 'SPIN',
+    hubLabel: 'Spin',
     close: 'Close',
     points: '{amount} pts',
     pauseTimer: 'Pause the timer',
@@ -1169,9 +1168,9 @@ const en = {
       other: '{n} skipped. | {n} skipped.',
     },
     failedBecause: 'Why it stopped: {reason} Select them and try again.',
-    emptyUnsettled: 'Nothing to settle.',
+    emptyUnsettled: 'Nothing to settle',
     emptyUnsettledHint: 'Redemptions of ended auctions that are still open on Twitch show up here.',
-    emptyRecent: 'No redemptions yet.',
+    emptyRecent: 'No redemptions yet',
     emptyRecentHint: 'When viewers redeem your rewards, they show up here.',
     loadMore: 'Load more',
     loading: 'Loading redemptions…',

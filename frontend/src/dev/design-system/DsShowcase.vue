@@ -695,7 +695,7 @@ const mods = [
 .sc__wheel {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-control);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .sc__type {
@@ -762,7 +762,7 @@ const mods = [
   background: var(--color-surface);
   color: var(--color-text-2);
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .sc__elev--flat {

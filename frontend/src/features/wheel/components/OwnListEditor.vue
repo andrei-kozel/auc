@@ -691,7 +691,7 @@ const status = computed(() => {
 .own__title {
   font-family: var(--font-display);
   font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .own__lead,
@@ -756,7 +756,7 @@ const status = computed(() => {
   background: var(--color-surface-2);
   color: var(--color-text-2);
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   text-align: left;
 }
 
@@ -810,7 +810,7 @@ const status = computed(() => {
 
 .own__import summary {
   cursor: pointer;
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .own__import-body {
@@ -830,7 +830,7 @@ const status = computed(() => {
   flex-direction: column;
   gap: var(--space-1);
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .own__issues {

@@ -645,7 +645,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   width: var(--control-height-md);
   height: var(--control-height-md);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-surface);
   color: var(--color-text);
 }
@@ -664,8 +664,8 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  padding: 6px;
-  border-radius: var(--radius-pill);
+  padding: var(--space-1-5);
+  border-radius: var(--radius-banner);
   background: var(--color-surface);
   box-shadow: var(--shadow-1);
 }
@@ -677,11 +677,11 @@ onBeforeUnmount(() => {
   height: var(--control-height-md);
   padding: 0 var(--space-3-5);
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-surface-2);
   color: var(--color-text);
   font: inherit;
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   cursor: pointer;
 }
 
@@ -767,8 +767,7 @@ onBeforeUnmount(() => {
   color: var(--color-text);
   font-family: var(--font-display);
   font-size: clamp(14px, 2.2vw, 20px);
-  font-weight: var(--font-weight-extrabold);
-  letter-spacing: 0.08em;
+  font-weight: var(--font-weight-medium);
   transform: translate(-50%, -50%);
   cursor: default;
 }
@@ -780,7 +779,15 @@ onBeforeUnmount(() => {
 
 .wheel__hub--ready {
   cursor: pointer;
-  animation: wheel-breathe 2.4s ease-in-out infinite;
+  transition: box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+/* Ready to spin: a ring on hover and keyboard focus instead of a looping pulse. */
+.wheel__hub--ready:hover,
+.wheel__hub--ready:focus-visible {
+  box-shadow:
+    var(--shadow-2),
+    0 0 0 8px var(--color-accent-soft);
 }
 
 .wheel__countdown {
@@ -793,7 +800,7 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow-1);
   font-family: var(--font-display);
   font-size: var(--font-size-5xl);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   transform: translateX(-50%);
 }
 
@@ -841,27 +848,6 @@ onBeforeUnmount(() => {
 
   .wheel__stage-card {
     padding: var(--space-4);
-  }
-}
-
-@keyframes wheel-breathe {
-  0%,
-  100% {
-    box-shadow:
-      var(--shadow-2),
-      0 0 0 0 var(--color-accent-soft);
-  }
-
-  50% {
-    box-shadow:
-      var(--shadow-2),
-      0 0 0 16px var(--color-accent-soft);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wheel__hub--ready {
-    animation: none;
   }
 }
 </style>

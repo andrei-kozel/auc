@@ -77,7 +77,7 @@ const role = computed(() => (props.tone === 'danger' ? 'alert' : 'status'))
 
 .a-banner__message {
   flex: 1 1 300px;
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .a-banner--compact .a-banner__message {
@@ -86,7 +86,7 @@ const role = computed(() => (props.tone === 'danger' ? 'alert' : 'status'))
 
 .a-banner__meta {
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .a-banner__actions {
@@ -96,6 +96,6 @@ const role = computed(() => (props.tone === 'danger' ? 'alert' : 'status'))
 
 .a-banner__actions :deep(a) {
   color: inherit;
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 </style>

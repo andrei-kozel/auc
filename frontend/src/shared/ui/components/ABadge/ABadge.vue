@@ -70,7 +70,7 @@ withDefaults(
   background: var(--a-badge-bg);
   color: var(--a-badge-fg);
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
   line-height: 1;
   white-space: nowrap;
 }

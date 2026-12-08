@@ -139,16 +139,14 @@ async function removeBid(bid: Bid) {
 
 .lot-bids__table thead th {
   color: var(--color-text-2);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
 }
 
 .lot-bids__table tfoot th,
 .lot-bids__table tfoot td {
   border-bottom: 0;
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-medium);
 }
 
 .lot-bids__who {
@@ -165,7 +163,7 @@ async function removeBid(bid: Bid) {
 
 .lot-bids__table .lot-bids__num {
   text-align: right;
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 
 .lot-bids__muted {

@@ -38,19 +38,19 @@
 }
 
 [data-palette='caesar'][data-theme='light'] {
-  --color-bg: #edeae9;
+  --color-bg: #ededed;
   --color-surface: #ffffff;
-  --color-surface-2: #f6f3f3;
-  --color-surface-3: #eee9e9;
-  --color-border: #e3dddd;
-  --color-text: #160f11;
-  --color-text-2: #5e5457;
-  --color-text-3: #73686b;
-  --color-accent: #6d001a;
-  --color-accent-2: #8f1f38;
+  --color-surface-2: #f5f5f5;
+  --color-surface-3: #ebebeb;
+  --color-border: #e0e0e0;
+  --color-text: #0f0f0f;
+  --color-text-2: #575757;
+  --color-text-3: #666666;
+  --color-accent: #a40000;
+  --color-accent-2: #8b0000;
   --color-on-accent: #ffffff;
-  --color-accent-fg: #6d001a;
-  --color-accent-soft: #f5e3e7;
+  --color-accent-fg: #8b0000;
+  --color-accent-soft: #f7e1e1;
 }
 
 [data-palette='stratos'][data-theme='light'] {

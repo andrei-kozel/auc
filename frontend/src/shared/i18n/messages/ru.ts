@@ -27,7 +27,7 @@ const ru: MessageSchema = {
   },
   login: {
     aboutLabel: 'О сервисе {app}',
-    tagline: 'Пусть решает чат.',
+    tagline: 'Пусть решает чат',
     pitch:
       'Аукционы в прямом эфире на баллы канала и донаты. Побеждает самая высокая ставка — или колесо.',
     title: 'Вход в {app}',
@@ -66,7 +66,6 @@ const ru: MessageSchema = {
     notYou: 'Это не вы? Выйти',
   },
   account: {
-    greeting: 'Привет, {name}',
     publicPageLabel: 'Публичная страница',
     sessionsTitle: 'Сеансы',
     logoutAllHint: 'Завершает все ваши сеансы на всех устройствах, включая это.',
@@ -74,7 +73,7 @@ const ru: MessageSchema = {
     logoutFailed: 'Не удалось выйти.',
   },
   connection: {
-    live: 'В эфире',
+    live: 'Подключено',
     connecting: 'Подключение…',
     reconnecting: 'Переподключение…',
     offline: 'Нет связи',
@@ -340,8 +339,8 @@ const ru: MessageSchema = {
   lotsPanel: {
     search: 'Поиск лотов',
     searchPlaceholder: 'Название или #номер…',
-    sortedByAmount: 'по сумме',
-    sortedByNumber: 'по номеру',
+    sortedByAmount: 'По сумме',
+    sortedByNumber: 'По номеру',
     shown: 'Показано {shown} из {total}',
   },
   ended: {
@@ -724,7 +723,7 @@ const ru: MessageSchema = {
       'Сохраняются в вашем аккаунте. Уже выпавшее вращение идёт со своими настройками.',
     settingsSave: 'Сохранить',
     showResult: 'Результат',
-    hubLabel: 'КРУТИТЬ',
+    hubLabel: 'Крутить',
     close: 'Закрыть',
     points: '{amount} б.',
     pauseTimer: 'Поставить таймер на паузу',
@@ -1180,9 +1179,9 @@ const ru: MessageSchema = {
       other: '{n} пропущена. | {n} пропущены. | {n} пропущено.',
     },
     failedBecause: 'Почему остановился: {reason} Выберите их и попробуйте снова.',
-    emptyUnsettled: 'Разбирать нечего.',
+    emptyUnsettled: 'Разбирать нечего',
     emptyUnsettledHint: 'Здесь появятся покупки из законченных аукционов, ещё открытые на Twitch.',
-    emptyRecent: 'Покупок пока нет.',
+    emptyRecent: 'Покупок пока нет',
     emptyRecentHint: 'Когда зрители купят ваши награды, покупки появятся здесь.',
     loadMore: 'Показать ещё',
     loading: 'Загружаем покупки…',
