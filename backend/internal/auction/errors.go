@@ -26,6 +26,10 @@ const (
 	CodeSpinInProgress Code = "spin_in_progress" // the previous spin on this wheel has not reached EndsAt
 	CodeSpinStale      Code = "spin_stale"       // wheel.confirm names a spin that is not the latest, or the lots changed since
 	CodeTimerRunning   Code = "timer_running"    // wheel.spin while the auction timer runs (m2-design §11)
+
+	// M4 (m4-design §4.3); not returned yet: undo fills them in M4 PR 9.
+	CodeRolledBack        Code = "rolled_back"         // undo of an event a rollback reverted; Error.Seq = that RolledBack
+	CodeTooManyDependents Code = "too_many_dependents" // undo targets + dependents > MaxUndoTargets; Error.Seq = earliest target
 )
 
 // Limit names, set in Error.Limit when Code is CodeLimit.
@@ -40,6 +44,11 @@ type Error struct {
 	Msg   string
 	Limit string // which limit was hit (LimitBids, LimitLots) when Code is CodeLimit
 	Count int    // CodeQueueNotEmpty: number of pending bids
+	// Seq is the event the client acts on next (m4-design §4.3, §4.5): CodeRolledBack the
+	// RolledBack to undo instead, CodeTooManyDependents the earliest target (roll back to
+	// before it), CodeConflict of a rollback the event someone acted with since the preview.
+	// 0 when not applicable.
+	Seq int64
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("auction: %s: %s", e.Code, e.Msg) }

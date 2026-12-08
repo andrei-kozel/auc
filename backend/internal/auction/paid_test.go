@@ -544,11 +544,19 @@ func TestPaidRemovalPermissions(t *testing.T) {
 			h := paidBoard(t)
 			own := c.cmd(h, PaidRefund).permission()
 			mod := Actor{Kind: ActorModerator, ID: "m", Permissions: own}
-			if _, err := h.try(mod, c.cmd(h, PaidRefund)); CodeOf(err) != CodeForbidden {
-				t.Fatalf("refund without Refunds: err = %v, want forbidden", err)
+			// PD-5 (m4-design §4.6): either choice needs Refunds.
+			for _, choice := range []PaidChoice{PaidRefund, PaidAccept} {
+				if _, err := h.try(mod, c.cmd(h, choice)); CodeOf(err) != CodeForbidden {
+					t.Fatalf("%s without Refunds: err = %v, want forbidden", choice, err)
+				}
 			}
+			// No choice: the client is told paid bids are affected before anything else.
+			if _, err := h.try(mod, c.cmd(h, "")); CodeOf(err) != CodePaidChoiceRequired {
+				t.Fatalf("no choice without Refunds: err = %v, want paid_choice_required", err)
+			}
+			mod.Permissions |= PermRefunds
 			if _, err := h.try(mod, c.cmd(h, PaidAccept)); err != nil {
-				t.Fatalf("remove without refund needs only %s: %v", own, err)
+				t.Fatalf("remove without refund with %s: %v", mod.Permissions, err)
 			}
 		})
 	}

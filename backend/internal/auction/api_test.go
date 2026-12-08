@@ -16,7 +16,7 @@ func TestDecodeCommandKnowsEveryWireType(t *testing.T) {
 		CmdLotMerge, CmdLotsClear, CmdLotsReplace, CmdBidRemove, CmdQueueAdd, CmdQueuePlace,
 		CmdQueueCreateLot, CmdQueueSplit, CmdQueueDelete, CmdTimerStart, CmdTimerPause, CmdTimerReset,
 		CmdTimerAdd, CmdTimerSet, CmdAuctionRename, CmdAuctionSetType, CmdAuctionEnd, CmdUndo,
-		CmdWheelSpin, CmdWheelConfirm,
+		CmdWheelSpin, CmdWheelConfirm, CmdRollback,
 	}
 	slices.Sort(want)
 	if !slices.Equal(ClientCommandTypes, want) {
@@ -86,6 +86,11 @@ func TestDecodeCommand(t *testing.T) {
 		{CmdTimerSet, `{"remainingMs":0}`, SetTime{}, ""},
 		{CmdLotPin, `{"lotId":"l"}`, nil, CodeInvalid},
 		{CmdLotPin, `{"lotId":"l","pinned":false}`, PinLot{LotID: "l"}, ""},
+		// M4: rollback names both seqs; the input is bound by the engine, never decoded.
+		{CmdRollback, `{"toSeq":3,"seenSeq":9}`, Rollback{ToSeq: 3, SeenSeq: 9}, ""},
+		{CmdRollback, `{"toSeq":3}`, nil, CodeInvalid},
+		{CmdRollback, `{"seenSeq":9}`, nil, CodeInvalid},
+		{CmdRollback, `{"toSeq":3,"seenSeq":9,"in":{}}`, nil, CodeInvalid},
 	}
 	for _, c := range cases {
 		t.Run(c.typ+" "+c.payload, func(t *testing.T) {

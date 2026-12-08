@@ -348,15 +348,18 @@ func checkPaidChoice(c PaidChoice) error {
 
 // paidOutcome applies rules 1 and 2 of m3-design §2.2 to a non-empty plan: the command must
 // say what happens to the paid bids (paid_choice_required with the number of redemptions),
-// and a refund needs the Refunds permission.
+// and either choice needs the Refunds permission: removing without a refund spends the
+// viewer's points just as irreversibly (PD-5, m4-design §4.6, amending m3 rule 2). The choice
+// is asked first, so a client learns that paid bids are affected before it is refused.
 func paidOutcome(c PaidChoice, plan *paidPlan, ctx DecideContext) (PaidOutcome, error) {
 	switch c {
-	case PaidRefund:
+	case PaidRefund, PaidAccept:
 		if !ctx.Actor.Permissions.Has(PermRefunds) {
-			return "", errorf(CodeForbidden, "refunding paid bids needs the permissions %s", PermRefunds)
+			return "", errorf(CodeForbidden, "removing paid bids needs the permissions %s", PermRefunds)
 		}
-		return PaidOutcomeRefund, nil
-	case PaidAccept:
+		if c == PaidRefund {
+			return PaidOutcomeRefund, nil
+		}
 		return PaidOutcomeAccept, nil
 	}
 	n := len(plan.keys)

@@ -34,6 +34,39 @@ const (
 	CmdUndo           = "undo"
 	CmdWheelSpin      = "wheel.spin"
 	CmdWheelConfirm   = "wheel.confirm"
+	CmdRollback       = "rollback"
+)
+
+// PermissionName is the wire name of one moderator permission (m4-design §3.1). Grants store
+// and send permissions as lists of these; the order of the bits behind them never changes.
+type PermissionName string
+
+const (
+	PermissionNamePlaceBids     PermissionName = "placeBids"
+	PermissionNameEditLots      PermissionName = "editLots"
+	PermissionNameSplit         PermissionName = "split"
+	PermissionNameDelete        PermissionName = "delete"
+	PermissionNameChangeAmounts PermissionName = "changeAmounts"
+	PermissionNameReviewAI      PermissionName = "reviewAI"
+	PermissionNameTimer         PermissionName = "timer"
+	PermissionNamePickWinner    PermissionName = "pickWinner"
+	PermissionNameRefunds       PermissionName = "refunds"
+	PermissionNameViewAmounts   PermissionName = "viewAmounts"
+	PermissionNameUndoOthers    PermissionName = "undoOthers"
+	PermissionNameGroupLots     PermissionName = "groupLots"
+	PermissionNameEditSettings  PermissionName = "editSettings"
+	PermissionNameRollback      PermissionName = "rollback"
+)
+
+// Preset names a set of permissions a streamer picks for a moderator (m4-design §3.2).
+// PresetCustom is any set that equals no preset.
+type Preset string
+
+const (
+	PresetHelper    Preset = "helper"
+	PresetModerator Preset = "moderator"
+	PresetCohost    Preset = "cohost"
+	PresetCustom    Preset = "custom"
 )
 
 // LinkKind names an external catalogue a lot can link to.
@@ -251,4 +284,14 @@ type WheelItem struct {
 // Undo reverses the events with the given seqs (and nothing else; dependents must be listed).
 type Undo struct {
 	Seqs []int64 `json:"seqs"`
+}
+
+// Rollback returns the auction to the state right after event ToSeq (m4-design §4.5).
+// SeenSeq is the seq the client's preview was computed at: if a person acted after it, the
+// rollback is refused with conflict and the client previews again.
+type Rollback struct {
+	ToSeq   int64 `json:"toSeq"`
+	SeenSeq int64 `json:"seenSeq"`
+
+	in *RollbackInput // bound by the engine (BindHistory); nil → invalid
 }

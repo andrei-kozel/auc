@@ -30,6 +30,35 @@ export const CmdAuctionEnd = "auction.end";
 export const CmdUndo = "undo";
 export const CmdWheelSpin = "wheel.spin";
 export const CmdWheelConfirm = "wheel.confirm";
+export const CmdRollback = "rollback";
+/**
+ * PermissionName is the wire name of one moderator permission (m4-design §3.1). Grants store
+ * and send permissions as lists of these; the order of the bits behind them never changes.
+ */
+export type PermissionName = string;
+export const PermissionNamePlaceBids: PermissionName = "placeBids";
+export const PermissionNameEditLots: PermissionName = "editLots";
+export const PermissionNameSplit: PermissionName = "split";
+export const PermissionNameDelete: PermissionName = "delete";
+export const PermissionNameChangeAmounts: PermissionName = "changeAmounts";
+export const PermissionNameReviewAI: PermissionName = "reviewAI";
+export const PermissionNameTimer: PermissionName = "timer";
+export const PermissionNamePickWinner: PermissionName = "pickWinner";
+export const PermissionNameRefunds: PermissionName = "refunds";
+export const PermissionNameViewAmounts: PermissionName = "viewAmounts";
+export const PermissionNameUndoOthers: PermissionName = "undoOthers";
+export const PermissionNameGroupLots: PermissionName = "groupLots";
+export const PermissionNameEditSettings: PermissionName = "editSettings";
+export const PermissionNameRollback: PermissionName = "rollback";
+/**
+ * Preset names a set of permissions a streamer picks for a moderator (m4-design §3.2).
+ * PresetCustom is any set that equals no preset.
+ */
+export type Preset = string;
+export const PresetHelper: Preset = "helper";
+export const PresetModerator: Preset = "moderator";
+export const PresetCohost: Preset = "cohost";
+export const PresetCustom: Preset = "custom";
 /**
  * LinkKind names an external catalogue a lot can link to.
  */
@@ -274,4 +303,13 @@ export interface WheelItem {
  */
 export interface Undo {
   seqs: number /* int64 */[];
+}
+/**
+ * Rollback returns the auction to the state right after event ToSeq (m4-design §4.5).
+ * SeenSeq is the seq the client's preview was computed at: if a person acted after it, the
+ * rollback is refused with conflict and the client previews again.
+ */
+export interface Rollback {
+  toSeq: number /* int64 */;
+  seenSeq: number /* int64 */;
 }
