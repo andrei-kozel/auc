@@ -145,6 +145,42 @@ func TestAuctionLimits(t *testing.T) {
 	}
 }
 
+// M4 (m4-design §7.4): the moderator limit defaults to unlimited; invite links last 24 h and
+// may be shortened in dev only.
+func TestModeratorSettings(t *testing.T) {
+	cfg, err := load(lookupFrom(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxModerators != 0 || cfg.InviteTTL != 24*time.Hour {
+		t.Errorf("defaults = %d moderators, invite TTL %s", cfg.MaxModerators, cfg.InviteTTL)
+	}
+	cfg, err = load(lookupFrom(map[string]string{"MAX_MODERATORS": "1", "INVITE_TTL": "1m"}))
+	if err != nil || cfg.MaxModerators != 1 || cfg.InviteTTL != time.Minute {
+		t.Fatalf("QA values: %d, %s, %v", cfg.MaxModerators, cfg.InviteTTL, err)
+	}
+	for key, val := range map[string]string{
+		"MAX_MODERATORS": "-1",
+		"INVITE_TTL":     "25h",
+	} {
+		if _, err := load(lookupFrom(map[string]string{key: val})); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s=%s: err = %v", key, val, err)
+		}
+	}
+	if _, err := load(lookupFrom(map[string]string{"INVITE_TTL": "0s"})); err == nil || !strings.Contains(err.Error(), "INVITE_TTL") {
+		t.Errorf("INVITE_TTL=0s: err = %v", err)
+	}
+	if _, err := load(lookupFrom(prodEnv(map[string]string{"MAX_MODERATORS": "1"}))); err != nil {
+		t.Errorf("prod with a moderator limit: %v", err)
+	}
+	if _, err := load(lookupFrom(prodEnv(map[string]string{"INVITE_TTL": "1h"}))); err == nil || !strings.Contains(err.Error(), "INVITE_TTL") {
+		t.Errorf("prod with a shorter invite TTL: err = %v", err)
+	}
+	if _, err := load(lookupFrom(prodEnv(map[string]string{"INVITE_TTL": "24h"}))); err != nil {
+		t.Errorf("prod with INVITE_TTL=24h: %v", err)
+	}
+}
+
 func prodEnv(over map[string]string) map[string]string {
 	m := map[string]string{
 		"ENV":                    "prod",

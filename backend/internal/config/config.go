@@ -48,6 +48,9 @@ const (
 	DefaultMaxLotsPerAuction = 2_000
 )
 
+// DefaultInviteTTL is how long a moderator invite link is valid (INVITE_TTL; SPEC: 24 hours).
+const DefaultInviteTTL = 24 * time.Hour
+
 // DefaultDBMaxConns is the pool size per process (DB_MAX_CONNS).
 const DefaultDBMaxConns = 20
 
@@ -99,6 +102,11 @@ type Config struct {
 	// arrive with M9). They can only be lowered from the defaults, e.g. for limit tests.
 	MaxBidsPerAuction int
 	MaxLotsPerAuction int
+	// MaxModerators is the number of active moderators a streamer may have until plans
+	// arrive with M9 (PD-11); 0 = unlimited.
+	MaxModerators int
+	// InviteTTL is how long a moderator invite link is valid: 24 h, shorter in dev only.
+	InviteTTL time.Duration
 
 	// Storage
 	DatabaseURL    string
@@ -165,6 +173,8 @@ func load(lookup lookupFunc) (Config, error) {
 		MaxBodyBytes:       int64(e.int("MAX_BODY_BYTES", 64<<10)),
 		MaxBidsPerAuction:  e.int("MAX_BIDS_PER_AUCTION", DefaultMaxBidsPerAuction),
 		MaxLotsPerAuction:  e.int("MAX_LOTS_PER_AUCTION", DefaultMaxLotsPerAuction),
+		MaxModerators:      e.int("MAX_MODERATORS", 0),
+		InviteTTL:          e.duration("INVITE_TTL", DefaultInviteTTL),
 		DatabaseURL:        e.str("DATABASE_URL", DefaultDatabaseURL),
 		MigrateOnStart:     e.bool("MIGRATE_ON_START", true),
 		RedisURL:           e.str("REDIS_URL", ""),
@@ -235,6 +245,12 @@ func load(lookup lookupFunc) (Config, error) {
 	if cfg.MaxLotsPerAuction <= 0 || cfg.MaxLotsPerAuction > DefaultMaxLotsPerAuction {
 		e.fail("MAX_LOTS_PER_AUCTION", fmt.Errorf("must be between 1 and %d", DefaultMaxLotsPerAuction))
 	}
+	if cfg.MaxModerators < 0 || cfg.MaxModerators > math.MaxInt32 {
+		e.fail("MAX_MODERATORS", fmt.Errorf("must be between 0 (unlimited) and %d", math.MaxInt32))
+	}
+	if cfg.InviteTTL <= 0 || cfg.InviteTTL > DefaultInviteTTL {
+		e.fail("INVITE_TTL", fmt.Errorf("must be positive and at most %s", DefaultInviteTTL))
+	}
 	// Checked before the int32 conversion, so a huge value cannot wrap to a valid one.
 	// 20 since M3: the inbox and twitch job queues, the webhook and the engine share it
 	// (each sized from it: inbox workers half, twitch a fifth, webhook in-flight half).
@@ -290,6 +306,10 @@ func (c Config) validateProd(e *envReader) {
 	}
 	if c.TwitchAPIURL != DefaultTwitchAPIURL {
 		e.fail("TWITCH_API_URL", errors.New("may only be overridden in dev"))
+	}
+	// SPEC: invite links are valid for 24 hours; dev and tests may shorten them.
+	if c.InviteTTL != DefaultInviteTTL {
+		e.fail("INVITE_TTL", errors.New("may only be changed in dev"))
 	}
 	// The api role verifies with it; the worker role signs new subscriptions with it.
 	if (c.Has(RoleAPI) || c.Has(RoleWorker)) && slices.Contains(c.TwitchEventSubSecrets, DevEventSubSecret) {

@@ -73,6 +73,10 @@ func ErrorCode(err error) string {
 		return dto.CodeTimerRunning
 	case auction.CodePaidChoiceRequired:
 		return dto.CodePaidChoiceRequired
+	case auction.CodeRolledBack:
+		return dto.CodeRolledBack
+	case auction.CodeTooManyDependents:
+		return dto.CodeTooManyDependents
 	}
 	return dto.CodeInternal
 }
@@ -98,6 +102,11 @@ func ErrorResponse(err error) (int, dto.ErrorBody) {
 			n := de.Count
 			body.Count = &n
 		}
+		// The event the client acts on next (m4-design §4.3, §7.1).
+		if de.Code == auction.CodeRolledBack || de.Code == auction.CodeTooManyDependents {
+			seq := de.Seq
+			body.Seq = &seq
+		}
 	case errors.Is(err, ErrBadRequest):
 		body.Message = strings.TrimPrefix(err.Error(), ErrBadRequest.Error()+": ")
 	}
@@ -113,7 +122,8 @@ func ErrorResponse(err error) (int, dto.ErrorBody) {
 	case dto.CodeForbidden, dto.CodeHandleRequired:
 		status = http.StatusForbidden
 	case dto.CodeNotFound, dto.CodeLimit, dto.CodeEnded, dto.CodeNotInvertible, dto.CodeLiveAuctionExists, dto.CodeQueueNotEmpty,
-		dto.CodeWheelEmpty, dto.CodeSpinInProgress, dto.CodeSpinStale, dto.CodeTimerRunning, dto.CodePaidChoiceRequired:
+		dto.CodeWheelEmpty, dto.CodeSpinInProgress, dto.CodeSpinStale, dto.CodeTimerRunning, dto.CodePaidChoiceRequired,
+		dto.CodeRolledBack, dto.CodeTooManyDependents:
 		status = http.StatusConflict
 	case dto.CodeConflict:
 		status = http.StatusConflict

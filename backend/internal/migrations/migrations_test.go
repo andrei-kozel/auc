@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -510,5 +511,105 @@ func TestInboxSchema(t *testing.T) {
 	}
 	if slices.Contains(fkeys, "inbox_connection_id_fkey") || !slices.Contains(fkeys, "inbox_connection_same_streamer_fkey") {
 		t.Fatalf("inbox foreign keys = %v", fkeys)
+	}
+}
+
+// M4 (00011, m4-design §5): grants are streamer ↔ user or a pending Twitch import, never of
+// oneself; invites hold a 32-byte hash and end once; auction_events gains cmd_seq.
+func TestModeratorSchema(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	exec := func(q string, args ...any) error { _, err := pool.Exec(ctx, q, args...); return err }
+	streamer, mod := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	for _, u := range []uuid.UUID{streamer, mod} {
+		if err := exec(`INSERT INTO users (id) VALUES ($1)`, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := exec(`INSERT INTO streamers (user_id, handle) VALUES ($1, 'mod_schema')`, streamer); err != nil {
+		t.Fatal(err)
+	}
+	grant := func(user any, twitch any, name any, status string, expires any) error {
+		return exec(`INSERT INTO moderator_grants (id, streamer_id, user_id, twitch_user_id, pending_name, source, preset, permissions, status, expires_at)
+			VALUES ($1, $2, $3, $4, $5, 'twitch', 'helper', 7, $6, $7)`, uuid.Must(uuid.NewV7()), streamer, user, twitch, name, status, expires)
+	}
+	in := time.Now().Add(time.Hour)
+	for name, err := range map[string]error{
+		"a grant of oneself":        grant(streamer, nil, nil, "active", nil),
+		"pending with a user":       grant(mod, "100", "x", "pending", in),
+		"active without a user":     grant(nil, "100", "x", "active", nil),
+		"pending without twitch id": grant(nil, nil, "x", "pending", in),
+		"pending without expiry":    grant(nil, "100", "x", "pending", nil),
+		"non-numeric twitch id":     grant(nil, "abc", "x", "pending", in),
+		"65-character pending name": grant(nil, "100", strings.Repeat("я", 65), "pending", in),
+		"unknown status":            grant(mod, nil, nil, "suspended", nil),
+		"negative permissions":      exec(`INSERT INTO moderator_grants (id, streamer_id, user_id, source, preset, permissions, status) VALUES ($1, $2, $3, 'invite', 'helper', -1, 'active')`, uuid.Must(uuid.NewV7()), streamer, mod),
+		"unknown preset":            exec(`INSERT INTO moderator_grants (id, streamer_id, user_id, source, preset, permissions, status) VALUES ($1, $2, $3, 'invite', 'owner', 1, 'active')`, uuid.Must(uuid.NewV7()), streamer, mod),
+		"unknown source":            exec(`INSERT INTO moderator_grants (id, streamer_id, user_id, source, preset, permissions, status) VALUES ($1, $2, $3, 'email', 'helper', 1, 'active')`, uuid.Must(uuid.NewV7()), streamer, mod),
+		"grant of a non-streamer":   exec(`INSERT INTO moderator_grants (id, streamer_id, user_id, source, preset, permissions, status) VALUES ($1, $2, $3, 'invite', 'helper', 1, 'active')`, uuid.Must(uuid.NewV7()), mod, streamer),
+		"version 0":                 exec(`INSERT INTO moderator_grants (id, streamer_id, user_id, source, preset, permissions, status, version) VALUES ($1, $2, $3, 'invite', 'helper', 1, 'active', 0)`, uuid.Must(uuid.NewV7()), streamer, mod),
+	} {
+		if err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if err := grant(mod, "100", nil, "active", nil); err != nil {
+		t.Fatalf("active grant refused: %v", err)
+	}
+	if err := grant(mod, "101", nil, "active", nil); !db.IsUniqueViolation(err, "moderator_grants_user_key") {
+		t.Errorf("second grant of the same user: %v", err)
+	}
+	if err := grant(nil, "200", strings.Repeat("я", 64), "pending", in); err != nil {
+		t.Fatalf("pending grant refused: %v", err)
+	}
+	if err := grant(nil, "200", "x", "pending", in); !db.IsUniqueViolation(err, "moderator_grants_twitch_key") {
+		t.Errorf("second pending grant of the same Twitch id: %v", err)
+	}
+
+	invite := func(hash []byte, used, revoked any) error {
+		return exec(`INSERT INTO moderator_invites (id, streamer_id, token_hash, preset, permissions, expires_at, used_at, used_by, revoked_at)
+			VALUES ($1, $2, $3, 'cohost', 1, now() + interval '1 day', $4, CASE WHEN $4::timestamptz IS NULL THEN NULL ELSE $5::uuid END, $6)`,
+			uuid.Must(uuid.NewV7()), streamer, hash, used, mod, revoked)
+	}
+	hash := make([]byte, 32)
+	if err := invite(hash[:31], nil, nil); err == nil {
+		t.Error("31-byte token hash accepted")
+	}
+	if err := invite(hash, time.Now(), time.Now()); err == nil {
+		t.Error("invite both used and revoked accepted")
+	}
+	if err := invite(hash, time.Now(), nil); err != nil {
+		t.Fatalf("used invite refused: %v", err)
+	}
+	if err := invite(hash, nil, nil); !db.IsUniqueViolation(err, "moderator_invites_token_key") {
+		t.Errorf("duplicate token hash: %v", err)
+	}
+
+	// Deleting the moderator's account deletes the grant and keeps the used invite.
+	if err := exec(`DELETE FROM users WHERE id = $1`, mod); err != nil {
+		t.Fatal(err)
+	}
+	var grants, invites int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM moderator_grants WHERE user_id IS NOT NULL), (SELECT count(*) FROM moderator_invites WHERE used_by IS NULL)`).Scan(&grants, &invites); err != nil {
+		t.Fatal(err)
+	}
+	if grants != 0 || invites != 1 {
+		t.Errorf("after deleting the moderator: %d active grants, %d invites without used_by; want 0, 1", grants, invites)
+	}
+
+	var cmdSeq int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'auction_events' AND column_name = 'cmd_seq' AND is_nullable = 'YES'`).Scan(&cmdSeq); err != nil || cmdSeq != 1 {
+		t.Fatalf("auction_events.cmd_seq: %d (err %v)", cmdSeq, err)
+	}
+	// 00011 rolls back alone and re-applies.
+	if err := migrations.DownTo(ctx, pool, quiet, 10); err != nil {
+		t.Fatalf("roll back 00011: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'moderator_%'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("moderator tables after rollback: %d (err %v)", n, err)
+	}
+	if err := migrations.Up(ctx, pool, quiet); err != nil {
+		t.Fatalf("re-apply 00011: %v", err)
 	}
 }

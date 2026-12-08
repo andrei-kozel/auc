@@ -64,6 +64,10 @@ type Deps struct {
 	Redemptions   RedemptionHandlers
 	TwitchWebhook http.Handler
 	RouteLimits   *RouteLimits
+	// Moderators and AuctionLog serve the M4 routes (m4-design §7.1); nil mounts stubs that
+	// answer 501 until their handlers land.
+	Moderators ModeratorHandlers
+	AuctionLog AuctionLogHandlers
 }
 
 // NewRouter returns the public HTTP handler.
@@ -178,6 +182,7 @@ func NewRouter(d Deps) http.Handler {
 	}
 
 	mountIntegrations(root, v1, d)
+	mountModerators(v1, d)
 
 	if d.WS != nil {
 		root.Handle("GET /ws", httpx.Chain(d.WS, rateLimit(d.APILimiter)))

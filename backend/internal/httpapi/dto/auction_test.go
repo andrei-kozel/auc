@@ -128,10 +128,14 @@ func TestDTOFieldAllowlists(t *testing.T) {
 	}{
 		// redemptionId (M3) is the inbox id, the same as the bid id or split group id; it lets
 		// the client compute which bids a removal takes out (m3-design §7.2).
-		"Bid":          {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId redemptionId"},
-		"LotHeader":    {LotHeader{}, "id number name type links pinned lockedBp total effective"},
-		"Lot":          {Lot{}, "LotHeader bids"},
-		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits spin"},
+		"Bid":       {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId redemptionId"},
+		"LotHeader": {LotHeader{}, "id number name type links pinned lockedBp total effective"},
+		"Lot":       {Lot{}, "LotHeader bids"},
+		// viewer and team (M4): the receiving user's own role and permissions, and the names
+		// of the streamer and the active moderators; no viewer data.
+		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits spin viewer team"},
+		"Viewer":       {Viewer{}, "role permissions"},
+		"TeamMember":   {TeamMember{}, "userId name role"},
 		"AuctionMeta":  {AuctionMeta{}, "id name type typeLabel status createdAt endedAt winner"},
 		"Winner":       {Winner{}, "lotId lotName total effective method poolTotal atOrBelow spinSeq"},
 		"Timer":        {Timer{}, "state endsAtMs remainingMs runMs runningSinceMs"},
@@ -156,6 +160,19 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"TwitchReward":       {TwitchReward{}, "cost color title state errorCode enabled paused"},
 		"Redemption":         {Redemption{}, "id source nickname message amount receivedAt state reason auctionId auctionName status wanted statusError"},
 		"SettleGroupSummary": {SettleGroupSummary{}, "group count amount topNickname topAmount"},
+		// M4 moderators (m4-design §7.2): account audience of the streamer, or the invited or
+		// moderating user's; never tokens.
+		"Moderator":     {Moderator{}, "id userId name status source preset permissions version expiresAt blocked"},
+		"Invite":        {Invite{}, "id preset permissions createdAt expiresAt state usedBy"},
+		"InvitePreview": {InvitePreview{}, "streamerHandle streamerName preset permissions expiresAt"},
+		"Moderating":    {Moderating{}, "streamerId streamerHandle streamerName preset permissions liveAuction display"},
+		"DisplayView":   {DisplayView{}, "hideAmounts showChances pinning"},
+		// The log (M4-04): names are joined from people/lots; bid amounts in changes are
+		// masked per audience by the handler.
+		"EventLog":        {EventLog{}, "items nextBefore people lots"},
+		"LogEntry":        {LogEntry{}, "seq cmdSeq type category at actor causation changes undoable undoneBy rolledBackBy"},
+		"LogLot":          {LogLot{}, "number name"},
+		"RollbackPreview": {RollbackPreview{}, "toSeq seenSeq lotsRestored lotsRemoved lotsChanged manualBidsRestored manualBidsRemoved requeued keptRemoved metaChanged people blocked"},
 	}
 	for name, c := range cases {
 		typ := reflect.TypeOf(c.v)

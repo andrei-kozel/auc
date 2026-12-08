@@ -10,6 +10,7 @@ packages:
       time.Time: "string /* RFC 3339 */"
       auction.SavedLot: "commands.SavedLot"
       auction.WheelItem: "commands.WheelItem"
+      auction.Change: "commands.Change"
       encoding/json.RawMessage: "unknown"
       json.RawMessage: "unknown"
   - path: "auc/backend/internal/realtime"
@@ -23,6 +24,10 @@ packages:
       dto.AuctionState: "dto.AuctionState"
       dto.LiveEvent: "dto.LiveEvent"
       dto.Spin: "dto.Spin"
+      dto.TeamMember: "dto.TeamMember"
   - path: "auc/backend/internal/auction"
     output_path: "../frontend/src/shared/api/generated/commands.ts"
-    include_files: ["wire.go"]
+    include_files: ["wire.go", "describe.go"]
+    type_mappings:
+      encoding/json.RawMessage: "unknown"
+      json.RawMessage: "unknown"
