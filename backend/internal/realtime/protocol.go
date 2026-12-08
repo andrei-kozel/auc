@@ -33,16 +33,32 @@ const (
 	// MsgRedemptions: unsettled redemptions or their statuses changed: refetch open lists and
 	// previews (docs/architecture/m3-design.md §7.3).
 	MsgRedemptions = "redemptions"
+	// MsgAccess: the user's grant from streamerId changed (docs/architecture/m4-design.md
+	// §6.2, §7.3): role "moderator" with permissions and preset, or "none" when it ended.
+	// The client updates its controls or leaves the streamer's auction.
+	MsgAccess = "access"
+	// MsgTeam: the team of the auction's streamer changed (auctionId, team); sent to the
+	// auction's subscribers.
+	MsgTeam = "team"
+)
+
+// Roles in an `access` message.
+const (
+	AccessRoleModerator = "moderator"
+	AccessRoleNone      = "none"
 )
 
 // Error codes in `error` messages.
 const (
 	ErrCodeBadRequest      = "bad_request"
 	ErrCodeAuctionNotFound = "auction_not_found"
-	ErrCodeForbidden       = "forbidden"
-	ErrCodeUnavailable     = "unavailable"
-	ErrCodeBusy            = "busy"
-	ErrCodeRateLimited     = "rate_limited"
+	// ErrCodeForbidden: the subscribe was refused, or (M4) the subscription to auctionId
+	// ended because access was revoked: leave the auction without resubscribing
+	// (m4-design §6.2).
+	ErrCodeForbidden   = "forbidden"
+	ErrCodeUnavailable = "unavailable"
+	ErrCodeBusy        = "busy"
+	ErrCodeRateLimited = "rate_limited"
 )
 
 // Close codes. 1012 is the standard "Service Restart"; 4xxx are application codes.
@@ -82,6 +98,15 @@ type ServerMessage struct {
 	Spin *dto.Spin `json:"spin,omitempty"`
 	// auction (with auctionId): "live" when created, "ended" when it ended
 	Status string `json:"status,omitempty"`
+	// auction, settings (since M4 also sent to moderators), access: whose auction, settings
+	// or grant it is
+	StreamerID string `json:"streamerId,omitempty"`
+	// access: "moderator" (with permissions and preset) or "none"
+	Role        string   `json:"role,omitempty"`
+	Permissions []string `json:"permissions,omitempty"` // wire names
+	Preset      string   `json:"preset,omitempty"`
+	// team (with auctionId): the streamer and the active moderators
+	Team []dto.TeamMember `json:"team,omitempty"`
 	// error
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`

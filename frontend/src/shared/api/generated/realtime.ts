@@ -61,6 +61,25 @@ export const MsgIntegrations = "integrations";
  */
 export const MsgRedemptions = "redemptions";
 /**
+ * MsgAccess: the user's grant from streamerId changed (docs/architecture/m4-design.md
+ * §6.2, §7.3): role "moderator" with permissions and preset, or "none" when it ended.
+ * The client updates its controls or leaves the streamer's auction.
+ */
+export const MsgAccess = "access";
+/**
+ * MsgTeam: the team of the auction's streamer changed (auctionId, team); sent to the
+ * auction's subscribers.
+ */
+export const MsgTeam = "team";
+/**
+ * Roles in an `access` message.
+ */
+export const AccessRoleModerator = "moderator";
+/**
+ * Roles in an `access` message.
+ */
+export const AccessRoleNone = "none";
+/**
  * Error codes in `error` messages.
  */
 export const ErrCodeBadRequest = "bad_request";
@@ -69,7 +88,9 @@ export const ErrCodeBadRequest = "bad_request";
  */
 export const ErrCodeAuctionNotFound = "auction_not_found";
 /**
- * Error codes in `error` messages.
+ * ErrCodeForbidden: the subscribe was refused, or (M4) the subscription to auctionId
+ * ended because access was revoked: leave the auction without resubscribing
+ * (m4-design §6.2).
  */
 export const ErrCodeForbidden = "forbidden";
 /**
@@ -151,6 +172,21 @@ export interface ServerMessage {
    * auction (with auctionId): "live" when created, "ended" when it ended
    */
   status?: string;
+  /**
+   * auction, settings (since M4 also sent to moderators), access: whose auction, settings
+   * or grant it is
+   */
+  streamerId?: string;
+  /**
+   * access: "moderator" (with permissions and preset) or "none"
+   */
+  role?: string;
+  permissions?: string[]; // wire names
+  preset?: string;
+  /**
+   * team (with auctionId): the streamer and the active moderators
+   */
+  team?: dto.TeamMember[];
   /**
    * error
    */

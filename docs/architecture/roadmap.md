@@ -56,7 +56,7 @@ Scaffold changes listed in [README → Review of the existing scaffold](README.m
 3. **Twitch channel points via EventSub webhooks** (M3): reward management, inbox, held donations
    when no auction is open, refunds.
 4. Moderators: single-use 24 h invite links + import Twitch channel moderators; permission presets,
-   action log, undo, rollback; plan limit (Free 1) at acceptance.
+   action log, undo, rollback; moderator limit checked at acceptance (unlimited via `MAX_MODERATORS` until M9 sets Free 1; m4-design PD-11).
 5. Public history `/@handle` and live board `/@handle/live` (projections, cached public API,
    nicknames opt-in, profanity filter, Report link), then the streamer dashboard (Pro).
    **Before M5 ships:** Q9 edge-TTL test and Q11 Russia page-load test.

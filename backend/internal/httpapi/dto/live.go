@@ -19,6 +19,11 @@ type AuctionState struct {
 	// subscribes mid-spin plays it from the current progress. The `spin` op replaces it only
 	// when a new spin is drawn; `spin.current` flips its current flag.
 	Spin *Spin `json:"spin" tstype:"Spin | null,required"`
+	// Viewer is what the receiving user may do; Team is the streamer and the active
+	// moderators (docs/architecture/m4-design.md §7.2). The engine fills both from M4 PR 3;
+	// until then they are omitted, so states and ops fixtures stay as they are.
+	Viewer Viewer       `json:"viewer,omitzero"`
+	Team   []TeamMember `json:"team,omitempty"`
 }
 
 // AuctionMeta is the auction's own fields (the `auction` op replaces them).

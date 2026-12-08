@@ -170,7 +170,9 @@ export interface ErrorBody {
   code: string;
   message: string;
   /**
-   * Seq is the current auction seq (conflict) or settings version (settings conflict).
+   * Seq is the current auction seq (conflict), the current settings or grant version
+   * (settings and moderator conflicts), or the event to act on next (rolled_back: the
+   * RolledBack to undo instead; too_many_dependents: the earliest target).
    */
   seq?: number /* int64 */;
   /**
@@ -182,7 +184,7 @@ export interface ErrorBody {
    */
   auctionId?: string;
   /**
-   * Limit names the limit that was reached: bids, lots or saves (limit).
+   * Limit names the limit that was reached: bids, lots, saves, moderators or invites (limit).
    */
   limit?: string;
   /**
@@ -334,6 +336,34 @@ export const CodeNotEnded = "not_ended"; // 409: settling redemptions of a live 
  */
 export const CodePaidChoiceRequired = "paid_choice_required"; // 409, with Count: say refund or accept for the paid bids
 /**
+ * Moderators, undo and rollback (docs/architecture/m4-design.md §7.1).
+ */
+export const CodeInviteInvalid = "invite_invalid"; // 404: unknown, used, revoked or expired invite (one answer for all)
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeInviteUsed = "invite_used"; // 409: revoking an invite that was accepted
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeOwnInvite = "own_invite"; // 409: accepting one's own invite (it stays usable)
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeAlreadyModerator = "already_moderator"; // 409: accepting an invite of a streamer one already moderates (PD-19)
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeRolledBack = "rolled_back"; // 409, with Seq: undo of an event a rollback reverted; undo that RolledBack instead
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeTooManyDependents = "too_many_dependents"; // 409, with Seq: the undo would take too many events; roll back to before Seq instead
+/**
+ * CodeNotImplemented answers routes registered ahead of their handlers (M4 stubs).
+ */
+export const CodeNotImplemented = "not_implemented"; // 501
+/**
  * Limit names in ErrorBody.Limit.
  */
 export const LimitBids = "bids";
@@ -345,6 +375,15 @@ export const LimitLots = "lots";
  * Limit names in ErrorBody.Limit.
  */
 export const LimitSaves = "saves";
+/**
+ * LimitModerators: the plan's active moderators (accepting an invite); LimitInvites: open
+ * invites per streamer (creating one). m4-design §2.2.
+ */
+export const LimitModerators = "moderators";
+/**
+ * Limit names in ErrorBody.Limit.
+ */
+export const LimitInvites = "invites";
 /**
  * Health is returned by /healthz and /readyz.
  */
@@ -491,6 +530,13 @@ export interface AuctionState {
    * when a new spin is drawn; `spin.current` flips its current flag.
    */
   spin: Spin | null;
+  /**
+   * Viewer is what the receiving user may do; Team is the streamer and the active
+   * moderators (docs/architecture/m4-design.md §7.2). The engine fills both from M4 PR 3;
+   * until then they are omitted, so states and ops fixtures stay as they are.
+   */
+  viewer?: Viewer;
+  team?: TeamMember[];
 }
 /**
  * AuctionMeta is the auction's own fields (the `auction` op replaces them).
@@ -684,6 +730,244 @@ export interface Op {
   state?: AuctionState; // reset
   spin?: Spin; // spin
   current?: boolean; // spin.current
+}
+
+//////////
+// source: log.go
+
+/**
+ * EventLog is GET /api/v1/auctions/{id}/events: newest first, at most 50 entries, paged by
+ * seq (pass NextBefore as ?before=).
+ */
+export interface EventLog {
+  items: LogEntry[];
+  nextBefore?: number /* int64 */; // absent on the last page
+  people: { [key: string]: string}; // actor id → display name
+  lots: { [key: string]: LogLot}; // lot id → number and name
+}
+/**
+ * LogEntry is one event of the log.
+ */
+export interface LogEntry {
+  seq: number /* int64 */;
+  cmdSeq: number /* int64 */; // first seq of the command that produced it (grouping, "undo this action")
+  type: string;
+  category: string; // commands.Category
+  at: string /* RFC 3339 */;
+  actor: EventActor;
+  /**
+   * Causation is set on events produced by an undo.
+   */
+  causation?: number /* int64 */;
+  changes: commands.Change[]; // masked per audience
+  undoable: boolean; // static hint; the server decides on undo
+  undoneBy?: number /* int64 */; // seq of the UndoApplied
+  rolledBackBy?: number /* int64 */; // seq of the RolledBack whose range holds it
+}
+/**
+ * LogLot is a lot's current or last known number and name, for "lot #12 Silksong".
+ */
+export interface LogLot {
+  number: number /* int */;
+  name: string;
+}
+/**
+ * RollbackPreview.Blocked values: the confirm would fail.
+ */
+export const RollbackBlockedNegativeLot = "negative_lot";
+/**
+ * RollbackPreview.Blocked values: the confirm would fail.
+ */
+export const RollbackBlockedLimit = "limit";
+/**
+ * RollbackPreview is GET /api/v1/auctions/{id}/rollback-preview?toSeq=. The client sends
+ * rollback{toSeq, seenSeq} with SeenSeq from here.
+ */
+export interface RollbackPreview {
+  toSeq: number /* int64 */;
+  seenSeq: number /* int64 */;
+  lotsRestored: number /* int */;
+  lotsRemoved: number /* int */;
+  lotsChanged: number /* int */;
+  manualBidsRestored: number /* int */;
+  manualBidsRemoved: number /* int */;
+  requeued: number /* int */; // paid bids that go to the queue (arrived after toSeq)
+  keptRemoved: number /* int */; // paid bids removed after toSeq that stay removed
+  metaChanged: boolean;
+  /**
+   * People are the names of the humans whose actions are reverted.
+   */
+  people: string[];
+  blocked?: string; // negative_lot | limit
+}
+
+//////////
+// source: moderators.go
+
+/**
+ * Grant statuses (Moderator.Status).
+ */
+export const ModeratorPending = "pending"; // imported Twitch moderator who has not logged in yet
+/**
+ * Grant statuses (Moderator.Status).
+ */
+export const ModeratorActive = "active";
+/**
+ * Grant sources (Moderator.Source).
+ */
+export const ModeratorSourceInvite = "invite";
+/**
+ * Grant sources (Moderator.Source).
+ */
+export const ModeratorSourceTwitch = "twitch";
+/**
+ * ModeratorBlockedLimit is Moderator.Blocked while a pending grant cannot activate because
+ * the streamer's moderator limit is reached.
+ */
+export const ModeratorBlockedLimit = "limit";
+/**
+ * Moderator is one grant in the streamer's list (GET /api/v1/moderators).
+ */
+export interface Moderator {
+  id: string; // grant id
+  userId?: string; // empty while pending
+  name: string; // the login's display name, or the pending Twitch name
+  status: string; // pending | active
+  source: string; // invite | twitch
+  preset: string; // helper | moderator | cohost | custom
+  permissions: string[]; // wire names
+  version: number /* int */;
+  expiresAt?: string /* RFC 3339 */; // pending: forgotten after this
+  blocked?: string; // "limit" while a pending row cannot activate
+}
+/**
+ * Invite states (Invite.State).
+ */
+export const InviteOpen = "open";
+/**
+ * Invite states (Invite.State).
+ */
+export const InviteUsed = "used";
+/**
+ * Invite states (Invite.State).
+ */
+export const InviteRevoked = "revoked";
+/**
+ * Invite states (Invite.State).
+ */
+export const InviteExpired = "expired";
+/**
+ * Invite is one invite link as the streamer sees it. The token is never in it: it is shown
+ * once, in InviteCreated.URL.
+ */
+export interface Invite {
+  id: string;
+  preset: string;
+  permissions: string[];
+  createdAt: string /* RFC 3339 */;
+  expiresAt: string /* RFC 3339 */;
+  state: string; // open | used | revoked | expired
+  usedBy?: string; // user id of the moderator who accepted it
+}
+/**
+ * ModeratorList is GET /api/v1/moderators.
+ */
+export interface ModeratorList {
+  items: Moderator[];
+  invites: Invite[];
+  limit: number /* int */; // active moderators allowed; 0 = unlimited
+}
+/**
+ * ModeratorUpdate is PUT /api/v1/moderators/{id}. A stale Version is a 409 conflict with the
+ * current version in ErrorBody.Seq.
+ */
+export interface ModeratorUpdate {
+  version: number /* int */;
+  preset: string;
+  permissions: string[];
+}
+/**
+ * InviteCreate is POST /api/v1/moderators/invites.
+ */
+export interface InviteCreate {
+  preset: string;
+  permissions: string[];
+}
+/**
+ * InviteCreated answers POST /api/v1/moderators/invites. URL carries the token in its
+ * fragment ({PUBLIC_BASE_URL}/invite#t=<token>) and is never retrievable again.
+ */
+export interface InviteCreated {
+  invite: Invite;
+  url: string;
+}
+/**
+ * InviteToken is the body of POST /api/v1/invites/preview and /accept: the 43-character
+ * base64url token from the invite URL's fragment.
+ */
+export interface InviteToken {
+  token: string;
+}
+/**
+ * InvitePreview answers POST /api/v1/invites/preview: what accepting the invite grants.
+ */
+export interface InvitePreview {
+  streamerHandle: string;
+  streamerName: string;
+  preset: string;
+  permissions: string[];
+  expiresAt: string /* RFC 3339 */;
+}
+/**
+ * Moderating is one streamer the user moderates (GET /api/v1/moderating, and the answer of
+ * POST /api/v1/invites/accept).
+ */
+export interface Moderating {
+  streamerId: string;
+  streamerHandle: string;
+  streamerName: string;
+  preset: string;
+  permissions: string[];
+  liveAuction: AuctionSummary | null;
+  display: DisplayView;
+}
+/**
+ * DisplayView is the part of the streamer's display settings that applies on moderators'
+ * screens too (PD-15).
+ */
+export interface DisplayView {
+  hideAmounts: boolean;
+  showChances: boolean;
+  pinning: boolean;
+}
+/**
+ * ModeratingList is GET /api/v1/moderating.
+ */
+export interface ModeratingList {
+  items: Moderating[];
+}
+/**
+ * Roles of a user on an auction (Viewer.Role, TeamMember.Role).
+ */
+export const RoleStreamer = "streamer";
+/**
+ * Roles of a user on an auction (Viewer.Role, TeamMember.Role).
+ */
+export const RoleModerator = "moderator";
+/**
+ * Viewer is what the user who receives an AuctionState may do on it.
+ */
+export interface Viewer {
+  role: string; // streamer | moderator
+  permissions: string[]; // wire names
+}
+/**
+ * TeamMember is the streamer or an active moderator of an auction's streamer.
+ */
+export interface TeamMember {
+  userId: string;
+  name: string;
+  role: string; // streamer | moderator
 }
 
 //////////

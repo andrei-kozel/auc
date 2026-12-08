@@ -15,13 +15,15 @@ type ErrorBody struct {
 	// Code is stable and machine-readable; the client translates it.
 	Code    string `json:"code"`
 	Message string `json:"message"`
-	// Seq is the current auction seq (conflict) or settings version (settings conflict).
+	// Seq is the current auction seq (conflict), the current settings or grant version
+	// (settings and moderator conflicts), or the event to act on next (rolled_back: the
+	// RolledBack to undo instead; too_many_dependents: the earliest target).
 	Seq *int64 `json:"seq,omitempty"`
 	// Seqs lists the later events an undo must include (dependents).
 	Seqs []int64 `json:"seqs,omitempty"`
 	// AuctionID is the streamer's live auction (live_auction_exists).
 	AuctionID string `json:"auctionId,omitempty"`
-	// Limit names the limit that was reached: bids, lots or saves (limit).
+	// Limit names the limit that was reached: bids, lots, saves, moderators or invites (limit).
 	Limit string `json:"limit,omitempty"`
 	// Count is the number of pending bids that block ending the auction or spinning the
 	// wheel (queue_not_empty), of paid redemptions a removal affects (paid_choice_required),
@@ -79,6 +81,17 @@ const (
 	CodeUnsettledRedemptions = "unsettled_redemptions" // 409, with Count, Ended, Live, InProgress: disconnect without force
 	CodeNotEnded             = "not_ended"             // 409: settling redemptions of a live auction
 	CodePaidChoiceRequired   = "paid_choice_required"  // 409, with Count: say refund or accept for the paid bids
+
+	// Moderators, undo and rollback (docs/architecture/m4-design.md §7.1).
+	CodeInviteInvalid     = "invite_invalid"      // 404: unknown, used, revoked or expired invite (one answer for all)
+	CodeInviteUsed        = "invite_used"         // 409: revoking an invite that was accepted
+	CodeOwnInvite         = "own_invite"          // 409: accepting one's own invite (it stays usable)
+	CodeAlreadyModerator  = "already_moderator"   // 409: accepting an invite of a streamer one already moderates (PD-19)
+	CodeRolledBack        = "rolled_back"         // 409, with Seq: undo of an event a rollback reverted; undo that RolledBack instead
+	CodeTooManyDependents = "too_many_dependents" // 409, with Seq: the undo would take too many events; roll back to before Seq instead
+
+	// CodeNotImplemented answers routes registered ahead of their handlers (M4 stubs).
+	CodeNotImplemented = "not_implemented" // 501
 )
 
 // Limit names in ErrorBody.Limit.
@@ -86,6 +99,10 @@ const (
 	LimitBids  = "bids"
 	LimitLots  = "lots"
 	LimitSaves = "saves"
+	// LimitModerators: the plan's active moderators (accepting an invite); LimitInvites: open
+	// invites per streamer (creating one). m4-design §2.2.
+	LimitModerators = "moderators"
+	LimitInvites    = "invites"
 )
 
 // Health is returned by /healthz and /readyz.

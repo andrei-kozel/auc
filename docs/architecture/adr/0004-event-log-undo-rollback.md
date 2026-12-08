@@ -148,3 +148,38 @@ Refined for paid bids ([`m3-design.md`](../m3-design.md) §2):
 - **Accepting or refunding at Twitch is not an event.** The status lives on the inbox row, because
   it also happens after `AuctionEnded` (the end dialog) and for redemptions refused with no live
   auction, which never reach an auction log.
+
+## Revised 2026-12-08 (M4)
+
+Refined for moderators, undo from the log and rollback ([`m4-design.md`](../m4-design.md) §4):
+
+- **Dependents use an undo footprint, not `touches`.** `touches` stay as they are (the live diff
+  relies on them). For dependents each event has a finer footprint: `lotname:`, `lotpin:` and
+  `lotlock:` aspects for header edits, `lot:` for a lot's existence and bid membership, `bid:`,
+  `timer`, `auction`. Renaming a lot no longer makes every later bid into it a dependent; a move
+  followed by a merge of its lot still does. The definition (transitive, in seq order, skipping
+  undone events, undo markers, inverse events and facts) is in m4-design §4.3.
+- **New refusals:** an event inside the range of a rollback that is not undone → `rolled_back`
+  (undo the rollback instead); more than 50 targets and dependents together →
+  `too_many_dependents` (roll back instead). Undo targets older than the in-memory tail stay
+  `not_found` (product decision: use rollback).
+- **Roll back to seq N** is one `RolledBack{toSeq, fromSeq, meta, removed, added, orderFrom,
+  order, pending, requeued, keptRemoved}` event holding the full before and after of every lot
+  that changes and of the queue when it changes. The result is computed from `state(N)` and the
+  current state, not by running inverses. Rules (product decisions 2026-12-08):
+  - lots, manual bids, queue entries and the auction's name/type become exactly those of `state(N)`;
+  - **payments are never created, destroyed or settled:** per redemption the sum of its records in
+    the auction is unchanged; paid bids that arrived after N go to the queue, paid bids removed
+    after N (`PaidBidsRemoved`) stay removed — replacing the original "moves them back to the
+    pending queue" with this exact rule;
+  - **the timer, the latest wheel spin and the next lot number are never rolled back;**
+  - refused when a person (not Twitch or the timer) acted after the client's preview, or when a lot
+    would go negative.
+  `state(N)` is prepared outside the actor from the nearest snapshot ≤ N (or seq 1), so the
+  auction keeps serving commands; rollback needs the new *Roll back* permission plus *Undo others*.
+- **Undoing a rollback** is an ordinary undo of the `RolledBack`; it emits the undo-only
+  `RollbackReverted` and is refused (`not_invertible`) when a dependent removed paid bids — rolling
+  back to the seq before the rollback is the way out then.
+- **Reproducibility:** `/verify` recomputes every `RolledBack` from the log and compares.
+- **Log UI** reads `auction_events` by keyset on `(auction_id, seq)` with actor and type filters;
+  `auction_events.cmd_seq` (00011) groups the events of one command. Names are joined at read time.

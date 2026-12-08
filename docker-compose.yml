@@ -46,5 +46,57 @@ services:
       postgres:
         condition: service_healthy
 
+  # The whole dev stack in containers, with the fake Twitch login (README "No Twitch app yet?"):
+  #   docker compose --profile dev up -d      then open http://localhost:5173
+  # Host networking (Linux) keeps every address as in `make dev`: the fake Twitch issuer
+  # http://127.0.0.1:5556 is the same URL for the browser and the backend. The source is
+  # mounted, so edits hot-reload in Vite; restart `api` after Go changes.
+  devtwitch:
+    image: golang:1.27.4-bookworm
+    profiles: ["dev"]
+    network_mode: host
+    working_dir: /src/backend
+    volumes: ["./backend:/src/backend:ro", "gocache:/root/.cache/go-build", "gomod:/go/pkg/mod"]
+    command: ["go", "run", "./cmd/devtwitch", "-addr", "127.0.0.1:5556"]
+
+  api:
+    image: golang:1.27.4-bookworm
+    profiles: ["dev"]
+    network_mode: host
+    working_dir: /src/backend
+    volumes: ["./backend:/src/backend:ro", "gocache:/root/.cache/go-build", "gomod:/go/pkg/mod"]
+    env_file: [.env]
+    environment:
+      ENV: dev
+      DATABASE_URL: postgres://auc:auc@127.0.0.1:${AUC_PG_PORT:-5432}/auc?sslmode=disable
+      PUBLIC_BASE_URL: http://localhost:5173
+      TWITCH_ISSUER: http://127.0.0.1:5556
+      TWITCH_API_URL: http://127.0.0.1:5556/helix
+      TWITCH_CLIENT_ID: test-client
+      TWITCH_CLIENT_SECRET: test-secret
+      TWITCH_EVENTSUB_CALLBACK_URL: http://localhost:8080/webhooks/twitch
+      TWITCH_EVENTSUB_SECRET: auc-dev-eventsub-secret
+    command: ["go", "run", "./cmd/api"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      devtwitch:
+        condition: service_started
+
+  web:
+    image: node:24-bookworm
+    profiles: ["dev"]
+    network_mode: host
+    working_dir: /src/frontend
+    # node_modules lives in a volume so the container never touches the host's copy.
+    volumes: ["./frontend:/src/frontend", "web_node_modules:/src/frontend/node_modules"]
+    environment:
+      AUC_API_URL: http://localhost:8080
+    command: ["sh", "-c", "npm ci --no-audit --no-fund && exec npx vite --host 127.0.0.1 --port 5173 --strictPort"]
+    depends_on: [api]
+
 volumes:
   pgdata:
+  gocache:
+  gomod:
+  web_node_modules:

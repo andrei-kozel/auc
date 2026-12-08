@@ -80,7 +80,13 @@ GDPR (ADR-0013), managed-database backups.
     privacy requests 3/day; invite page 10/min.
   - user (session): 20 req/s burst 60 REST; WS 20 msgs/s burst 40 per socket.
   - streamer/auction: commands 50/s per auction (protects the actor from a rogue moderator script),
-    AI re-runs 10/min, exports 5/hour, random.org draws per SPEC limits, invites created 20/day.
+    AI re-runs 10/min, exports 5/hour, random.org draws per SPEC limits, invites created 20/day
+    and at most 10 open.
+  - auction × user (M4, m4-design §6.5): the heavy (clear/load), undo and spin buckets are kept per
+    user, with the per-auction bucket at 3× as a ceiling that the streamer's own use never counts
+    toward, so a moderator cannot use up the streamer's undo; rollback burst 2 then 1/10 s;
+    rollback preview and state-at-seq 1/2 s; log reads 5/s; invite preview and accept 10/min per
+    IP and per user.
   - provider per application (outbound): ADR-0007.
 - **Concurrency limits / load shedding** per route class with priority: webhooks & ingest >
   privileged commands > privileged reads > public reads. Each class has its own semaphore; full ⇒
@@ -136,11 +142,17 @@ rather than *try to hide data*:
   merely hides. Trial is granted once per account and per linked Twitch id.
 - **Moderator invites:** single-use, 24 h, token hashed at rest, never logged, `noindex`,
   `Referrer-Policy: no-referrer`; streamer sees pending invites and can revoke; acceptance shows the
-  streamer's handle and the permission preset before confirming.
+  streamer's handle and the permission preset before confirming. The token travels in the URL
+  fragment (`/invite#t=…`, never sent to a server) and in POST bodies, never in a path or query
+  (ADR-0011, revised M4). Twitch moderator import uses a one-time `moderation:read` consent and
+  revokes the token at once; nothing is stored.
 - **Rogue moderator containment:** every action logged with actor; *Undo others* and rollback
-  (ADR-0004); per-auction command rate limit; streamer can revoke instantly (sockets closed with
-  4403); "bulk destructive" commands (clear all, merge > 10 lots) require the *Delete* permission
-  and are rate-limited.
+  (ADR-0004; rollback needs its own *Roll back* permission); per-auction and per-user command
+  rate limits; streamer can revoke instantly (the moderator's subscriptions to that auction end
+  with `error{forbidden}`, the next command is refused); "bulk destructive" commands (clear all,
+  merge > 10 lots) require the *Delete* permission and are rate-limited; removing channel-point
+  bids, with or without refund, requires *Refunds* (M4 product decision), so the Helper and
+  Moderator presets cannot spend viewers' points.
 - **Untrusted bid content:** nicknames and messages are stored raw, length-capped (nickname 64,
   message 500 chars), rendered as text only (Vue `{{ }}`, never `v-html`); the rules panel's
   rich text is sanitised server-side with an allow-list (e.g. `bluemonday`) and rendered with a

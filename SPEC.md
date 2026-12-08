@@ -72,7 +72,18 @@ Every auction is capped at 10,000 bids. Viewers never pay.
 - First integration (M3): Twitch channel points.
 - Then, in order: StreamElements, Streamlabs, Donation Alerts, Kick, Ko-fi, DonatePay, VK Video Live, the rest.
 - A channel-point redemption that arrives with no live auction, or beyond the 10,000-bid cap, is refunded at once; nothing is held for a later auction (decided 2026-11-22, M3). What happens to money donations in that case is decided with the first tip service.
-- Removing channel-point bids from the auction (one bid, a lot, clearing or loading) asks each time: refund the points, or remove without refund. Either way it cannot be undone.
+- Removing channel-point bids from the auction (one bid, a lot, clearing or loading) asks each time: refund the points, or remove without refund. Either way it cannot be undone. A moderator needs the *Refunds* permission for either choice (decided 2026-12-08, M4).
+
+**Moderators** (decided 2026-12-08, M4; details in `docs/architecture/m4-design.md` §11)
+
+- Rollback needs a new *Roll back* permission (plus *Undo others*), on only in Co-host. A rollback restores lots, bids, the queue and the auction's name and type exactly as at the chosen event, except that channel-point bids that arrived since go to the queue and bids refunded or removed since stay removed; the timer, the wheel's latest spin and lot numbering are never rolled back. It is refused if someone acted since the preview. It works on a phone too.
+- Undo of one action undoes all events of that command except a timer auto-extension; actions older than the last ~1,000 events are rolled back instead of undone.
+- *Refunds* covers removing channel-point bids (refund or not) and the end-of-auction settle dialog; the redemptions page stays the streamer's.
+- Imported Twitch moderators get the Helper preset and become active on their first login, with a notice and a Leave button; people who never log in are forgotten after 30 days. Import uses a one-time Twitch consent, keeps no token, and only adds moderators.
+- The moderator limit counts active moderators only; until billing exists (M9) there is no limit. Accepting an invite when already a moderator is refused.
+- Only the streamer creates auctions, manages moderators, integrations, settings, saves, history and the redemptions page. *Edit settings* covers the auction's name and type (and AI rules later).
+- Moderators see the live auction and its log, not history. The streamer's *Hide amounts* and *Show chances* apply on their screens; *View amounts* governs per-person amounts. Everyone with access sees the log; a removed moderator keeps their name in it, a deleted account shows "Deleted user".
+- Everyone on the board sees a 5-second badge naming who changed a lot or bid (not for their own actions). Moderators can leave a streamer's team themselves.
 
 **Personal data (GDPR)**
 
@@ -429,18 +440,19 @@ Moderators work on the streamer's live auction from their own browser, with the 
 | Permission | Allows | Helper | Moderator | Co-host |
 | --- | --- | --- | --- | --- |
 | Place bids | Move pending bids into lots, create a lot from a bid | yes | yes | yes |
-| Edit lots | Rename lots, fix links and lot type | yes | yes | yes |
+| Edit lots | Add, rename and pin lots, fix links and lot type | yes | yes | yes |
 | Group lots | Merge duplicate lots (bids are kept, see *Bid data model*) | yes | yes | yes |
 | Split bids | Split one bid across several lots | no | yes | yes |
-| Delete | Delete bids or lots | no | yes | yes |
-| Change amounts | Edit bid amounts, add manual bids | no | no | yes |
+| Delete | Delete bids or lots (removing channel-point bids also needs *Refunds*) | no | yes | yes |
+| Change amounts | Edit bid amounts, add manual bids and queue entries, lock a lot's percentage | no | no | yes |
 | Review AI | Accept or reject bids the AI scored as borderline, override a score | no | yes | yes |
 | Timer | Start, pause, add or remove time | no | yes | yes |
 | Pick winner | Spin the wheel, end the auction | no | no | yes |
-| Refunds | Accept or refund Twitch rewards | no | no | yes |
+| Refunds | Remove channel-point bids from the auction (refund or remove without refund); settle redemptions at the end of the auction | no | no | yes |
 | View amounts | See per-person amounts and the dashboard | no | no | yes |
-| Edit AI rules and settings | Change auction settings and AI rules | no | no | no |
+| Edit AI rules and settings | Rename the auction and change its type; AI rules (M6). The streamer's settings page stays the streamer's | no | no | no |
 | Undo others | Revert actions made by other people | no | yes | yes |
+| Roll back | Restore the auction to an earlier event (also needs *Undo others*) | no | no | yes |
 
 Managing moderators is reserved for the streamer and cannot be granted.
 
@@ -449,8 +461,8 @@ Managing moderators is reserved for the streamer and cannot be granted.
 - Every change is an event: who, when, what, and the value before and after (same list as the original's actions log, plus the actor).
 - Anyone can undo their own last actions; *Undo others* is needed for someone else's.
 - **Undo one action** reverts just that event. If a later event depends on it (a bid was moved, then its lot merged), the app shows the dependent events and offers to revert them together.
-- **Roll back to a point** restores the auction as it was at a chosen event; the rollback itself is logged and can be undone.
-- The log can be filtered by person and type, and the streamer sees a badge with the actor's name on every lot and bid change in real time.
+- **Roll back to a point** restores the auction as it was at a chosen event; the rollback itself is logged and can be undone. Channel-point bids are never lost or brought back by it, and the timer is not changed (see *Product decisions* → Moderators).
+- The log can be filtered by person and type, and everyone on the board sees a badge with the actor's name on every lot and bid change in real time.
 
 ## Technical architecture
 

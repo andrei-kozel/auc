@@ -17,7 +17,7 @@ This is the delivery plan for **auc** (working name). Each milestone is somethin
 | M1 | Live auction core | One streamer runs an auction with manual bids, timer and top-bid winner | M0 | ✅ |
 | M2 | Wheel | Weighted wheel picks a winner, random drawn on the server | M1 | ✅ |
 | M3 | First integration | Twitch channel-point bids arrive in the queue with no browser open | M1 | ✅ |
-| M4 | Moderators | Invite links, permissions, event log, undo and rollback | M1 | ⬜ |
+| M4 | Moderators | Invite links, permissions, event log, undo and rollback | M1 | 🟨 |
 | M5 | Public pages and admin | Public history and live board, streamer dashboard, admin area | M1, M3 | ⬜ |
 | M9 | Billing | Free and Pro plans through Paddle, enforced on the server | M5 | ⬜ |
 | M6 | AI enrichment | Links and 1–10 rule scores on incoming bids (Pro) | M3, M9 | ⬜ |
@@ -151,6 +151,9 @@ Notes from the M1 code review: paid bids must arrive with `source ≠ manual` an
 - [ ] M4-08 Moderator view works on a phone (360 px)
 
 **Done when:** a moderator without *Delete* gets a server-side rejection, and rollback to any event reproduces that exact state.
+
+Design: [`docs/architecture/m4-design.md`](docs/architecture/m4-design.md) (accepted; §11 product decisions, 2026-12-08).
+- Product decisions: new *Roll back* permission (Co-host only); rollback restores lots, bids, queue and name/type exactly, except that channel-point bids that arrived since go to the queue and refunded or removed ones stay removed; it never touches the timer, the wheel spin or lot numbering, and is refused if someone acted since the preview; removing channel-point bids (refund or not) needs *Refunds*, which also covers the end-of-auction settle dialog; imported Twitch moderators get Helper and activate on first login (one-time consent, no stored token, pending ones forgotten after 30 days); no moderator limit until M9; moderators see the live auction and its log only, follow the streamer's *Hide amounts*, and can leave; badges for everyone, 5 s.
 
 ## M5 — Public pages, dashboard and admin
 

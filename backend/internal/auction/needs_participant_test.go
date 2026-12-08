@@ -33,6 +33,11 @@ func TestNeedsActorParticipantMatchesDecide(t *testing.T) {
 			if len(g.h.log) > 1 && g.rng.IntN(3) == 0 {
 				cmds = append(cmds, Undo{Seqs: []int64{g.h.log[g.rng.IntN(len(g.h.log))].Seq}})
 			}
+			if step == 40 {
+				// Not drawn by the generator yet (M4 PR 10 extends it); added without touching
+				// the random stream, so the other property tests keep their sequences.
+				cmds = append(cmds, Rollback{ToSeq: 1, SeenSeq: g.h.state.Seq})
+			}
 			for _, c := range cmds {
 				seen[commandName(c)] = true
 				d1, err1 := decideWith(g.h, actor, c, "p-self")
