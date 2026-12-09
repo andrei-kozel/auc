@@ -1448,6 +1448,11 @@ read-model rows, `PublicSettings` and the text filter), handlers in
   `history_bids` never scanned sequentially. With one streamer owning every row the planner
   rightly reads `history_lots` and `history_participants` in full, so "index scans" is
   asserted only for `history_bids`. `AUC_EXPLAIN_SMALL=1` builds a tenth for quick runs.
+  On CI (`CI` set) the time check allows 500 ms: GitHub's runners are two to three times
+  slower, and popular lots took 235 ms there with the same plan, failing `main`. The 200 ms
+  target itself is unchanged, and the plan check is as strict on CI. Faster formulations
+  were tried on the full fixture (`count(DISTINCT)` 285 ms, `GROUP BY lot_key, pid` 116 ms,
+  per-key arrays 132 ms, against 90 ms for the current `DISTINCT`); none is faster.
 
 **As built (M5 PR 19).** M5-11 automation (§10.1):
 
