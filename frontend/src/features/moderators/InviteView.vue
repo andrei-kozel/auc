@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ABanner, AButton, ASkeleton } from '@/shared/ui'
@@ -8,11 +8,12 @@ import type { InvitePreview } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { useAuthStore } from '@/features/auth/store'
 import { acceptInvite, previewInvite } from './api'
-import { clearInviteToken, readInviteToken } from './inviteToken'
+import { clearInviteToken, inviteTokenArrivals, readInviteToken } from './inviteToken'
 
 /**
- * The page behind `/invite#t=<token>` (m4-design §2.2). `main.ts` has already moved the token
- * from the fragment to sessionStorage. It is only ever sent in request bodies, and never put
+ * The page behind `/invite#t=<token>` (m4-design §2.2). The router has already moved the token
+ * from the fragment to sessionStorage (see `inviteToken.ts`), and tells this page when a new
+ * link arrives while it is open. The token is only ever sent in request bodies, and never put
  * in a URL (not even the login `returnTo`).
  */
 type Outcome =
@@ -36,6 +37,8 @@ const outcome = ref<Outcome>('loading')
 const preview = ref<InvitePreview | null>(null)
 const accepting = ref(false)
 let token: string | null = null
+// Bumped by every load: answers that come back for an earlier token are dropped.
+let generation = 0
 
 // Invite pages must not be indexed; the tag lives only while this page is mounted.
 let robots: HTMLMetaElement | null = null
@@ -68,7 +71,11 @@ function fail(error: unknown): void {
 }
 
 async function load(): Promise<void> {
+  const current = ++generation
+  const stale = () => current !== generation
   outcome.value = 'loading'
+  preview.value = null
+  accepting.value = false
   token = readInviteToken()
   if (token === null) {
     outcome.value = 'invalid'
@@ -78,17 +85,21 @@ async function load(): Promise<void> {
   try {
     await auth.ensureLoaded()
   } catch {
-    outcome.value = 'unreachable'
+    if (!stale()) outcome.value = 'unreachable'
     return
   }
+  if (stale()) return
   if (!auth.isAuthenticated) {
     await toLogin()
     return
   }
   try {
-    preview.value = await previewInvite(token)
+    const loaded = await previewInvite(token)
+    if (stale()) return
+    preview.value = loaded
     outcome.value = 'ready'
   } catch (error) {
+    if (stale()) return
     if (isUnauthorized(error)) {
       await toLogin()
       return
@@ -104,19 +115,23 @@ async function toLogin(): Promise<void> {
 
 async function accept(): Promise<void> {
   if (accepting.value || token === null) return
+  const current = generation
+  const stale = () => current !== generation
   accepting.value = true
   try {
     await acceptInvite(token)
+    if (stale()) return
     clearInviteToken()
     outcome.value = 'accepted'
   } catch (error) {
+    if (stale()) return
     if (isUnauthorized(error)) {
       await toLogin()
       return
     }
     fail(error)
   } finally {
-    accepting.value = false
+    if (!stale()) accepting.value = false
   }
 }
 
@@ -127,6 +142,8 @@ onMounted(() => {
   document.head.appendChild(robots)
   void load()
 })
+// A second link pasted into this tab: same route, so the page is not remounted.
+watch(inviteTokenArrivals, () => void load())
 onBeforeUnmount(() => robots?.remove())
 
 const terminal = computed(() =>

@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { captureInviteToken } from '@/features/moderators/inviteToken'
+import { captureInviteToken, installInviteTokenGuard } from '@/features/moderators/inviteToken'
 import { installAuthGuards } from './guards'
 import { routes } from './routes'
 
@@ -13,6 +13,8 @@ const router = createRouter({
   routes,
 })
 
+// First guard: a link that arrives while the app runs (a fragment-only change on /invite).
+installInviteTokenGuard(router)
 installAuthGuards(router)
 
 export default router
