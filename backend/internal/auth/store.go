@@ -48,10 +48,22 @@ type Account struct {
 // Concurrent first logins of the same identity end with one user.
 func (s *Store) UpsertLogin(ctx context.Context, id Identity) (userID string, created bool, err error) {
 	for range 3 {
+		// Update the display name and, when it actually changed for a streamer, queue their
+		// public-page purge tag in the same statement (m5-design V3).
 		err = s.pool.QueryRow(ctx, `
-			UPDATE user_logins SET display_name = $3, last_login_at = now()
-			WHERE provider = $1 AND provider_user_id = $2
-			RETURNING user_id::text`, id.Provider, id.Subject, id.DisplayName).Scan(&userID)
+			WITH prev AS (
+				SELECT user_id, display_name FROM user_logins
+				 WHERE provider = $1 AND provider_user_id = $2 FOR UPDATE
+			), upd AS (
+				UPDATE user_logins u SET display_name = $3, last_login_at = now()
+				  FROM prev WHERE u.provider = $1 AND u.provider_user_id = $2
+				RETURNING u.user_id, (prev.display_name IS DISTINCT FROM $3) AS changed
+			), purge AS (
+				INSERT INTO cdn_purges (tag)
+				SELECT 's:' || s.handle FROM upd JOIN streamers s ON s.user_id = upd.user_id WHERE upd.changed
+				ON CONFLICT (tag) DO UPDATE SET queued_at = now(), claim_id = NULL, claimed_at = NULL
+			)
+			SELECT user_id::text FROM upd`, id.Provider, id.Subject, id.DisplayName).Scan(&userID)
 		if err == nil {
 			return userID, false, nil
 		}

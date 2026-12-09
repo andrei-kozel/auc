@@ -199,6 +199,7 @@ func (a *App) cdnPurgeJob() *cdn.Job {
 	job := &cdn.Job{Pool: a.pool, Logger: a.logger, Metrics: m}
 	if a.cfg.CloudflarePurgeEnabled() {
 		job.Purger = &cdn.Cloudflare{Token: a.cfg.CloudflareAPIToken, ZoneID: a.cfg.CloudflareZoneID}
+		job.MinAge = cdn.PurgeSettleDelay
 	}
 	return job
 }

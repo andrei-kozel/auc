@@ -94,6 +94,7 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Point the Container App at the new images
+        id: deploy
         run: |
           az extension add --name containerapp --upgrade --only-show-errors
           # One container per call, so this makes two revisions, and for a short while the new
@@ -122,7 +123,8 @@ jobs:
       - name: Purge the public HTML from Cloudflare
         # Only once staging sits behind Cloudflare and the repository has both secrets
         # (m5-design §4.3, §10.1). The edge keeps public HTML (tag "html") for a day; the purge
-        # makes it serve the new index.html at once. Without the secrets this step does nothing.
+        # makes it serve the new index.html at once even if the smoke check fails after deploy.
+        if: ${{ always() && steps.deploy.outcome == 'success' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}

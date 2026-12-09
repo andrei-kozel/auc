@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
@@ -23,9 +24,13 @@ import (
 const (
 	MaxTagsPerRequest = 100
 	PurgeInterval     = 15 * time.Second
-	// purgeTimeout bounds the Cloudflare call; the job's transaction is open meanwhile and
-	// the pool's idle-in-transaction timeout is 30 s.
+	// PurgeSettleDelay exceeds publicpage's 5 s Resolver cache TTL so every API instance has
+	// dropped pre-change resolutions before Cloudflare purges the tag and refills the edge.
+	PurgeSettleDelay = 6 * time.Second
+	// purgeTimeout bounds the Cloudflare call and claim/ack database statements.
 	purgeTimeout = 10 * time.Second
+	// claimTimeout reclaims rows left claimed by a crashed worker.
+	claimTimeout = time.Minute
 )
 
 // DefaultAPIBase is Cloudflare's API root.
@@ -156,11 +161,14 @@ type Job struct {
 	Purger  Purger
 	Logger  *slog.Logger
 	Metrics *Metrics // may be nil
+	// MinAge skips rows newer than MinAge so other API instances' short caches expire before
+	// Cloudflare purges and refills (set to PurgeSettleDelay in production).
+	MinAge time.Duration
 }
 
-// RunOnce takes up to 100 tags, oldest first, sends one purge and deletes them, in one
-// transaction: when the purge fails the transaction rolls back and the tags stay queued. It
-// returns the tags sent.
+// RunOnce claims up to 100 eligible tags, oldest first, sends one purge outside any database
+// transaction so concurrent Queue writes never block on Cloudflare, and deletes only rows
+// whose claim still matches (re-queued tags stay queued). On failure the claim is released.
 func (j *Job) RunOnce(ctx context.Context) ([]string, error) {
 	tags, err := j.runOnce(ctx)
 	j.observeQueue(ctx)
@@ -168,25 +176,40 @@ func (j *Job) RunOnce(ctx context.Context) ([]string, error) {
 }
 
 func (j *Job) runOnce(ctx context.Context) ([]string, error) {
+	claimID := uuid.Must(uuid.NewV7()).String()
+	minAgeSecs := max(0.0, j.MinAge.Seconds())
+
+	// 1. Short transaction: claim a batch and release row locks before calling Cloudflare.
 	tx, err := j.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("cdn: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	rows, err := tx.Query(ctx, `
-		DELETE FROM cdn_purges WHERE tag IN (
-			SELECT tag FROM cdn_purges ORDER BY queued_at, tag LIMIT $1 FOR UPDATE SKIP LOCKED)
-		RETURNING tag`, MaxTagsPerRequest)
+		UPDATE cdn_purges
+		   SET claim_id = $1, claimed_at = now()
+		 WHERE tag IN (
+			SELECT tag FROM cdn_purges
+			 WHERE queued_at <= now() - make_interval(secs => $3)
+			   AND (claim_id IS NULL OR claimed_at < now() - make_interval(secs => $4))
+			 ORDER BY queued_at, tag LIMIT $2 FOR UPDATE SKIP LOCKED
+		 )
+		RETURNING tag`, claimID, MaxTagsPerRequest, minAgeSecs, claimTimeout.Seconds())
 	if err != nil {
-		return nil, fmt.Errorf("cdn: take queued tags: %w", err)
+		return nil, fmt.Errorf("cdn: claim queued tags: %w", err)
 	}
 	tags, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, fmt.Errorf("cdn: take queued tags: %w", err)
+		return nil, fmt.Errorf("cdn: claim queued tags: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("cdn: commit claim: %w", err)
 	}
 	if len(tags) == 0 {
-		return nil, tx.Commit(ctx)
+		return nil, nil
 	}
+
+	// 2. Call Cloudflare outside any DB transaction.
 	if j.Purger == nil {
 		j.count(resultSkipped)
 		if j.Logger != nil {
@@ -198,13 +221,22 @@ func (j *Job) runOnce(ctx context.Context) ([]string, error) {
 		cancel()
 		if err != nil {
 			j.count(resultError)
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), purgeTimeout)
+			_, _ = j.Pool.Exec(rctx, `
+				UPDATE cdn_purges SET claim_id = NULL, claimed_at = NULL
+				 WHERE tag = ANY($1) AND claim_id = $2`, tags, claimID)
+			rcancel()
 			return nil, err
 		}
 		j.count(resultOK)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		// Purged but still queued: the next run purges them again, which is harmless.
-		return nil, fmt.Errorf("cdn: commit: %w", err)
+
+	// 3. Delete only rows that still hold this claim (tags re-queued meanwhile stay queued).
+	dctx, dcancel := context.WithTimeout(context.WithoutCancel(ctx), purgeTimeout)
+	defer dcancel()
+	if _, err := j.Pool.Exec(dctx, `
+		DELETE FROM cdn_purges WHERE tag = ANY($1) AND claim_id = $2`, tags, claimID); err != nil {
+		return nil, fmt.Errorf("cdn: acknowledge purge: %w", err)
 	}
 	return tags, nil
 }
@@ -223,7 +255,9 @@ func (j *Job) observeQueue(ctx context.Context) {
 		n   int64
 		age float64
 	)
-	err := j.Pool.QueryRow(context.WithoutCancel(ctx), `
+	qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), purgeTimeout)
+	defer cancel()
+	err := j.Pool.QueryRow(qctx, `
 		SELECT count(*), coalesce(extract(epoch FROM now() - min(queued_at)), 0)::float8 FROM cdn_purges`).Scan(&n, &age)
 	if err != nil {
 		return

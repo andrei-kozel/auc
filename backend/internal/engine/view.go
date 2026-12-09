@@ -157,6 +157,7 @@ func summaryDTO(r summaryRow) dto.AuctionSummary {
 	out := dto.AuctionSummary{
 		ID: r.ID, Name: r.Name, Type: r.Type, TypeLabel: r.TypeLabel, Status: r.Status,
 		CreatedAt: r.CreatedAt, EndedAt: r.EndedAt, LotCount: r.LotCount, BidCount: r.BidCount, Total: r.Total,
+		Hidden: r.Hidden,
 	}
 	if r.EndMethod != nil {
 		w := &dto.Winner{

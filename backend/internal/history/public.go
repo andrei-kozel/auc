@@ -393,7 +393,7 @@ const (
 		   WHERE hl.streamer_id = $1 AND hl.type = $2 AND hl.ended_at >= now() - interval '` + publicWindow + `'),
 		bidders AS (
 		  SELECT d.lot_key, count(*)::int AS bidders
-		    FROM (SELECT DISTINCT l.lot_key, b.pid FROM lots l CROSS JOIN LATERAL unnest(l.bidder_ids) AS b(pid)) d
+		    FROM (SELECT DISTINCT lot_key, pid FROM (SELECT lot_key, unnest(bidder_ids) AS pid FROM lots) u) d
 		   GROUP BY d.lot_key)
 		SELECT l.lot_key,
 		       (array_agg(l.name ORDER BY l.ended_at DESC, l.auction_id DESC, l.number) FILTER (WHERE NOT l.hidden))[1],

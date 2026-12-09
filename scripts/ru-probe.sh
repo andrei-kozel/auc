@@ -38,15 +38,23 @@ echo "| URL | HTTP | status | cache | connect s | TLS s | first byte s | total s
 echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
 for u in "${urls[@]}"; do
 	hdrs=$(mktemp)
+	out=""
+	curl_rc=0
 	out=$(curl -sS -o /dev/null -D "$hdrs" -A "$ua" --compressed --max-time 120 \
 		-w '%{http_version} %{http_code} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total} %{size_download}' \
-		"$base$u" || echo "- 000 0 0 0 0 0")
+		"$base$u") || curl_rc=$?
+	if [[ -z "$out" ]]; then
+		out="- 000 0 0 0 0 0"
+	fi
 	cache=$(tr -d '\r' <"$hdrs" | { grep -i '^cf-cache-status:' || true; } | head -n1 | sed -E 's/^[^:]+:[[:space:]]*//')
 	rm -f "$hdrs"
 	read -r ver code conn tls ttfb total size <<<"$out"
 	flag=""
 	if awk -v s="$size" -v t="$total" -v b="$flag_bytes" -v l="$flag_seconds" 'BEGIN { exit !(s > b && t > l) }'; then
 		flag="SLOW"
+		flagged=1
+	elif [[ $curl_rc -ne 0 ]]; then
+		flag="ERR($curl_rc)"
 		flagged=1
 	fi
 	echo "| \`$u\` | $ver | $code | ${cache:--} | $conn | $tls | $ttfb | $total | $size | $flag |"

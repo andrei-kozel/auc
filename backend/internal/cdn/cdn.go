@@ -42,7 +42,9 @@ func Queue(ctx context.Context, q Execer, tags ...string) error {
 			return fmt.Errorf("cdn: bad purge tag %q", t)
 		}
 	}
-	if _, err := q.Exec(ctx, `INSERT INTO cdn_purges (tag) SELECT unnest($1::text[]) ON CONFLICT (tag) DO NOTHING`, tags); err != nil {
+	if _, err := q.Exec(ctx, `
+		INSERT INTO cdn_purges (tag) SELECT DISTINCT unnest($1::text[])
+		ON CONFLICT (tag) DO UPDATE SET queued_at = now(), claim_id = NULL, claimed_at = NULL`, tags); err != nil {
 		return fmt.Errorf("cdn: queue purge: %w", err)
 	}
 	return nil
@@ -56,8 +58,8 @@ func QueueStreamer(ctx context.Context, q Execer, streamerIDs ...string) error {
 	}
 	if _, err := q.Exec(ctx, `
 		INSERT INTO cdn_purges (tag)
-		SELECT 's:' || handle FROM streamers WHERE user_id = ANY($1::uuid[])
-		ON CONFLICT (tag) DO NOTHING`, streamerIDs); err != nil {
+		SELECT DISTINCT 's:' || handle FROM streamers WHERE user_id = ANY($1::uuid[])
+		ON CONFLICT (tag) DO UPDATE SET queued_at = now(), claim_id = NULL, claimed_at = NULL`, streamerIDs); err != nil {
 		return fmt.Errorf("cdn: queue streamer purge: %w", err)
 	}
 	return nil

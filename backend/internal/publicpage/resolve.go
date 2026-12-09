@@ -59,6 +59,7 @@ type Resolver struct {
 	now  func() time.Time
 
 	mu    sync.Mutex
+	gen   uint64
 	cache map[string]cached
 }
 
@@ -72,6 +73,7 @@ func (r *Resolver) Resolve(ctx context.Context, handle string) (Page, error) {
 	now := r.now()
 	r.mu.Lock()
 	c, ok := r.cache[handle]
+	gen := r.gen
 	r.mu.Unlock()
 	if ok && now.Sub(c.at) < resolveTTL {
 		return c.page, c.err
@@ -81,10 +83,13 @@ func (r *Resolver) Resolve(ctx context.Context, handle string) (Page, error) {
 		return Page{}, err
 	}
 	r.mu.Lock()
-	if len(r.cache) >= maxCached {
-		clear(r.cache)
+	// Skip the insert when Invalidate ran during the load: p may predate the change.
+	if gen == r.gen {
+		if len(r.cache) >= maxCached {
+			clear(r.cache)
+		}
+		r.cache[handle] = cached{page: p, err: err, at: now}
 	}
-	r.cache[handle] = cached{page: p, err: err, at: now}
 	r.mu.Unlock()
 	return p, err
 }
@@ -95,6 +100,7 @@ func (r *Resolver) Invalidate(handle string) {
 		return
 	}
 	r.mu.Lock()
+	r.gen++
 	delete(r.cache, handle)
 	r.mu.Unlock()
 }

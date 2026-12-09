@@ -762,7 +762,8 @@ func updateSummary(ctx context.Context, tx pgx.Tx, s auction.Summary) error {
 
 const summaryColumns = `id::text, name, type, type_label, status, created_at, ended_at, end_method,
 	COALESCE(winner_lot_id::text, ''), COALESCE(winner_name, ''), winner_total, lot_count, bid_count, total,
-	COALESCE(winner_effective, 0), COALESCE(winner_pool, 0), COALESCE(winner_at_or_below, 0), COALESCE(winner_spin_seq, 0)`
+	COALESCE(winner_effective, 0), COALESCE(winner_pool, 0), COALESCE(winner_at_or_below, 0), COALESCE(winner_spin_seq, 0),
+	public_hidden`
 
 type summaryRow struct {
 	ID, Name, Type, TypeLabel, Status string
@@ -775,12 +776,13 @@ type summaryRow struct {
 	Total                             *int64
 	// M2 chance columns; 0 when unknown (ended before M2, or no winner).
 	WinnerEffective, WinnerPool, WinnerAtOrBelow, WinnerSpinSeq int64
+	Hidden                                                      bool
 }
 
 func (r *summaryRow) scanArgs() []any {
 	return []any{&r.ID, &r.Name, &r.Type, &r.TypeLabel, &r.Status, &r.CreatedAt, &r.EndedAt, &r.EndMethod,
 		&r.WinnerLotID, &r.WinnerName, &r.WinnerTotal, &r.LotCount, &r.BidCount, &r.Total,
-		&r.WinnerEffective, &r.WinnerPool, &r.WinnerAtOrBelow, &r.WinnerSpinSeq}
+		&r.WinnerEffective, &r.WinnerPool, &r.WinnerAtOrBelow, &r.WinnerSpinSeq, &r.Hidden}
 }
 
 func (s *store) liveSummary(ctx context.Context, streamerID string) (*summaryRow, error) {

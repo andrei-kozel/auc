@@ -124,9 +124,13 @@ CREATE INDEX history_participants_streamer_idx ON history_participants (streamer
 CREATE INDEX history_participants_time_idx ON history_participants (streamer_id, ended_at) WHERE NOT staff;
 
 -- Cloudflare purge queue, coalesced per tag (m5-design §4.3).
+-- claim_id / claimed_at let the purge job send Cloudflare requests outside a DB transaction
+-- without blocking concurrent Queue writes; re-queuing clears claim_id so the tag stays queued.
 CREATE TABLE cdn_purges (
-    tag       text PRIMARY KEY CONSTRAINT cdn_purges_tag_len CHECK (char_length(tag) BETWEEN 1 AND 64),
-    queued_at timestamptz NOT NULL DEFAULT now()
+    tag        text PRIMARY KEY CONSTRAINT cdn_purges_tag_len CHECK (char_length(tag) BETWEEN 1 AND 64),
+    queued_at  timestamptz NOT NULL DEFAULT now(),
+    claim_id   uuid,
+    claimed_at timestamptz
 );
 
 -- Plans before M9 (ADR-0012, revised M5): admin grants and trials; M9 adds subscriptions.
