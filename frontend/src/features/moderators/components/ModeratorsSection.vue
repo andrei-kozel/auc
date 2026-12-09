@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AAvatar, ABadge, ABanner, AButton, ASkeleton, useToast } from '@/shared/ui'
+import { AAvatar, ABadge, ABanner, AButton, AModal, ASkeleton, useToast } from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
 import { useModeratorsStore } from '../store'
 import InviteDialog from './InviteDialog.vue'
@@ -26,13 +26,28 @@ function presetLabel(preset: string): string {
   return te(`moderators.presets.${preset}`) ? t(`moderators.presets.${preset}`) : preset
 }
 
-async function revoke(id: string) {
-  if (!window.confirm(t('moderators.revokeConfirm'))) return
+/** The invite the confirm dialog asks about; null while it is closed. */
+const revoking = ref<string | null>(null)
+const revokeBusy = ref(false)
+const revokeOpen = computed({
+  get: () => revoking.value !== null,
+  set: (isOpen: boolean) => {
+    if (!isOpen) revoking.value = null
+  },
+})
+
+async function revoke() {
+  const id = revoking.value
+  if (id === null || revokeBusy.value) return
+  revokeBusy.value = true
   try {
     await store.revoke(id)
+    revoking.value = null
     toast.show({ message: t('moderators.revoked'), tone: 'success' })
   } catch {
     toast.show({ message: t('moderators.revokeFailed'), tone: 'danger' })
+  } finally {
+    revokeBusy.value = false
   }
 }
 </script>
@@ -105,9 +120,14 @@ async function revoke(id: string) {
           <span class="moderators__status a-text-small">{{
             t('moderators.expires', { when: fmt.relative(invite.expiresAt) })
           }}</span>
-          <AButton variant="ghost" size="sm" data-test="invite-revoke" @click="revoke(invite.id)">{{
-            t('moderators.revoke')
-          }}</AButton>
+          <AButton
+            variant="ghost"
+            size="sm"
+            data-test="invite-revoke"
+            @click="revoking = invite.id"
+          >
+            {{ t('moderators.revoke') }}
+          </AButton>
         </li>
       </ul>
       <p v-else class="moderators__empty">{{ t('moderators.noInvites') }}</p>
@@ -120,6 +140,36 @@ async function revoke(id: string) {
     </template>
 
     <InviteDialog v-model:open="dialogOpen" />
+
+    <AModal
+      v-model:open="revokeOpen"
+      :title="t('moderators.revokeTitle')"
+      :close-label="t('moderators.dialog.close')"
+      :persistent="revokeBusy"
+      size="sm"
+    >
+      <div class="moderators__confirm" data-test="revoke-dialog">
+        <p>{{ t('moderators.revokeDescription') }}</p>
+        <div class="moderators__confirm-actions">
+          <AButton
+            variant="ghost"
+            :disabled="revokeBusy"
+            data-test="revoke-cancel"
+            @click="revokeOpen = false"
+          >
+            {{ t('moderators.cancel') }}
+          </AButton>
+          <AButton
+            variant="danger-solid"
+            :loading="revokeBusy"
+            data-test="revoke-confirm"
+            @click="revoke"
+          >
+            {{ t('moderators.revokeConfirm') }}
+          </AButton>
+        </div>
+      </div>
+    </AModal>
   </section>
 </template>
 
@@ -171,5 +221,18 @@ async function revoke(id: string) {
 
 .moderators__actions {
   margin-top: var(--space-4);
+}
+
+.moderators__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.moderators__confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
 }
 </style>

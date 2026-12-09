@@ -4,6 +4,7 @@ import { useToast } from '@/shared/ui'
 import { ApiError } from '@/shared/api/http'
 import type { Invite, ModeratorList } from '@/shared/api/contract'
 import { mountView } from '@/__tests__/mountView'
+import { deferred } from '@/__tests__/fetchMock'
 import * as moderatorsApi from '../api'
 import ModeratorsSection from '../components/ModeratorsSection.vue'
 
@@ -223,18 +224,70 @@ describe('ModeratorsSection', () => {
     expect(body()).not.toContain('SECRET')
   })
 
-  it('asks before revoking, and revokes on confirm', async () => {
-    await open()
-    api.revokeInvite.mockResolvedValue(undefined)
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
-    await wrapper.findAll('[data-test="invite-revoke"]')[0]!.trigger('click')
-    await flushPromises()
-    expect(api.revokeInvite).not.toHaveBeenCalled()
-    await wrapper.findAll('[data-test="invite-revoke"]')[0]!.trigger('click')
-    await flushPromises()
-    expect(confirm).toHaveBeenCalledTimes(2)
-    expect(api.revokeInvite).toHaveBeenCalledWith('i1')
-    expect(wrapper.findAll('[data-test="invite-row"]')).toHaveLength(1)
+  describe('revoking', () => {
+    const dialog = () => q('[data-test="revoke-dialog"]')
+    async function askRevoke(index = 0) {
+      await wrapper.findAll('[data-test="invite-revoke"]')[index]!.trigger('click')
+      await flushPromises()
+    }
+
+    it('asks in a dialog, and Cancel revokes nothing', async () => {
+      await open()
+      const confirm = vi.spyOn(window, 'confirm')
+      await askRevoke()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(dialog()).not.toBeNull()
+      expect(body()).toContain('Revoke this invite?')
+      expect(body()).toContain('Its link will stop working.')
+      q<HTMLButtonElement>('[data-test="revoke-cancel"]')!.click()
+      await flushPromises()
+      expect(dialog()).toBeNull()
+      expect(api.revokeInvite).not.toHaveBeenCalled()
+      expect(wrapper.findAll('[data-test="invite-row"]')).toHaveLength(2)
+    })
+
+    it('revokes the chosen invite on confirm', async () => {
+      await open()
+      const pending = deferred<void>()
+      api.revokeInvite.mockReturnValue(pending.promise)
+      await askRevoke(1)
+      const button = q<HTMLButtonElement>('[data-test="revoke-confirm"]')!
+      button.click()
+      button.click()
+      await flushPromises()
+      expect(api.revokeInvite).toHaveBeenCalledTimes(1)
+      expect(api.revokeInvite).toHaveBeenCalledWith('i5')
+      expect(button.getAttribute('aria-busy')).toBe('true')
+
+      pending.resolve()
+      await flushPromises()
+      expect(dialog()).toBeNull()
+      expect(wrapper.findAll('[data-test="invite-row"]')).toHaveLength(1)
+      expect(useToast().toasts[0]?.message).toBe('Invite revoked')
+    })
+
+    it('keeps the dialog open and says so when revoking fails', async () => {
+      await open()
+      api.revokeInvite.mockRejectedValue(new ApiError(503, 'unavailable', 'x'))
+      await askRevoke()
+      q<HTMLButtonElement>('[data-test="revoke-confirm"]')!.click()
+      await flushPromises()
+      expect(dialog()).not.toBeNull()
+      expect(useToast().toasts[0]?.tone).toBe('danger')
+      expect(wrapper.findAll('[data-test="invite-row"]')).toHaveLength(2)
+    })
+
+    it('asks in Russian', async () => {
+      api.listModerators.mockResolvedValue(structuredClone(list))
+      wrapper = (await mountView(ModeratorsSection, '/settings', { attach: true, locale: 'ru' }))
+        .wrapper
+      await flushPromises()
+      await askRevoke()
+      expect(body()).toContain('Отозвать приглашение?')
+      expect(body()).toContain('Ссылка перестанет работать.')
+      expect(q('[data-test="revoke-confirm"]')!.textContent).toContain('Отозвать')
+      expect(q('[data-test="revoke-cancel"]')!.textContent).toContain('Отмена')
+    })
   })
 
   it('explains the open-invite limit', async () => {
