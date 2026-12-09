@@ -1,6 +1,7 @@
 import type { RouteLocationNormalized, RouteLocationRaw, Router } from 'vue-router'
 import { afterAuthTarget } from '@/shared/lib/returnTo'
 import { useAuthStore } from '@/features/auth/store'
+import { useModerationStore } from '@/features/moderation/store'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -12,13 +13,32 @@ declare module 'vue-router' {
     guestOnly?: boolean
     /** The handle picker: signed-in users without a handle only. */
     onboarding?: boolean
+    /**
+     * With requiresStreamer: a signed-in user without a handle who moderates someone goes to
+     * the moderator list (/mod) instead of the handle picker (M4-08).
+     */
+    moderatorHome?: boolean
   }
 }
 
 export const loginRoute = '/login'
 export const onboardingRoute = '/onboarding/handle'
+export const moderatingRoute = '/mod'
 
 type AuthStore = ReturnType<typeof useAuthStore>
+/** Does the signed-in user moderate anyone? Any failure counts as no. */
+export type ModeratesCheck = () => Promise<boolean>
+
+/** Asks the moderation store (`GET /moderating`, once). */
+export const moderatesAnyone: ModeratesCheck = async () => {
+  const moderation = useModerationStore()
+  try {
+    await moderation.ensureLoaded()
+  } catch {
+    return false
+  }
+  return moderation.moderatesAnyone
+}
 
 /** Where to go after login or onboarding; never back to the login page or the handle picker. */
 const afterAuth = afterAuthTarget
@@ -31,6 +51,7 @@ const afterAuth = afterAuthTarget
 export async function authGuard(
   to: RouteLocationNormalized,
   auth: AuthStore,
+  moderates: ModeratesCheck = moderatesAnyone,
 ): Promise<true | RouteLocationRaw> {
   const meta = to.matched.reduce<RouteLocationNormalized['meta']>(
     (all, record) => ({ ...all, ...record.meta }),
@@ -63,11 +84,16 @@ export async function authGuard(
     return afterAuth(to.query.returnTo)
   }
   if (needsStreamer && !auth.hasHandle) {
+    if (meta.moderatorHome && (await moderates())) return { path: moderatingRoute }
     return { path: onboardingRoute, query: { returnTo: to.fullPath } }
   }
   return true
 }
 
-export function installAuthGuards(router: Router, getAuth: () => AuthStore = useAuthStore): void {
-  router.beforeEach((to) => authGuard(to, getAuth()))
+export function installAuthGuards(
+  router: Router,
+  getAuth: () => AuthStore = useAuthStore,
+  moderates: ModeratesCheck = moderatesAnyone,
+): void {
+  router.beforeEach((to) => authGuard(to, getAuth(), moderates))
 }

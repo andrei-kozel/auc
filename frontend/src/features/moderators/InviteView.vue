@@ -7,6 +7,7 @@ import { isApiError, isUnauthorized } from '@/shared/api/http'
 import type { InvitePreview } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { useAuthStore } from '@/features/auth/store'
+import { useModerationStore } from '@/features/moderation/store'
 import { acceptInvite, previewInvite } from './api'
 import { clearInviteToken, inviteTokenArrivals, readInviteToken } from './inviteToken'
 
@@ -30,6 +31,7 @@ type Outcome =
 
 const router = useRouter()
 const auth = useAuthStore()
+const moderation = useModerationStore()
 const { t } = useI18n()
 const format = useFormat()
 
@@ -43,12 +45,15 @@ let generation = 0
 // Invite pages must not be indexed; the tag lives only while this page is mounted.
 let robots: HTMLMetaElement | null = null
 
-const permissionLabel = (name: string) =>
-  t(`moderators.permissions.${name}`)
+const permissionLabel = (name: string) => t(`moderators.permissions.${name}`)
 const presetLabel = computed(() =>
   preview.value ? t(`moderators.presets.${preview.value.preset}`) : '',
 )
 const streamerName = computed(() => preview.value?.streamerName ?? '')
+/** M4-08: after accepting, the streamer's board for moderators (no handle needed). */
+const moderatorPath = computed(() =>
+  preview.value ? `/mod/${encodeURIComponent(preview.value.streamerHandle)}` : '/mod',
+)
 
 function fail(error: unknown): void {
   if (isApiError(error, 'invite_invalid') || (isApiError(error) && error.status === 404)) {
@@ -122,6 +127,8 @@ async function accept(): Promise<void> {
     await acceptInvite(token)
     if (stale()) return
     clearInviteToken()
+    // The list of streamers this user moderates changed: the next read must not reuse it.
+    moderation.reset()
     outcome.value = 'accepted'
   } catch (error) {
     if (stale()) return
@@ -168,7 +175,7 @@ const terminal = computed(() =>
         <ABanner tone="success" data-test="invite-success">
           {{ t('invite.success', { name: streamerName }) }}
         </ABanner>
-        <RouterLink v-if="auth.hasHandle" class="invite__link" to="/" data-test="invite-continue">
+        <RouterLink class="invite__link" :to="moderatorPath" data-test="invite-continue">
           {{ t('invite.openApp') }}
         </RouterLink>
       </template>
@@ -189,7 +196,7 @@ const terminal = computed(() =>
         <ABanner tone="info" data-test="invite-already">
           {{ t('invite.alreadyModerator', { name: streamerName }) }}
         </ABanner>
-        <RouterLink v-if="auth.hasHandle" class="invite__link" to="/">
+        <RouterLink class="invite__link" :to="moderatorPath" data-test="invite-continue">
           {{ t('invite.openApp') }}
         </RouterLink>
       </template>
@@ -221,12 +228,7 @@ const terminal = computed(() =>
       </template>
 
       <template v-if="preview !== null && !terminal && outcome !== 'loading'">
-        <ABanner
-          v-if="outcome === 'rateLimited'"
-          tone="warning"
-          compact
-          data-test="invite-error"
-        >
+        <ABanner v-if="outcome === 'rateLimited'" tone="warning" compact data-test="invite-error">
           {{ t('invite.rateLimited') }}
         </ABanner>
         <ABanner

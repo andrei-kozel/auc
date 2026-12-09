@@ -5,7 +5,7 @@
  */
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
-import { api, ApiError } from '@/shared/api/http'
+import { api, ApiError, isApiError } from '@/shared/api/http'
 import {
   backoffDelay,
   getRealtimeClient,
@@ -82,6 +82,21 @@ function summaryOf(state: LiveAuction): AuctionSummary {
   return summary
 }
 
+function summaryOfState(state: AuctionState): AuctionSummary {
+  const { auction } = state
+  const summary: AuctionSummary = {
+    id: auction.id,
+    name: auction.name,
+    type: auction.type,
+    typeLabel: auction.typeLabel,
+    status: auction.status,
+    createdAt: auction.createdAt,
+  }
+  if (auction.endedAt) summary.endedAt = auction.endedAt
+  if (auction.winner) summary.winner = auction.winner
+  return summary
+}
+
 export const useAuctionStore = defineStore('auction', () => {
   const current = shallowRef<AuctionSummary | null>(null)
   const phase = ref<AuctionPhase>('idle')
@@ -99,6 +114,12 @@ export const useAuctionStore = defineStore('auction', () => {
   let leaves = 0
   /** Bumped on every follow/leave so late callbacks of an old subscription are ignored. */
   let generation = 0
+  /**
+   * Whose auction this tab follows: the user's own (`load`, `create`), or one picked by id
+   * (`loadFor`: a streamer the user moderates, M4-08). Only the own board follows the user's
+   * own `auction` announcements.
+   */
+  let target: 'own' | 'byId' = 'own'
 
   // ── getters ──
   // Each getter depends on the narrowest stable piece of `live`: applyOps keeps unchanged
@@ -317,6 +338,7 @@ export const useAuctionStore = defineStore('auction', () => {
   /** Finds the streamer's live auction (GET /auctions/current) and follows it. */
   async function load(): Promise<void> {
     const mine = ++loadGeneration
+    target = 'own'
     phase.value = 'loading'
     failure.value = null
     try {
@@ -338,13 +360,47 @@ export const useAuctionStore = defineStore('auction', () => {
     }
   }
 
+  /**
+   * Follows the live auction `auctionId` of a streamer this user moderates (M4-08, m4-design §8):
+   * `GET /auctions/{id}` checks access and names the auction, then the snapshot arrives over the
+   * socket as for `load()`. A 403 means the grant is gone: phase `forbidden`, not retried.
+   * Rejects with ApiError.
+   */
+  async function loadFor(auctionId: string): Promise<void> {
+    const mine = ++loadGeneration
+    target = 'byId'
+    if (current.value?.id !== auctionId) {
+      unsubscribe()
+      current.value = null
+      live.value = null
+    }
+    phase.value = 'loading'
+    failure.value = null
+    try {
+      const state = await api.get<AuctionState>(`/api/v1/auctions/${encodeURIComponent(auctionId)}`)
+      if (mine !== loadGeneration) return
+      follow(summaryOfState(state))
+    } catch (error) {
+      if (mine !== loadGeneration) return
+      unsubscribe()
+      current.value = null
+      live.value = null
+      failure.value = error instanceof ApiError ? error : null
+      phase.value = isApiError(error, ErrCodeForbidden) ? 'forbidden' : 'error'
+      throw error
+    }
+  }
+
   /** Creates an auction and follows it. Rejects with ApiError (e.g. live_auction_exists). */
   async function create(request: CreateAuctionRequest): Promise<AuctionSummary> {
     const left = leaves
     const summary = await api.post<AuctionSummary>('/api/v1/auctions', request)
     // The user left the board meanwhile: do not subscribe. (follow() itself makes a load() still
     // in flight drop its answer; a failed POST leaves any such load alone.)
-    if (left === leaves) follow(summary)
+    if (left === leaves) {
+      target = 'own'
+      follow(summary)
+    }
     return summary
   }
 
@@ -361,6 +417,7 @@ export const useAuctionStore = defineStore('auction', () => {
 
   /** Stops following (leaving the board). */
   function leave(): void {
+    target = 'own'
     leaves += 1
     loadGeneration += 1
     retryAttempt = 0
@@ -376,6 +433,7 @@ export const useAuctionStore = defineStore('auction', () => {
   const stopAnnouncements = onAuctionAnnounced(({ auctionId, status }) => {
     if (status !== 'live' || auctionId === current.value?.id) return
     if (phase.value === 'idle') return // not on the board
+    if (target !== 'own') return // a moderated streamer's board: not this user's auction
     void load().catch(() => {})
   })
   // M4: the team of the followed auction changed.
@@ -429,6 +487,7 @@ export const useAuctionStore = defineStore('auction', () => {
     visibleLots,
     sortedPending,
     load,
+    loadFor,
     create,
     follow,
     send,

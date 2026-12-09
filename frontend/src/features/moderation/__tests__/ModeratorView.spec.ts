@@ -1,0 +1,352 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DOMWrapper, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { useToast } from '@/shared/ui'
+import { emitAccess, emitModeratedChange, setRealtimeClient } from '@/shared/api/ws'
+import { reloadThrottle } from '@/shared/lib/reloader'
+import { json, mockApi, noContent, type Handler } from '@/__tests__/fetchMock'
+import { mountView } from '@/__tests__/mountView'
+import type { Me } from '@/shared/api/generated/dto'
+import type { AuctionState, Moderating, TeamMember } from '@/shared/api/contract'
+import type { PermissionName } from '@/shared/api/generated/commands'
+import { presetPermissions } from '@/features/moderators/presets'
+import { useSettingsStore } from '@/features/settings/store'
+import { commands, summaryOf } from '@/features/auction/__tests__/boardHarness'
+import {
+  createFakeRealtime,
+  type FakeRealtimeClient,
+} from '@/features/auction/__fixtures__/fakeRealtime'
+import { maskedState, sampleState } from '@/features/auction/__fixtures__/builders'
+import { moderating } from '../__fixtures__/moderating'
+import ModeratorView from '../ModeratorView.vue'
+
+/** M4-08: `/mod/:handle`, desktop and phone (m4-design §8). */
+
+const me: Me = { user: { id: 'u-bob', displayName: 'Bob', role: 'user' }, streamer: null }
+const team: TeamMember[] = [
+  { userId: 'u-alice', name: 'Alice', role: 'streamer' },
+  { userId: 'u-bob', name: 'Bob', role: 'moderator' },
+]
+
+const throttle = reloadThrottle.ms
+const mounted: VueWrapper[] = []
+let fake: FakeRealtimeClient
+
+/** The phone layout (< 1024 px) when `wide` is false; jsdom has no matchMedia otherwise. */
+function screen(wide: boolean) {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('min-width') ? wide : false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  }))
+}
+
+function stateFor(permissions: PermissionName[], base: AuctionState = sampleState()): AuctionState {
+  return { ...base, viewer: { role: 'moderator', permissions: [...permissions] }, team }
+}
+
+async function open(
+  options: {
+    permissions?: PermissionName[]
+    item?: Partial<Moderating>
+    state?: AuctionState
+    items?: () => Moderating[]
+    routes?: Record<string, Handler>
+    snapshot?: boolean
+  } = {},
+) {
+  const permissions = options.permissions ?? presetPermissions.helper
+  const state = options.state ?? stateFor(permissions)
+  const item = moderating({ permissions, liveAuction: summaryOf(state), ...options.item })
+  let seq = state.seq
+  const api = mockApi({
+    'GET /api/v1/moderating': () => json(200, { items: options.items ? options.items() : [item] }),
+    [`GET /api/v1/auctions/${state.auction.id}`]: () => json(200, state),
+    [`POST /api/v1/auctions/${state.auction.id}/commands`]: () => {
+      seq += 1
+      return json(200, { seq, firstSeq: seq })
+    },
+    ...options.routes,
+  })
+  const view = await mountView(ModeratorView, '/mod/alice', { me, props: { handle: 'alice' } })
+  mounted.push(view.wrapper)
+  await flushPromises()
+  if (options.snapshot !== false) {
+    fake.snapshot(state.auction.id, state)
+    await flushPromises()
+  }
+  return { ...view, api, state }
+}
+
+function page() {
+  return new DOMWrapper(document.body)
+}
+
+function has(wrapper: VueWrapper, test: string): boolean {
+  return wrapper.find(`[data-test="${test}"]`).exists()
+}
+
+async function tab(wrapper: VueWrapper, name: string) {
+  const button = wrapper.findAll('[role="tab"]').find((b) => b.text().startsWith(name))
+  await button!.trigger('click')
+}
+
+beforeEach(() => {
+  fake = createFakeRealtime(() => Date.parse('2026-11-21T19:00:00Z'))
+  setRealtimeClient(fake)
+  reloadThrottle.ms = 0
+})
+
+afterEach(() => {
+  for (const wrapper of mounted.splice(0)) wrapper.unmount()
+  setRealtimeClient(undefined)
+  reloadThrottle.ms = throttle
+  document.body.innerHTML = ''
+  vi.unstubAllGlobals()
+  useToast().clearAll()
+})
+
+describe('ModeratorView on a phone', () => {
+  beforeEach(() => screen(false))
+
+  it('follows the streamer’s live auction in one column with Queue, Lots, Log and Team tabs', async () => {
+    const { wrapper, api } = await open()
+    expect(api.requests.map((r) => `${r.method} ${r.url}`)).toEqual([
+      'GET /api/v1/moderating',
+      'GET /api/v1/auctions/auc-1',
+    ])
+    expect(has(wrapper, 'phone-board')).toBe(true)
+    expect(has(wrapper, 'moderator-desktop')).toBe(false)
+    expect(wrapper.get('[data-test="phone-auction-name"]').text()).toBe('Friday games night')
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual([
+      'Queue 3',
+      'Lots 4',
+      'Log',
+      'Team',
+    ])
+    expect(wrapper.findAll('[data-test="phone-bid"]')).toHaveLength(3)
+    // Nothing on the phone drags.
+    expect(wrapper.find('[draggable="true"]').exists()).toBe(false)
+  })
+
+  it('a Helper places bids and makes lots, but cannot split, delete or run the timer', async () => {
+    const { wrapper } = await open({ permissions: presetPermissions.helper })
+    const card = wrapper.findAll('[data-test="phone-bid"]')[0]!
+    expect(card.find('[data-test="phone-bid-place"]').exists()).toBe(true)
+    expect(card.find('[data-test="phone-bid-new-lot"]').exists()).toBe(true)
+    expect(card.find('[data-test="phone-bid-split"]').exists()).toBe(false)
+    expect(card.find('[data-test="phone-bid-delete"]').exists()).toBe(false)
+    expect(has(wrapper, 'phone-timer')).toBe(true)
+    expect(has(wrapper, 'phone-timer-toggle')).toBe(false)
+  })
+
+  it('places a bid through the lot picker instead of dragging', async () => {
+    const { wrapper, api } = await open()
+    const card = wrapper.findAll('[data-test="phone-bid"]')[2]!
+    await card.get('[data-test="phone-bid-place"]').trigger('click')
+    await flushPromises()
+    const picker = page().get('[data-test="lot-picker"]')
+    await picker.get('[data-test="lot-picker-search"]').setValue('#3')
+    expect(picker.findAll('button[data-test^="lot-picker-"]').map((b) => b.text())).toEqual([
+      expect.stringContaining('Frieren'),
+    ])
+    await picker.get('[data-test="lot-picker-3"]').trigger('click')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      { type: 'queue.place', payload: { bidId: 'q-3', lotId: 'lot-3' } },
+    ])
+  })
+
+  it('makes a new lot from a bid in a sheet', async () => {
+    const { wrapper, api } = await open()
+    const card = wrapper.findAll('[data-test="phone-bid"]')[2]!
+    await card.get('[data-test="phone-bid-new-lot"]').trigger('click')
+    await flushPromises()
+    const sheet = page().get('[data-test="prompt-sheet"]')
+    expect((sheet.get('input').element as HTMLInputElement).value).toBe(
+      'some indie horror idk, signalis?',
+    )
+    await sheet.get('input').setValue('Signalis')
+    await sheet.trigger('submit')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      { type: 'queue.createLot', payload: { bidId: 'q-3', name: 'Signalis' } },
+    ])
+  })
+
+  it('a Moderator splits, deletes and runs the timer', async () => {
+    const { wrapper, api } = await open({ permissions: presetPermissions.moderator })
+    const card = wrapper.findAll('[data-test="phone-bid"]')[0]!
+    expect(card.find('[data-test="phone-bid-split"]').exists()).toBe(true)
+    await card.get('[data-test="phone-bid-delete"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="phone-timer-toggle"]').trigger('click')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      { type: 'queue.delete', payload: { bidId: 'q-1' } },
+      { type: 'timer.pause', payload: {} },
+    ])
+  })
+
+  it('Lots: search by #number, rename and pin with Edit lots; no add points without Change amounts', async () => {
+    const { wrapper, api } = await open({ permissions: presetPermissions.helper })
+    await tab(wrapper, 'Lots')
+    expect(wrapper.findAll('article[data-test^="phone-lot-"]')).toHaveLength(4)
+    await wrapper.get('[data-test="phone-lot-search"]').setValue('#2')
+    const cards = wrapper.findAll('article[data-test^="phone-lot-"]')
+    expect(cards.map((c) => c.attributes('data-test'))).toEqual(['phone-lot-2'])
+    const lot2 = cards[0]!
+    expect(lot2.find('[data-test="phone-lot-add-cost"]').exists()).toBe(false)
+    expect(lot2.find('[data-test="phone-lot-delete"]').exists()).toBe(false)
+
+    await lot2.get('[data-test="phone-lot-pin"]').trigger('click')
+    await lot2.get('[data-test="phone-lot-rename"]').trigger('click')
+    await flushPromises()
+    const sheet = page().get('[data-test="prompt-sheet"]')
+    await sheet.get('input').setValue('Hades 2')
+    await sheet.trigger('submit')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      { type: 'lot.pin', payload: { lotId: 'lot-2', pinned: false } },
+      { type: 'lot.rename', payload: { lotId: 'lot-2', name: 'Hades 2' } },
+    ])
+  })
+
+  it('the streamer’s Hide amounts masks totals, chances and bids (PD-15)', async () => {
+    const { wrapper } = await open({
+      item: { display: { hideAmounts: true, showChances: true, pinning: true } },
+    })
+    expect(wrapper.get('[data-test="phone-bid"]').text()).toContain('•••••')
+    await tab(wrapper, 'Lots')
+    expect(wrapper.get('[data-test="phone-lot-total"]').text()).toBe('•••••')
+    expect(wrapper.get('[data-test="phone-lot-chance"]').text()).toBe('•••')
+  })
+
+  it('without View amounts bids are masked while lot totals show', async () => {
+    const permissions = presetPermissions.helper.filter((p) => p !== 'viewAmounts')
+    const { wrapper } = await open({
+      permissions,
+      state: stateFor(permissions, maskedState(sampleState())),
+    })
+    expect(wrapper.get('[data-test="phone-bid"]').text()).toContain('•••••')
+    await tab(wrapper, 'Lots')
+    expect(wrapper.findAll('[data-test="phone-lot-total"]').map((d) => d.text())).toContain('7,000')
+  })
+
+  it('Show chances off hides the chance column', async () => {
+    const { wrapper } = await open({
+      item: { display: { hideAmounts: false, showChances: false, pinning: true } },
+    })
+    await tab(wrapper, 'Lots')
+    expect(has(wrapper, 'phone-lot-chance')).toBe(false)
+  })
+
+  it('Team lists the team and the user’s permissions; Leave removes the grant and goes to /mod', async () => {
+    const { wrapper, api, router } = await open({
+      routes: { 'DELETE /api/v1/moderating/u-alice': () => noContent() },
+    })
+    await tab(wrapper, 'Team')
+    const panel = wrapper.get('[data-test="team-panel"]')
+    expect(panel.text()).toContain('Alice')
+    expect(panel.text()).toContain('Bob (you)')
+    expect(panel.get('[data-test="team-preset"]').text()).toBe('Helper')
+    expect(panel.get('[data-test="team-permissions"]').text()).toContain('Place bids')
+    expect(panel.get('[data-test="team-permissions"]').text()).not.toContain('Delete lots')
+
+    await panel.get('[data-test="team-leave"]').trigger('click')
+    await flushPromises()
+    await page().get('[data-test="leave-confirm"]').trigger('click')
+    await flushPromises()
+    expect(api.requests.some((r) => r.method === 'DELETE' && r.url.endsWith('/u-alice'))).toBe(true)
+    expect(router.currentRoute.value.path).toBe('/mod')
+    expect(fake.subscriptions.size).toBe(0)
+  })
+
+  it('the Log tab opens the event log', async () => {
+    const { wrapper } = await open({
+      routes: {
+        'GET /api/v1/auctions/auc-1/events': () => json(200, { items: [], people: {}, lots: {} }),
+      },
+    })
+    await tab(wrapper, 'Log')
+    await wrapper.get('[data-test="phone-log-open"]').trigger('click')
+    await flushPromises()
+    expect(page().find('[data-test="event-log"]').exists()).toBe(true)
+  })
+})
+
+describe('ModeratorView on a desktop', () => {
+  it('reuses the board components without the streamer-only parts', async () => {
+    const { wrapper } = await open({ permissions: presetPermissions.cohost })
+    expect(has(wrapper, 'moderator-desktop')).toBe(true)
+    expect(has(wrapper, 'phone-board')).toBe(false)
+    expect(has(wrapper, 'auction-name')).toBe(true)
+    expect(has(wrapper, 'lot-row')).toBe(true)
+    // A Co-host may end the auction, but the wheel page and a new auction are the streamer's.
+    expect(has(wrapper, 'top-end-auction')).toBe(true)
+    expect(has(wrapper, 'top-spin-wheel')).toBe(false)
+    expect(has(wrapper, 'top-new-auction')).toBe(false)
+    expect(has(wrapper, 'twitch-pill')).toBe(false)
+    expect(has(wrapper, 'mod-leave')).toBe(true)
+  })
+
+  it('the board follows the viewer’s permissions', async () => {
+    const { wrapper } = await open({ permissions: presetPermissions.helper })
+    expect(has(wrapper, 'top-end-auction')).toBe(false)
+    expect(has(wrapper, 'bid-delete')).toBe(false)
+    expect(has(wrapper, 'bid-place')).toBe(true)
+  })
+})
+
+describe('ModeratorView states', () => {
+  beforeEach(() => screen(false))
+
+  it('without a live auction it waits, and opens the next one the streamer starts', async () => {
+    let live: Moderating['liveAuction'] = null
+    const state = stateFor(presetPermissions.helper)
+    const { wrapper } = await open({
+      items: () => [moderating({ liveAuction: live })],
+      snapshot: false,
+    })
+    expect(has(wrapper, 'mod-no-auction')).toBe(true)
+    expect(wrapper.text()).toContain('Alice has no live auction')
+    expect(has(wrapper, 'mod-leave-phone')).toBe(true)
+
+    live = summaryOf(state)
+    emitModeratedChange({
+      streamerId: 'u-alice',
+      type: 'auction',
+      auctionId: 'auc-1',
+      status: 'live',
+    })
+    await flushPromises()
+    fake.snapshot('auc-1', state)
+    await flushPromises()
+    expect(has(wrapper, 'phone-board')).toBe(true)
+  })
+
+  it('shows "access ended" when the grant ends while open', async () => {
+    const { wrapper } = await open()
+    emitAccess({ streamerId: 'u-alice', role: 'none', permissions: [] })
+    await flushPromises()
+    expect(has(wrapper, 'mod-access-ended')).toBe(true)
+    expect(has(wrapper, 'phone-board')).toBe(false)
+  })
+
+  it('a handle the user does not moderate says so', async () => {
+    const { wrapper } = await open({ items: () => [], snapshot: false })
+    expect(has(wrapper, 'mod-not-moderator')).toBe(true)
+    expect(wrapper.text()).toContain('You don’t moderate @alice')
+  })
+
+  it('applies the streamer’s display only while open', async () => {
+    const { wrapper } = await open({
+      item: { display: { hideAmounts: true, showChances: true, pinning: true } },
+    })
+    const settings = useSettingsStore()
+    expect(settings.effectiveHideAmounts).toBe(true)
+    wrapper.unmount()
+    mounted.splice(0)
+    expect(settings.moderatedDisplay).toBeNull()
+  })
+})

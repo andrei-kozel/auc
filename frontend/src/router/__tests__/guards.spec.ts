@@ -114,3 +114,63 @@ describe('auth guards', () => {
     expect(api.fn).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('moderator home (M4-08)', () => {
+  const modRoutes: RouteRecordRaw[] = [
+    { path: '/', component: view, meta: { requiresStreamer: true, moderatorHome: true } },
+    { path: '/settings', component: view, meta: { requiresStreamer: true } },
+    { path: '/mod', component: view, meta: { requiresAuth: true } },
+    { path: '/mod/:handle', component: view, meta: { requiresAuth: true } },
+    { path: '/login', component: view, meta: { guestOnly: true } },
+    { path: '/onboarding/handle', component: view, meta: { onboarding: true } },
+  ]
+
+  function setup(me: Me, moderating: () => Response) {
+    const api = mockApi({
+      'GET /api/v1/me': () => json(200, me),
+      'GET /api/v1/moderating': moderating,
+    })
+    const router = createRouter({ history: createMemoryHistory(), routes: modRoutes })
+    installAuthGuards(router)
+    return { router, api }
+  }
+
+  const alice = {
+    streamerId: 'u-alice',
+    streamerHandle: 'alice',
+    streamerName: 'Alice',
+    preset: 'helper',
+    permissions: ['placeBids'],
+    liveAuction: null,
+    display: { hideAmounts: false, showChances: true, pinning: true },
+  }
+
+  it('sends a user without a handle who moderates someone from / to /mod', async () => {
+    const { router } = setup(withoutHandle, () => json(200, { items: [alice] }))
+    expect(await land(router, '/')).toBe('/mod')
+  })
+
+  it('only / does that: other streamer routes still ask for a handle', async () => {
+    const { router } = setup(withoutHandle, () => json(200, { items: [alice] }))
+    expect(await land(router, '/settings')).toBe('/onboarding/handle?returnTo=/settings')
+  })
+
+  it('keeps the handle picker for users who moderate nobody, or when the list fails', async () => {
+    const none = setup(withoutHandle, () => json(200, { items: [] }))
+    expect(await land(none.router, '/')).toBe('/onboarding/handle?returnTo=/')
+
+    setActivePinia(createPinia())
+    const failing = setup(withoutHandle, () => json(503, { code: 'unavailable', message: '' }))
+    expect(await land(failing.router, '/')).toBe('/onboarding/handle?returnTo=/')
+  })
+
+  it('never asks for the list for streamers; /mod pages need only a session', async () => {
+    const { router, api } = setup(withHandle, () => json(200, { items: [alice] }))
+    expect(await land(router, '/')).toBe('/')
+    expect(api.requests.some((r) => r.url === '/api/v1/moderating')).toBe(false)
+
+    setActivePinia(createPinia())
+    const other = setup(withoutHandle, () => json(200, { items: [] }))
+    expect(await land(other.router, '/mod/alice')).toBe('/mod/alice')
+  })
+})

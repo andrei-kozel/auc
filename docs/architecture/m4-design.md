@@ -890,6 +890,39 @@ lot in a sheet), **Log** (own and others' actions, Undo; Roll back with the full
 **Team** (who is on the team, own permissions, Leave). Amounts follow the audience and the
 streamer's Hide amounts (PD-15). Touch targets ≥ 44 px; works with the on-screen keyboard open.
 
+As built (PR 13, 2026-12-09), where this section left the choice open:
+
+- **Breakpoint.** The desktop board (`ModeratorDesktopBoard.vue`) starts at 1024 px; everything
+  below it, 768–1023 included, gets the phone layout. The board's two columns do not fit below
+  1024 px.
+- **Frame.** `/mod` and `/mod/:handle` use a slim header (`ModerationFrame.vue`: home, own board
+  for streamers, log out) instead of `AppShell`. The rail links to streamer-only pages and does
+  not fit 360 px.
+- **Display (PD-15).** `GET /moderating` → `display` feeds
+  `useSettingsStore().setModeratedDisplay()` while the view is open, so `effectiveHideAmounts` is
+  the streamer's everywhere, the shared dialogs included. Until the list answers, amounts are
+  hidden. Show chances and pinning come from `display`. Sorting is local to the tab (lots by
+  amount, queue by the desktop sort control). The streamer's timer step is not in `DisplayView`,
+  so ± and reset use the default step (1 min). The moderator's own settings are neither read nor
+  written.
+- **Following.** `useAuctionStore.loadFor(id)` checks access with `GET /auctions/{id}` (403 →
+  phase `forbidden`) and subscribes. The view follows `liveAuction.id` from the list, which the
+  moderated streamer's `auction`/`settings` messages refetch (`features/moderation/store.ts`). The
+  user's own `auction` announcements no longer reload a moderated board. After `forbidden`
+  nothing is followed again on that visit.
+- **Log tab.** It opens the existing `EventLogPanel` (a bottom sheet under 640 px) rather than
+  embedding its content, so the undo (PR 9) and rollback (PR 11) work on that panel reach the
+  phone unchanged. Rollback UI is not there yet (PR 11).
+- **Lots tab.** It also offers Add lot (`lot.add` without amount, Edit lots) and Delete
+  (second tap confirms; paid bids → the paid dialog). Merge and Set total stay on the desktop.
+  Lists render 50 rows at a time, with "Show more".
+- **Desktop leaves out** the wheel link (`/wheel` spins the user's own auction) and the user's
+  own Twitch pill (`BoardTopBar` `moderated` prop), new auction and saves. A Co-host can end the
+  auction but cannot spin the wheel from the moderator view yet.
+- **Entry points.** The invite page's Continue goes to `/mod/:handle`. `/` for a user without a
+  handle redirects to `/mod` when `GET /moderating` lists anyone (route meta `moderatorHome`);
+  other streamer routes still ask for a handle.
+
 ---
 
 ## 9. Work split and implementation order
