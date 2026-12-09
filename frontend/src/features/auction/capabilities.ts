@@ -3,10 +3,8 @@
  * every command again; this only hides or disables controls. No viewer (Grants off, an older
  * server, no auction yet) or the `streamer` role means the streamer, who may do everything.
  */
-import { computed } from 'vue'
 import { RoleStreamer, type CommandType, type Viewer } from '@/shared/api/contract'
 import type { PermissionName } from '@/shared/api/generated/commands'
-import { useAuctionStore } from './store'
 
 /** The permissions one command needs, and those it needs only in some forms. */
 export interface CommandRule {
@@ -71,13 +69,17 @@ export interface CommandOptions {
   replaceMode?: string
 }
 
-function unlimited(viewer: Viewer | undefined): boolean {
+/**
+ * Is `viewer` the auction's streamer? Then no permission limits them, and the streamer-only
+ * things of m4-design §3.3 (saves, a new auction) are theirs.
+ */
+export function isStreamer(viewer: Viewer | undefined): boolean {
   return !viewer || viewer.role === RoleStreamer
 }
 
 /** May `viewer` use permission `p`? No viewer = the streamer = yes. */
 export function can(viewer: Viewer | undefined, p: PermissionName): boolean {
-  if (unlimited(viewer)) return true
+  if (isStreamer(viewer)) return true
   return viewer?.permissions?.includes(p) ?? false
 }
 
@@ -90,7 +92,7 @@ export function canCommand(
   type: string,
   options: CommandOptions = {},
 ): boolean {
-  if (unlimited(viewer)) return true
+  if (isStreamer(viewer)) return true
   const rule = (commandPermissions as Record<string, CommandRule | undefined>)[type]
   if (!rule) return false
   const has = (list: PermissionName[] | undefined) => (list ?? []).every((p) => can(viewer, p))
@@ -99,18 +101,4 @@ export function canCommand(
   if (options.replaceMode !== 'append' && !has(rule.unlessAppend)) return false
   if (options.paid && !has(rule.withPaid)) return false
   return true
-}
-
-/**
- * `can` and `canCommand` for the auction store's viewer. Both read the store, so a template or a
- * computed that calls them follows `access` messages and new snapshots.
- */
-export function useCapabilities() {
-  const store = useAuctionStore()
-  const viewer = computed(() => store.viewer)
-  return {
-    viewer,
-    can: (p: PermissionName) => can(viewer.value, p),
-    canCommand: (type: string, options?: CommandOptions) => canCommand(viewer.value, type, options),
-  }
 }

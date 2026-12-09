@@ -113,6 +113,8 @@ const en = {
     errorTitle: 'Couldn’t open the auction',
     notFound: 'This auction doesn’t exist any more.',
     forbidden: 'You don’t have access to this auction.',
+    accessRemovedTitle: 'Access removed',
+    accessRemoved: 'Your access to this auction was removed.',
   },
   newAuction: {
     title: 'New auction',
@@ -1078,6 +1080,8 @@ const en = {
     refundedAction: 'See result',
     accepted: '{n} bid removed without refund. | {n} bids removed without refund.',
     forbidden: 'You’re not allowed to refund points. Remove without refund instead.',
+    notAllowed:
+      'Removing channel-point bids needs the “Refund redemptions” permission. Ask the streamer.',
     negative: 'A lot’s total would go below zero. Lower that lot’s manual correction first.',
     lotMark: 'Has channel-point bids',
     gone: 'Those channel-point bids left the auction meanwhile. Nothing was changed.',

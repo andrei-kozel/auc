@@ -10,6 +10,7 @@ import { CodeConflict } from '@/shared/api/generated/dto'
 import { checkAmount } from '../amountInput'
 import { paidCountOf } from '../paidBids'
 import { usePaidRemoval } from '../usePaidRemoval'
+import { useCapabilities } from '../useCapabilities'
 
 /** Per-lot menu: add cost, set total, bids, merge, delete (M1-02, M1-06). */
 const props = defineProps<{ lot: Lot }>()
@@ -23,6 +24,16 @@ const setAmount = useCommand()
 const remove = useCommand()
 const removal = usePaidRemoval(remove)
 const menuButton = ref<InstanceType<typeof AIconButton>>()
+const caps = useCapabilities()
+
+// What this viewer may do (M4-03); the bid list is a read and always offered. Deleting a lot with
+// channel-point bids also needs refunds.
+const canAddCost = computed(() => caps.canCommand('lot.addCost'))
+const canSetAmount = computed(() => caps.canCommand('lot.setAmount'))
+const canMerge = computed(() => caps.canCommand('lot.merge'))
+const canDelete = computed(() =>
+  caps.canCommand('lot.delete', { paid: paidCountOf(props.lot) > 0 }),
+)
 
 const open = ref(false)
 const cost = ref('')
@@ -133,6 +144,7 @@ function pick(close: () => void, event: 'bids' | 'merge') {
           {{ t('lots.actionsTitle', { number: lot.number }) }}
         </p>
         <form
+          v-if="canAddCost"
           class="lot-menu__row"
           novalidate
           data-test="lot-add-cost"
@@ -159,6 +171,7 @@ function pick(close: () => void, event: 'bids' | 'merge') {
           </AButton>
         </form>
         <form
+          v-if="canSetAmount"
           class="lot-menu__row"
           novalidate
           data-test="lot-set-amount"
@@ -184,6 +197,7 @@ function pick(close: () => void, event: 'bids' | 'merge') {
             {{ t('lots.bids') }}
           </AButton>
           <AButton
+            v-if="canMerge"
             variant="ghost"
             size="sm"
             icon-start="split"
@@ -193,7 +207,7 @@ function pick(close: () => void, event: 'bids' | 'merge') {
             {{ t('merge.open') }}
           </AButton>
         </div>
-        <div class="lot-menu__danger">
+        <div v-if="canDelete" class="lot-menu__danger">
           <AButton
             :variant="confirming ? 'danger-solid' : 'danger'"
             size="sm"

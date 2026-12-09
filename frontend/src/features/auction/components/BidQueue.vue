@@ -7,6 +7,7 @@ import type { Bid } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import BidCard from './BidCard.vue'
 import AddQueueBidForm from './AddQueueBidForm.vue'
+import { useCapabilities } from '../useCapabilities'
 
 /** "Incoming bids" (design 1): the pending queue in the chosen order, plus manual entry. */
 const props = defineProps<{
@@ -19,7 +20,10 @@ const emit = defineEmits<{ 'update:sort': [value: string]; split: [bid: Bid] }>(
 
 const { t } = useI18n()
 const fmt = useFormat()
+const caps = useCapabilities()
 const adding = ref(false)
+/** Manual entry: live, and the viewer may add queued bids (changeAmounts, M4-03). */
+const canAdd = computed(() => !props.readonly && caps.canCommand('queue.add'))
 /** Cards rendered at once; more on request, so 1,000 queued bids never become 1,000 cards. */
 const pageSize = 50
 const shown = ref(pageSize)
@@ -48,6 +52,7 @@ const sortOptions = computed(() => [
 ])
 
 async function focusAdd() {
+  if (!canAdd.value) return
   adding.value = true
   await new Promise((resolve) => setTimeout(resolve))
   form.value?.focus()
@@ -99,7 +104,7 @@ const twitchConnected = computed(() => integrations.connected)
       </div>
     </div>
 
-    <template v-if="!readonly">
+    <template v-if="canAdd">
       <AButton
         v-if="!adding"
         ref="addToggle"

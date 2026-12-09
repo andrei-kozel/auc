@@ -98,10 +98,15 @@ const lines = computed(() => {
   return out
 })
 
-/** Refund needs the Refunds permission and a source that can give points back. */
+/**
+ * Any choice for paid bids needs the Refunds permission (m4-design §3.1, PD-5): without it only
+ * Cancel is left. The board hides such removals; this is for a paid bid that arrived meanwhile.
+ */
+const mayChoose = computed(() => prompt.value?.canRefund ?? false)
+
+/** Refund also needs a source that can give points back. */
 const showRefund = computed(() => {
-  const current = prompt.value
-  if (!current?.canRefund) return false
+  if (!mayChoose.value) return false
   const paid = summary.value
   // Only the server's count is known (nothing paid in our state): assume channel points.
   return !paid || paid.count === 0 || paid.anyRefundable
@@ -125,7 +130,10 @@ const showRefund = computed(() => {
         <p v-if="summary?.wholeAction" data-test="paid-whole">{{ t('paidBids.wholeAction') }}</p>
         <p data-test="paid-final">{{ t('paidBids.final') }}</p>
       </div>
-      <div class="paid__options">
+      <p v-if="!mayChoose" class="paid__hint" data-test="paid-not-allowed">
+        {{ t('paidBids.notAllowed') }}
+      </p>
+      <div v-else class="paid__options">
         <div v-if="showRefund" class="paid__option">
           <AButton
             variant="primary"
