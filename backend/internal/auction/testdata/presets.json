@@ -1,0 +1,32 @@
+{
+  "cohost": [
+    "placeBids",
+    "editLots",
+    "split",
+    "delete",
+    "changeAmounts",
+    "reviewAI",
+    "timer",
+    "pickWinner",
+    "refunds",
+    "viewAmounts",
+    "undoOthers",
+    "groupLots",
+    "rollback"
+  ],
+  "helper": [
+    "placeBids",
+    "editLots",
+    "groupLots"
+  ],
+  "moderator": [
+    "placeBids",
+    "editLots",
+    "split",
+    "delete",
+    "reviewAI",
+    "timer",
+    "undoOthers",
+    "groupLots"
+  ]
+}
