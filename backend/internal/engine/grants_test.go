@@ -574,3 +574,162 @@ func TestGrantsChangedDuringActivationIsNotLost(t *testing.T) {
 		t.Fatalf("after the first batch the revoked moderator is admitted: %v, %v", ok, err)
 	}
 }
+
+// rateAuction is an auction with n moderators holding every permission (the rate tests are
+// about buckets, not permissions: ledger R1), activated by the streamer's first lot.
+func rateAuction(t *testing.T, n int, mod func(*Options)) (h *harness, e *Engine, fg *fakeGrants, id string, mods []string) {
+	t.Helper()
+	h = newHarness(t)
+	fg = &fakeGrants{}
+	e = h.engine("inst-1", func(o *Options) { o.Grants = fg; mod(o) })
+	id = h.create(e, "Rates", "games")
+	for range n {
+		m := h.newStreamer("")
+		fg.set(h.user, m, auction.AllPermissions)
+		mods = append(mods, m)
+	}
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "first"}))
+	return h, e, fg, id, mods
+}
+
+func clearAs(e *Engine, userID, id string) error {
+	_, err := e.Submit(context.Background(), userID, id, cmdReq(auction.CmdLotsClear, auction.ClearLots{}))
+	return err
+}
+
+// A moderator who spends their heavy bucket does not spend the streamer's (m4-design §6.5).
+func TestModeratorBucketDoesNotSlowTheStreamer(t *testing.T) {
+	h, e, _, id, mods := rateAuction(t, 1, func(o *Options) { o.HeavyBurst, o.HeavyEvery = 1, time.Hour })
+	if err := clearAs(e, mods[0], id); err != nil {
+		t.Fatalf("moderator's first clear: %v", err)
+	}
+	if err := clearAs(e, mods[0], id); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("moderator's second clear: %v, want rate limited", err)
+	}
+	if err := clearAs(e, h.user, id); err != nil {
+		t.Fatalf("streamer's clear after the moderator spent theirs: %v", err)
+	}
+}
+
+// Moderators together draw from the ceiling, 3× one user's burst: the fourth is refused
+// although their own bucket is full. The streamer's bucket is not part of the ceiling.
+func TestModeratorsShareTheCeiling(t *testing.T) {
+	h, e, _, id, mods := rateAuction(t, 4, func(o *Options) { o.HeavyBurst, o.HeavyEvery = 1, time.Hour })
+	for i, m := range mods[:3] {
+		if err := clearAs(e, m, id); err != nil {
+			t.Fatalf("moderator %d's clear: %v", i, err)
+		}
+	}
+	err := clearAs(e, mods[3], id)
+	if !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("fourth moderator's clear: %v, want rate limited by the ceiling", err)
+	}
+	// The ceiling's next token comes in HeavyEvery/3 = 20 minutes.
+	if secs, ok := RetryAfterSeconds(err); !ok || secs < 1199 || secs > 1200 {
+		t.Fatalf("Retry-After = %d (%v), want 1200", secs, ok)
+	}
+	if err := clearAs(e, h.user, id); err != nil {
+		t.Fatalf("streamer's clear with the ceiling spent: %v", err)
+	}
+}
+
+// Undo credits are their earner's: a moderator whose undo bucket is empty cannot spend the
+// credits the streamer's heavy commands earned.
+func TestUndoCreditsArePerUser(t *testing.T) {
+	h, e, _, id, mods := rateAuction(t, 1, func(o *Options) {
+		o.HeavyBurst, o.HeavyEvery = 2, time.Hour
+		o.UndoBurst, o.UndoEvery = 1, time.Hour
+	})
+	ctx := context.Background()
+	mod := mods[0]
+	h.submit(e, id, cmdReq(auction.CmdLotsClear, auction.ClearLots{})) // the streamer earns a credit
+	if n := undoCredits(t, e, id); n != 1 {
+		t.Fatalf("streamer's credits after a clear = %d, want 1", n)
+	}
+	addLot := func(name string) int64 {
+		res, err := e.Submit(ctx, mod, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: name}))
+		if err != nil {
+			t.Fatalf("moderator lot.add: %v", err)
+		}
+		return res.FirstSeq
+	}
+	undo := func(seq int64) error {
+		_, err := e.Submit(ctx, mod, id, cmdReq(auction.CmdUndo, auction.Undo{Seqs: []int64{seq}}))
+		return err
+	}
+	if err := undo(addLot("b")); err != nil { // the moderator's only undo token
+		t.Fatalf("moderator's first undo: %v", err)
+	}
+	if err := undo(addLot("c")); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("moderator's undo with an empty bucket and no credits: %v, want rate limited", err)
+	}
+	if n := undoCredits(t, e, id); n != 1 {
+		t.Fatalf("streamer's credits after the moderator's undos = %d, want 1", n)
+	}
+}
+
+// A moderator refused by the ceiling keeps their own token: once the ceiling refills (every
+// HeavyEvery/3), their next clear goes through without waiting HeavyEvery for their bucket.
+func TestCeilingRefusalRefundsTheUserToken(t *testing.T) {
+	_, e, _, id, mods := rateAuction(t, 4, func(o *Options) { o.HeavyBurst, o.HeavyEvery = 1, 900*time.Millisecond })
+	ctx := context.Background()
+	a := e.liveActors()[0]
+	for i, m := range mods[:3] {
+		if err := clearAs(e, m, id); err != nil {
+			t.Fatalf("moderator %d's clear: %v", i, err)
+		}
+	}
+	last := mods[3]
+	if err := clearAs(e, last, id); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("fourth moderator's clear: %v, want rate limited by the ceiling", err)
+	}
+	var own float64
+	if err := a.query(ctx, func(a *actor) { own = a.users[last].heavy.Tokens() }); err != nil {
+		t.Fatal(err)
+	}
+	if own < 1 {
+		t.Fatalf("the refused moderator's heavy bucket holds %.2f tokens, want 1 (given back)", own)
+	}
+	waitUntil(t, func() bool {
+		var n float64
+		if err := a.query(ctx, func(a *actor) { n = a.ceiling.heavy.Tokens() }); err != nil {
+			t.Fatal(err)
+		}
+		return n >= 1
+	})
+	if err := clearAs(e, last, id); err != nil {
+		t.Fatalf("the refused moderator's clear once the ceiling refilled: %v", err)
+	}
+}
+
+// Buckets exist only for admitted users: a reload drops those of a revoked moderator.
+func TestRevokedUserBucketsAreDropped(t *testing.T) {
+	h, e, fg, id, mods := rateAuction(t, 2, func(*Options) {})
+	ctx := context.Background()
+	for _, m := range mods {
+		if _, err := e.Submit(ctx, m, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "by " + m})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := e.liveActors()[0]
+	has := func() (streamer, revoked, kept bool, n int) {
+		t.Helper()
+		if err := a.query(ctx, func(a *actor) {
+			_, streamer = a.users[h.user]
+			_, revoked = a.users[mods[0]]
+			_, kept = a.users[mods[1]]
+			n = len(a.users)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if s, r, k, n := has(); !s || !r || !k || n != 3 {
+		t.Fatalf("before the revoke: streamer %v, moderators %v %v, %d buckets; want all 3", s, r, k, n)
+	}
+	fg.remove(h.user, mods[0])
+	e.GrantsChanged(h.user) // the reload runs in ctl, before the query below
+	if s, r, k, n := has(); !s || r || !k || n != 2 {
+		t.Fatalf("after the revoke: streamer %v, revoked %v, kept %v, %d buckets; want the revoked one dropped", s, r, k, n)
+	}
+}

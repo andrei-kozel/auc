@@ -491,7 +491,13 @@ func undoCredits(t *testing.T, e *Engine, id string) int {
 		t.Fatal(err)
 	}
 	n := -1
-	if err := a.query(context.Background(), func(a *actor) { n = a.undoCredits }); err != nil {
+	// The streamer's credits (credits are per user since M4-03); none before their first command.
+	if err := a.query(context.Background(), func(a *actor) {
+		n = 0
+		if b := a.users[a.streamerID]; b != nil {
+			n = b.undoCredits
+		}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return n
