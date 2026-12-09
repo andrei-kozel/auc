@@ -13,6 +13,11 @@ updates:
     groups:
       npm-minor:
         update-types: [minor, patch]
+    ignore:
+      # Types follow the Node we run (CI: 24; engines: ^22.18 || >=24.12), not the newest Node.
+      # Raise the major together with the runtime.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directory: /backend
     schedule: { interval: weekly }
