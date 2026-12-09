@@ -10,14 +10,9 @@ import './shared/ui/tokens/base.css'
 import App from './App.vue'
 import router from './router'
 import { i18n } from './shared/i18n'
-import { captureInviteToken } from './features/moderators/inviteToken'
 import { initTheme } from './shared/ui/composables/useTheme'
 
 initTheme()
-
-// Before the router's first navigation: moves an invite token out of the URL fragment so no
-// guard, login returnTo or history entry ever sees it.
-captureInviteToken()
 
 const app = createApp(App)
 
