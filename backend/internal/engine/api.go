@@ -456,7 +456,7 @@ func (e *Engine) Subscribe(ctx context.Context, p realtime.Principal, auctionID 
 		case err != nil:
 			return nil, err
 		}
-		sub := &subscription{s: s}
+		sub := &subscription{s: s, userID: p.UserID, audience: audienceFull}
 		if err := a.query(ctx, func(a *actor) { a.subscribe(sub, afterSeq) }); err != nil {
 			// The closure may still run later (a timed-out query stays queued): mark the
 			// subscription dead so the actor skips it (review finding 2).

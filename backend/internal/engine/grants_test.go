@@ -733,3 +733,82 @@ func TestRevokedUserBucketsAreDropped(t *testing.T) {
 		t.Fatalf("after the revoke: streamer %v, revoked %v, kept %v, %d buckets; want the revoked one dropped", s, r, k, n)
 	}
 }
+
+// subscribeBoth subscribes a Cohost moderator and the streamer to a fresh auction.
+func subscribeBoth(t *testing.T) (h *harness, e *Engine, fg *fakeGrants, id, mod string, modSink, streamerSink *sink) {
+	t.Helper()
+	h = newHarness(t)
+	fg = &fakeGrants{}
+	e = h.engine("inst-1", func(o *Options) { o.Grants = fg })
+	id = h.create(e, "Subs", "games")
+	mod = h.newStreamer("")
+	fg.set(h.user, mod, auction.Presets[auction.PresetCohost])
+	ctx := context.Background()
+	modSink, streamerSink = newSink(), newSink()
+	for who, s := range map[string]*sink{mod: modSink, h.user: streamerSink} {
+		cancel, err := e.Subscribe(ctx, realtime.Principal{UserID: who}, id, 0, s)
+		if err != nil {
+			t.Fatalf("subscribe: %v", err)
+		}
+		t.Cleanup(cancel)
+		s.waitFor(t, "snapshot", func(f []realtime.ServerMessage) bool { return len(f) > 0 })
+	}
+	return
+}
+
+// grantsApplied waits until the actor has run the reload queued by GrantsChanged.
+func grantsApplied(t *testing.T, e *Engine, id, userID string) {
+	t.Helper()
+	a, _, _, err := e.get(context.Background(), id, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.query(context.Background(), func(*actor) {}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertDropped(t *testing.T, h *harness, e *Engine, id string, modSink, streamerSink *sink) {
+	t.Helper()
+	frames := modSink.waitFor(t, "forbidden frame", func(f []realtime.ServerMessage) bool { return len(f) >= 2 })
+	want := realtime.ServerMessage{Type: realtime.MsgError, AuctionID: id, Code: realtime.ErrCodeForbidden, Message: "not allowed"}
+	if len(frames) != 2 || frames[1].Type != want.Type || frames[1].AuctionID != want.AuctionID || frames[1].Code != want.Code || frames[1].Message != want.Message {
+		t.Fatalf("moderator frames = %+v, want snapshot then %+v", frames, want)
+	}
+	before := len(streamerSink.all())
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "after drop"}))
+	streamerSink.waitFor(t, "streamer frame", func(f []realtime.ServerMessage) bool { return len(f) > before })
+	if n := len(modSink.all()); n != 2 {
+		t.Fatalf("the dropped subscription got %d frames, want 2", n)
+	}
+}
+
+func TestRevokeDropsTheModeratorsSubscription(t *testing.T) {
+	h, e, fg, id, mod, modSink, streamerSink := subscribeBoth(t)
+	fg.remove(h.user, mod)
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	assertDropped(t, h, e, id, modSink, streamerSink)
+}
+
+func TestLosingViewAmountsDropsTheSubscription(t *testing.T) {
+	h, e, fg, id, mod, modSink, streamerSink := subscribeBoth(t)
+	fg.set(h.user, mod, auction.Presets[auction.PresetModerator])
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	assertDropped(t, h, e, id, modSink, streamerSink)
+}
+
+func TestPermissionChangeKeepsReaders(t *testing.T) {
+	h, e, fg, id, mod, modSink, _ := subscribeBoth(t)
+	fg.set(h.user, mod, auction.Presets[auction.PresetCohost]&^auction.PermRollback)
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "still here"}))
+	frames := modSink.waitFor(t, "next frame", func(f []realtime.ServerMessage) bool { return len(f) >= 2 })
+	for _, f := range frames {
+		if f.Type == realtime.MsgError {
+			t.Fatalf("unexpected error frame %+v", f)
+		}
+	}
+}

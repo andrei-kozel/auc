@@ -60,7 +60,15 @@ type reply struct {
 type subscription struct {
 	s         realtime.Subscriber
 	cancelled atomic.Bool
+	userID    string   // who subscribed; a grants reload drops the subscription when they may no longer read
+	audience  audience // what the subscriber sees
 }
+
+// audience is what a subscriber is shown. Until masked reads (m4-design §6.3, step 7) every
+// reader sees everything.
+type audience string
+
+const audienceFull audience = "full"
 
 type stopReason int
 
@@ -171,6 +179,20 @@ func (a *actor) onGrantsReloaded() {
 		if _, ok := a.actorFor(id); !ok {
 			delete(a.users, id)
 		}
+	}
+	// A reader who lost access is told once and dropped; the socket stays open (m4-design §6.2).
+	var frame []byte
+	for sub := range a.subs {
+		if who, ok := a.actorFor(sub.userID); ok && canRead(who) {
+			continue
+		}
+		if frame == nil {
+			frame = errorFrame(a.id, realtime.ErrCodeForbidden, "not allowed")
+		}
+		if !sub.cancelled.Swap(true) {
+			sub.s.Enqueue(frame)
+		}
+		delete(a.subs, sub)
 	}
 }
 
