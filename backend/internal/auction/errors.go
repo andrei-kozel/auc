@@ -27,7 +27,7 @@ const (
 	CodeSpinStale      Code = "spin_stale"       // wheel.confirm names a spin that is not the latest, or the lots changed since
 	CodeTimerRunning   Code = "timer_running"    // wheel.spin while the auction timer runs (m2-design §11)
 
-	// M4 (m4-design §4.3); not returned yet: undo fills them in M4 PR 9.
+	// M4 (m4-design §4.3, §4.4): rolled_back from M4 PR 10; too_many_dependents in M4 PR 9.
 	CodeRolledBack        Code = "rolled_back"         // undo of an event a rollback reverted; Error.Seq = that RolledBack
 	CodeTooManyDependents Code = "too_many_dependents" // undo targets + dependents > MaxUndoTargets; Error.Seq = earliest target
 )

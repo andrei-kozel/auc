@@ -67,6 +67,8 @@ func Invert(e Event) ([]Command, error) {
 		return []Command{replaceLots{RemoveIDs: ids, Add: p.Removed}}, nil
 	case TimerChanged:
 		return []Command{restoreTimer{To: p.From}}, nil
+	case RolledBack:
+		return []Command{unrollback{Rollback: p}}, nil
 	}
 	return nil, errorf(CodeNotInvertible, "%s cannot be undone", e.Type)
 }
@@ -156,10 +158,9 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 		case e.Causation != 0:
 			return nil, errorf(CodeNotInvertible, "event %d is part of an undo", seq)
 		}
-		// M4 PR 10 (m4-design §4.3, §4.4): the rolled_back refusal goes here, after "part of
-		// an undo" and before "not invertible": a target inside the range (toSeq, fromSeq] of
-		// a RolledBack that is not itself undone → CodeRolledBack with Error.Seq = that
-		// RolledBack's seq.
+		if err := checkNotRolledBack(log, undone, targets, seq); err != nil { // m4-design §4.3, §4.4
+			return nil, err
+		}
 		if _, err := Invert(e); err != nil {
 			return nil, err
 		}
@@ -191,7 +192,13 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	// The dependents are checked like targets before the client is asked to confirm them:
 	// confirming would only meet the same refusal. A PaidBidsRemoved among them makes the undo
 	// not_invertible: a refunded or removed paid bid never comes back (m4-design §4.3).
+	// Check rollback coverage against the proposed union so a covering rollback already in
+	// missing is still allowed through.
+	proposed := append(slices.Clone(targets), missing...)
 	for _, d := range missing {
+		if err := checkNotRolledBack(log, undone, proposed, d); err != nil {
+			return nil, err
+		}
 		if _, err := Invert(bySeq[d]); err != nil {
 			return nil, err
 		}

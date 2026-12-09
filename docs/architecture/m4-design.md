@@ -417,6 +417,18 @@ what the rollback produced (dependents were undone first), else `conflict`. Undo
 rollback whose dependents include a `PaidBidsRemoved` is refused (`not_invertible`); the user can
 roll back to `K − 1` instead, which applies the paid carve-outs (§4.5).
 
+As built (PR 10): `decideUnrollback` also verifies the name and type the rollback set, applies
+the reverted event to a scratch state and runs `Check`, so any misfit is a `conflict`, never a
+broken state. Lots added or deleted after the rollback without touching it are not dependents;
+the `RollbackReverted` therefore carries its own `orderFrom`/`order` (the order the undo met,
+and the reverted order in which such a lot follows the lot before it, after any lots that come
+back there); if the lots in neither list would change their relative order, `conflict`. A queue
+the rollback changed must still be exactly its result (a Twitch arrival after it blocks the
+undo; roll back again instead). The `rolled_back` refusal sits right after "part of an undo"
+and is skipped when the `RolledBack` holding the target is itself among the targets, so an
+event inside the range can be undone together with its rollback (the dependents flow).
+`eventPermission[RolledBack] = PermRollback`.
+
 ### 4.5 Rollback (M4-06)
 
 **Semantics: a computed state replacement, not a chain of compensating commands.** Running every
@@ -521,6 +533,44 @@ queue and the auction's name/type equal `state(N)` **exactly whenever no paid bi
 removed after N**; otherwise they equal `state(N)` with the P5 carve-outs above, and the event says
 which (`requeued`, `keptRemoved`). Timer, spin and the next lot number are never rolled back.
 The product owner confirmed this reading (PD-3).
+
+As built (PR 10; domain only, `history.go`, `rollback.go`):
+
+- **Arrivals** are keyed by redemption (`redemptionKey`: the inbox id, or for a paid bid without
+  one its own id or split group). A paid `BidQueued` or `BidPlaced` with `causation = 0` is an
+  arrival; the first one wins and is stored with `placedBy ""`. `PrepareRollback` requires the
+  events to follow `start` without a gap (`invalid` otherwise, also when the log ends before
+  `toSeq`); an iterator error is returned as is.
+- **Checks, in order:** `in` bound, `1 ≤ toSeq < seq`, `in.Target.Seq = in.ToSeq = toSeq`,
+  `toSeq ≤ in.UpToSeq ≤ seq` (`invalid`); `toSeq ≤ seenSeq ≤ seq` (`invalid`); the gap
+  `(UpToSeq, seq]` in the tail (`conflict`); `SeenSeq`: the earliest event after it by a
+  `streamer` or `moderator` → `conflict` with `Error.Seq` = that event, and a tail that does not
+  reach back to `seenSeq + 1` is a `conflict` too; then the negative-lot `conflict`, then caps
+  (`limit`). A result equal to the current state is no events and no error (like renaming a lot
+  to its name), so a second `rollback{N}` right after is a no-op.
+- **Carve-out lists** name redemptions, not records: `requeued` = rule 3, and rule 4 when a
+  record goes to the queue; `keptRemoved` = rule 2 when the redemption existed at `N`, and rule 4
+  when it existed at `N` or its arrival is known. A redemption that arrived and left after `N` is
+  in neither state and in neither list. Rule 4 keeps the target's record (its `placedBy`) for ids
+  that exist at `N`.
+- **Diff:** `removed`/`added` hold the lots whose values differ; an unchanged lot whose place
+  relative to the other unchanged lots differs is listed in both (longest increasing run), so lots
+  in neither list keep their relative order and the touches stay complete. `orderFrom`/`order` are
+  always present; `pending` is `{from, to}` with the whole queue when it differs. Apply verifies
+  `meta.from`, `orderFrom`, each removed lot and `pending.from` exactly, refuses an added lot that
+  still exists, an `order` that is not a permutation and duplicate bid ids, and recounts
+  `BidCount`. Touches: the lots of both lists, every bid whose place, queue index or record
+  differs between the two sides, `auction` when `meta`.
+- **Describe** (log): `{event, rolledBack, to: toSeq}` (`from: toSeq` for `RollbackReverted`),
+  counts `{bid, requeued}` and `{bid, keptRemoved}`, the name and type, lot headers for lots that
+  leave or enter whole, name/pin/lock changes of changed lots, and bids that move, enter or leave
+  otherwise. Category `rollback` holds both types.
+- **`DescribeRollback(cur, in, log, ent)`** takes the entitlements (for `Blocked: "limit"`) and
+  returns `RollbackSummary` with `People` as actors (ids; the HTTP layer joins names) of human
+  events after `toSeq` found in `log`; `Requeued`/`KeptRemoved` count redemptions; `LotsChanged`
+  includes lots that only move. Not wired to HTTP until PR 11.
+- `Decision.Autosave` is the table before the rollback (as `lots.clear`, only when it has lots);
+  no texts, redemptions or auto-extend.
 
 ### 4.6 Other domain changes
 

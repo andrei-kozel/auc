@@ -45,6 +45,8 @@ func describeSamples() map[EventType]Event {
 		EventWheelSpun:          WheelSpun{Spin: Spin{Slots: []WheelSlot{{Key: "l1", Weight: 1}, {Key: "l2", Weight: 1}}, WinnerIndex: 1}},
 		EventPaidBidsRemoved: PaidBidsRemoved{Outcome: PaidOutcomeRefund, Redemptions: []RemovedRedemption{
 			{InboxID: "i1", Removed: []RemovedBid{{LotID: "l1", Bid: paid}}}}},
+		EventRolledBack:       sampleRolledBack(lot, other, manual, paid),
+		EventRollbackReverted: RollbackReverted(sampleRolledBack(lot, other, manual, paid)),
 	}
 	out := map[EventType]Event{}
 	for t, pl := range p {
@@ -203,8 +205,8 @@ func TestTypesIn(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("types: %v", got)
 	}
-	if got := TypesIn([]Category{CategoryRollback}); len(got) != 0 {
-		t.Errorf("rollback has no types yet: %v", got)
+	if got := TypesIn([]Category{CategoryRollback}); !slices.Equal(got, []EventType{EventRollbackReverted, EventRolledBack}) {
+		t.Errorf("rollback types: %v", got)
 	}
 	if _, ok := ParseCategory("lots"); !ok {
 		t.Error("lots")

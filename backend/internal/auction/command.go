@@ -165,6 +165,7 @@ var eventPermission = map[EventType]Permission{
 	EventTimerChanged:       PermTimer,
 	EventAuctionRenamed:     PermEditSettings,
 	EventAuctionTypeChanged: PermEditSettings,
+	EventRolledBack:         PermRollback, // m4-design §4.4, §4.6
 }
 
 // undoPermission is the permission of the action that produced e (ADR-0004). next is the

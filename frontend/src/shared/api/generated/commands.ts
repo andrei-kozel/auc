@@ -115,6 +115,18 @@ export const ChangeFieldUndone = "undone"; // event: to the seqs undone
 /**
  * Change.Field values. The value shapes are listed per field.
  */
+export const ChangeFieldRolledBack = "rolledBack"; // event: to the seq rolled back to; from it when that rollback is undone
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldRequeued = "requeued"; // bid (no id): to the number of paid redemptions a rollback sent to the queue
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldKeptRemoved = "keptRemoved"; // bid (no id): to the number of paid redemptions a rollback left removed
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
 export const ChangeFieldMore = "more"; // event: to the number of changes left out
 /**
  * ChangeLot is the value of a lot's added and removed changes.

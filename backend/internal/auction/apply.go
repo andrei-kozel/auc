@@ -188,6 +188,11 @@ func (a *Auction) apply(e Event) error {
 	case PaidBidsRemoved:
 		return a.removePaid(p)
 
+	case RolledBack:
+		return a.applyRollback(p)
+	case RollbackReverted:
+		return a.applyRollback(RolledBack(p).reversed())
+
 	case UndoApplied:
 		// A marker; the inverse changes are separate events.
 
