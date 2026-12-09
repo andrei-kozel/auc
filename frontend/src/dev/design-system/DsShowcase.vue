@@ -13,7 +13,6 @@ import {
   AIcon,
   AIconButton,
   AInput,
-  AKpi,
   AModal,
   APopover,
   AProgress,
@@ -406,11 +405,7 @@ const mods = [
     </ACard>
 
     <ACard as="section" aria-label="Cards and data">
-      <p class="a-text-label">ACard · AKpi · AAvatar · ASkeleton</p>
-      <div class="sc__grid2">
-        <AKpi label="Auctions" value="64" delta="+8 this month" />
-        <AKpi label="Points" value="1.2M" delta="+14% vs last" accent />
-      </div>
+      <p class="a-text-label">ACard · AAvatar · ASkeleton</p>
       <div class="sc__grid3">
         <ACard variant="flat" radius="inner" padding="sm">flat · surface-2</ACard>
         <ACard variant="outlined" radius="inner" padding="sm">outlined</ACard>
@@ -603,10 +598,7 @@ const mods = [
       placement="end"
       close-label="Close"
     >
-      <div class="sc__grid2">
-        <AKpi label="Points spent" value="41 300" accent />
-        <AKpi label="Bids" value="160" />
-      </div>
+      <p class="a-num">160 bids · 41,300 pts spent</p>
     </AModal>
   </div>
 </template>

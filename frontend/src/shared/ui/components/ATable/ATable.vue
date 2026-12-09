@@ -11,13 +11,19 @@ withDefaults(
     minWidth?: string
     /** Scroll vertically inside this height (keeps the sticky header; used for long lists). */
     maxHeight?: string
+    /** Grow to fill a flex column and scroll inside it (the header stays sticky). */
+    fill?: boolean
   }>(),
   { caption: undefined, density: 'comfortable', minWidth: undefined, maxHeight: undefined },
 )
 </script>
 
 <template>
-  <div class="a-table-scroll" :style="maxHeight ? { maxHeight, overflowY: 'auto' } : undefined">
+  <div
+    class="a-table-scroll"
+    :class="{ 'a-table-scroll--fill': fill }"
+    :style="maxHeight ? { maxHeight, overflowY: 'auto' } : undefined"
+  >
     <table
       class="a-table"
       :class="[`a-table--${density}`, { 'a-table--sticky': stickyHeader }]"
@@ -39,6 +45,12 @@ withDefaults(
   overflow-x: auto;
   /* Only maxHeight tables scroll vertically; nothing in a row may add an inner scrollbar. */
   overflow-y: hidden;
+}
+
+.a-table-scroll--fill {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .a-table {

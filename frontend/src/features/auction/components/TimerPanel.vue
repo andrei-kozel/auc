@@ -245,6 +245,8 @@ defineExpose({ toggle, reset, add })
 
 <style scoped>
 .timer {
+  /* The digits grow with the window: 64 px on a laptop, 104 px on a 1920 px screen. */
+  --text-timer-size: clamp(64px, 5.4vw, 104px);
   display: flex;
   flex: none;
   flex-direction: column;

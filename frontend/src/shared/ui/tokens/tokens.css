@@ -78,7 +78,7 @@
   --radius-control: 12px; /* inputs, selects, lot rows (as drawn in every screen) */
   --radius-md: 14px; /* toast, option card */
   --radius-inner: 16px; /* bid card, popover, nested tile */
-  --radius-banner: 18px; /* banner, KPI tile */
+  --radius-banner: 18px; /* banner */
   --radius-lg: 22px; /* card */
   --radius-xl: 28px; /* panel, modal */
   --radius-pill: 999px; /* status badges, type chips, avatars, thin bars only */

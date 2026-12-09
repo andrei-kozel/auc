@@ -152,7 +152,8 @@ watch(
     :caption="t('lots.tableCaption')"
     hide-caption
     sticky-header
-    min-width="860px"
+    fill
+    min-width="900px"
     class="lot-table"
     :class="{ 'lot-table--static': static }"
     :max-height="virtual ? 'max(480px, calc(100dvh - 200px))' : undefined"
@@ -161,11 +162,14 @@ watch(
     <thead>
       <tr>
         <ATh width="52px">{{ t('lots.colNumber') }}</ATh>
+        <!-- Name, chance and contributors share the extra width (about 2 : 1 : 1.2;
+             the 900 px minimum keeps the name column near 200 px and fits a 1440 px window); the
+             name column takes what the percentages leave. -->
         <ATh>{{ t('lots.colLot') }}</ATh>
-        <ATh width="100px">{{ t('lots.colType') }}</ATh>
-        <ATh align="end" width="96px">{{ t('lots.colTotal') }}</ATh>
-        <ATh v-if="showChances" width="136px">{{ t('lots.colChance') }}</ATh>
-        <ATh width="168px">{{ t('lots.colContributors') }}</ATh>
+        <ATh width="116px">{{ t('lots.colType') }}</ATh>
+        <ATh align="end" width="104px">{{ t('lots.colTotal') }}</ATh>
+        <ATh v-if="showChances" width="16%">{{ t('lots.colChance') }}</ATh>
+        <ATh width="19%">{{ t('lots.colContributors') }}</ATh>
         <ATh align="end" width="112px"
           ><span class="a-visually-hidden">{{ t('lots.colActions') }}</span></ATh
         >
