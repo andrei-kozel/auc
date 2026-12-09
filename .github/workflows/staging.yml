@@ -1,0 +1,119 @@
+# Staging deploy to Azure Container Apps (deploy/staging/README.md). Runs after a green "ci" run
+# on a push to main, or by hand. Builds the api and web images, pushes them to GHCR, then points
+# the Container App at them. The deploy job is skipped until deploy/staging/setup.sh has set the
+# AZURE_* repository variables.
+#
+# Actions are pinned by commit SHA with the version in a comment, like ci.yml.
+name: staging
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# One deploy at a time, in order; a newer one waits instead of cancelling a deploy halfway.
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+env:
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}
+
+jobs:
+  images:
+    # Only pushes to main: a workflow_run also fires for pull-request CI runs.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit CI tested, not whatever main is now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - id: tag
+        run: echo "tag=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: api image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          push: true
+          build-args: VERSION=${{ steps.tag.outputs.tag }}
+          # Links the GHCR package to this repository (and its access).
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/auc-api:${{ steps.tag.outputs.tag }}
+            ${{ env.IMAGE_PREFIX }}/auc-api:main
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: web image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/staging/web.Dockerfile
+          push: true
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/auc-web:${{ steps.tag.outputs.tag }}
+            ${{ env.IMAGE_PREFIX }}/auc-web:main
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+  deploy:
+    needs: images
+    if: vars.AZURE_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write # OIDC login to Azure: no stored Azure secret
+    env:
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      APP: ${{ vars.AZURE_CONTAINER_APP }}
+      TAG: ${{ needs.images.outputs.tag }}
+    steps:
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Point the Container App at the new images
+        run: |
+          az extension add --name containerapp --upgrade --only-show-errors
+          # One container per call, so this makes two revisions, and for a short while the new
+          # api runs next to the old web. Acceptable for staging; production deploys differ
+          # (docs/architecture/roadmap.md, Stage 1).
+          az containerapp update -n "$APP" -g "$RG" --container-name api \
+            --image "$IMAGE_PREFIX/auc-api:$TAG" --only-show-errors -o none
+          az containerapp update -n "$APP" -g "$RG" --container-name web \
+            --image "$IMAGE_PREFIX/auc-web:$TAG" --only-show-errors -o none
+      - name: Smoke check
+        run: |
+          fqdn=$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)
+          # Scaled to zero, the first request starts a replica (and runs migrations): retry.
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://$fqdn/api/v1/me" || true)
+            if [ "$code" = "401" ]; then
+              echo "https://$fqdn answers (GET /api/v1/me → 401 without a session)"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::https://$fqdn did not answer GET /api/v1/me with 401 (last: $code)"
+          exit 1

@@ -1,0 +1,49 @@
+# Staging only (Azure Container Apps). TLS ends at the Container Apps ingress, which forwards
+# plain HTTP to :8000. Production uses its own Caddy config (docs/architecture/security.md,
+# Layer 2), not this file.
+{
+	admin off
+	auto_https off
+	servers {
+		# The ingress (Envoy) connects from a private address and appends the client to
+		# X-Forwarded-For. Strict mode reads that list from the right, so addresses a client
+		# puts in the header itself are never taken as its IP.
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+:8000 {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# The rest of the CSP is a <meta> tag from the build; frame-ancestors only works as a
+		# header (m2-design §8.3).
+		Content-Security-Policy "frame-ancestors 'none'"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	@backend path /api/* /ws /webhooks/*
+	handle @backend {
+		# The api trusts X-Client-IP only from 127.0.0.1 (TRUSTED_PROXY_CIDRS) and needs a
+		# single address there; header_up replaces anything the client sent.
+		reverse_proxy 127.0.0.1:8080 {
+			header_up X-Client-IP {client_ip}
+		}
+	}
+
+	handle {
+		root * /srv
+		@hashed path /assets/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		@html not path /assets/*
+		header @html Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}
