@@ -40,12 +40,40 @@ func footprint(e Event) []EntityRef {
 			refs = wholeLot(refs, l.ID, l.Bids)
 		}
 		return refs
+	case RolledBack:
+		return rollbackFootprint(p)
+	case RollbackReverted:
+		return rollbackFootprint(RolledBack(p))
 	}
 	// The rest already write exactly what their touches say: bid events their bids plus
 	// "lot:" of every lot whose bid list changes, BidQueued its bid, TimerChanged the timer,
-	// AuctionRenamed/AuctionTypeChanged the auction. RolledBack (M4 PR 10) needs a case
-	// above: every aspect of every lot it creates, removes or changes.
+	// AuctionRenamed/AuctionTypeChanged the auction.
 	return e.Touches()
+}
+
+// rollbackFootprint: every aspect of every lot the rollback creates, removes or changes,
+// every bid in those lots or a changed queue, and the auction when its name or type changes
+// (m4-design §4.3).
+func rollbackFootprint(p RolledBack) []EntityRef {
+	var refs []EntityRef
+	if p.Meta != nil {
+		refs = append(refs, auctionRef)
+	}
+	for _, l := range p.Removed {
+		refs = wholeLot(refs, l.ID, l.Bids)
+	}
+	for _, l := range p.Added {
+		refs = wholeLot(refs, l.ID, l.Bids)
+	}
+	if p.Pending != nil {
+		for _, b := range p.Pending.From {
+			refs = append(refs, bidRef(b.ID))
+		}
+		for _, b := range p.Pending.To {
+			refs = append(refs, bidRef(b.ID))
+		}
+	}
+	return refs
 }
 
 // wholeLot appends every aspect of lot id and its bids.

@@ -108,6 +108,17 @@ func TestFootprintDependents(t *testing.T) {
 			t.Fatal("a refused undo changed the state")
 		}
 	})
+
+	t.Run("rollback writes every aspect of changed lots", func(t *testing.T) {
+		h := newHarness(t)
+		lot := h.addLot("A", 10)
+		n := h.state.Seq
+		h.do(streamer, RenameLot{LotID: lot.ID, Name: "A2"})
+		rb := h.do(streamer, Rollback{ToSeq: n, SeenSeq: h.state.Seq})[0].Seq
+		postRename := h.do(streamer, RenameLot{LotID: lot.ID, Name: "A3"})[0].Seq
+		postPin := h.do(streamer, PinLot{LotID: lot.ID, Pinned: true})[0].Seq
+		wantDependents(t, h, streamer, []int64{rb}, []int64{postRename, postPin})
+	})
 }
 
 // TestDependentsAreTransitive: a dependent's own footprint finds further dependents, in seq
