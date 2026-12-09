@@ -148,21 +148,27 @@ func (h *Handler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 		Permissions: m.Permissions.Names(), Preset: string(m.Preset),
 	})
 	out := toModerating(m)
+	h.fillModerating(r, &out)
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+// fillModerating sets the live auction and display settings of the streamer; a failing
+// lookup is logged and leaves the field as it is.
+func (h *Handler) fillModerating(r *http.Request, out *dto.Moderating) {
 	if h.o.Live != nil {
-		if live, err := h.o.Live(r.Context(), m.StreamerID); err != nil {
-			h.o.Logger.ErrorContext(r.Context(), "moderators: live auction after accept", "err", err, "request_id", httpx.RequestID(r.Context()))
+		if live, err := h.o.Live(r.Context(), out.StreamerID); err != nil {
+			h.o.Logger.ErrorContext(r.Context(), "moderators: live auction", "err", err, "request_id", httpx.RequestID(r.Context()))
 		} else {
 			out.LiveAuction = live
 		}
 	}
 	if h.o.Display != nil {
-		if display, err := h.o.Display(r.Context(), m.StreamerID); err != nil {
-			h.o.Logger.ErrorContext(r.Context(), "moderators: display after accept", "err", err, "request_id", httpx.RequestID(r.Context()))
+		if display, err := h.o.Display(r.Context(), out.StreamerID); err != nil {
+			h.o.Logger.ErrorContext(r.Context(), "moderators: display", "err", err, "request_id", httpx.RequestID(r.Context()))
 		} else {
 			out.Display = display
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) user(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
@@ -177,6 +183,7 @@ func (h *Handler) user(w http.ResponseWriter, r *http.Request) (auth.User, bool)
 // body) and answered 503.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var le *LimitError
+	var ce *ConflictError
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpx.WriteError(w, http.StatusNotFound, dto.CodeNotFound, "not found")
@@ -195,6 +202,9 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ErrTooManyInvites):
 		w.Header().Set("Retry-After", "3600")
 		httpx.WriteError(w, http.StatusTooManyRequests, dto.CodeRateLimited, "too many invites created today")
+	case errors.As(err, &ce):
+		seq := int64(ce.Current)
+		httpx.WriteJSON(w, http.StatusConflict, dto.ErrorBody{Code: dto.CodeConflict, Message: "the moderator changed; reload", Seq: &seq})
 	case errors.As(err, &le):
 		httpx.WriteJSON(w, http.StatusConflict, dto.ErrorBody{Code: dto.CodeLimit, Message: "limit reached", Limit: le.Limit})
 	default:
@@ -292,11 +302,119 @@ func notImplementedNavigation(w http.ResponseWriter, r *http.Request) {
 
 // The routes of later tasks answer 501 until they land.
 
-func (h *Handler) Update(w http.ResponseWriter, r *http.Request)      { notImplemented(w, r) }
-func (h *Handler) Remove(w http.ResponseWriter, r *http.Request)      { notImplemented(w, r) }
 func (h *Handler) ImportStart(w http.ResponseWriter, r *http.Request) { notImplementedNavigation(w, r) }
 func (h *Handler) ImportCallback(w http.ResponseWriter, r *http.Request) {
 	notImplementedNavigation(w, r)
 }
-func (h *Handler) Moderating(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
-func (h *Handler) Leave(w http.ResponseWriter, r *http.Request)      { notImplemented(w, r) }
+
+// Update handles PUT /api/v1/moderators/{id} {version, preset, permissions} → dto.Moderator.
+// A named preset with no permissions listed grants the preset's set; listed permissions are
+// stored as sent with the preset they amount to (auction.PresetOf, so "custom" only when no
+// preset matches). The engine is told, and an active moderator's connections get their new
+// access; a pending import has no connections.
+func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	var req dto.ModeratorUpdate
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteDecodeError(w, err)
+		return
+	}
+	perms, err := auction.ParsePermissions(req.Permissions)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, dto.CodeInvalid, err.Error())
+		return
+	}
+	preset := auction.Preset(req.Preset)
+	if len(req.Permissions) == 0 {
+		p, named := auction.Presets[preset]
+		if !named {
+			httpx.WriteError(w, http.StatusBadRequest, dto.CodeInvalid, "name a preset or list permissions")
+			return
+		}
+		perms = p
+	} else {
+		preset = auction.PresetOf(perms)
+	}
+	if err := h.o.Store.RequireStreamer(r.Context(), u.ID); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	m, err := h.o.Store.Update(r.Context(), u.ID, r.PathValue("id"), req.Version, preset, perms)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.o.Notifier.GrantsChanged(u.ID)
+	if m.UserID != "" {
+		h.o.PublishUser(m.UserID, realtime.ServerMessage{
+			Type: realtime.MsgAccess, StreamerID: u.ID, Role: realtime.AccessRoleModerator,
+			Permissions: m.Permissions.Names(), Preset: string(m.Preset),
+		})
+	}
+	httpx.WriteJSON(w, http.StatusOK, toModerator(m))
+}
+
+// Remove handles DELETE /api/v1/moderators/{id} → 204; the removed moderator's connections
+// get access role none (a pending import has none).
+func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	if err := h.o.Store.RequireStreamer(r.Context(), u.ID); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	userID, err := h.o.Store.Remove(r.Context(), u.ID, r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.o.Notifier.GrantsChanged(u.ID)
+	if userID != "" {
+		h.o.PublishUser(userID, realtime.ServerMessage{Type: realtime.MsgAccess, StreamerID: u.ID, Role: realtime.AccessRoleNone})
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Moderating handles GET /api/v1/moderating → dto.ModeratingList: the streamers the user
+// moderates, each with its live auction and display settings (a failing lookup is logged
+// and leaves that field at its default).
+func (h *Handler) Moderating(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	list, err := h.o.Store.Moderating(r.Context(), u.ID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	out := dto.ModeratingList{Items: make([]dto.Moderating, 0, len(list))}
+	for _, m := range list {
+		item := toModerating(m)
+		h.fillModerating(r, &item)
+		out.Items = append(out.Items, item)
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+// Leave handles DELETE /api/v1/moderating/{streamerId} → 204; the user's connections (other
+// tabs) get access role none.
+func (h *Handler) Leave(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	streamerID := r.PathValue("streamerId")
+	if err := h.o.Store.Leave(r.Context(), u.ID, streamerID); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.o.Notifier.GrantsChanged(streamerID)
+	h.o.PublishUser(u.ID, realtime.ServerMessage{Type: realtime.MsgAccess, StreamerID: streamerID, Role: realtime.AccessRoleNone})
+	w.WriteHeader(http.StatusNoContent)
+}

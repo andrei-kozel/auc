@@ -38,7 +38,7 @@ func TestInviteEndToEnd(t *testing.T) {
 	if len(list.Items) != 1 || list.Items[0].Name != "Bob" || list.Items[0].Status != dto.ModeratorActive {
 		t.Fatalf("moderators = %+v", list.Items)
 	}
-	wantStatus(t, bob.do("GET", "/api/v1/moderating", nil, false), http.StatusNotImplemented)
+	wantStatus(t, bob.do("GET", "/api/v1/moderating", nil, false), http.StatusOK)
 	// Positive control: the requests that carried the token were logged, so the check below
 	// looks at real request logs rather than an empty buffer.
 	logs := alice.logs.String()
