@@ -118,7 +118,7 @@ describe('event log text (M4-04)', () => {
     expect(describeEntry(rolledBack, ctx())).toEqual([
       'Rolled the auction back to right after #12',
       '2 Twitch bids went back to the queue',
-      '1 refunded bid stayed removed',
+      '1 removed Twitch bid stayed removed',
       'Renamed lot “Hades II” → “Hades”',
     ])
     const reverted = entry([{ entity: 'event', field: 'rolledBack', from: 12 }], {

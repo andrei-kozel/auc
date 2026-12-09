@@ -63,6 +63,7 @@ type RollbackPreview struct {
 	Requeued           int   `json:"requeued"`    // paid bids that go to the queue (arrived after toSeq)
 	KeptRemoved        int   `json:"keptRemoved"` // paid bids removed after toSeq that stay removed
 	MetaChanged        bool  `json:"metaChanged"`
+	QueueChanged       bool  `json:"queueChanged,omitempty"` // the pending queue changes (including order-only changes)
 	// People are the names of the humans whose actions are reverted.
 	People  []string `json:"people"`
 	Blocked string   `json:"blocked,omitempty"` // negative_lot | limit

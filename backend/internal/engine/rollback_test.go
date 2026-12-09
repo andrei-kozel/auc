@@ -80,7 +80,7 @@ func TestRollbackPreviewThenConfirm(t *testing.T) {
 	}
 	want := dto.RollbackPreview{
 		ToSeq: n, SeenSeq: beforeRollback.Seq, LotsRestored: 1, LotsRemoved: 1, LotsChanged: 1,
-		ManualBidsRestored: 1, ManualBidsRemoved: 1, People: []string{"Cool_Streamer", "Mod_Name"},
+		ManualBidsRestored: 1, ManualBidsRemoved: 1, QueueChanged: true, People: []string{"Cool_Streamer", "Mod_Name"},
 	}
 	if !jsonEqual(t, p, want) {
 		t.Fatalf("preview = %+v, want %+v", p, want)
@@ -261,14 +261,25 @@ func TestRollbackRateLimits(t *testing.T) {
 		}
 	}
 	// Burst 2, then one per 10 s: the second rollback is a no-op but takes its token.
+	var secondReq dto.CommandRequest
+	var secondRes dto.CommandResult
 	for i := range 3 {
-		_, err := e.Submit(ctx, h.user, id, cmdReq(auction.CmdRollback, auction.Rollback{ToSeq: 1, SeenSeq: h.state(e, id).Seq}))
+		req := cmdReq(auction.CmdRollback, auction.Rollback{ToSeq: 1, SeenSeq: h.state(e, id).Seq})
+		res, err := e.Submit(ctx, h.user, id, req)
 		if limited := errors.Is(err, ErrRateLimited); limited != (i == 2) {
 			t.Fatalf("rollback %d: %v", i, err)
+		}
+		if i == 1 {
+			secondReq, secondRes = req, res
 		}
 		if secs, ok := RetryAfterSeconds(err); i == 2 && (!ok || secs < 5) {
 			t.Fatalf("retry after %d", secs)
 		}
+	}
+	// Retrying a committed rollback with its same ClientCmdID hits the idempotency cache even
+	// while the rollback bucket is empty.
+	if dup, err := e.Submit(ctx, h.user, id, secondReq); err != nil || dup != secondRes {
+		t.Fatalf("idempotent retry while limited: %+v, %v; want %+v", dup, err, secondRes)
 	}
 }
 

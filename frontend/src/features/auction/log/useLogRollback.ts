@@ -8,21 +8,24 @@
 import { computed, ref, shallowRef, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from '@/shared/ui'
+import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { isApiError } from '@/shared/api/http'
 import { CodeConflict, type RollbackPreview } from '@/shared/api/generated/dto'
 import { useCommand } from '../useCommand'
-import { fetchRollbackPreview } from './api'
+import { fetchCommandGroup, fetchRollbackPreview } from './api'
 
-export function useLogRollback(auctionId: Ref<string | undefined>) {
+export function useLogRollback(auctionId: Ref<string | undefined>, currentSeq?: () => number) {
   const { t } = useI18n()
   const toast = useToast()
-  const { run, busy } = useCommand()
+  const { run, busy: commandBusy } = useCommand()
 
   const open = ref(false)
   /** The seq rolled back to: the state right after it. */
   const toSeq = ref(0)
   const preview = shallowRef<RollbackPreview | null>(null)
   const loading = ref(false)
+  const resolving = ref(false)
+  const busy = computed(() => commandBusy.value || resolving.value)
   /** Why the preview could not be loaded, if it could not. */
   const error = shallowRef<unknown>(null)
   /** The preview shown replaces one that went out of date (a conflict on confirm). */
@@ -59,6 +62,37 @@ export function useLogRollback(auctionId: Ref<string | undefined>) {
     changed.value = false
     open.value = true
     void load()
+  }
+
+  /**
+   * "Roll back to here" on a group that may be incomplete (filtered log or split across a
+   * page boundary): loads the complete `cmdSeq` group from the unfiltered log so `toSeq` is
+   * always the command's last event, never a middle seq.
+   */
+  async function startGroup(cmdSeq: number, maxSeq: number) {
+    const id = auctionId.value
+    if (!id || busy.value) return
+    resolving.value = true
+    let resolved: number
+    try {
+      const full = await fetchCommandGroup(id, cmdSeq, maxSeq)
+      if (auctionId.value !== id) return
+      resolved = full.reduce((m, e) => Math.max(m, e.seq), maxSeq)
+    } catch (e) {
+      toast.show({
+        message: `${t('log.failed')} ${apiErrorMessage(e, t)}`,
+        tone: 'danger',
+      })
+      return
+    } finally {
+      resolving.value = false
+    }
+    const liveSeq = currentSeq?.() ?? 0
+    if (liveSeq > 0 && resolved >= liveSeq) {
+      toast.show({ message: t('rollback.nothing') })
+      return
+    }
+    start(resolved)
   }
 
   async function confirm() {
@@ -106,6 +140,7 @@ export function useLogRollback(auctionId: Ref<string | undefined>) {
     busy,
     canConfirm,
     start,
+    startGroup,
     confirm,
     close,
     retry: load,

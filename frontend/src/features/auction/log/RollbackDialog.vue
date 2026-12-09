@@ -45,6 +45,9 @@ const changes = computed(() => {
   add('manualBidsRestored', p.manualBidsRestored)
   add('manualBidsRemoved', p.manualBidsRemoved)
   if (p.metaChanged) out.push({ key: 'metaChanged', text: t('rollback.metaChanged') })
+  if (p.queueChanged && out.length === 0 && p.requeued === 0 && p.keptRemoved === 0) {
+    out.push({ key: 'queueChanged', text: t('rollback.queueChanged') })
+  }
   return out
 })
 
@@ -53,6 +56,7 @@ const nothing = computed(
   () =>
     !!props.preview &&
     changes.value.length === 0 &&
+    !props.preview.queueChanged &&
     props.preview.requeued === 0 &&
     props.preview.keptRemoved === 0,
 )

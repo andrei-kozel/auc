@@ -94,7 +94,7 @@ describe('rollback from the event log (M4-06)', () => {
       '2 Twitch bids go back to the queue',
     )
     expect(dialog.get('[data-test="rollback-keptRemoved"]').text()).toBe(
-      '1 refunded bid stays removed',
+      '1 removed Twitch bid stays removed',
     )
     expect(dialog.get('[data-test="rollback-people"]').text()).toBe(
       'Reverts the changes of Carlic, Deleted user',
@@ -223,5 +223,64 @@ describe('rollback from the event log (M4-06)', () => {
     await flushPromises()
     expect(page().find('[data-test="undo-message"]').exists()).toBe(true)
     expect(page().find('[data-test="undo-open-rollback"]').exists()).toBe(false)
+  })
+
+  it('resolves an incomplete filtered command group before previewing rollback', async () => {
+    await openLog({
+      [`GET ${base}`]: (req) => {
+        const url = new URL(req.url, 'http://localhost')
+        if (url.searchParams.get('categories') === 'lots') {
+          return json(200, logPage([entry(20), entry(14, { cmdSeq: 14 })]))
+        }
+        // Unfiltered lookup for fetchCommandGroup finds both #14 (LotAdded) and #15 (BidPlaced).
+        return json(
+          200,
+          logPage([
+            entry(20),
+            entry(15, { cmdSeq: 14, category: 'bids', type: 'BidPlaced' }),
+            entry(14, { cmdSeq: 14 }),
+          ]),
+        )
+      },
+      [previewUrl(15)]: () => json(200, preview({ toSeq: 15 })),
+    })
+    await page().get('[data-test="log-category-lots"]').trigger('click')
+    await flushPromises()
+    await page().get('[data-test="log-rollback-14"]').trigger('click')
+    await flushPromises()
+
+    expect(page().get('[data-test="rollback-dialog"]').text()).toContain('Roll back to #15')
+  })
+
+  it('allows confirming a queue-order-only rollback when queueChanged is true', async () => {
+    const { api } = await openLog({
+      [`GET ${base}`]: () => json(200, logPage([entry(30), entry(15)])),
+      [previewUrl(15)]: () =>
+        json(
+          200,
+          preview({
+            lotsRestored: 0,
+            lotsRemoved: 0,
+            lotsChanged: 0,
+            manualBidsRestored: 0,
+            manualBidsRemoved: 0,
+            requeued: 0,
+            keptRemoved: 0,
+            metaChanged: false,
+            queueChanged: true,
+          }),
+        ),
+      [commandsUrl]: answering(),
+    })
+    await page().get('[data-test="log-rollback-15"]').trigger('click')
+    await flushPromises()
+
+    expect(page().find('[data-test="rollback-nothing"]').exists()).toBe(false)
+    expect(page().get('[data-test="rollback-queueChanged"]').text()).toContain('queue')
+    expect(page().get('[data-test="rollback-confirm"]').attributes('disabled')).toBeUndefined()
+
+    await page().get('[data-test="rollback-confirm"]').trigger('click')
+    await flushPromises()
+    expect(sent(api.requests, 'rollback')).toEqual([{ toSeq: 15, seenSeq: 30 }])
   })
 })

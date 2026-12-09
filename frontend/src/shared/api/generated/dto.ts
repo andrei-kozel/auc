@@ -798,6 +798,7 @@ export interface RollbackPreview {
   requeued: number /* int */; // paid bids that go to the queue (arrived after toSeq)
   keptRemoved: number /* int */; // paid bids removed after toSeq that stay removed
   metaChanged: boolean;
+  queueChanged?: boolean; // the pending queue changes (including order-only changes)
   /**
    * People are the names of the humans whose actions are reverted.
    */

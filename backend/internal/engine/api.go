@@ -199,7 +199,7 @@ func (e *Engine) submit(ctx context.Context, userID, auctionID string, req dto.C
 		}
 		// A rollback gets the history it needs, read outside the actor (m4-design §6.4).
 		if toSeq, ok := auction.HistoryNeeded(cmd); ok && !bound {
-			bc, err := e.bindHistory(ctx, a, who, userID, cmd, toSeq)
+			bc, err := e.bindHistory(ctx, a, who, userID, req.ClientCmdID, cmd, toSeq)
 			if errors.Is(err, errActorGone) {
 				continue
 			}

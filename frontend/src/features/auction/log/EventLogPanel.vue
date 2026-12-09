@@ -39,7 +39,7 @@ const auth = useAuthStore()
 const auctionId = computed(() => store.live?.meta.id)
 const log = useEventLog(auctionId)
 const undo = useLogUndo(auctionId, () => log.items.value)
-const rollback = useLogRollback(auctionId)
+const rollback = useLogRollback(auctionId, () => store.live?.seq ?? 0)
 
 /** May the viewer roll back (Roll back and Undo others, PD-1) on this live auction? */
 const canRollback = computed(() => store.isLive && caps.canCommand('rollback'))
@@ -132,6 +132,14 @@ function onUndo(group: { key: number; maxSeq: number; incomplete: boolean; undo:
     return
   }
   undo.start(group.undo)
+}
+
+function onRollback(group: { key: number; maxSeq: number; incomplete: boolean }) {
+  if (group.incomplete) {
+    void rollback.startGroup(group.key, group.maxSeq)
+    return
+  }
+  rollback.start(group.maxSeq)
 }
 
 /** The undo dialog's hint "roll back to before #seq": its preview replaces the dialog. */
@@ -259,7 +267,7 @@ onBeforeUnmount(() => {
               :aria-label="t('rollback.actionLabel', { seq: g.maxSeq })"
               :disabled="rollback.busy.value"
               :data-test="`log-rollback-${g.key}`"
-              @click="rollback.start(g.maxSeq)"
+              @click="onRollback(g)"
             >
               {{ t('rollback.action') }}
             </AButton>

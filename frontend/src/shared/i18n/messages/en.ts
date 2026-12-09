@@ -1499,7 +1499,8 @@ const en = {
     rolledBack: 'Rolled the auction back to right after #{seq}',
     rollbackUndone: 'Undid the rollback to #{seq}',
     requeued: '{n} Twitch bid went back to the queue | {n} Twitch bids went back to the queue',
-    keptRemoved: '{n} refunded bid stayed removed | {n} refunded bids stayed removed',
+    keptRemoved:
+      '{n} removed Twitch bid stayed removed | {n} removed Twitch bids stayed removed',
     more: 'and {n} more change | and {n} more changes',
     unknown: '{type}',
     undo: {
@@ -1544,8 +1545,9 @@ const en = {
     manualBidsRestored: '{n} manual bid comes back | {n} manual bids come back',
     manualBidsRemoved: '{n} manual bid is removed | {n} manual bids are removed',
     metaChanged: 'The auction’s name or type changes back',
+    queueChanged: 'The bid queue order changes back',
     requeued: '{n} Twitch bid goes back to the queue | {n} Twitch bids go back to the queue',
-    keptRemoved: '{n} refunded bid stays removed | {n} refunded bids stay removed',
+    keptRemoved: '{n} removed Twitch bid stays removed | {n} removed Twitch bids stay removed',
     people: 'Reverts the changes of {names}',
     timerKept: 'Timer and wheel are not changed.',
     blocked: {

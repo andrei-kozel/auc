@@ -215,15 +215,22 @@ func (a *actor) tailFloor() int64 {
 // actor (m4-design §6.4). who is the sender as access resolved them: a sender who may not
 // roll back, or whose rollback bucket is empty, is sent on unbound (the batch refuses it with
 // the actual grants and buckets) and costs no preparation.
-func (e *Engine) bindHistory(ctx context.Context, a *actor, who auction.Actor, userID string, cmd auction.Command, toSeq int64) (auction.Command, error) {
+func (e *Engine) bindHistory(ctx context.Context, a *actor, who auction.Actor, userID, clientCmdID string, cmd auction.Command, toSeq int64) (auction.Command, error) {
 	if !canRollback(who) {
 		return cmd, nil
 	}
 	var (
 		floor, seq int64
 		wait       time.Duration
+		dup        bool
 	)
 	err := a.query(ctx, func(a *actor) {
+		if clientCmdID != "" {
+			if _, hit := a.idem.get(userID, clientCmdID, e.now()); hit {
+				dup = true
+				return
+			}
+		}
 		floor, seq = a.tailFloor(), a.state.Seq
 		if b := a.users[userID]; b != nil {
 			l := limits{user: b}
@@ -235,6 +242,9 @@ func (e *Engine) bindHistory(ctx context.Context, a *actor, who auction.Actor, u
 	})
 	if err != nil {
 		return nil, err
+	}
+	if dup {
+		return cmd, nil // the actor returns the cached reply after its grant check
 	}
 	if wait > 0 {
 		return nil, &RateLimitedError{RetryAfter: wait}
@@ -311,7 +321,7 @@ func (e *Engine) RollbackPreview(ctx context.Context, userID, auctionID string, 
 		LotsRestored: sum.LotsRestored, LotsRemoved: sum.LotsRemoved, LotsChanged: sum.LotsChanged,
 		ManualBidsRestored: sum.ManualBidsRestored, ManualBidsRemoved: sum.ManualBidsRemoved,
 		Requeued: sum.Requeued, KeptRemoved: sum.KeptRemoved, MetaChanged: sum.MetaChanged,
-		People: make([]string, 0, len(people)), Blocked: sum.Blocked,
+		QueueChanged: sum.QueueChanged, People: make([]string, 0, len(people)), Blocked: sum.Blocked,
 	}
 	for _, p := range people {
 		out.People = append(out.People, names[p.ID])
