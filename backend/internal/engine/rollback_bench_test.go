@@ -189,7 +189,11 @@ func TestRollbackKeepsTheActorResponsive(t *testing.T) {
 	}
 
 	start = time.Now()
-	h.submit(e, id, cmdReq(auction.CmdRollback, auction.Rollback{ToSeq: 1, SeenSeq: h.state(e, id).Seq}))
+	sctx, scancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer scancel()
+	if _, err := e.Submit(sctx, h.user, id, cmdReq(auction.CmdRollback, auction.Rollback{ToSeq: 1, SeenSeq: h.state(e, id).Seq})); err != nil {
+		t.Fatalf("submit rollback: %v", err)
+	}
 	t.Logf("decide + commit (prepared input from the cache): %v", time.Since(start))
 	if st := h.state(e, id); len(st.Lots) != 0 || len(st.Pending) != 0 {
 		t.Fatalf("after rollback{1}: %d lots, %d queued", len(st.Lots), len(st.Pending))
