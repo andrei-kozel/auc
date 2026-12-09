@@ -423,6 +423,8 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
 
 <style scoped>
 .split {
+  /* The rows wrap by the dialog's own width, not the viewport's: a bottom sheet on a phone. */
+  container: split / inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -567,16 +569,32 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
   color: var(--color-success);
 }
 
-@media (max-width: 1023px) {
+/*
+ * Narrow (the phone's bottom sheet, m4-design §8): the lot gets a full-width line of its own so
+ * its name stays readable; amount, share and remove follow on the next line.
+ */
+@container split (max-width: 479px) {
   .split__rows {
     gap: var(--space-3);
+    /* The sheet scrolls already: no second scroll area inside it. */
+    max-height: none;
+    overflow-y: visible;
   }
 
-  .split__remove {
-    width: var(--control-height-lg, 44px);
-    height: var(--control-height-lg, 44px);
-    min-width: 44px;
-    min-height: 44px;
+  .split__row {
+    flex-wrap: wrap;
+    padding-bottom: var(--space-3);
+    border-bottom: var(--border-width) solid var(--color-border);
+  }
+
+  .split__row-lot {
+    flex: 1 1 100%;
+  }
+
+  .split__row-value {
+    flex: 1 1 0;
+    /* Without it the native input's intrinsic width (about 170 px) sets the column's minimum. */
+    min-width: 0;
   }
 }
 </style>
