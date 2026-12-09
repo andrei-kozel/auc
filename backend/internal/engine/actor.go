@@ -1056,7 +1056,8 @@ func (a *actor) stateFor(who auction.Actor) dto.AuctionState {
 	return st
 }
 
-// subscribe sends the first frame (§6.2) and adds the subscriber; runs between batches.
+// subscribe sends the first frame (§6.2) and adds the subscriber; runs between batches. A
+// resume (afterSeq within the tail) gets the missed events and, with Grants, the team.
 // A subscription cancelled before this runs (its Subscribe call timed out) is skipped.
 // The caller was admitted from the engine's cache, which may be older than the actor's
 // grants: they are checked again here, reloading first when they are stale (grantsStale). A
@@ -1080,6 +1081,11 @@ func (a *actor) subscribe(sub *subscription, afterSeq int64) error {
 	if afterSeq > 0 {
 		if lives, ok := a.tail.liveFrom(afterSeq, a.state.Seq); ok {
 			sub.s.Enqueue(eventsFrame(a.id, lives))
+			// The subscriber may have missed a team message while away. Without Grants the
+			// team never changes.
+			if a.e.opts.Grants != nil {
+				sub.s.Enqueue(teamFrame(a.id, a.lastTeam))
+			}
 			a.subs[sub] = struct{}{}
 			return nil
 		}

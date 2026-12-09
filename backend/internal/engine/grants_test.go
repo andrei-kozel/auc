@@ -1199,6 +1199,65 @@ func TestResyncIsPerSubscriber(t *testing.T) {
 	}
 }
 
+// A resumed subscription (afterSeq) gets the events it missed, then the current team: it may
+// have missed a team message while away. Without Grants a resume gets the events only.
+func TestResumeSendsTeam(t *testing.T) {
+	h, e, fg, id, mod, _, streamerSink := subscribeBoth(t)
+	ctx := context.Background()
+	afterSeq := streamerSink.all()[0].Seq
+	helper := h.newStreamer("")
+	fg.setNamed(h.user, helper, "Alpha", auction.Presets[auction.PresetHelper])
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "while away"}))
+
+	s := newSink()
+	cancel, err := e.Subscribe(ctx, realtime.Principal{UserID: h.user}, id, afterSeq, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cancel)
+	frames := s.waitFor(t, "events and team", func(f []realtime.ServerMessage) bool { return len(f) >= 2 })
+	want := []dto.TeamMember{
+		{UserID: h.user, Name: "Streamer", Role: dto.RoleStreamer},
+		{UserID: helper, Name: "Alpha", Role: dto.RoleModerator},
+		{UserID: mod, Name: "Cohost", Role: dto.RoleModerator},
+	}
+	if len(frames) != 2 || frames[0].Type != realtime.MsgEvents || len(frames[0].Events) == 0 {
+		t.Fatalf("frames = %+v, want events then team", frames)
+	}
+	if f := frames[1]; f.Type != realtime.MsgTeam || f.AuctionID != id || !reflect.DeepEqual(f.Team, want) {
+		t.Fatalf("second frame = %+v, want team %+v", f, want)
+	}
+}
+
+// Without Grants a resume gets the events only, as before.
+func TestResumeWithoutGrantsSendsNoTeam(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	plain := h.engine("inst-1")
+	solo := h.create(plain, "Solo", "games")
+	first := newSink()
+	cancelFirst, err := plain.Subscribe(ctx, realtime.Principal{UserID: h.user}, solo, 0, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := first.waitFor(t, "snapshot", func(f []realtime.ServerMessage) bool { return len(f) > 0 })[0].Seq
+	cancelFirst()
+	h.submit(plain, solo, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "while away"}))
+	resumed := newSink()
+	cancelResumed, err := plain.Subscribe(ctx, realtime.Principal{UserID: h.user}, solo, seq, resumed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cancelResumed)
+	resumed.waitFor(t, "events", func(f []realtime.ServerMessage) bool { return len(f) > 0 })
+	grantsApplied(t, plain, solo, h.user) // a barrier: subscribe has finished enqueueing
+	if f := resumed.all(); len(f) != 1 || f[0].Type != realtime.MsgEvents {
+		t.Fatalf("frames without Grants = %+v, want the events only", f)
+	}
+}
+
 // The reset op is shared by every subscriber in one events frame: no viewer, no team (the
 // client keeps the ones it has).
 func TestResetOpCarriesNoViewer(t *testing.T) {
