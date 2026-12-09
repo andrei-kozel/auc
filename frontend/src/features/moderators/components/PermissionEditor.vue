@@ -39,6 +39,8 @@ const { t } = useI18n()
 const toast = useToast()
 const store = useModeratorsStore()
 
+/** The saved row the editor compares with; replaced by the reloaded row after a conflict. */
+const current = ref<Moderator>(props.moderator)
 const selected = ref<Set<string>>(new Set(props.moderator.permissions))
 const busy = ref(false)
 const error = ref('')
@@ -47,7 +49,7 @@ function sameSet(a: ReadonlySet<string>, b: readonly string[]): boolean {
   return a.size === b.length && b.every((name) => a.has(name))
 }
 
-const changed = computed(() => !sameSet(selected.value, props.moderator.permissions))
+const changed = computed(() => !sameSet(selected.value, current.value.permissions))
 
 /** The preset whose set equals the toggles; Custom when none does. */
 const shownPreset = computed(
@@ -75,6 +77,25 @@ function setPermission(name: string, on: boolean) {
   selected.value = next
 }
 
+/** Someone else changed the grant: reload, and start over from the fresh row. */
+async function onConflict() {
+  try {
+    await store.load()
+  } catch {
+    error.value = t('moderators.editor.failed')
+    return
+  }
+  const fresh = store.items.find((item) => item.id === current.value.id)
+  if (!fresh) {
+    toast.show({ message: t('moderators.editor.conflict'), tone: 'danger' })
+    emit('cancel')
+    return
+  }
+  current.value = fresh
+  selected.value = new Set(fresh.permissions)
+  error.value = t('moderators.editor.conflict')
+}
+
 async function save() {
   if (busy.value) return
   busy.value = true
@@ -82,17 +103,15 @@ async function save() {
   try {
     const permissions = allPermissions.filter((name) => selected.value.has(name))
     const updated = await store.update(
-      props.moderator.id,
-      props.moderator.version,
+      current.value.id,
+      current.value.version,
       shownPreset.value,
       permissions,
     )
     emit('saved', updated)
   } catch (err) {
     if (isApiError(err, CodeConflict)) {
-      toast.show({ message: t('moderators.editor.conflict'), tone: 'danger' })
-      await store.load().catch(() => {})
-      emit('cancel')
+      await onConflict()
     } else {
       error.value = t('moderators.editor.failed')
     }

@@ -315,15 +315,22 @@ describe('ModeratorsSection', () => {
       expect(row.find('[data-test="moderator-remove"]').exists()).toBe(true)
     })
 
-    it('after a conflict the editor closes and the list is reloaded', async () => {
+    it('after a conflict the editor stays open on the reloaded row', async () => {
       await open()
       api.updateModerator.mockRejectedValue(new ApiError(409, 'conflict', 'stale'))
       await rowButton(0, 'moderator-edit').trigger('click')
       await flushPromises()
+      const fresh = structuredClone(list)
+      fresh.items[0]!.permissions = ['refunds']
+      fresh.items[0]!.version = 2
+      api.listModerators.mockResolvedValue(fresh)
       q<HTMLButtonElement>('[data-test="editor-save"]')!.click()
       await flushPromises()
       expect(api.listModerators).toHaveBeenCalledTimes(2)
-      expect(q('[data-test="permission-editor"]')).toBeNull()
+      expect(q('[data-test="permission-editor"]')).not.toBeNull()
+      const on = [...document.querySelectorAll('[role="switch"][aria-checked="true"]')]
+      expect(on).toHaveLength(1)
+      expect(body()).toContain('changed elsewhere')
     })
 
     it('asks before removing, and Cancel removes nothing', async () => {

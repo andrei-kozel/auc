@@ -1237,7 +1237,8 @@ const en = {
     edit: 'Edit',
     remove: 'Remove',
     removeTitle: 'Remove this moderator?',
-    removeDescription: 'They lose access to your auctions right away. You can invite them again later.',
+    removeDescription:
+      'They lose access to your auctions right away. You can invite them again later.',
     removeConfirm: 'Remove moderator',
     removed: 'Moderator removed',
     removeFailed: 'Could not remove the moderator. Try again.',

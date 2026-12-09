@@ -5,7 +5,7 @@ import { ApiError } from '@/shared/api/http'
 import type { Moderator } from '@/shared/api/contract'
 import { mountView } from '@/__tests__/mountView'
 import * as moderatorsApi from '../api'
-import { useModeratorsStore } from '../store'
+import en from '@/shared/i18n/messages/en'
 import PermissionEditor from '../components/PermissionEditor.vue'
 
 vi.mock('../api')
@@ -64,8 +64,11 @@ describe('PermissionEditor', () => {
     expect(select().value).toBe('helper')
     expect(toggles()).toHaveLength(14)
     const labels = wrapper.findAll('.a-switch__label').map((l) => l.text())
-    expect(labels[0]).toBe('Place bids')
-    expect(labels[13]).toBe('Roll back the auction')
+    expect(labels).toEqual(
+      allNames.map(
+        (name) => en.moderators.permissions[name as keyof typeof en.moderators.permissions],
+      ),
+    )
     expect(checked()).toEqual(['placeBids', 'editLots', 'groupLots'])
     expect(wrapper.text()).not.toContain('(changed)')
   })
@@ -118,21 +121,60 @@ describe('PermissionEditor', () => {
     expect(api.updateModerator).toHaveBeenCalledTimes(1)
   })
 
-  it('on a conflict says so, reloads the list and closes', async () => {
+  it('on a conflict reloads the list and resets the editor to the fresh row', async () => {
     await mountEditor()
-    api.updateModerator.mockRejectedValue(
+    api.updateModerator.mockRejectedValueOnce(
       new ApiError(409, 'conflict', 'stale', undefined, { seq: 5 }),
     )
-    api.listModerators.mockResolvedValue({ items: [], invites: [], limit: 0 })
+    const fresh: Moderator = {
+      ...moderator,
+      preset: 'custom',
+      permissions: ['refunds'],
+      version: 5,
+    }
+    api.listModerators.mockResolvedValue({ items: [fresh], invites: [], limit: 0 })
+    await toggles()[0]!.trigger('click')
     await wrapper.get('[data-test="editor-save"]').trigger('click')
     await flushPromises()
     expect(api.listModerators).toHaveBeenCalledTimes(1)
-    expect(useModeratorsStore().status).toBe('ready')
+    expect(wrapper.get('[role="alert"]').text()).toBe(
+      'This moderator was changed elsewhere. The list is reloaded.',
+    )
+    expect(checked()).toEqual(['refunds'])
+    expect(select().value).toBe('custom')
+    expect(wrapper.text()).not.toContain('(changed)')
+    expect(wrapper.emitted('cancel')).toBeUndefined()
+
+    api.updateModerator.mockResolvedValue(fresh)
+    await wrapper.get('[data-test="editor-save"]').trigger('click')
+    await flushPromises()
+    expect(api.updateModerator).toHaveBeenLastCalledWith('g1', {
+      version: 5,
+      preset: 'custom',
+      permissions: ['refunds'],
+    })
+  })
+
+  it('on a conflict closes with the message when the moderator is gone', async () => {
+    await mountEditor()
+    api.updateModerator.mockRejectedValue(new ApiError(409, 'conflict', 'stale'))
+    api.listModerators.mockResolvedValue({ items: [], invites: [], limit: 0 })
+    await wrapper.get('[data-test="editor-save"]').trigger('click')
+    await flushPromises()
     expect(useToast().toasts[0]?.message).toBe(
       'This moderator was changed elsewhere. The list is reloaded.',
     )
     expect(wrapper.emitted('cancel')).toHaveLength(1)
-    expect(wrapper.emitted('saved')).toBeUndefined()
+  })
+
+  it('on a conflict shows the generic message when the reload fails', async () => {
+    await mountEditor()
+    api.updateModerator.mockRejectedValue(new ApiError(409, 'conflict', 'stale'))
+    api.listModerators.mockRejectedValue(new ApiError(503, 'unavailable', 'x'))
+    await wrapper.get('[data-test="editor-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('Could not save the changes. Try again.')
+    expect(wrapper.emitted('cancel')).toBeUndefined()
   })
 
   it('shows the generic message on other errors and stays open', async () => {
