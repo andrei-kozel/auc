@@ -144,6 +144,14 @@ describe('team list on the board (M4-07)', () => {
     emitTeam({ auctionId: 'auc-1', team: [team[0]!] })
     await flushPromises()
     expect(wrapper.find('[data-test="board-team"]').exists()).toBe(false)
+
+    // When a moderator rejoins, the popover starts closed and opens on the first click.
+    emitTeam({ auctionId: 'auc-1', team })
+    await flushPromises()
+    expect(page().find('[data-test="board-team-list"]').exists()).toBe(false)
+    await wrapper.get('[data-test="board-team"]').trigger('click')
+    await flushPromises()
+    expect(names()).toHaveLength(2)
   })
 
   it('Russian plurals', async () => {

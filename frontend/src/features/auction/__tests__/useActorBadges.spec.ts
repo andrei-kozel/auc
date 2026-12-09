@@ -174,10 +174,35 @@ describe('useActorBadges', () => {
     expect(badges.lot('l1')).toBeUndefined()
   })
 
-  it('within one batch the later event wins', async () => {
+  it('within one batch the later event wins, even when reverting back to the original name', async () => {
     const { badges } = await following()
-    fake.events('auc-1', [event(bob, [rename('A')]), event(cat, [rename('B')])])
+    fake.events('auc-1', [event(bob, [rename('A')]), event(cat, [rename('Elden Ring')])])
     expect(badges.lot('l1')?.name).toBe('Cat')
+  })
+
+  it('within one batch an effective-only update on a locked lot does not badge the second actor', async () => {
+    const { badges } = await following()
+    const renamedLocked = lot('l2', 2, 'Hades III', [bid('b2', 50)], {
+      lockedBp: 2500,
+      effective: 33,
+    })
+    fake.events('auc-1', [
+      event(alice, [{ op: 'lot.update', header: header(renamedLocked) }]),
+      event(cat, [
+        { op: 'lot.update', header: header(lot('l1', 1, 'Elden Ring', [bid('b1', 200)])) },
+        { op: 'lot.update', header: header(renamedLocked, { effective: 67 }) },
+      ]),
+    ])
+    expect(badges.lot('l1')?.name).toBe('Cat')
+    expect(badges.lot('l2')).toBeUndefined()
+  })
+
+  it('clears earlier badges on a reset op', async () => {
+    const { badges } = await following()
+    fake.events('auc-1', [event(bob, [rename('A')])])
+    expect(badges.lot('l1')?.name).toBe('Bob')
+    fake.events('auc-1', [event(cat, [{ op: 'reset', state: base() }])])
+    expect(badges.lot('l1')).toBeUndefined()
   })
 
   it('none for one’s own actions or the timer; Twitch for paid bids', async () => {

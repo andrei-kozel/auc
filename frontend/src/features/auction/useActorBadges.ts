@@ -21,7 +21,7 @@ import {
   type Op,
   type TeamMember,
 } from '@/shared/api/contract'
-import type { LiveAuction } from './ops'
+import { applyOps, type LiveAuction } from './ops'
 import { useAuctionStore } from './store'
 
 /** How long a badge stays (PD-18). */
@@ -142,10 +142,19 @@ const useActorBadgesStore = defineStore('actorBadges', () => {
     const selfId = auth.me?.user.id
     const team = auction.team
     const created = new Set<ActorBadge>()
+    let state = before
     for (const event of events) {
+      if (event.seq <= state.seq) continue
+      const prev = state
+      state = applyOps(state, [event])
+      if (event.ops.some((op) => op.op === 'reset')) {
+        clear()
+        created.clear()
+        continue
+      }
       const badge = badgeFor(event.actor, selfId, team)
       if (!badge) continue
-      const targets = badgeTargets(event.ops, before)
+      const targets = badgeTargets(event.ops, prev)
       if (targets.lots.length === 0 && targets.bids.length === 0) continue
       created.add(badge)
       // Latest wins: a later event replaces an earlier badge on the same row.

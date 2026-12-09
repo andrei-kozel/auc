@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AAvatar, AAvatarGroup, ABadge, APopover } from '@/shared/ui'
 import { RoleModerator, RoleStreamer } from '@/shared/api/contract'
@@ -28,6 +28,9 @@ const members = computed(() => {
   ]
 })
 const visible = computed(() => members.value.some((m) => m.role === RoleModerator))
+watch(visible, (shown) => {
+  if (!shown) open.value = false
+})
 const label = computed(() =>
   t('topBar.teamLabel', { n: members.value.length }, members.value.length),
 )
