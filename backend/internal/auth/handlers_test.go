@@ -243,6 +243,72 @@ func TestLoginRejectsEmptySubject(t *testing.T) {
 	}
 }
 
+// TestCallbackCallsOnLogin: every successful login calls OnLogin once with the user, the
+// provider and the provider's subject, after the session exists and before the redirect; a
+// failed login does not call it, and a handler without the hook logs in as before.
+func TestCallbackCallsOnLogin(t *testing.T) {
+	type call struct{ userID, provider, subject string }
+	f := newFlow(t)
+	var (
+		mu             sync.Mutex // the hook runs on the server's goroutine
+		calls          []call
+		sessionsAtCall = -1
+	)
+	f.handler.OnLogin = func(ctx context.Context, userID, provider, subject string) {
+		var n int
+		_ = f.store.pool.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE user_id = $1`, userID).Scan(&n)
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, call{userID, provider, subject})
+		sessionsAtCall = n
+	}
+	got := func() []call { mu.Lock(); defer mu.Unlock(); return slices.Clone(calls) }
+	f.oidc.SetUser("777", "Bob")
+	b := f.browser()
+	if loc := f.login(b, "/x").Header.Get("Location"); loc != "/x" {
+		t.Fatalf("login → %q, want /x", loc)
+	}
+	me := decodeMe(t, f.do(b, "GET", "/api/v1/me", ""))
+	if c := got(); len(c) != 1 || c[0] != (call{me.User.ID, ProviderTwitch, "777"}) {
+		t.Fatalf("OnLogin calls = %+v, want one for %s twitch 777", c, me.User.ID)
+	}
+	mu.Lock()
+	n := sessionsAtCall
+	mu.Unlock()
+	if n != 1 {
+		t.Fatalf("%d sessions when OnLogin ran, want the new one", n)
+	}
+
+	// Every login, not only the first (a pending grant the limit blocked activates later).
+	f.login(f.browser(), "/")
+	if c := got(); len(c) != 2 || c[1] != c[0] {
+		t.Fatalf("second login: OnLogin calls = %+v", c)
+	}
+
+	f.oidc.SetUser("", "nobody")
+	if loc := f.login(f.browser(), "/").Header.Get("Location"); loc != "/login?error=login_failed" {
+		t.Fatalf("failed login → %q", loc)
+	}
+	if c := got(); len(c) != 2 {
+		t.Fatalf("a failed login called OnLogin: %+v", c)
+	}
+
+	f.handler.OnLogin = nil
+	f.oidc.SetUser("778", "Carol")
+	if loc := f.login(f.browser(), "/y").Header.Get("Location"); loc != "/y" {
+		t.Fatalf("login without a hook → %q, want /y", loc)
+	}
+}
+
+func decodeMe(t *testing.T, resp *http.Response) dto.Me {
+	t.Helper()
+	var me dto.Me
+	if err := json.NewDecoder(resp.Body).Decode(&me); err != nil || me.User.ID == "" {
+		t.Fatalf("me: %+v, %v", me, err)
+	}
+	return me
+}
+
 func TestCallbackRejectsEmptyCode(t *testing.T) {
 	f := newFlow(t)
 	b := f.browser()

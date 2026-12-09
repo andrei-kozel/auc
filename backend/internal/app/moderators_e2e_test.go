@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/moderators"
 	"auc/backend/internal/realtime"
 )
 
@@ -207,4 +209,91 @@ func wantForbidden(t *testing.T, resp *http.Response) {
 	if body := decode[dto.ErrorBody](t, resp); body.Code != dto.CodeForbidden {
 		t.Fatalf("%s %s: body %+v, want code %q", resp.Request.Method, resp.Request.URL.Path, body, dto.CodeForbidden)
 	}
+}
+
+// importPending stores a pending import of Twitch user twitchID for the streamer, as the
+// import callback does (the e2e harness has no Twitch Get Moderators).
+func importPending(t *testing.T, e *e2e, streamerID, twitchID, name string, limit int) {
+	t.Helper()
+	res, err := e.app.moderators.Import(context.Background(), streamerID,
+		[]moderators.TwitchModerator{{UserID: twitchID, Login: strings.ToLower(name), Name: name}}, limit)
+	if err != nil || res.Pending != 1 {
+		t.Fatalf("import = %+v, %v", res, err)
+	}
+}
+
+func (e *e2e) moderating(t *testing.T) []dto.Moderating {
+	t.Helper()
+	resp := e.do("GET", "/api/v1/moderating", nil, false)
+	wantStatus(t, resp, http.StatusOK)
+	return decode[dto.ModeratingList](t, resp).Items
+}
+
+// TestImportedModeratorActivatesOnLogin: a Twitch moderator alice imported before he used auc
+// becomes her active Helper the first time he logs in with that Twitch account; at the
+// moderator limit the row stays pending, the login still succeeds, and a later login after
+// a slot frees up activates it and tells his open sockets.
+func TestImportedModeratorActivatesOnLogin(t *testing.T) {
+	t.Run("first login", func(t *testing.T) {
+		alice := startApp(t)
+		alice.streamer(t, "alice_streams")
+		aliceID := decode[dto.Me](t, alice.do("GET", "/api/v1/me", nil, false)).User.ID
+		importPending(t, alice, aliceID, "67890", "Twitch_Bob", 0)
+		if list := decode[dto.ModeratorList](t, alice.do("GET", "/api/v1/moderators", nil, false)); len(list.Items) != 1 ||
+			list.Items[0].Status != dto.ModeratorPending {
+			t.Fatalf("before login: moderators = %+v", list.Items)
+		}
+
+		bob := alice.asNewBrowser()
+		alice.oidc.SetUser("67890", "Bob")
+		if loc := bob.login("/"); loc != "/" {
+			t.Fatalf("login → %q", loc)
+		}
+		bobID := decode[dto.Me](t, bob.do("GET", "/api/v1/me", nil, false)).User.ID
+		if m := bob.moderating(t); len(m) != 1 || m[0].StreamerID != aliceID || m[0].Preset != "helper" || len(m[0].Permissions) == 0 {
+			t.Fatalf("moderating = %+v", m)
+		}
+		list := decode[dto.ModeratorList](t, alice.do("GET", "/api/v1/moderators", nil, false))
+		if len(list.Items) != 1 || list.Items[0].Status != dto.ModeratorActive || list.Items[0].UserID != bobID ||
+			list.Items[0].Name != "Bob" || list.Items[0].Source != "twitch" || list.Items[0].Blocked != "" {
+			t.Fatalf("after login: moderators = %+v", list.Items)
+		}
+	})
+
+	t.Run("at the limit", func(t *testing.T) {
+		t.Setenv("MAX_MODERATORS", "1")
+		alice := startApp(t)
+		alice.streamer(t, "alice_streams")
+		aliceID := decode[dto.Me](t, alice.do("GET", "/api/v1/me", nil, false)).User.ID
+		_, carol := inviteModerator(t, alice, "cohost") // the one slot
+		importPending(t, alice, aliceID, "67890", "Twitch_Bob", 1)
+
+		bob := alice.asNewBrowser()
+		alice.oidc.SetUser("67890", "Robert")
+		if loc := bob.login("/"); loc != "/" {
+			t.Fatalf("login at the limit → %q", loc)
+		}
+		if m := bob.moderating(t); len(m) != 0 {
+			t.Fatalf("moderating at the limit = %+v", m)
+		}
+		list := decode[dto.ModeratorList](t, alice.do("GET", "/api/v1/moderators", nil, false))
+		if len(list.Items) != 2 || list.Items[1].Status != dto.ModeratorPending || list.Items[1].Blocked != dto.ModeratorBlockedLimit {
+			t.Fatalf("at the limit: moderators = %+v", list.Items)
+		}
+
+		// A slot frees up; Bob's next login (another device) activates the row and his open
+		// socket is told.
+		ws := bob.helloWS(t)
+		wantStatus(t, alice.do("DELETE", "/api/v1/moderators/"+carol.ID, nil, true), http.StatusNoContent)
+		if loc := bob.asNewBrowser().login("/"); loc != "/" {
+			t.Fatalf("second login → %q", loc)
+		}
+		m := readUntil(t, ws, "access", func(m realtime.ServerMessage) bool { return m.Type == realtime.MsgAccess })
+		if m.StreamerID != aliceID || m.Role != realtime.AccessRoleModerator || m.Preset != "helper" || len(m.Permissions) == 0 {
+			t.Fatalf("access = %+v", m)
+		}
+		if mods := bob.moderating(t); len(mods) != 1 || mods[0].StreamerID != aliceID {
+			t.Fatalf("moderating after the second login = %+v", mods)
+		}
+	})
 }
