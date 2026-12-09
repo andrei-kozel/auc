@@ -2,8 +2,10 @@ package engine
 
 import (
 	"errors"
+
 	"github.com/prometheus/client_golang/prometheus"
 
+	"auc/backend/internal/auction"
 	"auc/backend/internal/platform/obs"
 )
 
@@ -87,9 +89,10 @@ const (
 	forbiddenRead    = "read"
 )
 
-// refused counts err in auc_forbidden_total{kind} when it is ErrForbidden, and returns it.
+// refused counts err in auc_forbidden_total{kind} when it is ErrForbidden or the domain's
+// forbidden (a permission the actor lacks), and returns it.
 func (m *engineMetrics) refused(kind string, err error) error {
-	if errors.Is(err, ErrForbidden) {
+	if errors.Is(err, ErrForbidden) || auction.CodeOf(err) == auction.CodeForbidden {
 		m.forbidden.WithLabelValues(kind).Inc()
 	}
 	return err

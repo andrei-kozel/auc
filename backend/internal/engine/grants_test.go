@@ -312,6 +312,8 @@ func TestGrantsLoadErrorIsNotAdmission(t *testing.T) {
 	id := h.create(e, "Flaky", "games")
 	mod := h.newStreamer("")
 	fg.set(h.user, mod, auction.AllPermissions)
+	// Activate while the store is up: activation itself needs the grants (TestActivationLoadsGrants).
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "first"}))
 	down := errors.New("grants store down")
 	fg.setErr(down)
 	ctx := context.Background()
@@ -328,5 +330,208 @@ func TestGrantsLoadErrorIsNotAdmission(t *testing.T) {
 	fg.setErr(nil)
 	if _, err := e.Submit(ctx, mod, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "y"})); err != nil {
 		t.Fatalf("submit after recovery: %v", err)
+	}
+}
+
+// The batch decides a moderator's command with their permissions: a Helper (no Delete)
+// cannot delete a lot, but can add one.
+func TestModeratorWithoutDeleteIsForbidden(t *testing.T) {
+	h := newHarness(t)
+	fg := &fakeGrants{}
+	e := h.engine("inst-1", func(o *Options) { o.Grants = fg })
+	id := h.create(e, "Helpers", "games")
+	helper := h.newStreamer("")
+	fg.set(h.user, helper, auction.Presets[auction.PresetHelper])
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "by streamer"})) // activates
+	lot := lotByName(h.state(e, id), "by streamer")
+	ctx := context.Background()
+
+	_, err := e.Submit(ctx, helper, id, cmdReq(auction.CmdLotDelete, auction.DeleteLot{LotID: lot.ID}))
+	if auction.CodeOf(err) != auction.CodeForbidden {
+		t.Fatalf("helper lot.delete: %v, want the domain forbidden", err)
+	}
+	if lotByName(h.state(e, id), "by streamer").ID == "" {
+		t.Fatal("the helper deleted the lot")
+	}
+	if n := counterValue(t, e.m.forbidden.WithLabelValues("command")); n != 1 {
+		t.Fatalf("auc_forbidden_total{kind=command} = %v, want 1", n)
+	}
+	if _, err := e.Submit(ctx, helper, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "by helper"})); err != nil {
+		t.Fatalf("helper lot.add: %v", err)
+	}
+}
+
+// A command admitted by the cache and waiting in the mailbox when its sender is revoked is
+// decided with the reloaded grants: forbidden. GrantsChanged does not block on a full ctl.
+// The refusal is not cached: re-granted, the same clientCmdId is decided again.
+func TestRevokeAppliesToTheMailbox(t *testing.T) {
+	h := newHarness(t)
+	fg := &fakeGrants{}
+	e := h.engine("inst-1", func(o *Options) { o.Grants = fg; o.Control = 1 })
+	id := h.create(e, "Revoke", "games")
+	mod := h.newStreamer("")
+	fg.set(h.user, mod, auction.Presets[auction.PresetHelper])
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "first"})) // activates
+	ctx := context.Background()
+	a := e.liveActors()[0]
+	if _, err := e.Submit(ctx, mod, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "before"})); err != nil {
+		t.Fatalf("moderator before the revoke: %v", err)
+	}
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	go func() { _ = a.query(ctx, func(*actor) { close(entered); <-release }) }()
+	<-entered
+	select {
+	case a.ctl <- func(*actor) {}:
+	default:
+		t.Fatal("ctl is not empty")
+	}
+
+	req := cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "by mod"})
+	done := make(chan error, 1)
+	go func() { _, err := e.Submit(ctx, mod, id, req); done <- err }()
+	waitUntil(t, func() bool { return len(a.mailbox) == 1 })
+
+	fg.remove(h.user, mod)
+	changed := make(chan struct{})
+	go func() { e.GrantsChanged(h.user); close(changed) }()
+	select {
+	case <-changed:
+	case <-time.After(time.Second):
+		t.Fatal("GrantsChanged blocked on a full ctl")
+	}
+	close(release)
+	if err := <-done; !errors.Is(err, ErrForbidden) {
+		t.Fatalf("the queued command: %v, want ErrForbidden", err)
+	}
+	if lotByName(h.state(e, id), "by mod").ID != "" {
+		t.Fatal("the revoked moderator's lot was added")
+	}
+	if n := counterValue(t, e.m.forbidden.WithLabelValues("command")); n != 1 {
+		t.Fatalf("auc_forbidden_total{kind=command} = %v, want 1", n)
+	}
+
+	fg.set(h.user, mod, auction.Presets[auction.PresetHelper])
+	e.GrantsChanged(h.user)
+	if _, err := e.Submit(ctx, mod, id, req); err != nil {
+		t.Fatalf("the same clientCmdId after a re-grant: %v", err)
+	}
+	if lotByName(h.state(e, id), "by mod").ID == "" {
+		t.Fatal("the re-granted moderator's lot is missing")
+	}
+}
+
+// A failed reload of the actor's grants fails the batch (never decides with stale grants)
+// until a reload succeeds.
+func TestGrantsReloadFailureFailsTheBatch(t *testing.T) {
+	h := newHarness(t)
+	fg := &fakeGrants{}
+	e := h.engine("inst-1", func(o *Options) { o.Grants = fg })
+	id := h.create(e, "Flaky", "games")
+	mod := h.newStreamer("")
+	fg.set(h.user, mod, auction.Presets[auction.PresetHelper])
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "first"})) // activates
+	ctx := context.Background()
+	a := e.liveActors()[0]
+
+	down := errors.New("grants store down")
+	fg.setErr(down)
+	e.GrantsChanged(h.user)
+	if err := a.query(ctx, func(*actor) {}); err != nil { // the reload in ctl has run
+		t.Fatal(err)
+	}
+	if !a.grantsDirty.Load() {
+		t.Fatal("a failed reload left grantsDirty unset")
+	}
+	// The access cache may still admit the moderator (here: loaded while the store was up);
+	// the batch must not decide with the actor's stale grants.
+	fg.setErr(nil)
+	if _, err := e.access(ctx, h.user, mod); err != nil {
+		t.Fatal(err)
+	}
+	fg.setErr(down)
+	seq := h.state(e, id).Seq
+	if _, err := e.Submit(ctx, mod, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "x"})); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("moderator command with grants unavailable: %v, want ErrUnavailable", err)
+	}
+	if got := h.state(e, id).Seq; got != seq {
+		t.Fatalf("seq %d after a failed batch, want %d", got, seq)
+	}
+
+	fg.setErr(nil)
+	e.GrantsChanged(h.user)
+	if _, err := e.Submit(ctx, mod, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "y"})); err != nil {
+		t.Fatalf("after recovery: %v", err)
+	}
+}
+
+// Activation loads the grants; when that fails, nothing is registered and the lease is
+// released.
+func TestActivationLoadsGrants(t *testing.T) {
+	h := newHarness(t)
+	fg := &fakeGrants{}
+	e := h.engine("inst-1", func(o *Options) { o.Grants = fg })
+	id := h.create(e, "Cold", "games")
+	mod := h.newStreamer("")
+	fg.set(h.user, mod, auction.Presets[auction.PresetHelper])
+	down := errors.New("grants store down")
+	fg.setErr(down)
+	ctx := context.Background()
+
+	if _, err := e.Submit(ctx, h.user, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "x"})); !errors.Is(err, down) {
+		t.Fatalf("submit with grants unavailable at activation: %v, want the load error", err)
+	}
+	if n := len(e.liveActors()); n != 0 {
+		t.Fatalf("%d actors registered after a failed activation", n)
+	}
+	var released bool
+	if err := h.pool.QueryRow(ctx, `SELECT expires_at <= now() FROM auction_leases WHERE auction_id = $1`, id).Scan(&released); err != nil || !released {
+		t.Fatalf("lease released = %v, %v", released, err)
+	}
+
+	fg.setErr(nil)
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "y"}))
+	a := e.liveActors()[0]
+	var ok bool
+	if err := a.query(ctx, func(a *actor) { _, ok = a.actorFor(mod) }); err != nil || !ok {
+		t.Fatalf("the actor's grants after activation: moderator admitted %v, %v", ok, err)
+	}
+}
+
+// A grant change committed while an activation is loading (before the actor is registered,
+// so GrantsChanged cannot reach it) is not lost: the actor reloads before its first batch.
+func TestGrantsChangedDuringActivationIsNotLost(t *testing.T) {
+	h := newHarness(t)
+	fg := &fakeGrants{entered: make(chan struct{}, 1), block: make(chan struct{})}
+	e := h.engine("inst-1", func(o *Options) { o.Grants = fg })
+	id := h.create(e, "Race", "games")
+	mod := h.newStreamer("")
+	fg.set(h.user, mod, auction.Presets[auction.PresetHelper])
+	ctx := context.Background()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.Submit(ctx, h.user, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "x"}))
+		done <- err
+	}()
+	select {
+	case <-fg.entered: // activation is loading the grants, still holding the moderator's
+	case <-time.After(5 * time.Second):
+		t.Fatal("activation did not load the grants")
+	}
+	fg.mu.Lock()
+	release := fg.block
+	fg.entered, fg.block = nil, nil
+	fg.mu.Unlock()
+	fg.remove(h.user, mod)
+	e.GrantsChanged(h.user) // no actor registered yet
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	a := e.liveActors()[0]
+	var ok bool
+	if err := a.query(ctx, func(a *actor) { _, ok = a.actorFor(mod) }); err != nil || ok {
+		t.Fatalf("after the first batch the revoked moderator is admitted: %v, %v", ok, err)
 	}
 }

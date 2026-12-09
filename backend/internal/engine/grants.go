@@ -49,11 +49,25 @@ func (e *Engine) access(ctx context.Context, streamerID, userID string) (auction
 	if err != nil {
 		return auction.Actor{}, err
 	}
-	g, ok := grants[userID]
+	who, ok := actorOf(streamerID, userID, grants)
 	if !ok {
 		return auction.Actor{}, ErrForbidden
 	}
-	return auction.Actor{Kind: auction.ActorModerator, ID: userID, Permissions: g.Permissions}, nil
+	return who, nil
+}
+
+// actorOf is who userID is on streamerID's auctions given the streamer's grants: the streamer
+// with every permission (whatever grants holds for them), a moderator with their grant's
+// permissions, or false. Shared by access and the actor's actorFor.
+func actorOf(streamerID, userID string, grants map[string]moderators.Grant) (auction.Actor, bool) {
+	if userID == streamerID {
+		return streamerActor(userID), true
+	}
+	g, ok := grants[userID]
+	if !ok {
+		return auction.Actor{}, false
+	}
+	return auction.Actor{Kind: auction.ActorModerator, ID: userID, Permissions: g.Permissions}, true
 }
 
 // grantsOf returns the streamer's grants from the cache, loading them when missing or older
@@ -85,7 +99,12 @@ func (e *Engine) grantsOf(ctx context.Context, streamerID string) (map[string]mo
 }
 
 // GrantsChanged is called after every committed change to a streamer's grants: the next
-// access loads them again. It never blocks.
+// access loads them again, and the streamer's live actor reloads its grants through ctl, or
+// before its next batch when ctl is full (grantsDirty), so a revocation is never lost
+// (m4-design §6.1). It never blocks.
+//
+// The generation is bumped before the actors are scanned: an actor registering meanwhile
+// either is found by the scan or sees the new generation at registration (get).
 func (e *Engine) GrantsChanged(streamerID string) {
 	c := &e.grants
 	c.mu.Lock()
@@ -95,6 +114,24 @@ func (e *Engine) GrantsChanged(streamerID string) {
 	c.gens[streamerID]++
 	delete(c.entries, streamerID)
 	c.mu.Unlock()
+	for _, a := range e.liveActors() {
+		if a.streamerID != streamerID {
+			continue
+		}
+		select {
+		case a.ctl <- func(a *actor) { a.reloadGrants() }:
+		default:
+			a.grantsDirty.Store(true)
+		}
+	}
+}
+
+// grantsGen is the streamer's grants generation, bumped by every GrantsChanged.
+func (e *Engine) grantsGen(streamerID string) int64 {
+	c := &e.grants
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gens[streamerID]
 }
 
 // sweep drops entries past grantsTTL (they would be reloaded anyway), so the cache is

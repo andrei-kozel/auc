@@ -184,7 +184,7 @@ func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.C
 			}
 			if err != nil {
 				e.m.command(err)
-				return dto.CommandResult{}, err
+				return dto.CommandResult{}, e.m.refused(forbiddenCommand, err) // answered here, never in the batch
 			}
 			prechecked = true
 		}
@@ -238,7 +238,7 @@ const placeholderParticipant = "00000000-0000-7000-8000-000000000000"
 // the original answer, even when the state has moved on, e.g. to MaxBids (M1 review M5).
 // It checks expectSeq and decides with the actor's intake rules like the actor does, so a
 // command the actor would refuse creates no participant (M3 review L4). who is the user as
-// access resolved them; the batch decides with the actor it is given (advisory here).
+// access resolved them (advisory: the batch resolves the sender again by the actor's grants).
 func (e *Engine) precheck(ctx context.Context, a *actor, who auction.Actor, userID, clientCmdID string, expectSeq int64, cmd auction.Command, refs int) error {
 	ids := make([]string, refs)
 	for i := range ids {

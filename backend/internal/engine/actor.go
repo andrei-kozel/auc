@@ -13,6 +13,7 @@ import (
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/moderators"
 	"auc/backend/internal/realtime"
 	"auc/backend/internal/settings"
 )
@@ -43,6 +44,7 @@ type envelope struct {
 	postErr  error // post's answer, given once the batch is committed
 	dup      *envelope
 	fromIdem bool // res came from the idempotency map: not stored again (M1 review H4.2)
+	refused  bool // the sender has no grant: answered forbidden, never stored (ledger R2)
 }
 
 // metered reports whether the envelope counts in auc_commands_total: client commands, not
@@ -114,6 +116,61 @@ type actor struct {
 	dirty           bool        // a commit failed: state may be ahead of the database
 	stop            stopReason  // set inside the goroutine to end the loop
 	exiting         atomic.Bool // set when the loop ends; lookups wait for done instead
+
+	// grants are the streamer's active moderator grants, the authority for every command the
+	// actor decides (m4-design §6.1); nil without Options.Grants. grantsGen is the engine's
+	// grants generation before the activation load: a change in between marks them dirty at
+	// registration. grantsDirty: reload before the next batch (a GrantsChanged that found ctl
+	// full, or a reload that failed).
+	grants      map[string]moderators.Grant
+	grantsGen   int64
+	grantsDirty atomic.Bool
+}
+
+// grantsLoadTimeout bounds a reload of the grants in the actor goroutine.
+const grantsLoadTimeout = 5 * time.Second
+
+// loadGrants reads the streamer's active grants into the actor. With no Options.Grants only
+// the streamer is admitted.
+func (a *actor) loadGrants(ctx context.Context) error {
+	if a.e.opts.Grants == nil {
+		a.grants = nil
+		return nil
+	}
+	g, err := a.e.opts.Grants.Active(ctx, a.streamerID)
+	if err != nil {
+		return fmt.Errorf("engine: load grants of %s: %w", a.streamerID, err)
+	}
+	a.e.m.grantsReloads.Inc()
+	a.grants = g
+	return nil
+}
+
+// reloadGrants reloads the grants in the actor goroutine (ctl, or the batch when dirty). The
+// flag is cleared first, so a GrantsChanged arriving during the load is not lost; a failed
+// load sets it again and the old grants are not used: the next batch retries and fails until
+// a load succeeds.
+func (a *actor) reloadGrants() bool {
+	a.grantsDirty.Store(false)
+	ctx, cancel := context.WithTimeout(context.Background(), grantsLoadTimeout)
+	defer cancel()
+	if err := a.loadGrants(ctx); err != nil {
+		a.grantsDirty.Store(true)
+		a.e.logger.Warn("engine: reload grants failed", "auction", a.id, "err", err)
+		return false
+	}
+	a.onGrantsReloaded()
+	return true
+}
+
+// onGrantsReloaded runs after every successful reload (not after the activation load, when
+// there is nothing to prune yet). Per-user rate buckets and subscriptions hook in here.
+func (a *actor) onGrantsReloaded() {}
+
+// actorFor is who userID is on this auction by the actor's grants: the streamer, a moderator
+// with their grant's permissions, or false.
+func (a *actor) actorFor(userID string) (auction.Actor, bool) {
+	return actorOf(a.streamerID, userID, a.grants)
 }
 
 // errActorGone: the actor stopped before running a query; the caller looks it up again.
@@ -181,6 +238,11 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 	}
 	a.timer.Stop()
 	if err := a.load(ctx); err != nil {
+		a.releaseLease()
+		return nil, err
+	}
+	a.grantsGen = e.grantsGen(row.StreamerID)
+	if err := a.loadGrants(ctx); err != nil {
 		a.releaseLease()
 		return nil, err
 	}
@@ -528,6 +590,11 @@ fill:
 		fail(ErrUnavailable)
 		return
 	}
+	// Grants the actor could not reload are never used to admit anyone.
+	if a.grantsDirty.Load() && !a.reloadGrants() {
+		fail(ErrUnavailable)
+		return
+	}
 	for _, env := range envs {
 		if !env.system {
 			a.lastCommand = e.opts.Now()
@@ -552,6 +619,19 @@ fill:
 	inBatch := map[idemKey]*envelope{}
 	inboxInBatch := map[string]int64{} // inbox rows delivered earlier in this batch
 	for _, env := range envs {
+		// A client command is decided as its sender is now, by the grants committed before
+		// the batch began (m4-design §6.1), whatever admitted it on its way to the mailbox.
+		// Without a grant it is refused before the idempotency map, so a revoked user replays
+		// nothing and a re-granted one retrying the same clientCmdId is decided afresh.
+		if !env.system && env.actor.Kind != auction.ActorIntegration {
+			who, ok := a.actorFor(env.userID)
+			if !ok {
+				env.res = reply{err: ErrForbidden}
+				env.refused = true
+				continue
+			}
+			env.actor = who
+		}
 		if env.clientCmdID != "" {
 			if hit, ok := a.idem.get(env.userID, env.clientCmdID, now); ok {
 				env.res = reply{res: hit.result, err: hit.err}
@@ -766,10 +846,17 @@ fill:
 		}
 		if env.dup != nil {
 			env.res = env.dup.res
-		} else if env.clientCmdID != "" && !env.fromIdem {
-			// Errors are cached too, by design (m1-design §4.4): a retry with the same
-			// clientCmdId gets the same answer for IdemTTL; a new attempt needs a new id.
-			a.idem.put(env.userID, env.clientCmdID, idemEntry{result: env.res.res, err: env.res.err, at: now})
+		} else {
+			if env.clientCmdID != "" && !env.fromIdem && !env.refused {
+				// Errors are cached too, by design (m1-design §4.4): a retry with the same
+				// clientCmdId gets the same answer for IdemTTL; a new attempt needs a new id.
+				a.idem.put(env.userID, env.clientCmdID, idemEntry{result: env.res.res, err: env.res.err, at: now})
+			}
+			if !env.fromIdem {
+				// Refused here: no grant, or a permission the decision found missing. A
+				// replayed or duplicate answer was counted when it was decided.
+				e.m.refused(forbiddenCommand, env.res.err)
+			}
 		}
 		a.answer(env, env.res)
 		if env.metered() {

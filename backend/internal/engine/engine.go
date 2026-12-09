@@ -555,6 +555,11 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 				l.err = ErrUnavailable
 			} else {
 				e.actors[id] = l.a
+				// A grant change committed after the activation load found no actor to tell:
+				// reload before the first batch (GrantsChanged bumps the generation first).
+				if e.grantsGen(l.a.streamerID) != l.a.grantsGen {
+					l.a.grantsDirty.Store(true)
+				}
 				e.m.actorsLive.Inc()
 				go l.a.run()
 			}
