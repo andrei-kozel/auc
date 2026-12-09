@@ -1,13 +1,17 @@
 package moderators
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +19,8 @@ import (
 	"auc/backend/internal/auth"
 	"auc/backend/internal/httpapi"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/platform/httpx"
+	"auc/backend/internal/realtime"
 )
 
 var _ httpapi.ModeratorHandlers = (*Handler)(nil)
@@ -23,36 +29,74 @@ const testBase = "https://auc.example"
 
 type hfix struct {
 	*fixture
-	h   *Handler
-	mux *http.ServeMux
+	h       *Handler
+	mux     *http.ServeMux
+	handler http.Handler // mux behind RealIP, so requests can carry a client address
+	notes   *recorder
+}
+
+// recorder records the Notifier and PublishUser calls.
+type recorder struct {
+	mu        sync.Mutex
+	grants    []string
+	published []published
+}
+
+type published struct {
+	userID string
+	msg    realtime.ServerMessage
+}
+
+func (r *recorder) GrantsChanged(streamerID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.grants = append(r.grants, streamerID)
+}
+
+func (r *recorder) publish(userID string, msg realtime.ServerMessage) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.published = append(r.published, published{userID, msg})
 }
 
 func newHFixture(t *testing.T) *hfix {
 	t.Helper()
 	f := newFixture(t)
 	base, _ := url.Parse(testBase)
-	h := NewHandler(HandlerOptions{Store: f.store, PublicBaseURL: base, MaxModerators: 3})
+	notes := &recorder{}
+	h := NewHandler(HandlerOptions{
+		Store: f.store, PublicBaseURL: base, MaxModerators: 3, Notifier: notes, PublishUser: notes.publish, Now: f.now,
+		Display: func(context.Context, string) (dto.DisplayView, error) { return dto.DisplayView{}, nil },
+	})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/moderators", h.List)
 	mux.HandleFunc("PUT /api/v1/moderators/{id}", h.Update)
 	mux.HandleFunc("DELETE /api/v1/moderators/{id}", h.Remove)
 	mux.HandleFunc("POST /api/v1/moderators/invites", h.CreateInvite)
 	mux.HandleFunc("DELETE /api/v1/moderators/invites/{id}", h.RevokeInvite)
+	mux.HandleFunc("POST /api/v1/invites/preview", h.PreviewInvite)
+	mux.HandleFunc("POST /api/v1/invites/accept", h.AcceptInvite)
 	mux.HandleFunc("GET /api/v1/moderators/twitch/import", h.ImportStart)
 	mux.HandleFunc("GET /api/v1/moderating", h.Moderating)
 	mux.HandleFunc("DELETE /api/v1/moderating/{streamerId}", h.Leave)
-	return &hfix{fixture: f, h: h, mux: mux}
+	return &hfix{fixture: f, h: h, mux: mux, handler: httpx.RealIP(nil, nil, "")(mux), notes: notes}
 }
 
 // do sends a request as userID ("" = no user).
 func (f *hfix) do(userID, method, path, body string) *httptest.ResponseRecorder {
+	return f.doFrom("192.0.2.1:1234", userID, method, path, body)
+}
+
+// doFrom is do from the given peer address.
+func (f *hfix) doFrom(remote, userID, method, path, body string) *httptest.ResponseRecorder {
 	f.t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.RemoteAddr = remote
 	if userID != "" {
 		req = req.WithContext(auth.WithUser(req.Context(), auth.User{ID: userID}))
 	}
 	rec := httptest.NewRecorder()
-	f.mux.ServeHTTP(rec, req)
+	f.handler.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -223,5 +267,191 @@ func TestLaterRoutesStill501(t *testing.T) {
 	rec := f.do("", "GET", "/api/v1/moderators/twitch/import", "")
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
 		t.Fatalf("import without user = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func tokenBody(token string) string { return `{"token":"` + token + `"}` }
+
+func TestPreviewAndAccept(t *testing.T) {
+	f := newHFixture(t)
+	s := f.user("S", "1", "streamer_s")
+	b := f.user("B", "2", "")
+	inv, token := f.invite(s, auction.PresetHelper)
+
+	rec := f.do(b, "POST", "/api/v1/invites/preview", tokenBody(token))
+	wantStatus(t, rec, 200, "")
+	p := decode[dto.InvitePreview](t, rec)
+	if p.StreamerHandle != "streamer_s" || p.Preset != "helper" || p.ExpiresAt.IsZero() ||
+		!slices.Equal(p.Permissions, auction.Presets[auction.PresetHelper].Names()) {
+		t.Fatalf("preview = %+v", p)
+	}
+	if len(f.notes.grants) != 0 {
+		t.Fatal("preview notified")
+	}
+
+	rec = f.do(b, "POST", "/api/v1/invites/accept", tokenBody(token))
+	wantStatus(t, rec, 200, "")
+	m := decode[dto.Moderating](t, rec)
+	if m.StreamerID != s || m.StreamerHandle != "streamer_s" || m.Preset != "helper" || m.LiveAuction != nil {
+		t.Fatalf("moderating = %+v", m)
+	}
+	if !strings.Contains(rec.Body.String(), `"liveAuction":null`) {
+		t.Fatalf("body = %s, want liveAuction null", rec.Body.String())
+	}
+	if len(f.notes.grants) != 1 || f.notes.grants[0] != s {
+		t.Fatalf("GrantsChanged = %v, want [%s]", f.notes.grants, s)
+	}
+	if len(f.notes.published) != 1 {
+		t.Fatalf("published = %+v", f.notes.published)
+	}
+	got := f.notes.published[0]
+	want := realtime.ServerMessage{
+		Type: realtime.MsgAccess, StreamerID: s, Role: realtime.AccessRoleModerator,
+		Permissions: auction.Presets[auction.PresetHelper].Names(), Preset: "helper",
+	}
+	if got.userID != b || !reflect.DeepEqual(got.msg, want) {
+		t.Fatalf("published = %+v, want to %s %+v", got, b, want)
+	}
+
+	l := decode[dto.ModeratorList](t, f.do(s, "GET", "/api/v1/moderators", ""))
+	if len(l.Items) != 1 || l.Items[0].UserID != b || l.Items[0].Status != "active" {
+		t.Fatalf("items = %+v", l.Items)
+	}
+	if len(l.Invites) != 1 || l.Invites[0].ID != inv.ID || l.Invites[0].State != dto.InviteUsed {
+		t.Fatalf("invites = %+v", l.Invites)
+	}
+}
+
+func TestAcceptFillsLiveAndSurvivesLookupFailure(t *testing.T) {
+	f := newHFixture(t)
+	f.h.o.Live = func(context.Context, string) (*dto.AuctionSummary, error) { return &dto.AuctionSummary{ID: "A1"}, nil }
+	f.h.o.Display = func(context.Context, string) (dto.DisplayView, error) { return dto.DisplayView{}, errors.New("boom") }
+	s := f.user("S", "1", "streamer_s")
+	b := f.user("B", "2", "")
+	_, token := f.invite(s, auction.PresetHelper)
+	rec := f.do(b, "POST", "/api/v1/invites/accept", tokenBody(token))
+	wantStatus(t, rec, 200, "")
+	if m := decode[dto.Moderating](t, rec); m.LiveAuction == nil || m.LiveAuction.ID != "A1" {
+		t.Fatalf("moderating = %+v", m)
+	}
+
+	// A failing Live lookup after the commit is not an error either: the grant is in force.
+	f.h.o.Live = func(context.Context, string) (*dto.AuctionSummary, error) { return nil, errors.New("boom") }
+	c := f.user("C", "3", "")
+	_, token = f.invite(s, auction.PresetHelper)
+	rec = f.do(c, "POST", "/api/v1/invites/accept", tokenBody(token))
+	wantStatus(t, rec, 200, "")
+	if m := decode[dto.Moderating](t, rec); m.LiveAuction != nil {
+		t.Fatalf("moderating = %+v", m)
+	}
+	if len(f.notes.published) != 2 {
+		t.Fatalf("published = %+v", f.notes.published)
+	}
+}
+
+func TestPreviewMalformedTokenLooksInvalid(t *testing.T) {
+	f := newHFixture(t)
+	s := f.user("S", "1", "streamer_s")
+	b := f.user("B", "2", "")
+	revoked, revokedToken := f.invite(s, auction.PresetHelper)
+	wantStatus(t, f.do(s, "DELETE", "/api/v1/moderators/invites/"+revoked.ID, ""), 204, "")
+	_, expiredToken := f.invite(s, auction.PresetHelper)
+	f.advance(40 * 24 * time.Hour)
+
+	var first []byte
+	for name, tok := range map[string]string{
+		"empty": "", "short": "abcdefghij", "bang": strings.Repeat("!", 43),
+		"unknown": strings.Repeat("A", 43), "revoked": revokedToken, "expired": expiredToken,
+	} {
+		rec := f.do(b, "POST", "/api/v1/invites/preview", tokenBody(tok))
+		wantStatus(t, rec, 404, dto.CodeInviteInvalid)
+		if first == nil {
+			first = rec.Body.Bytes()
+		} else if !bytes.Equal(first, rec.Body.Bytes()) {
+			t.Fatalf("%s: body %s differs from %s", name, rec.Body.String(), first)
+		}
+	}
+	wantStatus(t, f.do(b, "POST", "/api/v1/invites/preview", `nope`), 400, "")
+}
+
+func TestAcceptErrors(t *testing.T) {
+	f := newHFixture(t)
+	s := f.user("S", "1", "streamer_s")
+	b := f.user("B", "2", "")
+	c := f.user("C", "3", "")
+
+	_, own := f.invite(s, auction.PresetHelper)
+	wantStatus(t, f.do(s, "POST", "/api/v1/invites/accept", tokenBody(own)), 409, dto.CodeOwnInvite)
+	wantStatus(t, f.do(s, "POST", "/api/v1/invites/preview", tokenBody(own)), 200, "")
+
+	_, t1 := f.invite(s, auction.PresetHelper)
+	wantStatus(t, f.do(b, "POST", "/api/v1/invites/accept", tokenBody(t1)), 200, "")
+	_, t2 := f.invite(s, auction.PresetHelper)
+	wantStatus(t, f.do(b, "POST", "/api/v1/invites/accept", tokenBody(t2)), 409, dto.CodeAlreadyModerator)
+
+	f.h.o.MaxModerators = 1
+	rec := f.do(c, "POST", "/api/v1/invites/accept", tokenBody(t2))
+	wantStatus(t, rec, 409, dto.CodeLimit)
+	if got := decode[dto.ErrorBody](t, rec).Limit; got != dto.LimitModerators {
+		t.Fatalf("limit = %q", got)
+	}
+	// Only the one successful accept notified.
+	if len(f.notes.grants) != 1 || len(f.notes.published) != 1 {
+		t.Fatalf("refused accepts notified: %v %+v", f.notes.grants, f.notes.published)
+	}
+}
+
+func TestAcceptTwiceIsNot500(t *testing.T) {
+	f := newHFixture(t)
+	s := f.user("S", "1", "streamer_s")
+	b := f.user("B", "2", "")
+	c := f.user("C", "3", "")
+	_, token := f.invite(s, auction.PresetHelper)
+	wantStatus(t, f.do(b, "POST", "/api/v1/invites/accept", tokenBody(token)), 200, "")
+	wantStatus(t, f.do(b, "POST", "/api/v1/invites/accept", tokenBody(token)), 404, dto.CodeInviteInvalid)
+	wantStatus(t, f.do(c, "POST", "/api/v1/invites/accept", tokenBody(token)), 404, dto.CodeInviteInvalid)
+}
+
+func TestInviteRoutesRateLimited(t *testing.T) {
+	f := newHFixture(t)
+	b := f.user("B", "2", "")
+	c := f.user("C", "3", "")
+	d := f.user("D", "4", "")
+	body := tokenBody(strings.Repeat("A", 43))
+	const ipA, ipB, ipC = "198.51.100.1:1", "198.51.100.2:1", "198.51.100.3:1"
+	for i := 0; i < 10; i++ {
+		wantStatus(t, f.doFrom(ipA, b, "POST", "/api/v1/invites/preview", body), 404, dto.CodeInviteInvalid)
+	}
+	rec := f.doFrom(ipA, b, "POST", "/api/v1/invites/preview", body)
+	wantStatus(t, rec, 429, dto.CodeRateLimited)
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("no Retry-After")
+	}
+	// Accept shares the budget.
+	wantStatus(t, f.doFrom(ipA, b, "POST", "/api/v1/invites/accept", body), 429, dto.CodeRateLimited)
+	// Another user on the same address: the IP bucket is empty.
+	wantStatus(t, f.doFrom(ipA, c, "POST", "/api/v1/invites/preview", body), 429, dto.CodeRateLimited)
+	// The same user from a new address: the user bucket is empty.
+	wantStatus(t, f.doFrom(ipB, b, "POST", "/api/v1/invites/preview", body), 429, dto.CodeRateLimited)
+	// A new user on a new address is fine.
+	wantStatus(t, f.doFrom(ipC, d, "POST", "/api/v1/invites/preview", body), 404, dto.CodeInviteInvalid)
+}
+
+func TestInviteResponsesNoStore(t *testing.T) {
+	f := newHFixture(t)
+	s := f.user("S", "1", "streamer_s")
+	b := f.user("B", "2", "")
+	_, token := f.invite(s, auction.PresetHelper)
+	for _, path := range []string{"preview", "accept"} {
+		rec := f.do(b, "POST", "/api/v1/invites/"+path, tokenBody(token))
+		wantStatus(t, rec, 200, "")
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("%s: Cache-Control = %q", path, got)
+		}
+	}
+	rec := f.do(b, "POST", "/api/v1/invites/preview", tokenBody(token))
+	wantStatus(t, rec, 404, dto.CodeInviteInvalid)
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("error response: Cache-Control = %q", got)
 	}
 }

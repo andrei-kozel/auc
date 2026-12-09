@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
+	"strconv"
+	"sync"
 	"time"
 
 	"auc/backend/internal/auction"
@@ -44,6 +47,8 @@ type HandlerOptions struct {
 // httpapi.ModeratorHandlers.
 type Handler struct {
 	o HandlerOptions
+	// Preview and accept share one budget (security.md: 10 per minute per IP and per user).
+	inviteIP, inviteUser *httpx.KeyLimiter
 }
 
 // NewHandler returns a Handler; zero optional fields get defaults.
@@ -57,11 +62,108 @@ func NewHandler(o HandlerOptions) *Handler {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Handler{o: o}
+	if o.PublishUser == nil { // nil Live and Display are handled where they are used
+		o.PublishUser = func(string, realtime.ServerMessage) {}
+	}
+	return &Handler{
+		o:        o,
+		inviteIP: httpx.NewKeyLimiter(6*time.Second, 10), inviteUser: httpx.NewKeyLimiter(6*time.Second, 10),
+	}
 }
 
 // Run runs the handler's background work until ctx ends.
-func (h *Handler) Run(ctx context.Context) {}
+func (h *Handler) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	for _, l := range []*httpx.KeyLimiter{h.inviteIP, h.inviteUser} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			l.Run(ctx)
+		}()
+	}
+	wg.Wait()
+}
+
+// inviteLimited answers 429 when the client address or the user has no token left in the
+// shared preview/accept budget; both must allow.
+func (h *Handler) inviteLimited(w http.ResponseWriter, r *http.Request, userID string) bool {
+	now := h.o.Now()
+	ok1, wait1 := h.inviteIP.Allow(httpx.ClientIP(r.Context()).String(), now)
+	ok2, wait2 := h.inviteUser.Allow(userID, now)
+	if ok1 && ok2 {
+		return false
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(max(wait1, wait2).Seconds())))))
+	httpx.WriteError(w, http.StatusTooManyRequests, dto.CodeRateLimited, "too many requests")
+	return true
+}
+
+// inviteToken limits, then reads the token of a preview or accept request; false = answered.
+func (h *Handler) inviteToken(w http.ResponseWriter, r *http.Request) (auth.User, string, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	u, ok := h.user(w, r)
+	if !ok || h.inviteLimited(w, r, u.ID) {
+		return u, "", false
+	}
+	var req dto.InviteToken
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteDecodeError(w, err)
+		return u, "", false
+	}
+	return u, req.Token, true
+}
+
+// PreviewInvite handles POST /api/v1/invites/preview {token} → dto.InvitePreview. Every
+// token that is not an open invite looks the same: 404 invite_invalid (m4-design §2.2).
+func (h *Handler) PreviewInvite(w http.ResponseWriter, r *http.Request) {
+	_, token, ok := h.inviteToken(w, r)
+	if !ok {
+		return
+	}
+	p, err := h.o.Store.PreviewInvite(r.Context(), token)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, toPreview(p))
+}
+
+// AcceptInvite handles POST /api/v1/invites/accept {token} → dto.Moderating. After the
+// commit the engine is told the grants changed and the user's connections get an access
+// message (m4-design §6.2); a failing lookup of the live auction or the display settings is
+// logged and answered with what is known, as the grant is already in force.
+func (h *Handler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
+	u, token, ok := h.inviteToken(w, r)
+	if !ok {
+		return
+	}
+	m, err := h.o.Store.AcceptInvite(r.Context(), token, u.ID, h.o.MaxModerators)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.o.Notifier.GrantsChanged(m.StreamerID)
+	h.o.PublishUser(u.ID, realtime.ServerMessage{
+		Type: realtime.MsgAccess, StreamerID: m.StreamerID, Role: realtime.AccessRoleModerator,
+		Permissions: m.Permissions.Names(), Preset: string(m.Preset),
+	})
+	out := toModerating(m)
+	if h.o.Live != nil {
+		if live, err := h.o.Live(r.Context(), m.StreamerID); err != nil {
+			h.o.Logger.ErrorContext(r.Context(), "moderators: live auction after accept", "err", err, "request_id", httpx.RequestID(r.Context()))
+		} else {
+			out.LiveAuction = live
+		}
+	}
+	if h.o.Display != nil {
+		if display, err := h.o.Display(r.Context(), m.StreamerID); err != nil {
+			h.o.Logger.ErrorContext(r.Context(), "moderators: display after accept", "err", err, "request_id", httpx.RequestID(r.Context()))
+		} else {
+			out.Display = display
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
 
 func (h *Handler) user(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
 	u, ok := auth.UserFrom(r.Context())
@@ -196,7 +298,5 @@ func (h *Handler) ImportStart(w http.ResponseWriter, r *http.Request) { notImple
 func (h *Handler) ImportCallback(w http.ResponseWriter, r *http.Request) {
 	notImplementedNavigation(w, r)
 }
-func (h *Handler) PreviewInvite(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
-func (h *Handler) AcceptInvite(w http.ResponseWriter, r *http.Request)  { notImplemented(w, r) }
-func (h *Handler) Moderating(w http.ResponseWriter, r *http.Request)    { notImplemented(w, r) }
-func (h *Handler) Leave(w http.ResponseWriter, r *http.Request)         { notImplemented(w, r) }
+func (h *Handler) Moderating(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
+func (h *Handler) Leave(w http.ResponseWriter, r *http.Request)      { notImplemented(w, r) }

@@ -17,6 +17,15 @@ func toInvite(i Invite) dto.Invite {
 	}
 }
 
+// toModerating converts a grant to the moderator's view of it; the live auction and display
+// settings are filled in by the caller.
+func toModerating(m Moderating) dto.Moderating {
+	return dto.Moderating{
+		StreamerID: m.StreamerID, StreamerHandle: m.StreamerHandle, StreamerName: m.StreamerName,
+		Preset: string(m.Preset), Permissions: m.Permissions.Names(),
+	}
+}
+
 func toPreview(p InvitePreview) dto.InvitePreview {
 	return dto.InvitePreview{
 		StreamerHandle: p.StreamerHandle, StreamerName: p.StreamerName, Preset: string(p.Preset),
