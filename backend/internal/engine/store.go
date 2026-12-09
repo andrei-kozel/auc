@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -225,14 +226,36 @@ func (s *store) events(ctx context.Context, id string, afterSeq, upTo int64) ([]
 
 // eachEvent streams the events with afterSeq < seq ≤ upTo (upTo 0 = no upper bound) in
 // order, without holding them all in memory. Callers whose fn queries the database must use
-// eachEventPaged so the row cursor does not hold a second pool connection.
+// eachEventPaged so the row cursor does not hold a second pool connection. When ctx carries
+// a deadline longer than the pool's default 5 s statement_timeout (such as rollback
+// preparation or activation of a large auction), a read-only transaction sets a local
+// statement_timeout matching ctx's remaining budget so PostgreSQL does not cancel the scan
+// prematurely.
 func (s *store) eachEvent(ctx context.Context, id string, afterSeq, upTo int64, fn func(storedEvent) error) error {
 	if upTo <= 0 {
 		upTo = 1<<63 - 1
 	}
-	rows, err := s.pool.Query(ctx, `
+	const q = `
 		SELECT data, COALESCE(client_cmd_id, ''), COALESCE(client_user_id::text, '') FROM auction_events
-		 WHERE auction_id = $1 AND seq > $2 AND seq <= $3 ORDER BY seq`, id, afterSeq, upTo)
+		 WHERE auction_id = $1 AND seq > $2 AND seq <= $3 ORDER BY seq`
+	var rows pgx.Rows
+	var err error
+	if deadline, ok := ctx.Deadline(); ok {
+		if rem := time.Until(deadline); rem > 5*time.Second {
+			tx, terr := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+			if terr != nil {
+				return fmt.Errorf("engine: load events: %w", terr)
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+			if _, serr := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, strconv.FormatInt(rem.Milliseconds(), 10)); serr != nil {
+				return fmt.Errorf("engine: load events: %w", serr)
+			}
+			rows, err = tx.Query(ctx, q, id, afterSeq, upTo)
+		}
+	}
+	if rows == nil && err == nil {
+		rows, err = s.pool.Query(ctx, q, id, afterSeq, upTo)
+	}
 	if err != nil {
 		return fmt.Errorf("engine: load events: %w", err)
 	}
