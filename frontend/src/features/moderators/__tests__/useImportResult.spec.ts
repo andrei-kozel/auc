@@ -1,0 +1,119 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { defineComponent } from 'vue'
+import { useToast } from '@/shared/ui'
+import { json, lastOf, mockApi } from '@/__tests__/fetchMock'
+import { mountView } from '@/__tests__/mountView'
+import { disposeStores } from '@/__tests__/pinia'
+import type { Me } from '@/shared/api/generated/dto'
+import type { Locale } from '@/shared/i18n'
+import { useModeratorsStore } from '../store'
+import { useImportResult } from '../useImportResult'
+
+const me: Me = {
+  user: { id: 'u-1', displayName: 'Carlic', role: 'user' },
+  streamer: { handle: 'carlic_live' },
+}
+
+/** What App.vue does, without the rest of the app. */
+const Host = defineComponent({
+  setup() {
+    useImportResult()
+    return {}
+  },
+  template: '<div />',
+})
+
+afterEach(() => {
+  disposeStores()
+  vi.unstubAllGlobals()
+  useToast().clearAll()
+})
+
+async function visit(path: string, locale?: Locale) {
+  const result = await mountView(Host, path, { me, locale })
+  await flushPromises()
+  return result
+}
+
+const last = () => lastOf(useToast().toasts)
+
+describe('Twitch moderator import result', () => {
+  it('names the three numbers and leaves the address, keeping the hash', async () => {
+    mockApi({})
+    const { router } = await visit('/settings?imported=2&pending=3&skipped=1#moderators')
+    expect(last()).toMatchObject({
+      message: '2 added, 3 will join when they first log in, 1 already on your team.',
+      tone: 'success',
+    })
+    expect(router.currentRoute.value.fullPath).toBe('/settings#moderators')
+  })
+
+  it('omits the zero parts', async () => {
+    mockApi({})
+    await visit('/settings?imported=0&pending=4&skipped=0')
+    expect(last()?.message).toBe('4 will join when they first log in.')
+  })
+
+  it('all zero is neutral', async () => {
+    mockApi({})
+    await visit('/settings?imported=0&pending=0&skipped=0')
+    expect(last()).toMatchObject({ message: 'No new moderators to import.', tone: 'neutral' })
+  })
+
+  it('truncated and gone add their notes', async () => {
+    mockApi({})
+    await visit('/settings?imported=1&pending=0&skipped=0&truncated=1&gone=2')
+    expect(last()?.message).toBe(
+      '1 added. Only the first 1,000 were imported. 2 are no longer moderators on Twitch; they were kept.',
+    )
+  })
+
+  it.each([
+    ['cancelled', 'Import cancelled. Nothing was changed.'],
+    ['wrong_account', 'Log in to Twitch with your channel’s account and try again.'],
+    ['missing_scopes', 'Allow access to your channel’s moderator list on Twitch and try again.'],
+    ['twitch_unavailable', 'Twitch is not available right now. Try again later.'],
+    ['expired', 'The import took too long. Start it again.'],
+    ['failed', 'Could not import moderators. Try again.'],
+    ['rate_limited', 'Too many attempts. Try again in a minute.'],
+    ['handle_required', 'Set your channel handle first.'],
+    ['nonsense', 'Could not import moderators. Try again.'],
+  ])('error %s', async (code, message) => {
+    mockApi({})
+    const { router } = await visit(`/settings?import_error=${code}&x=1#moderators`)
+    expect(last()).toMatchObject({ message, tone: 'danger' })
+    expect(router.currentRoute.value.fullPath).toBe('/settings?x=1#moderators')
+  })
+
+  it('reloads the moderators when they were already loaded', async () => {
+    const { requests } = mockApi({
+      'GET /api/v1/moderators': () => json(200, { limit: 2, items: [], invites: [] }),
+    })
+    const { router } = await visit('/settings')
+    const store = useModeratorsStore()
+    await store.load()
+    requests.length = 0
+    await router.push('/settings?imported=1&pending=0&skipped=0')
+    await flushPromises()
+    expect(requests.map((r) => r.url)).toEqual(['/api/v1/moderators'])
+  })
+
+  it('does not load the moderators when the page never did', async () => {
+    const { requests } = mockApi({})
+    await visit('/settings?imported=1&pending=0&skipped=0')
+    expect(requests).toHaveLength(0)
+  })
+
+  it('speaks Russian', async () => {
+    mockApi({})
+    await visit('/settings?imported=2&pending=3&skipped=1', 'ru')
+    expect(last()?.message).toBe(
+      '2 добавлено, 3 присоединятся при первом входе, 1 уже в вашей команде.',
+    )
+    await visit('/settings?import_error=wrong_account', 'ru')
+    expect(last()?.message).toBe(
+      'Войдите в Twitch под аккаунтом вашего канала и попробуйте ещё раз.',
+    )
+  })
+})

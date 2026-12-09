@@ -16,6 +16,14 @@ const moderatorsPath = '/api/v1/moderators'
 const invitesPath = '/api/v1/invites'
 const moderatingPath = '/api/v1/moderating'
 
+/**
+ * Where "Import from Twitch" goes: a top-level navigation (not fetch), since it ends on Twitch's
+ * consent page and comes back with a redirect carrying the result.
+ */
+export function moderatorImportUrl(returnTo = '/settings#moderators'): string {
+  return `${moderatorsPath}/twitch/import?returnTo=${encodeURIComponent(returnTo)}`
+}
+
 export function listModerators(): Promise<ModeratorList> {
   return api.get<ModeratorList>(moderatorsPath)
 }
