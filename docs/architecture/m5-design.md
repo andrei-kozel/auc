@@ -1357,6 +1357,30 @@ Where this document was open, PR 1 chose:
   created by an older `setup.sh` would otherwise stop starting). A QA run with `free` on
   staging must change the deploy step as well.
 
+**As built (M5 PR 3, plans).** `internal/billing/plan`: `Compute`, `Service` (`For`, `ForMany`,
+`Invalidate`) and the override store (`Overrides`, `CreateOverride`, `RevokeOverride`, each
+taking the pool or a transaction so the admin writes its audit row in the same one). Choices:
+
+- `Input` gains `MaxModerators` (from `MAX_MODERATORS`), so `Compute` fills
+  `Entitlements.MaxModerators` without a second source; an unknown or empty default is `free`.
+- "Newest" is the latest `created_at`, ties by the higher id (UUIDv7, so insertion order).
+- The service caches each user's **active override rows** for 30 s and computes at read
+  time, so a trial ends at its `expires_at` exactly, not up to 30 s late; `Invalidate` drops
+  the user on this instance, other instances follow within 30 s.
+- Validation: reason 1–500 runes; `expiresAt` must be in the future; a **trial is always of
+  `pro` and always has an `expiresAt`** (a `free` trial or an open trial means nothing; a
+  `grant` may be either plan and open-ended). Overrides start at the time of the request
+  (`starts_at` is not part of the request).
+- `app.go` builds one `plan.Service` from `PLAN_DEFAULT` for the dashboard (A, PR 9) and the
+  admin area (PR 11).
+
+**As built (M5 PR 4, retention).** `privacy.retention` (`internal/privacy/retention.go`) runs
+the four rules of §8.4 in that order, each as its own statement over at most 5,000 rows,
+repeated until a batch is short; the privacy-request redaction is batched the same way. The
+gauge `auc_retention_last_success_timestamp_seconds` is set only when every rule succeeded;
+`auc_retention_deleted_total{kind}` uses `bid_messages`, `reports`, `privacy_requests`
+(rows redacted, not deleted) and `admin_audit`. It is registered in every worker process.
+
 **As built (M5 PR 6).** Where this document was open, PR 6 chose:
 
 - *Packages:* `internal/cdn` (`Queue`, `QueueStreamer`, `StreamerTag`, the `cdn.purge` job,
@@ -1453,6 +1477,167 @@ read-model rows, `PublicSettings` and the text filter), handlers in
   target itself is unchanged, and the plan check is as strict on CI. Faster formulations
   were tried on the full fixture (`count(DISTINCT)` 285 ms, `GROUP BY lot_key, pid` 116 ms,
   per-key arrays 132 ms, against 90 ms for the current `DISTINCT`); none is faster.
+
+**As built (M5 PR 10, intake).** `privacy.Intake` (`internal/privacy/intake.go`) serves
+`POST /api/v1/reports` and both privacy request routes; `privacy.Turnstile` verifies tokens.
+Choices:
+
+- *Order of checks:* body and fields (400) → `verifyTwitch` without a session (401) → per-IP
+  limit (429) → global ceiling (503 `busy`) → Turnstile (400 `turnstile_failed`, 503 when
+  Cloudflare or our secret fails) → handle (404, reports only) → insert. A limited request
+  never reaches Cloudflare; a failed Turnstile still spends the IP's token.
+- *Limits* are token buckets in memory keyed by the client's /32 or /64 (never stored or
+  logged): reports 5/h per IP and 300/h overall; privacy requests 3/day per IP and 50/h
+  overall; **status checks 30 per 10 min per IP** (not in §8.1; the token makes guessing
+  hopeless anyway). They are per instance until Stage 2 (ADR-0006).
+- *Turnstile:* `remoteip` is not sent. `invalid-input-secret`, `missing-input-secret`,
+  `internal-error`, a non-200 or an unreachable endpoint → 503 (our problem, not the
+  visitor's). Tokens longer than 2,048 bytes fail without a call. Tests use a fake siteverify
+  with the semantics of Cloudflare's test keys; the real service is never called.
+- *Reports:* `handle` is normalised like a claimed handle (`@`, case); `auctionId` is required
+  for `auction` and `lot`, `lotNumber` for `lot`, `targetText` (trimmed) for `nickname`; an
+  `auctionId` is stored as given, unchecked (a check would reveal hidden auctions). `locale`
+  empty → `en`. Text fields reject control characters (newlines and tabs allowed in `message`).
+- *Privacy requests:* handles are stored as typed minus a leading `@`, nicknames as typed;
+  both lists are trimmed and de-duplicated case-insensitively. `verifyTwitch` with a session
+  whose user has no Twitch login → 400 `invalid`. The status token is 32 random bytes;
+  `status_token_hash` is the SHA-256 of those bytes. An unknown id and a wrong token answer
+  the same body after the same work.
+
+**As built (M5 PR 11, admin core).** `internal/admin` (handlers), `internal/admin/audit`
+(the audit writer, importable by `auth` for the CLI), `auth/admin.go` (admin sessions, login,
+`SetAdmin`), `auth/cfaccess.go`. Choices:
+
+- *Admin sessions* are not cached (every admin request reads its row), so a role revoke, a
+  block or a logout applies at once; the lookup requires `kind = 'admin'`, `role = 'admin'`
+  and `blocked_at IS NULL`. The app lookup now requires `kind = 'app'`. The admin cookie is
+  `SameSite=Strict` (the login state cookie stays `Lax` for the redirect back from Twitch);
+  a consequence is that the callback cannot see (and end) a previous admin session in the
+  same browser, which then expires within its 8 hours.
+- *Login errors* land on the admin SPA as `/?error=` with `not_admin` (unknown account, not
+  an admin, blocked), `login_failed`, `login_cancelled`, `login_expired`, `login_unavailable`.
+- *Cloudflare Access* (`Cf-Access-Jwt-Assertion`, RS256, issuer `https://{team}`, `aud`) wraps
+  the admin session middleware, so it covers every `/admin/api` route including login; a
+  missing or invalid token → 403 `forbidden`. Keys come from go-oidc's remote key set, which
+  caches them and refetches when a token names an unknown key (rotation) rather than every
+  hour.
+- *`api admin grant|revoke`* write their `admin_audit` row (summary `{before, after, actor:
+  "cli"}`) in the same transaction as the role change; revoke also deletes the user's admin
+  sessions (app sessions stay).
+- *User lookup* (`q`, 1–100 runes): user uuid; handle exact or prefix (≥ 3 handle
+  characters, `_` literal); Twitch user id; Twitch display name (case-insensitive exact).
+  ≤ 20 rows, exact handle first. Audited as `user.search` with the matched ids in `target_id`
+  (comma-separated) and `{results: n}`; the query itself is not stored (it may be a name).
+- *Reads of personal data* (`user.search`, `user.view`) run in a transaction that writes the
+  audit row; if the audit write fails the response is 500 and nothing is shown.
+- *Plan overrides:* 201 with the `PlanOverride`; summary `{overrideId, kind, plan,
+  expiresAt, before, after}` (`before`/`after` = `{plan, source, until}`); revoking a revoked
+  override → 409 `conflict`. Later handlers (blocking, reports, audit, privacy) answer 501
+  until steps 16 and 17.
+- *`auth.Handler.PublicStreamer`* (unrouted since PR 6) is deleted with `Store.PublicStreamer`
+  and `publicCache`; its canonical-spelling and reserved-handle tests moved to `httpapi`
+  (`TestPublicProfileRefusesWithoutQuery`, against `PublicResolve.Profile`).
+
+**As built (M5 PR 16, blocking, reports, audit viewer).** Choices:
+
+- *Engine calls* go through `admin.Engine` (`Block(ctx, streamerID) error`, `Unblock(streamerID)`,
+  the signatures of A's `engine/public.go` stubs). Until **PR 15** `app.go` passes a no-op
+  (`noEngineBlock`): sessions, sockets, listening and the public pages react at once, but a
+  running actor keeps its auction until it stops on its own. **PR 16 must not be released
+  without PR 15;** once both are merged `app.go` passes `eng`.
+- *Block* (re-login): 409 `conflict` when already blocked or when the admin blocks their own
+  account. The transaction deletes **every** session of the user (app and admin), sets
+  `listening = false`, queues `s:{handle}`; after commit: `Sessions.ForgetUser`, `hub.CloseUser`
+  (4401), `engine.Block`, and `integrations.SetListening(false)` (its own transaction with the
+  apply job, status `active` → `paused`) when the streamer has a connection. A blocked
+  non-streamer gets only the session part. *Unblock* (re-login): 409 when not blocked; queues
+  the purge, calls `engine.Unblock`; listening stays off. The app login callback refuses a
+  blocked user with `/login?error=blocked` (the frontend's login page needs that message, C).
+- *Purge* rows are queued with B's `cdn.QueueStreamer` (PR 6) in the block, unblock and
+  resolve transactions.
+- *Reports queue:* open groups oldest first (a queue), closed groups by their newest report
+  first; 50 groups per page, cursor = base64url `unixnanos|key`; `key` = md5 of the group's
+  columns. `report.list` is audited once per page.
+- *Report detail:* one audit row per call: `report.view`, or `report.reveal` (instead of
+  both) when `?reveal=1`.
+- *Resolve:* 1–200 ids, all open (404 unknown, 409 when any is closed); `hide_lot_name`,
+  `hide_nickname` and `block_streamer` need reports of one streamer, `hide_lot_name` of one
+  auction and lot number (400 otherwise). The lot id is looked up in `history_lots` (ended),
+  else in the latest snapshot of the auction (live; a lot added after it is not found → 400),
+  and the auction must be the streamer's (a report's `auctionId` is unchecked input). An
+  existing streamer redaction is taken over (`by_admin = true`). `block_streamer` needs a
+  fresh login and blocks like *Block* (already blocked → the reports still close). One
+  `report.resolve` row per call (target ids comma-joined; summary `{action, streamerId,
+  auctionId?, lotNumber?, participantId?, blocked?}`); `dismiss` → status `dismissed`, every
+  other action → `actioned`.
+- *Audit viewer:* newest first by id, 100 per page, cursor = last id; filters exact; each
+  page read writes one `audit.view` row with the filters.
+
+**As built (M5 PR 17, erasure, access export, candidates).** Choices:
+
+- *Engine call:* the job tells running actors through `privacy.ErasureNotifier`
+  (`ParticipantsErased(ctx, streamerID, ids)`, A's stub signature), once per streamer per
+  committed batch. Until **PR 15** `app.go` passes a no-op (`noEngineErase`): the database is
+  erased, but a running actor shows the old names until it restarts. **PR 17 must not be
+  released without PR 15;** once both are merged `app.go` passes the engine. The erasure e2e
+  (`internal/app/erasure_e2e_test.go`) checks the ended auction, totals, `/verify`, the tables
+  and the nickname scan; the live-board assertion belongs to PR 15.
+- *Candidates* (`GET /participants`, the request detail): a verified Twitch id matches the
+  `twitch` identity at every streamer **and** the account's own manual identity
+  (`user:<userId>` of the user with that Twitch login); handles × nicknames match exactly,
+  case ignored. Bid counts, first and last from `history_bids` (ended auctions only). More
+  than 200 matches are cut at 200. `participant.search` rows carry the matched ids and
+  `{by, results}`, never the nickname.
+- *Queue:* no status = `open`, `running`, `failed`, oldest first; one status alone the same,
+  except `done` and `rejected`, newest closed first; 50 per page, cursor base64url
+  `unixnanos|id`. Each page or detail read is one `privacy.view` row (list: ids comma-joined).
+  The detail has no candidates after the 30-day redaction.
+- *Execute* (re-login): erasure requests in `open` or `failed` only (409 otherwise, 409 for an
+  access request); 1–200 participant ids that exist (400 otherwise). Sets `running`, `scope`,
+  `decided_by`, `decision_reason` and inserts `privacy.erase` in the same transaction; 202.
+  The job (`QueueDefault`, 5 attempts) runs batches of 200 as §8.2, marks `done`, and marks
+  `failed` after the last attempt; a request not `running` is skipped. `erasure_log.executed_by`
+  is `decided_by`.
+- *Deviation from V7:* the job also sets `reports.target_text` to "Anonymous" for `nickname`
+  reports at the erased participants' streamers whose text equals the old nickname (case
+  ignored). Without it the nickname scan (§12.2) fails for 12 months after such a report
+  closes. Report messages (free text) are not searched.
+- *Reject:* `open` or `failed` → `rejected`, `closed_at`, `decided_by`, reason; 204.
+- *Export* (re-login): access requests only; the admin chooses the participants
+  (`?participantIds=a,b`, 1–200, from the candidates); `open` or `done` (re-download). Ended
+  bids from `history_bids` (lot name from `history_lots`), live bids from `engine.Current` +
+  `engine.State` as the streamer (lots and pending; text key = split group or bid id),
+  messages from `bid_texts`. The first export sets `done`, `closed_at`, `scope`, `decided_by`.
+  Sent with `Content-Disposition: attachment`. One `privacy.export` row per download with
+  counts only.
+
+**As built (M5 PR 18, admin SPA).** Choices:
+
+- `frontend/admin.html` + `src/admin/` (own router, one Pinia store `admin` with `/me`, own
+  `fetch` wrapper `src/admin/api.ts`). It imports `@/shared/ui` and the generated DTOs only; a
+  unit test fails on any other `@/` import. English only (internal tool; no `admin.*`
+  messages in the app's i18n, so the app bundle does not carry them).
+- `vite.config.ts`: `build.rolldownOptions.input` (`main` = `index.html`, `admin` =
+  `admin.html`; Vite 8's name for `rollupOptions`). C's frontend PR adds `build.manifest` and
+  `build.rolldownOptions.output` (the `public` chunk group) in the same place; whichever lands
+  second merges the two into one `build` block (`manifest`, `rolldownOptions: {input,
+  output}`). Also a dev-only middleware that
+  rewrites HTML page loads on `admin.*` hosts to `/admin.html`, `server.allowedHosts:
+  ['admin.localhost']`, and one more dev proxy entry, `/admin/api` → the backend with
+  `changeOrigin: false` (the backend matches `Host` against `ADMIN_BASE_URL`; without it the
+  SPA cannot reach the API in dev). Dev: `ADMIN_BASE_URL=http://admin.localhost:5173`, open
+  `http://admin.localhost:5173/`.
+- Re-login: before block, unblock, erasure execute, access export and `block_streamer` the
+  SPA compares the login's age (from `/me` plus time since) with 540 s and, when older, sends
+  the admin through `/admin/api/auth/login?returnTo=<current page>` before asking for the
+  reason; any `reauth_required` answer does the same. The action is not replayed: the admin
+  repeats it on the same page.
+- Every write asks for a reason in a dialog (1–500 characters). Report messages stay
+  collapsed until "Reveal (audited)". Privacy candidates: a verified Twitch identity starts
+  checked, free-text matches unchecked (PD5-15); more participants can be added from the
+  lookup. The access export downloads as `privacy-export-<id>.json`.
+- `deploy/staging/Caddyfile` has the admin host as a commented block (and the note to refuse
+  `/admin.html` on the app host once it is enabled).
 
 **As built (M5 PR 19).** M5-11 automation (§10.1):
 

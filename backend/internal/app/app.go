@@ -20,8 +20,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"auc/backend/internal/admin"
 	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
+	"auc/backend/internal/billing/plan"
 	"auc/backend/internal/cdn"
 	"auc/backend/internal/config"
 	"auc/backend/internal/dashboard"
@@ -38,6 +40,7 @@ import (
 	"auc/backend/internal/platform/db"
 	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/platform/obs"
+	"auc/backend/internal/privacy"
 	"auc/backend/internal/publicpage"
 	"auc/backend/internal/realtime"
 	"auc/backend/internal/saves"
@@ -67,7 +70,9 @@ type App struct {
 	integrations *integrations.Service
 	moderators   *moderators.Store
 	// pages resolves public handles; the projection drops its entries (local purge hook).
-	pages  *publicpage.Resolver
+	pages *publicpage.Resolver
+	// plans answers entitlements (m5-design §5.4): PLAN_DEFAULT and admin overrides.
+	plans  *plan.Service
 	ingest *ingest.Service
 	// startWorker starts the worker (worker.Start); a seam for tests.
 	startWorker func(context.Context) error
@@ -138,6 +143,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 
 	a.moderators = moderators.NewStore(pool, moderators.Options{InviteTTL: cfg.InviteTTL})
 	a.pages = publicpage.NewResolver(pool)
+	a.plans = plan.NewService(pool, plan.Options{Default: plan.Plan(cfg.PlanDefault), MaxModerators: cfg.MaxModerators})
 
 	// The River client exists before the API: handlers insert jobs in their own transactions
 	// (the webhook's inbox insert, m3-design §6.3). Workers start only in Serve, after the
@@ -145,14 +151,29 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	if cfg.Has(config.RoleWorker) {
 		purge := a.cdnPurgeJob()
 		projector := a.historyProjector()
+		retention := privacy.NewRetentionMetrics()
+		a.metrics.Registry.MustRegister(retention.Collectors()...)
 		w, err := jobs.NewWorkerClient(jobs.Deps{Pool: pool, Logger: logger, AuthStore: authStore,
 			WheelStore: wheel.NewStore(pool, wheel.Options{}),
 			// Inbox delivery needs the engine, which only the api role builds.
 			Inbox: cfg.Has(config.RoleAPI),
 			Register: []func(*river.Workers){a.ingest.AddWorkers, a.integrations.AddWorkers,
-				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }, purge.AddWorkers, projector.AddWorkers},
+				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }, purge.AddWorkers, projector.AddWorkers,
+				func(w *river.Workers) { privacy.AddRetentionWorker(w, pool, retention, logger) },
+				func(w *river.Workers) {
+					var exporter privacy.ErasureExporter
+					if cfg.ErasureLogPath != "" {
+						exporter = privacy.NewFileErasureExporter(cfg.ErasureLogPath)
+					} else if cfg.IsProd() {
+						logger.Warn("ERASURE_LOG_PATH is not set: completed erasures will not be exported outside PostgreSQL for restore replay")
+					}
+					// engine.ParticipantsErased arrives with M5 PR 15 (engineer A): pass the engine then.
+					privacy.AddEraseWorker(w, privacy.NewEraser(privacy.EraserOptions{
+						Pool: pool, Logger: logger, Notify: noEngineErase{}, Exporter: exporter,
+					}))
+				}},
 			Periodic: slices.Concat(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs(), moderators.PeriodicJobs(),
-				cdn.PeriodicJobs(), history.PeriodicJobs()),
+				cdn.PeriodicJobs(), history.PeriodicJobs(), privacy.PeriodicJobs()),
 		})
 		if err != nil {
 			a.closeAll()
@@ -385,6 +406,21 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	pageStore := publicpage.NewStore(a.pool, newID)
 	pageHandler := &publicpage.Handler{Logger: a.logger, Store: pageStore, Resolver: pages}
 
+	// Report form and privacy request intake (m5-design §6.1, §8.1); without a Turnstile
+	// secret (prod not configured) both answer 503.
+	intake := privacy.NewIntake(privacy.IntakeOptions{
+		Pool: a.pool, Logger: a.logger, Turnstile: privacy.NewTurnstile(cfg.TurnstileSecret, "", nil),
+	})
+	intake.Run(bgCtx)
+
+	adminHandlers, adminAuth := a.buildAdmin(bgCtx, store, keyring, eng, admin.BlockEffects{
+		// The engine's Block/Unblock arrive with M5 PR 15 (engineer A): pass eng then.
+		Engine:     noEngineBlock{},
+		Listening:  a.integrations,
+		ForgetUser: sessions.ForgetUser,
+		CloseUser:  func(userID string) { hub.CloseUser(userID, realtime.CloseUnauthorized, "blocked") },
+	})
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Logger: a.logger, Config: cfg, Pool: a.pool, Auth: authHandler, Sessions: sessions,
 		WS: hub, Metrics: a.metrics, Draining: a.draining.Load,
@@ -397,6 +433,8 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		// Dashboard (m5-design §5): PLAN_DEFAULT until internal/billing/plan is wired here.
 		Dashboard:  dashboard.NewHandler(dashboard.Options{Pool: a.pool, Plans: dashboard.DefaultPlan(cfg.PlanDefault), Logger: a.logger}),
 		PublicLive: httpapi.NewPublicLive(a.logger, pages, eng),
+		Reports:    intake, Privacy: intake,
+		Admin: adminHandlers, AdminAuth: adminAuth,
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {
@@ -405,6 +443,47 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	}
 	return nil
 }
+
+// buildAdmin builds the admin API and its session middleware (m5-design §7.2) when
+// ADMIN_BASE_URL is set; otherwise both are nil (the router mounts nothing). The admin login
+// uses the same Twitch app with the admin host's redirect URL.
+func (a *App) buildAdmin(bgCtx context.Context, store *auth.Store, keyring *crypto.Keyring, live admin.LiveState, effects admin.BlockEffects) (httpapi.AdminHandlers, httpx.Middleware) {
+	cfg := a.cfg
+	if !cfg.AdminEnabled() {
+		return nil, nil
+	}
+	sessions := auth.NewAdminSessions(store, cfg.SecureCookies(), nil, a.logger)
+	var provider auth.IdentityProvider
+	if cfg.TwitchClientID != "" && cfg.TwitchClientSecret != "" {
+		redirect := cfg.AdminOrigin() + "/admin/api/auth/callback"
+		provider = auth.NewOIDCProvider(auth.TwitchConfig(cfg.TwitchIssuer, cfg.TwitchClientID, cfg.TwitchClientSecret, redirect, cfg.TwitchPKCE))
+	}
+	login := &auth.AdminLogin{Logger: a.logger, Store: store, Sessions: sessions, Provider: provider,
+		Keyring: keyring, Secure: cfg.SecureCookies()}
+	h := admin.New(admin.Options{Pool: a.pool, Logger: a.logger, Plans: a.plans, Login: login, Sessions: sessions,
+		Effects: effects, Jobs: a.river, Live: live})
+	attach := httpx.Middleware(sessions.Attach)
+	if cfg.CFAccessEnabled() {
+		access := auth.NewAccessVerifier(bgCtx, cfg.CFAccessTeamDomain, cfg.CFAccessAUD, nil, a.logger)
+		attach = func(next http.Handler) http.Handler { return access.Middleware(sessions.Attach(next)) }
+	}
+	return h, attach
+}
+
+// noEngineBlock stands in for engine.Block/Unblock until M5 PR 15 (m5-design §11.2): a
+// blocked streamer's sessions, sockets and listening end at once, but a running actor keeps
+// serving its auction until it stops on its own. PR 16 must not be released without 15.
+type noEngineBlock struct{}
+
+func (noEngineBlock) Block(context.Context, string) error { return nil }
+func (noEngineBlock) Unblock(string)                      {}
+
+// noEngineErase stands in for engine.ParticipantsErased until M5 PR 15 (m5-design §11.3):
+// the erasure job edits the database, but a running actor shows the old names until it
+// restarts. PR 17 must not be released without 15.
+type noEngineErase struct{}
+
+func (noEngineErase) ParticipantsErased(context.Context, string, []string) {}
 
 // publishUser sends a user message once the hub exists; before that (and without the api
 // role) there is no socket to send it to.

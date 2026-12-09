@@ -626,14 +626,46 @@ func (s *store) commit(ctx context.Context, b commitBatch) error {
 			return err
 		}
 		// A delivered bid's text exists from ingest (auction_id NULL): the commit links it to
-		// the auction, once (m3-design §4.3).
-		for _, t := range b.Texts {
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO bid_texts (bid_id, streamer_id, auction_id, participant_id, message, received_at, expires_at)
-				VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $6::timestamptz + $7::interval)
-				ON CONFLICT (bid_id) DO UPDATE SET auction_id = EXCLUDED.auction_id WHERE bid_texts.auction_id IS NULL`,
-				t.BidID, b.StreamerID, b.AuctionID, t.ParticipantID, t.Message, t.ReceivedAt, textRetention); err != nil {
-				return fmt.Errorf("insert bid text: %w", err)
+		// the auction, once (m3-design §4.3). Lock each text's participant FOR KEY SHARE (same id
+		// order as privacy.Eraser's FOR UPDATE) so an in-flight delivery cannot re-insert a
+		// message after erasure deletes it, while never conflicting with ingest's ON CONFLICT DO
+		// UPDATE (FOR NO KEY UPDATE) on the same participant row.
+		if len(b.Texts) > 0 {
+			pids := make([]string, 0, len(b.Texts))
+			seen := make(map[string]struct{}, len(b.Texts))
+			for _, t := range b.Texts {
+				if _, ok := seen[t.ParticipantID]; !ok {
+					seen[t.ParticipantID] = struct{}{}
+					pids = append(pids, t.ParticipantID)
+				}
+			}
+			rows, err := tx.Query(ctx, `SELECT id::text, erased_at IS NOT NULL
+				FROM participants WHERE id = ANY($1::uuid[]) ORDER BY id FOR KEY SHARE`, pids)
+			if err != nil {
+				return fmt.Errorf("lock bid text participants: %w", err)
+			}
+			erased := make(map[string]bool, len(pids))
+			var pid string
+			var isErased bool
+			if _, err := pgx.ForEachRow(rows, []any{&pid, &isErased}, func() error {
+				if isErased {
+					erased[pid] = true
+				}
+				return nil
+			}); err != nil {
+				return fmt.Errorf("read bid text participants: %w", err)
+			}
+			for _, t := range b.Texts {
+				if erased[t.ParticipantID] {
+					continue
+				}
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO bid_texts (bid_id, streamer_id, auction_id, participant_id, message, received_at, expires_at)
+					VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $6::timestamptz + $7::interval)
+					ON CONFLICT (bid_id) DO UPDATE SET auction_id = EXCLUDED.auction_id WHERE bid_texts.auction_id IS NULL`,
+					t.BidID, b.StreamerID, b.AuctionID, t.ParticipantID, t.Message, t.ReceivedAt, textRetention); err != nil {
+					return fmt.Errorf("insert bid text: %w", err)
+				}
 			}
 		}
 		skipped, err := settleRedemptions(ctx, tx, b)

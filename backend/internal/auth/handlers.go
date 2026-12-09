@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 
@@ -65,6 +64,7 @@ const (
 	loginCancelled   = "login_cancelled"
 	loginExpired     = "login_expired"
 	loginUnavailable = "login_unavailable"
+	loginBlocked     = "blocked"
 )
 
 type loginState struct {
@@ -153,6 +153,17 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.Logger.ErrorContext(r.Context(), "login: upsert user", "err", err)
 		redirectLoginError(w, r, loginFailed)
+		return
+	}
+	// A blocked user gets no session (m5-design §7.5).
+	switch blocked, err := h.Store.Blocked(r.Context(), userID); {
+	case err != nil:
+		h.Logger.ErrorContext(r.Context(), "login: check block", "err", err)
+		redirectLoginError(w, r, loginFailed)
+		return
+	case blocked:
+		h.Logger.InfoContext(r.Context(), "login refused: user blocked", "user_id", userID)
+		redirectLoginError(w, r, loginBlocked)
 		return
 	}
 	// A fresh session on every login; any session the browser had is ended (fixation).
@@ -341,39 +352,6 @@ func (h *Handler) ClaimHandle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, me)
-}
-
-// PublicStreamer handles GET /api/public/s/{handle}: cacheable at Cloudflare, no cookies.
-// Only the canonical spelling (lower-case, no "@", no spaces) is answered, so case or
-// whitespace variants cannot be used to bypass the CDN cache.
-func (h *Handler) PublicStreamer(w http.ResponseWriter, r *http.Request) {
-	raw := r.PathValue("handle")
-	handle := NormalizeHandle(raw)
-	// Reserved handles cannot belong to anyone: answered without a query (M0 L3).
-	if raw != handle || CheckHandle(handle) != HandleOK {
-		publicCache(w, 30)
-		httpx.WriteError(w, http.StatusNotFound, dto.CodeNotFound, "no such streamer")
-		return
-	}
-	a, err := h.Store.PublicStreamer(r.Context(), handle)
-	if errors.Is(err, ErrNotFound) {
-		publicCache(w, 30)
-		httpx.WriteError(w, http.StatusNotFound, dto.CodeNotFound, "no such streamer")
-		return
-	}
-	if err != nil {
-		h.writeStoreError(w, r, err)
-		return
-	}
-	publicCache(w, 60)
-	httpx.WriteJSON(w, http.StatusOK, dto.PublicStreamer{Handle: a.Handle, DisplayName: a.DisplayName})
-}
-
-// publicCache sets the browser and Cloudflare cache headers for public JSON (ADR-0005).
-func publicCache(w http.ResponseWriter, seconds int) {
-	v := "public, max-age=" + strconv.Itoa(seconds)
-	w.Header().Set("Cache-Control", v)
-	w.Header().Set("Cloudflare-CDN-Cache-Control", v+", stale-while-revalidate=600, stale-if-error=86400")
 }
 
 func (h *Handler) writeStoreError(w http.ResponseWriter, r *http.Request, err error) {

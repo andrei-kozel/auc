@@ -44,9 +44,35 @@ function csp(): Plugin {
   }
 }
 
+/**
+ * Dev only: the admin host (`admin.localhost:5173`, m5-design §9.4) gets `admin.html` for its
+ * page loads; modules, assets and `/admin/api` pass through.
+ */
+function adminHost(): Plugin {
+  return {
+    name: 'auc-admin-host',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        const host = req.headers.host ?? ''
+        const accept = req.headers.accept ?? ''
+        if (
+          host.startsWith('admin.') &&
+          req.method === 'GET' &&
+          accept.includes('text/html') &&
+          !req.url?.startsWith('/admin/api/')
+        ) {
+          req.url = '/admin.html'
+        }
+        next()
+      })
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [vue(), vueDevTools(), csp()],
+  plugins: [vue(), vueDevTools(), csp(), adminHost()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
@@ -61,7 +87,13 @@ export default defineConfig({
   build: {
     // dist/.vite/manifest.json: read by scripts/check-public-budget.mjs (m5-design §10.1).
     manifest: true,
+    // Vite 8's name for rollupOptions.
     rolldownOptions: {
+      // The admin SPA is its own entry; Caddy serves admin.html on the admin host only.
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        admin: fileURLToPath(new URL('./admin.html', import.meta.url)),
+      },
       output: {
         codeSplitting: {
           groups: [
@@ -80,7 +112,10 @@ export default defineConfig({
     },
   },
   server: {
+    allowedHosts: ['admin.localhost'],
     proxy: {
+      // The admin API on the admin host (the backend checks Host against ADMIN_BASE_URL).
+      '/admin/api': { target: apiUrl, changeOrigin: false },
       // changeOrigin stays false: the backend checks Origin/Host against localhost:5173.
       '/api': { target: apiUrl, changeOrigin: false },
       '/ws': { target: wsUrl, ws: true, changeOrigin: false },

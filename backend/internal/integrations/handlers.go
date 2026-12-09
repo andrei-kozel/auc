@@ -48,9 +48,15 @@ func (h *Handler) user(w http.ResponseWriter, r *http.Request) (auth.User, bool)
 	return u, ok
 }
 
+var errUserBlocked = errors.New("integrations: user is blocked")
+
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, errNoConnection) {
 		httpx.WriteError(w, http.StatusConflict, dto.CodeNotConnected, "Twitch is not connected")
+		return
+	}
+	if errors.Is(err, errUserBlocked) {
+		httpx.WriteError(w, http.StatusForbidden, dto.CodeBlocked, "account is blocked")
 		return
 	}
 	h.svc.opts.Logger.ErrorContext(r.Context(), "integrations", "err", err, "request_id", httpx.RequestID(r.Context()))
@@ -133,8 +139,19 @@ func (s *Service) SetListening(ctx context.Context, streamerID string, listening
 	var connID, broadcasterID string
 	var version int
 	// The change and its apply job commit together (a lost job would leave the rewards as
-	// they were until reconcile).
+	// they were until reconcile). Enabling listening serializes with admin.blockTx on the
+	// user row lock so an in-flight enable cannot re-enable listening after a block commits.
 	err := db.InTx(ctx, s.opts.Pool, func(tx pgx.Tx) error {
+		if listening {
+			var blocked bool
+			err := tx.QueryRow(ctx, `SELECT blocked_at IS NOT NULL FROM users WHERE id = $1 FOR UPDATE`, streamerID).Scan(&blocked)
+			if isNoRows(err) || (err == nil && blocked) {
+				return errUserBlocked
+			}
+			if err != nil {
+				return err
+			}
+		}
 		err := tx.QueryRow(ctx, `UPDATE integration_connections SET listening = $2,
 			status = CASE WHEN $2 AND status = 'paused' THEN 'active'
 			              WHEN NOT $2 AND status = 'active' THEN 'paused' ELSE status END,

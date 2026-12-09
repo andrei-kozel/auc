@@ -192,6 +192,7 @@ type AdminParticipant struct {
 	Source        string     `json:"source"`
 	Nickname      string     `json:"nickname"`
 	Erased        bool       `json:"erased"`
+	IdentityMatch bool       `json:"identityMatch,omitempty"` // matched by verified Twitch identity, not only nickname
 	Bids          int        `json:"bids"`
 	FirstAt       *time.Time `json:"firstAt,omitempty"`
 	LastAt        *time.Time `json:"lastAt,omitempty"`

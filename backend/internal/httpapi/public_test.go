@@ -115,3 +115,19 @@ func TestPublicProfile(t *testing.T) {
 	f.exec(`UPDATE users SET blocked_at = now() WHERE id = $1`, blocked)
 	wantPublic(t, f.get("/api/public/s/profile_blocked"), http.StatusNotFound, dto.CodeStreamerUnavailable, historyBrowser, historyEdge, "s:profile_blocked")
 }
+
+// TestPublicProfileRefusesWithoutQuery: non-canonical spellings (case, "@", spaces) and
+// reserved handles are answered 404 with cache headers and never reach the resolver (M0 L3,
+// M1 review L2; these moved here with the profile from auth.Handler.PublicStreamer).
+func TestPublicProfileRefusesWithoutQuery(t *testing.T) {
+	p := &PublicResolve{} // no resolver: a lookup would panic
+	for _, raw := range []string{"Cool_Streamer", "@cool_streamer", " cool_streamer", "cool_streamer%20", "admin", "webhooks", "settings"} {
+		r := httptest.NewRequest("GET", "/api/public/s/x", nil)
+		r.SetPathValue("handle", raw)
+		rec := httptest.NewRecorder()
+		p.Profile(rec, r)
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Cache-Control") != historyBrowser {
+			t.Errorf("handle %q → %d %v", raw, rec.Code, rec.Header())
+		}
+	}
+}

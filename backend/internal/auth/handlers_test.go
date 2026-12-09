@@ -356,19 +356,6 @@ func TestLoginStateBoundToProvider(t *testing.T) {
 	}
 }
 
-func TestPublicStreamerAnswersOnlyCanonicalHandles(t *testing.T) {
-	h := &Handler{} // the store is not reached for these
-	for _, raw := range []string{"Cool_Streamer", "@cool_streamer", " cool_streamer", "cool_streamer%20"} {
-		r := httptest.NewRequest("GET", "/api/public/s/x", nil)
-		r.SetPathValue("handle", raw)
-		rec := httptest.NewRecorder()
-		h.PublicStreamer(rec, r)
-		if rec.Code != http.StatusNotFound {
-			t.Errorf("handle %q → %d, want 404", raw, rec.Code)
-		}
-	}
-}
-
 func TestHandlersRequireUser(t *testing.T) {
 	h := &Handler{}
 	for name, fn := range map[string]http.HandlerFunc{"Me": h.Me, "LogoutAll": h.LogoutAll, "ClaimHandle": h.ClaimHandle} {

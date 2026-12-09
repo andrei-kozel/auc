@@ -148,6 +148,35 @@ func TestDeliverQueuesTheRowOnce(t *testing.T) {
 	}
 }
 
+// An in-flight delivery that read a message before erasure ran must not re-insert into
+// bid_texts after the participant has been marked erased.
+func TestDeliverDoesNotRestoreErasedBidText(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("a")
+	_ = h.create(e, "Friday", "games")
+	in := h.inboxRow(500, "Erased_Viewer", "secret msg")
+
+	// Simulate erasure completing after deliver loaded the pending message, before commit.
+	if _, err := h.pool.Exec(context.Background(), `UPDATE participants SET nickname = 'Anonymous', erased_at = now() WHERE id = $1`, in.ParticipantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.pool.Exec(context.Background(), `DELETE FROM bid_texts WHERE participant_id = $1`, in.ParticipantID); err != nil {
+		t.Fatal(err)
+	}
+
+	res := h.deliver(e, in)
+	if res.Outcome != DeliverDelivered {
+		t.Fatalf("deliver = %+v, want delivered", res)
+	}
+	var n int
+	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM bid_texts WHERE participant_id = $1`, in.ParticipantID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("bid_texts count = %d, want 0 (erased message must not be restored)", n)
+	}
+}
+
 func TestDeliverConcurrentDuplicatesCountOnce(t *testing.T) {
 	h := newHarness(t)
 	e := h.engine("a")
