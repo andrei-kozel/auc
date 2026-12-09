@@ -129,3 +129,14 @@ enforced by `CREATE UNIQUE INDEX auctions_one_live_per_streamer ON auctions (str
 status = 'live'` (migration `00003`); a second create answers 409 `live_auction_exists`
 ([`m1-design.md`](../m1-design.md) §3, §5). If a plan ever allows more, replace the index with the
 locked-transaction check described above. The 10,000-bids cap is unchanged and lives in the actor.
+
+## Revised 2026-12-09 (M5)
+
+The dashboard (Pro) ships in M5, before billing ([`m5-design.md`](../m5-design.md) §5.4, PD5-5,
+pending the product owner). The pure entitlements function of §4 exists from M5 as
+`internal/billing/plan.Compute(Input{Default, Overrides, Now})`: the newest active
+`plan_overrides` row (`kind` `grant` or `trial`, `plan` `free`|`pro`, optional expiry, reason,
+revocable, written only by the admin area and audited) wins, else config `PLAN_DEFAULT` (`pro`
+until M9, so nothing is taken away before anyone can pay; QA runs with `free`). Dashboard routes
+answer 403 `plan_required`. M9 adds the subscription as a third input; no trial is created
+automatically before M9 (Q13). The moderator limit stays on `MAX_MODERATORS` until M9.

@@ -147,3 +147,20 @@ Added for the wheel ([`m2-design.md`](../m2-design.md) §7):
 - Spins on the streamer's own wheel list are not auction events: they are pushed with a user-level
   message `wheel{version, spin?}` to every socket of the streamer (no subscription), and late tabs
   read the latest spin from `GET /api/v1/wheel`.
+
+## Revised 2026-12-09 (M5)
+
+Made concrete for the public pages ([`m5-design.md`](../m5-design.md) §3, §4; product decisions
+there are pending the product owner):
+
+- **History headers:** `Cache-Control: public, max-age=30` and `Cloudflare-CDN-Cache-Control:
+  max-age=3600, stale-if-error=86400`, plus `Cache-Tag: s:{handle}`; every change that can alter a
+  public response queues a tag purge in its own transaction. Was: edge `max-age=60,
+  stale-while-revalidate=600` — a revalidation is a backend hit, and "repeat visits served from
+  Cloudflare with no backend hit" is M5's *Done when*.
+- **Cache key:** the query-string allow-list is `type, from, to, nickname, cursor`; the origin
+  answers any other or non-canonical query with 400 before touching the database.
+- **Live snapshot:** built lazily on request inside the actor and reused for 500 ms at least (at
+  most two builds per second per auction), not by a 500 ms ticker; it carries the top 100 lots
+  and a count of the rest; `ETag` is `"{auctionId}-{seq}-{rulesVersion}"`. With no live auction
+  the endpoint answers `state: "none"` with a 5 s TTL.

@@ -1,0 +1,126 @@
+# Russian words masked on public pages (m5-design §6.2, PD5-13).
+#
+# Seeded from the LDNOOBW "ru" list (CC BY 4.0, see NOTICE) and reviewed by hand for M5:
+# entries that are not swearing (голый, секс, мент, бугор, хохол, хрен, фига, на фиг,
+# какая разница …) and the multi-word phrases were dropped. The obscene roots (хуй, пизд,
+# еб, бля, муд…, залуп, манд…, гандон, пидор, шлюх, дроч) are not listed word by word:
+# ru_roots.txt matches every form of them. This list holds the rude words outside those
+# roots, and phonetic Latin spellings (blyat, pizdec), which the homoglyph skeleton
+# cannot map to Cyrillic.
+#
+# Format as en.txt: "word*" = prefix of a word, else the whole word; write "ё" as "е".
+
+# сука
+сука
+суки
+суке
+суку
+сукой
+суками
+сукам
+сукин
+сукины
+сучка
+сучки
+сучке
+сучку
+сучкой
+сучара*
+сучий
+сучья
+сучье
+сучьи
+сучонок*
+
+# говно, дерьмо, жопа
+говн*
+дерьм*
+жоп*
+
+# срать, ссать
+срать
+насрать
+насрал*
+посрать
+обосра*
+засранец*
+засранк*
+засрать*
+сраный
+сраная
+сраное
+сраные
+сраного
+сраной
+срань
+срака*
+ссать
+обоссать*
+обоссаться
+обоссан*
+зассать
+нассать
+ссыкло
+ссыкун*
+
+# хер (not хрен: horseradish)
+хер
+хера
+херу
+херня*
+херне
+херню
+нахер
+похер
+херов*
+
+# insults
+мразь
+мрази
+мразота*
+чмо
+чмошник*
+чмыр*
+ублюд*
+выродок
+мудил*
+долбоеб*
+долбаеб*
+педик
+педики
+педика
+педиков
+педрил*
+педераст*
+пидр*
+шалав*
+
+# phonetic Latin spellings
+blyat*
+blyad*
+blya
+bliat*
+pizd*
+nahui
+nahuy
+nahuj
+pohui
+pohuy
+ebal*
+ebat*
+eban*
+eblan*
+mudak*
+mudila*
+zalup*
+gandon*
+pidor*
+pidar*
+pidr*
+syka
+huesos*
+xuesos*
+xuy
+xuj
+govno*
+zhopa*

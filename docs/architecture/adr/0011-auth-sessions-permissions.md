@@ -128,3 +128,20 @@ Made concrete for M4 ([`m4-design.md`](../m4-design.md) §2, §3, §6; product d
   or without refund, needs *Refunds* (was: *Refunds* only for a refund).
 - **Data visibility:** two privileged audiences — `full` (streamer, *View amounts*) and `masked`
   (no per-bid amounts) — for snapshots, live frames and the event log.
+
+## Revised 2026-12-09 (M5)
+
+Made concrete for the admin area ([`m5-design.md`](../m5-design.md) §7; the access path is
+PD5-19, pending the product owner):
+
+- **Admin sessions** are `sessions` rows with `kind = 'admin'`, created only by a login on the admin
+  host (`ADMIN_BASE_URL`) by a user who already has `role = 'admin'`; cookie `__Host-auc_admin`,
+  **8 h absolute** (never extended), not accepted on the app host (and app cookies not on the admin
+  host). Erasure, access export, block and unblock need a login within the last 10 minutes. When
+  `CF_ACCESS_TEAM_DOMAIN`/`CF_ACCESS_AUD` are set, admin requests must also carry a valid Cloudflare
+  Access JWT.
+- The CLI gains `api admin revoke`; both CLI commands write an `admin_audit` row.
+- **Blocked users** (`users.blocked_at`): sessions deleted and not resolvable, sockets closed,
+  login refused; a blocked streamer's auction actor stops and refuses access (`blocked`).
+- Moderators with *View amounts* read the streamer's dashboard (SPEC); viewer profiles stay
+  streamer-only.

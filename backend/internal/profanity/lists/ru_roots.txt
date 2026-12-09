@@ -1,0 +1,42 @@
+# Obscene Russian roots (мат), one RE2 regular expression per line, matched against the
+# Cyrillic skeleton of each word: lower case, NFKC, ё → е, Latin lookalikes and the digits
+# 3 0 6 4 mapped to Cyrillic, every run of one letter collapsed to one. A word is masked
+# when any line matches it and allow.txt does not list it (m5-design §6.2).
+#
+# Roots are anchored at the start of the word after an optional prefix from a fixed list,
+# so "корабля", "рубля", "оскорблять", "застрахуй", "небо", "себе" stay clean. Roots that
+# no clean Russian word contains (пизд, залуп, гандон, пидор/пидар, шлюх) match anywhere.
+
+# хуй, хуе, хуё, хуя, хуи, хую: нахуй, похуй, охуеть, нихуя, хуесос, захуярить
+^(?:на|по|о|от|ото|ни|за|до|вы|рас|раз|под|при|про|пере|недо|не|у|с|об|из|вз)?ху[йеиюя]
+
+# пизд: пизда, пиздец, спиздить, распиздяй, опизденеть
+пизд
+
+# еб/ёб before a vowel, л or н: ебать, заебал, уебок, выебываться, ебло, ебнуть, съебаться,
+# долбоеб. No bare "с" or "не" prefix ("себе", "небо").
+^(?:на|по|за|вы|до|у|от|об|объ|отъ|подъ|под|разъ|раз|рас|съ|изъ|въ|взъ|недо|пере|при|про|долбо|долба|мудо|ни)?еб[аеиоуыэюялн]
+
+# бля, блядь, блять, выблядок (not "бляха", "бляшка")
+^(?:вы|по|на|за)?бля(?:д|т|$)
+
+# мудак, мудила, мудозвон, измудохать (not "мудрый")
+^(?:из|от)?муд[ао]
+
+# залупа, залупиться
+залуп
+
+# манда, мандавошка (not "мандарин", "мандат": allow.txt)
+^манд[аеоуы]
+
+# гандон, гондон
+г[ао]ндон
+
+# пидор, пидар, пидорас
+пид[оа]р
+
+# шлюха
+шлюх
+
+# дрочить, подрочить, задрочить
+^(?:за|по|на|от|под|до|об|вз|у)?дроч
