@@ -379,6 +379,12 @@ func TestNotifierCloseDoesNotWaitForAHungHook(t *testing.T) {
 // harness) and failed, so after 1.33 s commands answered unavailable although every lease was
 // valid: the cause of the TestWheelSpinRefusals flake ("submit lot.add: engine: auction
 // unavailable") in full -race runs on a loaded test database.
+//
+// The lease is 4 s here (health budget 2.67 s), not the harness's 2 s (1.33 s). Slow renewals
+// run back to back (the tick is shorter than one renewal), so two of them, 2 × 600 ms plus two
+// real queries, must fit in the budget measured from the start of the earlier one. With 1.33 s
+// that left about 130 ms for both queries, which a busy CI database under -race sometimes
+// exceeded; the test then failed for the reason it guards against, not because of a bug.
 func TestSlowRenewalsKeepLeasesHealthy(t *testing.T) {
 	h := newHarness(t)
 	var slow atomic.Bool
@@ -392,7 +398,7 @@ func TestSlowRenewalsKeepLeasesHealthy(t *testing.T) {
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-	}})
+	}}, func(o *Options) { o.LeaseTTL = 4 * time.Second })
 	id := h.create(e, "Slow DB", "games")
 	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "A"}))
 	slow.Store(true)
