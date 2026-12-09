@@ -327,8 +327,6 @@ func (s *Service) dropRevokedGrant(ctx context.Context, connID string) {
 	}
 }
 
-// isTwitchLogin reports whether twitchID is one of the Twitch accounts the user logs in
-// with (m3-design §11 item 10).
 // holdsGrantFor reports whether the connection has tokens for Twitch channel twitchID
 // ("" = the channel is unknown: any).
 func (c conn) holdsGrantFor(twitchID string) bool {
@@ -349,6 +347,8 @@ func (s *Service) HasChannelConnection(ctx context.Context, streamerID, twitchID
 	return c.holdsGrantFor(twitchID), nil
 }
 
+// isTwitchLogin reports whether twitchID is one of the Twitch accounts the user logs in
+// with (m3-design §11 item 10).
 func (s *Service) isTwitchLogin(ctx context.Context, userID, twitchID string) (bool, error) {
 	if twitchID == "" {
 		return false, nil

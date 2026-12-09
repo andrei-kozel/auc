@@ -444,7 +444,7 @@ func (s *Store) Import(ctx context.Context, streamerID string, mods []TwitchMode
 		pendingRow := map[string]string{} // Twitch id → id of its pending row
 		rows, err := tx.Query(ctx, `
 			SELECT id::text, COALESCE(user_id::text, ''), COALESCE(twitch_user_id, ''), status = 'pending'
-			  FROM moderator_grants WHERE streamer_id = $1`, streamerID)
+			  FROM moderator_grants WHERE streamer_id = $1 FOR UPDATE`, streamerID)
 		if err != nil {
 			return fmt.Errorf("moderators: load grants: %w", err)
 		}
