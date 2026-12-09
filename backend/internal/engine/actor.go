@@ -120,8 +120,8 @@ type actor struct {
 	// grants are the streamer's active moderator grants, the authority for every command the
 	// actor decides (m4-design §6.1); nil without Options.Grants. grantsGen is the engine's
 	// grants generation before the activation load: a change in between marks them dirty at
-	// registration. grantsDirty: reload before the next batch (a GrantsChanged that found ctl
-	// full, or a reload that failed).
+	// registration. grantsDirty: reload before the next batch (set by every GrantsChanged and
+	// by a reload that failed).
 	grants      map[string]moderators.Grant
 	grantsGen   int64
 	grantsDirty atomic.Bool

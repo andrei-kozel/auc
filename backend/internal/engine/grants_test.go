@@ -421,6 +421,45 @@ func TestRevokeAppliesToTheMailbox(t *testing.T) {
 	}
 }
 
+// With room in ctl the reload is queued there, but the queued command must still not be
+// decided before it: the run loop may pick the mailbox first (ledger R5).
+func TestRevokeAppliesToTheMailboxWithRoomInCtl(t *testing.T) {
+	h := newHarness(t)
+	fg := &fakeGrants{}
+	e := h.engine("inst-1", func(o *Options) { o.Grants = fg })
+	id := h.create(e, "Revoke", "games")
+	mod := h.newStreamer("")
+	fg.set(h.user, mod, auction.Presets[auction.PresetHelper])
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "first"})) // activates
+	ctx := context.Background()
+	a := e.liveActors()[0]
+	if _, err := e.Submit(ctx, mod, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "before"})); err != nil {
+		t.Fatalf("moderator before the revoke: %v", err)
+	}
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	go func() { _ = a.query(ctx, func(*actor) { close(entered); <-release }) }()
+	<-entered
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.Submit(ctx, mod, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "by mod"}))
+		done <- err
+	}()
+	waitUntil(t, func() bool { return len(a.mailbox) == 1 })
+	fg.remove(h.user, mod)
+	e.GrantsChanged(h.user)
+	if len(a.ctl) != 1 {
+		t.Fatalf("ctl holds %d, want the reload queued", len(a.ctl))
+	}
+	close(release)
+	if err := <-done; !errors.Is(err, ErrForbidden) {
+		t.Fatalf("the queued command: %v, want ErrForbidden", err)
+	}
+	if lotByName(h.state(e, id), "by mod").ID != "" {
+		t.Fatal("the revoked moderator's lot was added")
+	}
+}
+
 // A failed reload of the actor's grants fails the batch (never decides with stale grants)
 // until a reload succeeds.
 func TestGrantsReloadFailureFailsTheBatch(t *testing.T) {

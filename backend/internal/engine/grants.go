@@ -99,9 +99,9 @@ func (e *Engine) grantsOf(ctx context.Context, streamerID string) (map[string]mo
 }
 
 // GrantsChanged is called after every committed change to a streamer's grants: the next
-// access loads them again, and the streamer's live actor reloads its grants through ctl, or
-// before its next batch when ctl is full (grantsDirty), so a revocation is never lost
-// (m4-design §6.1). It never blocks.
+// access loads them again, and the streamer's live actor reloads its grants before its next
+// batch (grantsDirty) or sooner through ctl, so no command is decided with grants older than
+// the change (m4-design §6.1). It never blocks.
 //
 // The generation is bumped before the actors are scanned: an actor registering meanwhile
 // either is found by the scan or sees the new generation at registration (get).
@@ -118,10 +118,18 @@ func (e *Engine) GrantsChanged(streamerID string) {
 		if a.streamerID != streamerID {
 			continue
 		}
+		// The flag is what guarantees the reload: the run loop may take a queued command
+		// before the ctl message, and the batch reloads first when the flag is set (ledger
+		// R5). The ctl message only makes the reload prompt between batches; it is skipped
+		// when a batch already reloaded.
+		a.grantsDirty.Store(true)
 		select {
-		case a.ctl <- func(a *actor) { a.reloadGrants() }:
+		case a.ctl <- func(a *actor) {
+			if a.grantsDirty.Load() {
+				a.reloadGrants()
+			}
+		}:
 		default:
-			a.grantsDirty.Store(true)
 		}
 	}
 }
