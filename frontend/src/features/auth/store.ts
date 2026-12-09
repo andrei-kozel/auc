@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
-import { computed, onScopeDispose, ref, shallowRef } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { ApiError, api, isUnauthorized } from '@/shared/api/http'
-import { onRealtimeUnauthorized, peekRealtimeClient } from '@/shared/api/ws'
+import { onRealtimeUnauthorized, peekRealtimeClient, setRealtimeUserId } from '@/shared/api/ws'
 import type { ClaimHandleRequest, Me } from '@/shared/api/generated/dto'
 import { sanitizeReturnTo } from '@/shared/lib/returnTo'
 
@@ -39,6 +39,10 @@ export const useAuthStore = defineStore('auth', () => {
     epoch += 1
     pending = null
   }
+
+  // Since M4 `auction` and `settings` messages carry streamerId: the realtime client tells the
+  // user's own from those of a streamer they moderate by the signed-in user's id.
+  watch(() => me.value?.user?.id, setRealtimeUserId, { immediate: true, flush: 'sync' })
 
   // The realtime connection found the session gone (4401, or 401 behind a failed upgrade).
   onScopeDispose(

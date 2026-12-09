@@ -22,6 +22,7 @@ import {
   CloseServiceRestart,
   CloseUnauthorized,
   ErrCodeBadRequest,
+  ErrCodeForbidden,
   MsgAuction,
   MsgError,
   MsgHello,
@@ -31,16 +32,20 @@ import {
   type CloseReason,
 } from './generated/realtime'
 import {
+  MsgAccess,
   MsgEvents,
   MsgIntegrations,
   MsgRedemptions,
   MsgSettings,
   MsgSnapshot,
+  MsgTeam,
   MsgWheel,
   type AuctionState,
   type LiveEvent,
   type Spin,
+  type TeamMember,
 } from './contract'
+import type { PermissionName } from './generated/commands'
 import { api, isUnauthorized } from './http'
 
 export type ConnectionStatus =
@@ -69,7 +74,10 @@ export interface AuctionSubscriber {
   onSnapshot(state: AuctionState, seq: number): void
   /** Consecutive events after the last delivered seq (one call per server frame). */
   onEvents(events: LiveEvent[]): void
-  /** An `error` message for this auction (e.g. `forbidden`, `auction_not_found`, `busy`). */
+  /**
+   * An `error` message for this auction (e.g. `forbidden`, `auction_not_found`, `busy`). After
+   * `forbidden` the subscription is already removed and is not resent (m4-design §6.2).
+   */
   onError?(error: RealtimeError): void
   /** The socket was closed with 4403. The subscription is already removed. */
   onForbidden?(): void
@@ -87,7 +95,39 @@ export interface WheelMessage {
   spin?: Spin
 }
 
-/** Any message the server sends (M1 protocol, §6.1). */
+/**
+ * An `access` user message (M4, m4-design §6.2): the user's grant from `streamerId` changed.
+ * `role` is `moderator` (with the new permissions and preset) or `none` (the grant ended).
+ */
+export interface AccessMessage {
+  streamerId: string
+  role: 'moderator' | 'none' | string
+  /** Wire names; empty for `none`. */
+  permissions: PermissionName[]
+  preset?: string
+}
+
+/** A `team` message (M4): the team of a followed auction's streamer changed. */
+export interface TeamMessage {
+  auctionId: string
+  team: TeamMember[]
+}
+
+/**
+ * An `auction` or `settings` user message about a streamer the user moderates (M4, R7): its
+ * `streamerId` is not the signed-in user. The own board must not react to it.
+ */
+export interface ModeratedChange {
+  streamerId: string
+  type: 'auction' | 'settings'
+  /** auction: the auction that went live or ended, and how. */
+  auctionId?: string
+  status?: string
+  /** settings: the streamer's new settings version. */
+  version?: number
+}
+
+/** Any message the server sends (M1 protocol, §6.1; M4 §7.3). */
 export interface LiveServerMessage {
   type: string
   serverTime?: number
@@ -102,6 +142,16 @@ export interface LiveServerMessage {
   message?: string
   /** wheel: a new own spin. */
   spin?: Spin
+  /** auction, settings, access: whose auction, settings or grant it is (M4). */
+  streamerId?: string
+  /** access: `moderator` or `none`. */
+  role?: string
+  /** access: the granted permissions (wire names). */
+  permissions?: PermissionName[]
+  /** access: the preset of those permissions. */
+  preset?: string
+  /** team: the streamer and the active moderators. */
+  team?: TeamMember[]
 }
 
 export interface SubscribeOptions {
@@ -154,10 +204,22 @@ export interface RealtimeClientOptions {
   onForbidden?: () => void
   /** An `error` message that is not about a subscribed auction. */
   onError?: (error: RealtimeError) => void
+  /**
+   * The signed-in user's id, to tell the own `auction` and `settings` messages from those of a
+   * streamer the user moderates (both carry `streamerId` since M4). Unknown (undefined): every
+   * such message counts as the own, as before M4.
+   */
+  userId?: () => string | undefined
   /** The user's server settings changed (`settings` message): refetch them. */
   onSettingsChanged?: (version: number) => void
   /** One of the user's auctions was created or ended (`auction` message, from any tab). */
   onAuctionAnnounced?: (announcement: AuctionAnnouncement) => void
+  /** An `auction` or `settings` message about a streamer the user moderates (M4). */
+  onModeratedChange?: (change: ModeratedChange) => void
+  /** The user's grant from a streamer changed (`access` message, M4). */
+  onAccess?: (message: AccessMessage) => void
+  /** The team of a followed auction changed (`team` message, M4). */
+  onTeam?: (message: TeamMessage) => void
   /** The own wheel list changed or was spun (`wheel` message, from any tab). */
   onWheel?: (message: WheelMessage) => void
   /** An integration's status, listening or counts changed (`integrations` message, M3). */
@@ -677,6 +739,19 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     else goUnauthorized()
   }
 
+  /**
+   * The streamer an `auction` or `settings` message is about when that is not the signed-in
+   * user (M4, R7); undefined for the user's own message (no `streamerId`, the own id, or no id
+   * known yet).
+   */
+  function moderatedStreamer(message: LiveServerMessage): string | undefined {
+    const streamerId = message.streamerId
+    if (typeof streamerId !== 'string' || !streamerId) return undefined
+    const own = options.userId?.()
+    if (!own || own === streamerId) return undefined
+    return streamerId
+  }
+
   function handleMessage(data: unknown): void {
     const message = parseMessage(data)
     if (!message) return
@@ -708,18 +783,48 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
       case MsgEvents:
         if (sub && Array.isArray(message.events)) deliver(sub, message.events)
         return
-      case MsgAuction:
-        if (message.auctionId && message.status && options.onAuctionAnnounced) {
-          const announcement = { auctionId: message.auctionId, status: message.status }
-          safely(() => options.onAuctionAnnounced?.(announcement))
+      case MsgAuction: {
+        if (!message.auctionId || !message.status) return
+        const { auctionId, status } = message
+        const streamerId = moderatedStreamer(message)
+        if (streamerId !== undefined) {
+          const change: ModeratedChange = { streamerId, type: 'auction', auctionId, status }
+          if (options.onModeratedChange) safely(() => options.onModeratedChange?.(change))
+        } else if (options.onAuctionAnnounced) {
+          safely(() => options.onAuctionAnnounced?.({ auctionId, status }))
         }
         return
-      case MsgSettings:
-        if (typeof message.version === 'number' && options.onSettingsChanged) {
-          const version = message.version
+      }
+      case MsgSettings: {
+        if (typeof message.version !== 'number') return
+        const version = message.version
+        const streamerId = moderatedStreamer(message)
+        if (streamerId !== undefined) {
+          const change: ModeratedChange = { streamerId, type: 'settings', version }
+          if (options.onModeratedChange) safely(() => options.onModeratedChange?.(change))
+        } else if (options.onSettingsChanged) {
           safely(() => options.onSettingsChanged?.(version))
         }
         return
+      }
+      case MsgAccess: {
+        if (typeof message.streamerId !== 'string' || !message.streamerId) return
+        if (typeof message.role !== 'string' || !options.onAccess) return
+        const access: AccessMessage = {
+          streamerId: message.streamerId,
+          role: message.role,
+          permissions: Array.isArray(message.permissions) ? message.permissions : [],
+        }
+        if (typeof message.preset === 'string' && message.preset) access.preset = message.preset
+        safely(() => options.onAccess?.(access))
+        return
+      }
+      case MsgTeam: {
+        if (!message.auctionId || !Array.isArray(message.team) || !options.onTeam) return
+        const team: TeamMessage = { auctionId: message.auctionId, team: message.team }
+        safely(() => options.onTeam?.(team))
+        return
+      }
       case MsgWheel:
         if (typeof message.version === 'number' && options.onWheel) {
           const wheel: WheelMessage = { version: message.version }
@@ -741,7 +846,14 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
         if (pinged && !message.auctionId && message.code === ErrCodeBadRequest) return
         const error = { code: message.code ?? 'unknown', message: message.message ?? '' }
         if (sub) {
+          // M4 (m4-design §6.2): the subscribe was refused, or access was revoked. The server
+          // forgot the subscription; resending it on a reconnect would only be refused again.
+          if (error.code === ErrCodeForbidden) {
+            dropSubscription(sub)
+            subs.delete(sub.auctionId)
+          }
           if (sub.subscriber.onError) safely(() => sub.subscriber.onError?.(error))
+          if (error.code === ErrCodeForbidden) releaseIfUnwanted()
         } else if (options.onError) {
           safely(() => options.onError?.(error))
         }
@@ -922,13 +1034,22 @@ const openListeners = new Set<() => void>()
 const integrationsListeners = new Set<(version: number) => void>()
 const redemptionsListeners = new Set<() => void>()
 const clockListeners = new Set<() => void>()
+const accessListeners = new Set<(message: AccessMessage) => void>()
+const teamListeners = new Set<(message: TeamMessage) => void>()
+const moderatedListeners = new Set<(change: ModeratedChange) => void>()
+/** The signed-in user (the auth store keeps it current); see `RealtimeClientOptions.userId`. */
+let signedInUserId: string | undefined
 
 /** The tab's realtime client (created on first use; it connects only when something subscribes). */
 export function getRealtimeClient(): RealtimeClient {
   shared ??= createRealtimeClient({
+    userId: realtimeUserId,
     onUnauthorized: () => notify(unauthorizedListeners),
     onSettingsChanged: emitSettingsChanged,
     onAuctionAnnounced: emitAuctionAnnouncement,
+    onModeratedChange: emitModeratedChange,
+    onAccess: emitAccess,
+    onTeam: emitTeam,
     onWheel: emitWheelMessage,
     onIntegrations: emitIntegrations,
     onRedemptions: emitRedemptions,
@@ -1056,4 +1177,60 @@ export function emitRedemptions(): void {
 export function onRedemptions(listener: () => void): () => void {
   redemptionsListeners.add(listener)
   return () => redemptionsListeners.delete(listener)
+}
+
+/**
+ * Tells the tab's client who is signed in (the auth store calls this whenever `me` changes), so
+ * an `auction` or `settings` message about a moderated streamer is not taken for the own.
+ */
+export function setRealtimeUserId(id: string | undefined): void {
+  signedInUserId = id || undefined
+}
+
+/** The signed-in user's id as last set by `setRealtimeUserId`. */
+export function realtimeUserId(): string | undefined {
+  return signedInUserId
+}
+
+/** Passes an `access` user message to every listener (the shared client calls this). */
+export function emitAccess(message: AccessMessage): void {
+  notify(accessListeners, message)
+}
+
+/**
+ * Calls `listener` when the user's grant from a streamer changes (M4): new permissions, or
+ * `role: "none"` when it ended. Returns the function that removes it.
+ */
+export function onAccess(listener: (message: AccessMessage) => void): () => void {
+  accessListeners.add(listener)
+  return () => accessListeners.delete(listener)
+}
+
+/** Passes a `team` message to every listener (the shared client calls this). */
+export function emitTeam(message: TeamMessage): void {
+  notify(teamListeners, message)
+}
+
+/**
+ * Calls `listener` when the team of a followed auction changes (M4); the message names the
+ * auction. Returns the function that removes it.
+ */
+export function onTeam(listener: (message: TeamMessage) => void): () => void {
+  teamListeners.add(listener)
+  return () => teamListeners.delete(listener)
+}
+
+/** Passes on a moderated streamer's `auction` or `settings` message (the shared client calls this). */
+export function emitModeratedChange(change: ModeratedChange): void {
+  notify(moderatedListeners, change)
+}
+
+/**
+ * Calls `listener` on an `auction` or `settings` message about a streamer the user moderates
+ * (M4). Such messages never reach `onAuctionAnnounced` or `onSettingsChanged`. Returns the
+ * function that removes it.
+ */
+export function onModeratedChange(listener: (change: ModeratedChange) => void): () => void {
+  moderatedListeners.add(listener)
+  return () => moderatedListeners.delete(listener)
 }

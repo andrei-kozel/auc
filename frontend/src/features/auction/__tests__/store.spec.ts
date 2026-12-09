@@ -111,9 +111,9 @@ describe('auction store', () => {
     await vi.advanceTimersByTimeAsync(1500)
     expect(fake.log[1]).toEqual({ auctionId: 'auc-1', afterSeq: 7 })
 
-    fake.error('auc-1', { code: 'forbidden', message: 'no' })
+    fake.error('auc-1', { code: 'auction_not_found', message: 'no' })
     expect(store.phase).toBe('error')
-    expect(store.failure).toMatchObject({ code: 'forbidden' })
+    expect(store.failure).toMatchObject({ code: 'auction_not_found' })
     expect(fake.subscriptions.size).toBe(0)
   })
 

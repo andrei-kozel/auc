@@ -147,6 +147,8 @@ const en = {
     forbidden: 'You’re not allowed to do that.',
     notInvertible: 'This change can’t be undone.',
     dependents: 'Undo isn’t possible: later changes depend on this one.',
+    rolledBack: 'A rollback already reverted this change. Undo the rollback instead.',
+    tooManyDependents: 'Too many later changes depend on this one to undo it. Roll back instead.',
     busy: 'The server is busy. Try again in a moment.',
     handleRequired: 'Pick your public handle first (Account).',
     noAuction: 'No auction is open.',

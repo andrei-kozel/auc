@@ -15,7 +15,9 @@ import {
   type LotHeader,
   type Op,
   type Spin,
+  type TeamMember,
   type Timer,
+  type Viewer,
 } from '@/shared/api/contract'
 
 export interface LiveAuction {
@@ -30,6 +32,13 @@ export interface LiveAuction {
   limits: Limits
   /** The latest spin of the auction wheel (M2), null before the first. */
   spin: Spin | null
+  /**
+   * What this user may do (M4, m4-design §7.2); absent (Grants off, or an older server) means
+   * the streamer, who may do everything. Set by snapshots and `access` messages; ops keep it.
+   */
+  viewer?: Viewer
+  /** The streamer and the active moderators (M4). Set by snapshots and `team` messages. */
+  team?: TeamMember[]
 }
 
 /** Thrown when an event does not follow the state's seq (the caller must resync). */
@@ -52,7 +61,7 @@ export function fromState(state: AuctionState): LiveAuction {
     lots[lot.id] = { ...lot, bids: [...(lot.bids ?? [])] }
     lotOrder.push(lot.id)
   }
-  return {
+  const live: LiveAuction = {
     seq: state.seq,
     meta: state.auction,
     timer: state.timer,
@@ -63,11 +72,15 @@ export function fromState(state: AuctionState): LiveAuction {
     // Absent from servers before M2.
     spin: state.spin ?? null,
   }
+  // Absent from servers before M4 (and the viewer with Grants off).
+  if (state.viewer) live.viewer = state.viewer
+  if (state.team) live.team = state.team
+  return live
 }
 
 /** The inverse of `fromState` (lots in client order). */
 export function toState(live: LiveAuction): AuctionState {
-  return {
+  const state: AuctionState = {
     seq: live.seq,
     auction: live.meta,
     timer: live.timer,
@@ -76,6 +89,9 @@ export function toState(live: LiveAuction): AuctionState {
     limits: live.limits,
     spin: live.spin,
   }
+  if (live.viewer) state.viewer = live.viewer
+  if (live.team) state.team = live.team
+  return state
 }
 
 function clamp(index: number | undefined, length: number): number {
@@ -152,6 +168,7 @@ class Draft {
     return copy
   }
 
+  /** A `reset` op (shared by every subscriber) carries no viewer or team: the base's stay. */
   reset(state: AuctionState): void {
     const next = fromState(state)
     this.seq = next.seq
@@ -316,7 +333,7 @@ class Draft {
       this.spin === this.base.spin
     )
       return this.base
-    return {
+    const next: LiveAuction = {
       seq: this.seq,
       meta: this.meta,
       timer: this.timer,
@@ -326,6 +343,10 @@ class Draft {
       limits: this.limits,
       spin: this.spin,
     }
+    // No op changes them (M4): they come from snapshots and the access and team messages.
+    if (this.base.viewer) next.viewer = this.base.viewer
+    if (this.base.team) next.team = this.base.team
+    return next
   }
 }
 

@@ -9,30 +9,45 @@ import { api, ApiError } from '@/shared/api/http'
 import {
   backoffDelay,
   getRealtimeClient,
+  onAccess,
   onAuctionAnnounced,
+  onTeam,
   type ConnectionStatus,
   type RealtimeError,
 } from '@/shared/api/ws'
-import type {
-  AuctionState,
-  AuctionSummary,
-  Bid,
-  CommandPayloads,
-  CommandResult,
-  CommandType,
-  CreateAuctionRequest,
-  CurrentAuction,
-  LiveEvent,
-  Lot,
+import {
+  AccessRoleModerator,
+  AccessRoleNone,
+  RoleModerator,
+  RoleStreamer,
+  type AuctionState,
+  type AuctionSummary,
+  type Bid,
+  type CommandPayloads,
+  type CommandResult,
+  type CommandType,
+  type CreateAuctionRequest,
+  type CurrentAuction,
+  type LiveEvent,
+  type Lot,
+  type TeamMember,
+  type Viewer,
 } from '@/shared/api/contract'
+import { ErrCodeForbidden } from '@/shared/api/generated/realtime'
 import { OpsGapError, applyOps, fromState, type LiveAuction } from './ops'
 import { sendCommand, type SendOptions } from './commands'
+import { can } from './capabilities'
 import * as derive from './derive'
 
 const noIds: string[] = []
 const noBids: Bid[] = []
+const noTeam: TeamMember[] = []
 
-export type AuctionPhase = 'idle' | 'loading' | 'none' | 'live' | 'ended' | 'error'
+/**
+ * `forbidden` (M4): the user lost access to the followed auction (the subscription was refused
+ * or revoked, or an `access` message ended the grant). Not retried; `live` is cleared.
+ */
+export type AuctionPhase = 'idle' | 'loading' | 'none' | 'live' | 'ended' | 'error' | 'forbidden'
 
 /** Subscription errors worth retrying (the server was draining or busy). */
 const transientCodes = new Set(['unavailable', 'busy', 'rate_limited'])
@@ -114,10 +129,19 @@ export const useAuctionStore = defineStore('auction', () => {
   /** The auction timer (changes only on timer ops). */
   const timer = computed(() => live.value?.timer)
   /**
-   * May this user refund channel points (the Refunds permission, m3-design §2.2)? The streamer
-   * always may; moderators get it per grant in M4.
+   * What this user may do (M4-03); undefined = the streamer (Grants off, or no auction). Read it
+   * through `capabilities.ts`.
    */
-  const canRefund = computed(() => true)
+  const viewer = computed<Viewer | undefined>(() => live.value?.viewer)
+  /** The streamer and the active moderators (M4); empty when the server sends none. */
+  const team = computed<TeamMember[]>(() => live.value?.team ?? noTeam)
+  /** The user id of the followed auction's streamer, when the team names one. */
+  const streamerId = computed(() => team.value.find((m) => m.role === RoleStreamer)?.userId)
+  /**
+   * May this user refund channel points (the Refunds permission, m3-design §2.2)? The streamer
+   * always may; a moderator per grant (M4).
+   */
+  const canRefund = computed(() => can(viewer.value, 'refunds'))
 
   function lotById(lotId: string): Lot | undefined {
     return lotsById.value?.[lotId]
@@ -173,7 +197,23 @@ export const useAuctionStore = defineStore('auction', () => {
     retryTimer = undefined
   }
 
+  /**
+   * Access to the followed auction is gone (M4, m4-design §6.2): stop following, drop what this
+   * user may no longer read, and do not retry.
+   */
+  function loseAccess(error: RealtimeError): void {
+    unsubscribe()
+    live.value = null
+    current.value = null
+    failure.value = error
+    phase.value = 'forbidden'
+  }
+
   function onRealtimeError(error: RealtimeError): void {
+    if (error.code === ErrCodeForbidden) {
+      loseAccess(error)
+      return
+    }
     if (transientCodes.has(error.code)) {
       clearTimeout(retryTimer)
       // Exponential backoff with full jitter, like the socket's own reconnects.
@@ -314,8 +354,27 @@ export const useAuctionStore = defineStore('auction', () => {
     if (phase.value === 'idle') return // not on the board
     void load().catch(() => {})
   })
+  // M4: the team of the followed auction changed.
+  const stopTeam = onTeam((message) => {
+    const state = live.value
+    if (!state || state.meta.id !== message.auctionId) return
+    live.value = { ...state, team: message.team }
+  })
+  // M4: the user's grant from the followed auction's streamer changed. On the streamer's own
+  // board this never matches (access messages never name the receiving user).
+  const stopAccess = onAccess((message) => {
+    if (!live.value || !streamerId.value || streamerId.value !== message.streamerId) return
+    if (message.role === AccessRoleModerator) {
+      const next: Viewer = { role: RoleModerator, permissions: [...message.permissions] }
+      live.value = { ...live.value, viewer: next }
+    } else if (message.role === AccessRoleNone) {
+      loseAccess({ code: ErrCodeForbidden, message: '' })
+    }
+  })
   onScopeDispose(() => {
     stopAnnouncements()
+    stopTeam()
+    stopAccess()
     unsubscribe()
   })
 
@@ -338,6 +397,8 @@ export const useAuctionStore = defineStore('auction', () => {
     meta,
     spin,
     timer,
+    viewer,
+    team,
     canRefund,
     chance,
     contributors,
