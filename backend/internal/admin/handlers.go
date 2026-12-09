@@ -30,6 +30,8 @@ type Options struct {
 	Login    *auth.AdminLogin // login, callback, logout
 	Sessions *auth.AdminSessions
 	Effects  BlockEffects // after a block or unblock commits
+	Jobs     Jobs         // privacy.erase (River)
+	Live     LiveState    // the engine, for the access export
 	Now      func() time.Time
 }
 
@@ -40,6 +42,8 @@ type Handlers struct {
 	plans   *plan.Service
 	login   *auth.AdminLogin
 	effects BlockEffects
+	jobs    Jobs
+	live    LiveState
 	now     func() time.Time
 }
 
@@ -54,7 +58,8 @@ func New(o Options) *Handlers {
 			o.Now = o.Sessions.Now
 		}
 	}
-	return &Handlers{pool: o.Pool, logger: o.Logger, plans: o.Plans, login: o.Login, effects: o.Effects, now: o.Now}
+	return &Handlers{pool: o.Pool, logger: o.Logger, plans: o.Plans, login: o.Login, effects: o.Effects,
+		jobs: o.Jobs, live: o.Live, now: o.Now}
 }
 
 // Login is GET /admin/api/auth/login.

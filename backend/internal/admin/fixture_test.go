@@ -22,6 +22,7 @@ import (
 	"auc/backend/internal/billing/plan"
 	"auc/backend/internal/config"
 	"auc/backend/internal/httpapi"
+	"auc/backend/internal/jobs"
 	"auc/backend/internal/platform/crypto"
 	"auc/backend/internal/platform/db/dbtest"
 	"auc/backend/internal/platform/httpx"
@@ -42,6 +43,7 @@ type fixture struct {
 	appSess  *auth.Sessions
 	plans    *plan.Service
 	handlers *Handlers
+	live     *fakeLive
 	clock    atomic.Int64 // offset from the real time
 	origin   string
 }
@@ -61,7 +63,13 @@ func newFixture(t *testing.T, opts ...fixtureOption) *fixture {
 	f.appSess = auth.NewSessions(store, auth.SessionOptions{Logger: logger})
 	f.plans = plan.NewService(f.pool, plan.Options{Default: plan.Free, MaxModerators: 5, Now: f.now})
 	login := &auth.AdminLogin{Logger: logger, Store: store, Sessions: f.sessions, Keyring: crypto.NewEphemeralKeyring()}
-	f.handlers = New(Options{Pool: f.pool, Logger: logger, Plans: f.plans, Login: login, Sessions: f.sessions})
+	jobClient, err := jobs.NewInsertClient(f.pool, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.live = &fakeLive{}
+	f.handlers = New(Options{Pool: f.pool, Logger: logger, Plans: f.plans, Login: login, Sessions: f.sessions,
+		Jobs: jobClient, Live: f.live})
 
 	f.srv = httptest.NewUnstartedServer(nil)
 	addr := f.srv.Listener.Addr().String()

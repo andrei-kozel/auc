@@ -1573,6 +1573,44 @@ Choices:
 - *Audit viewer:* newest first by id, 100 per page, cursor = last id; filters exact; each
   page read writes one `audit.view` row with the filters.
 
+**As built (M5 PR 17, erasure, access export, candidates).** Choices:
+
+- *Engine call:* the job tells running actors through `privacy.ErasureNotifier`
+  (`ParticipantsErased(ctx, streamerID, ids)`, A's stub signature), once per streamer per
+  committed batch. Until **PR 15** `app.go` passes a no-op (`noEngineErase`): the database is
+  erased, but a running actor shows the old names until it restarts. **PR 17 must not be
+  released without PR 15;** once both are merged `app.go` passes the engine. The erasure e2e
+  (`internal/app/erasure_e2e_test.go`) checks the ended auction, totals, `/verify`, the tables
+  and the nickname scan; the live-board assertion belongs to PR 15.
+- *Candidates* (`GET /participants`, the request detail): a verified Twitch id matches the
+  `twitch` identity at every streamer **and** the account's own manual identity
+  (`user:<userId>` of the user with that Twitch login); handles × nicknames match exactly,
+  case ignored. Bid counts, first and last from `history_bids` (ended auctions only). More
+  than 200 matches are cut at 200. `participant.search` rows carry the matched ids and
+  `{by, results}`, never the nickname.
+- *Queue:* no status = `open`, `running`, `failed`, oldest first; one status alone the same,
+  except `done` and `rejected`, newest closed first; 50 per page, cursor base64url
+  `unixnanos|id`. Each page or detail read is one `privacy.view` row (list: ids comma-joined).
+  The detail has no candidates after the 30-day redaction.
+- *Execute* (re-login): erasure requests in `open` or `failed` only (409 otherwise, 409 for an
+  access request); 1–200 participant ids that exist (400 otherwise). Sets `running`, `scope`,
+  `decided_by`, `decision_reason` and inserts `privacy.erase` in the same transaction; 202.
+  The job (`QueueDefault`, 5 attempts) runs batches of 200 as §8.2, marks `done`, and marks
+  `failed` after the last attempt; a request not `running` is skipped. `erasure_log.executed_by`
+  is `decided_by`.
+- *Deviation from V7:* the job also sets `reports.target_text` to "Anonymous" for `nickname`
+  reports at the erased participants' streamers whose text equals the old nickname (case
+  ignored). Without it the nickname scan (§12.2) fails for 12 months after such a report
+  closes. Report messages (free text) are not searched.
+- *Reject:* `open` or `failed` → `rejected`, `closed_at`, `decided_by`, reason; 204.
+- *Export* (re-login): access requests only; the admin chooses the participants
+  (`?participantIds=a,b`, 1–200, from the candidates); `open` or `done` (re-download). Ended
+  bids from `history_bids` (lot name from `history_lots`), live bids from `engine.Current` +
+  `engine.State` as the streamer (lots and pending; text key = split group or bid id),
+  messages from `bid_texts`. The first export sets `done`, `closed_at`, `scope`, `decided_by`.
+  Sent with `Content-Disposition: attachment`. One `privacy.export` row per download with
+  counts only.
+
 **As built (M5 PR 19).** M5-11 automation (§10.1):
 
 - `scripts/cf-cache-check.sh <base-url> <handle> [auctionId]`: the HTML of `/@handle` (and the

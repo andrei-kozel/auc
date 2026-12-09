@@ -159,7 +159,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			Inbox: cfg.Has(config.RoleAPI),
 			Register: []func(*river.Workers){a.ingest.AddWorkers, a.integrations.AddWorkers,
 				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }, purge.AddWorkers, projector.AddWorkers,
-				func(w *river.Workers) { privacy.AddRetentionWorker(w, pool, retention, logger) }},
+				func(w *river.Workers) { privacy.AddRetentionWorker(w, pool, retention, logger) },
+				func(w *river.Workers) {
+					// engine.ParticipantsErased arrives with M5 PR 15 (engineer A): pass the engine then.
+					privacy.AddEraseWorker(w, privacy.NewEraser(privacy.EraserOptions{Pool: pool, Logger: logger, Notify: noEngineErase{}}))
+				}},
 			Periodic: slices.Concat(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs(), moderators.PeriodicJobs(),
 				cdn.PeriodicJobs(), history.PeriodicJobs(), privacy.PeriodicJobs()),
 		})
@@ -401,7 +405,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	})
 	intake.Run(bgCtx)
 
-	adminHandlers, adminAuth := a.buildAdmin(bgCtx, store, keyring, admin.BlockEffects{
+	adminHandlers, adminAuth := a.buildAdmin(bgCtx, store, keyring, eng, admin.BlockEffects{
 		// The engine's Block/Unblock arrive with M5 PR 15 (engineer A): pass eng then.
 		Engine:     noEngineBlock{},
 		Listening:  a.integrations,
@@ -435,7 +439,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 // buildAdmin builds the admin API and its session middleware (m5-design §7.2) when
 // ADMIN_BASE_URL is set; otherwise both are nil (the router mounts nothing). The admin login
 // uses the same Twitch app with the admin host's redirect URL.
-func (a *App) buildAdmin(bgCtx context.Context, store *auth.Store, keyring *crypto.Keyring, effects admin.BlockEffects) (httpapi.AdminHandlers, httpx.Middleware) {
+func (a *App) buildAdmin(bgCtx context.Context, store *auth.Store, keyring *crypto.Keyring, live admin.LiveState, effects admin.BlockEffects) (httpapi.AdminHandlers, httpx.Middleware) {
 	cfg := a.cfg
 	if !cfg.AdminEnabled() {
 		return nil, nil
@@ -449,7 +453,7 @@ func (a *App) buildAdmin(bgCtx context.Context, store *auth.Store, keyring *cryp
 	login := &auth.AdminLogin{Logger: a.logger, Store: store, Sessions: sessions, Provider: provider,
 		Keyring: keyring, Secure: cfg.SecureCookies()}
 	h := admin.New(admin.Options{Pool: a.pool, Logger: a.logger, Plans: a.plans, Login: login, Sessions: sessions,
-		Effects: effects})
+		Effects: effects, Jobs: a.river, Live: live})
 	attach := httpx.Middleware(sessions.Attach)
 	if cfg.CFAccessEnabled() {
 		access := auth.NewAccessVerifier(bgCtx, cfg.CFAccessTeamDomain, cfg.CFAccessAUD, nil, a.logger)
@@ -465,6 +469,13 @@ type noEngineBlock struct{}
 
 func (noEngineBlock) Block(context.Context, string) error { return nil }
 func (noEngineBlock) Unblock(string)                      {}
+
+// noEngineErase stands in for engine.ParticipantsErased until M5 PR 15 (m5-design §11.3):
+// the erasure job edits the database, but a running actor shows the old names until it
+// restarts. PR 17 must not be released without 15.
+type noEngineErase struct{}
+
+func (noEngineErase) ParticipantsErased(context.Context, string, []string) {}
 
 // publishUser sends a user message once the hub exists; before that (and without the api
 // role) there is no socket to send it to.
