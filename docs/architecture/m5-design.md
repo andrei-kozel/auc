@@ -1538,6 +1538,41 @@ Choices:
   and `publicCache`; its canonical-spelling and reserved-handle tests moved to `httpapi`
   (`TestPublicProfileRefusesWithoutQuery`, against `PublicResolve.Profile`).
 
+**As built (M5 PR 16, blocking, reports, audit viewer).** Choices:
+
+- *Engine calls* go through `admin.Engine` (`Block(ctx, streamerID) error`, `Unblock(streamerID)`,
+  the signatures of A's `engine/public.go` stubs). Until **PR 15** `app.go` passes a no-op
+  (`noEngineBlock`): sessions, sockets, listening and the public pages react at once, but a
+  running actor keeps its auction until it stops on its own. **PR 16 must not be released
+  without PR 15;** once both are merged `app.go` passes `eng`.
+- *Block* (re-login): 409 `conflict` when already blocked or when the admin blocks their own
+  account. The transaction deletes **every** session of the user (app and admin), sets
+  `listening = false`, queues `s:{handle}`; after commit: `Sessions.ForgetUser`, `hub.CloseUser`
+  (4401), `engine.Block`, and `integrations.SetListening(false)` (its own transaction with the
+  apply job, status `active` → `paused`) when the streamer has a connection. A blocked
+  non-streamer gets only the session part. *Unblock* (re-login): 409 when not blocked; queues
+  the purge, calls `engine.Unblock`; listening stays off. The app login callback refuses a
+  blocked user with `/login?error=blocked` (the frontend's login page needs that message, C).
+- *Purge* rows are queued with B's `cdn.QueueStreamer` (PR 6) in the block, unblock and
+  resolve transactions.
+- *Reports queue:* open groups oldest first (a queue), closed groups by their newest report
+  first; 50 groups per page, cursor = base64url `unixnanos|key`; `key` = md5 of the group's
+  columns. `report.list` is audited once per page.
+- *Report detail:* one audit row per call: `report.view`, or `report.reveal` (instead of
+  both) when `?reveal=1`.
+- *Resolve:* 1–200 ids, all open (404 unknown, 409 when any is closed); `hide_lot_name`,
+  `hide_nickname` and `block_streamer` need reports of one streamer, `hide_lot_name` of one
+  auction and lot number (400 otherwise). The lot id is looked up in `history_lots` (ended),
+  else in the latest snapshot of the auction (live; a lot added after it is not found → 400),
+  and the auction must be the streamer's (a report's `auctionId` is unchecked input). An
+  existing streamer redaction is taken over (`by_admin = true`). `block_streamer` needs a
+  fresh login and blocks like *Block* (already blocked → the reports still close). One
+  `report.resolve` row per call (target ids comma-joined; summary `{action, streamerId,
+  auctionId?, lotNumber?, participantId?, blocked?}`); `dismiss` → status `dismissed`, every
+  other action → `actioned`.
+- *Audit viewer:* newest first by id, 100 per page, cursor = last id; filters exact; each
+  page read writes one `audit.view` row with the filters.
+
 **As built (M5 PR 19).** M5-11 automation (§10.1):
 
 - `scripts/cf-cache-check.sh <base-url> <handle> [auctionId]`: the HTML of `/@handle` (and the

@@ -401,7 +401,13 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	})
 	intake.Run(bgCtx)
 
-	adminHandlers, adminAuth := a.buildAdmin(bgCtx, store, keyring)
+	adminHandlers, adminAuth := a.buildAdmin(bgCtx, store, keyring, admin.BlockEffects{
+		// The engine's Block/Unblock arrive with M5 PR 15 (engineer A): pass eng then.
+		Engine:     noEngineBlock{},
+		Listening:  a.integrations,
+		ForgetUser: sessions.ForgetUser,
+		CloseUser:  func(userID string) { hub.CloseUser(userID, realtime.CloseUnauthorized, "blocked") },
+	})
 
 	router := httpapi.NewRouter(httpapi.Deps{
 		Logger: a.logger, Config: cfg, Pool: a.pool, Auth: authHandler, Sessions: sessions,
@@ -429,7 +435,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 // buildAdmin builds the admin API and its session middleware (m5-design §7.2) when
 // ADMIN_BASE_URL is set; otherwise both are nil (the router mounts nothing). The admin login
 // uses the same Twitch app with the admin host's redirect URL.
-func (a *App) buildAdmin(bgCtx context.Context, store *auth.Store, keyring *crypto.Keyring) (httpapi.AdminHandlers, httpx.Middleware) {
+func (a *App) buildAdmin(bgCtx context.Context, store *auth.Store, keyring *crypto.Keyring, effects admin.BlockEffects) (httpapi.AdminHandlers, httpx.Middleware) {
 	cfg := a.cfg
 	if !cfg.AdminEnabled() {
 		return nil, nil
@@ -442,7 +448,8 @@ func (a *App) buildAdmin(bgCtx context.Context, store *auth.Store, keyring *cryp
 	}
 	login := &auth.AdminLogin{Logger: a.logger, Store: store, Sessions: sessions, Provider: provider,
 		Keyring: keyring, Secure: cfg.SecureCookies()}
-	h := admin.New(admin.Options{Pool: a.pool, Logger: a.logger, Plans: a.plans, Login: login, Sessions: sessions})
+	h := admin.New(admin.Options{Pool: a.pool, Logger: a.logger, Plans: a.plans, Login: login, Sessions: sessions,
+		Effects: effects})
 	attach := httpx.Middleware(sessions.Attach)
 	if cfg.CFAccessEnabled() {
 		access := auth.NewAccessVerifier(bgCtx, cfg.CFAccessTeamDomain, cfg.CFAccessAUD, nil, a.logger)
@@ -450,6 +457,14 @@ func (a *App) buildAdmin(bgCtx context.Context, store *auth.Store, keyring *cryp
 	}
 	return h, attach
 }
+
+// noEngineBlock stands in for engine.Block/Unblock until M5 PR 15 (m5-design §11.2): a
+// blocked streamer's sessions, sockets and listening end at once, but a running actor keeps
+// serving its auction until it stops on its own. PR 16 must not be released without 15.
+type noEngineBlock struct{}
+
+func (noEngineBlock) Block(context.Context, string) error { return nil }
+func (noEngineBlock) Unblock(string)                      {}
 
 // publishUser sends a user message once the hub exists; before that (and without the api
 // role) there is no socket to send it to.

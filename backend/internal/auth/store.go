@@ -169,7 +169,7 @@ func (s *Store) session(ctx context.Context, hash []byte) (session, error) {
 	err := s.pool.QueryRow(ctx, `
 		SELECT s.user_id::text, u.role, s.expires_at, s.last_seen_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.kind = 'app' AND s.expires_at > now()`, hash).
+		WHERE s.token_hash = $1 AND s.kind = 'app' AND s.expires_at > now() AND u.blocked_at IS NULL`, hash).
 		Scan(&ss.UserID, &ss.Role, &ss.ExpiresAt, &ss.LastSeenAt)
 	if db.IsNoRows(err) {
 		return session{}, ErrNotFound

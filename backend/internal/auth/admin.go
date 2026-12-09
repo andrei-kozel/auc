@@ -333,6 +333,33 @@ func (h *AdminLogin) Logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Blocked reports whether an admin blocked the user (m5-design §7.5).
+func (s *Store) Blocked(ctx context.Context, userID string) (bool, error) {
+	var blocked bool
+	err := s.pool.QueryRow(ctx, `SELECT blocked_at IS NOT NULL FROM users WHERE id = $1`, userID).Scan(&blocked)
+	if db.IsNoRows(err) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("auth: check block: %w", err)
+	}
+	return blocked, nil
+}
+
+// ForgetUser drops the cached lookups of a user's sessions on this instance, after their
+// rows were deleted (blocking, m5-design §7.5). Other instances follow within CacheTTL; the
+// session query also refuses blocked users.
+func (s *Sessions) ForgetUser(userID string) {
+	s.mu.Lock()
+	for k, e := range s.cache {
+		if e.user.ID == userID {
+			delete(s.cache, k)
+		}
+	}
+	s.revocations++
+	s.mu.Unlock()
+}
+
 // SetAdmin gives (admin = true) or takes away the admin role of a user found by user id or
 // @handle, and writes an admin_audit row (admin_id NULL: the server CLI) in the same
 // transaction. Taking the role away also ends the user's admin sessions. Only the server CLI

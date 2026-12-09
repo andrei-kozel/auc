@@ -29,16 +29,18 @@ type Options struct {
 	Plans    *plan.Service
 	Login    *auth.AdminLogin // login, callback, logout
 	Sessions *auth.AdminSessions
+	Effects  BlockEffects // after a block or unblock commits
 	Now      func() time.Time
 }
 
 // Handlers implement httpapi.AdminHandlers.
 type Handlers struct {
-	pool   *pgxpool.Pool
-	logger *slog.Logger
-	plans  *plan.Service
-	login  *auth.AdminLogin
-	now    func() time.Time
+	pool    *pgxpool.Pool
+	logger  *slog.Logger
+	plans   *plan.Service
+	login   *auth.AdminLogin
+	effects BlockEffects
+	now     func() time.Time
 }
 
 // New returns the admin handlers.
@@ -52,7 +54,7 @@ func New(o Options) *Handlers {
 			o.Now = o.Sessions.Now
 		}
 	}
-	return &Handlers{pool: o.Pool, logger: o.Logger, plans: o.Plans, login: o.Login, now: o.Now}
+	return &Handlers{pool: o.Pool, logger: o.Logger, plans: o.Plans, login: o.Login, effects: o.Effects, now: o.Now}
 }
 
 // Login is GET /admin/api/auth/login.
