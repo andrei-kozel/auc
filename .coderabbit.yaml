@@ -1,0 +1,8 @@
+# CodeRabbit (https://docs.coderabbit.ai/reference/configuration). Review every pull request
+# automatically, including stacked ones whose base is another feature branch, not only main.
+reviews:
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - ".*"
