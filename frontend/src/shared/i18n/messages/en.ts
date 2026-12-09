@@ -1310,9 +1310,8 @@ const en = {
       rollback: 'Roll back the auction',
     },
     presetDescriptions: {
-      helper: 'Moves bids into lots, edits and groups lots. Never sees amounts.',
-      moderator:
-        'Runs the board and timer. Never sees or changes amounts, can’t pick a winner or refund.',
+      helper: 'Moves bids into lots, edits and groups lots. Can’t change amounts or delete.',
+      moderator: 'Runs the board and timer. Can’t change amounts, pick a winner or refund.',
       cohost: 'Everything except settings. For a trusted second streamer.',
     },
     presets: {

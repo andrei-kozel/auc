@@ -203,33 +203,32 @@ describe('the board for a moderator without View amounts', () => {
     expect(page().get('[data-test="lot-bids-sum"]').text()).toBe('7,000')
   })
 
-  it('says why a bid cannot be split and offers no split form', async () => {
-    const { wrapper, api } = await mountBoard({ state: maskedFor() })
+  it('hides split for a moderator without View amounts', async () => {
+    const { wrapper } = await mountBoard({ state: maskedFor() })
+    expect(cards(wrapper)[1]!.find('[data-test="bid-split"]').exists()).toBe(false)
+  })
+
+  it('keeps the split total masked and offers no form while View amounts arrives ahead of the amounts', async () => {
+    // `access` and the full snapshot travel separately: the permission first, bids still masked.
+    const { wrapper, api } = await mountBoard({
+      state: maskedFor(presetPermissions.moderator),
+    })
     await cards(wrapper)[1]!.get('[data-test="bid-split"]').trigger('click')
     await flushPromises()
     expect(page().get('[data-test="split-unavailable"]').text()).toContain(
       'You can’t see this bid’s amount',
     )
+    expect(page().get('[data-test="split-total"]').text()).toBe(maskedAmount)
     expect(page().find('[data-test="split-row"]').exists()).toBe(false)
     expect(page().find('[data-test="split-apply"]').exists()).toBe(false)
-    expect(page().get('[data-test="split-total"]').text()).toBe(maskedAmount)
     expect(commands(api.requests)).toEqual([])
-  })
-
-  it('keeps the split total masked while View amounts arrives ahead of the amounts', async () => {
-    const { wrapper, fake, state } = await mountBoard({ state: maskedFor() })
-    await cards(wrapper)[1]!.get('[data-test="bid-split"]').trigger('click')
-    await flushPromises()
-    // `access` and the full snapshot travel separately: the permission first, bids still masked.
-    fake.snapshot(state.auction.id, { ...state, viewer: moderator(presetPermissions.moderator) })
-    await flushPromises()
-    expect(page().get('[data-test="split-total"]').text()).toBe(maskedAmount)
-    expect(page().find('[data-test="split-row"]').exists()).toBe(false)
   })
 
   it('builds the split form once the amount arrives while the dialog is open', async () => {
     const full = sampleState()
-    const { wrapper, fake } = await mountBoard({ state: maskedFor(moderatorWithoutAmounts, full) })
+    const { wrapper, fake } = await mountBoard({
+      state: maskedFor(presetPermissions.moderator, full),
+    })
     await cards(wrapper)[1]!.get('[data-test="bid-split"]').trigger('click')
     await flushPromises()
     expect(page().find('[data-test="split-row"]').exists()).toBe(false)

@@ -47,7 +47,7 @@ export const commandPermissions: Record<CommandType | 'rollback', CommandRule> =
   'queue.createLot': { always: ['placeBids'] },
   'queue.delete': { always: ['delete'], withPaid: ['refunds'] },
   'queue.place': { always: ['placeBids'] },
-  'queue.split': { always: ['split'] },
+  'queue.split': { always: ['split', 'viewAmounts'] },
   rollback: { always: ['rollback', 'undoOthers'] },
   'timer.add': { always: ['timer'] },
   'timer.pause': { always: ['timer'] },

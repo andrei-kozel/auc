@@ -39,7 +39,10 @@ func (RemoveBid) permission() Permission        { return PermDelete }
 func (AddPendingBid) permission() Permission    { return PermChangeAmounts }
 func (PlacePendingBid) permission() Permission  { return PermPlaceBids }
 func (CreateLotFromBid) permission() Permission { return PermPlaceBids }
-func (SplitBid) permission() Permission         { return PermSplit }
+
+// SplitBid carries points per part and validates against the bid's amount, so it requires
+// View amounts too: without it a moderator could probe a masked pending bid's exact amount.
+func (SplitBid) permission() Permission         { return PermSplit | PermViewAmounts }
 func (DeletePendingBid) permission() Permission { return PermDelete }
 func (StartTimer) permission() Permission       { return PermTimer }
 func (PauseTimer) permission() Permission       { return PermTimer }

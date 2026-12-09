@@ -185,14 +185,14 @@ describe('ModeratorsSection', () => {
     await open()
     await openDialog()
     const desc = () => q('.invite-dialog__desc')!.textContent!.trim()
-    // Helper: placeBids, editLots, groupLots only; no split, no AI queue.
-    expect(desc()).toBe('Moves bids into lots, edits and groups lots. Never sees amounts.')
+    // Helper: placeBids, editLots, groupLots, viewAmounts; no changeAmounts or delete.
+    expect(desc()).toBe('Moves bids into lots, edits and groups lots. Can’t change amounts or delete.')
     const radios = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
     radios[1]!.click()
     await flushPromises()
-    // Moderator: no changeAmounts or viewAmounts either.
+    // Moderator: no changeAmounts, pickWinner or refunds.
     expect(desc()).toBe(
-      'Runs the board and timer. Never sees or changes amounts, can’t pick a winner or refund.',
+      'Runs the board and timer. Can’t change amounts, pick a winner or refund.',
     )
     radios[2]!.click()
     await flushPromises()
@@ -206,11 +206,13 @@ describe('ModeratorsSection', () => {
     await flushPromises()
     await openDialog()
     const desc = () => q('.invite-dialog__desc')!.textContent!.trim()
-    expect(desc()).toBe('Переносит ставки в лоты, редактирует и группирует лоты. Не видит суммы.')
+    expect(desc()).toBe(
+      'Переносит ставки в лоты, редактирует и группирует лоты. Не меняет суммы и не удаляет.',
+    )
     document.querySelectorAll<HTMLButtonElement>('[role="radio"]')[1]!.click()
     await flushPromises()
     expect(desc()).toBe(
-      'Ведёт доску и таймер. Не видит и не меняет суммы, не выбирает победителя и не делает возвраты.',
+      'Ведёт доску и таймер. Не меняет суммы, не выбирает победителя и не делает возвраты.',
     )
   })
 

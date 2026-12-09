@@ -208,7 +208,7 @@ func ClientCommandPermissions() []CommandPermissions {
 		CmdLotMerge:       one(CmdLotMerge, string(PermissionNameGroupLots)),
 		CmdQueuePlace:     one(CmdQueuePlace, placeBids),
 		CmdQueueCreateLot: one(CmdQueueCreateLot, placeBids),
-		CmdQueueSplit:     one(CmdQueueSplit, string(PermissionNameSplit)),
+		CmdQueueSplit:     one(CmdQueueSplit, string(PermissionNameSplit), string(PermissionNameViewAmounts)),
 		CmdTimerStart:     one(CmdTimerStart, timer),
 		CmdTimerPause:     one(CmdTimerPause, timer),
 		CmdTimerReset:     one(CmdTimerReset, timer),
