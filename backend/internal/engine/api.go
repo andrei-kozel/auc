@@ -334,12 +334,13 @@ func (e *Engine) prepare(ctx context.Context, a *actor, who auction.Actor, userI
 }
 
 // withState runs f on the auction's state: in its actor when live (retrying if the actor
-// stops in between), on the final snapshot when ended. A user that allow refuses gets
-// ErrForbidden before anything is read. f must not keep s.
+// stops in between), on the final snapshot when ended. A user that allow refuses, or a
+// moderator on an ended auction (PD-16), gets ErrForbidden before anything is read. f must
+// not keep s.
 func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow func(auction.Actor) bool, f func(s *auction.Auction, v *view)) error {
 	for range attempts {
 		a, row, who, err := e.getRetry(ctx, auctionID, userID)
-		if (err == nil || errors.Is(err, errEnded)) && !allow(who) {
+		if readRefused(who, err, allow) {
 			err = ErrForbidden
 		}
 		if errors.Is(err, errEnded) {
@@ -434,7 +435,7 @@ func sameState(a, b auction.Auction) bool {
 func (e *Engine) Subscribe(ctx context.Context, p realtime.Principal, auctionID string, afterSeq int64, s realtime.Subscriber) (func(), error) {
 	for range attempts {
 		a, row, who, err := e.getRetry(ctx, auctionID, p.UserID)
-		if (err == nil || errors.Is(err, errEnded)) && !canRead(who) {
+		if readRefused(who, err, canRead) {
 			err = ErrForbidden
 		}
 		err = e.m.refused(forbiddenRead, err)

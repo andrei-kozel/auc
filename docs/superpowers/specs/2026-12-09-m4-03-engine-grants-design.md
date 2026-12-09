@@ -49,6 +49,13 @@ Revoking a moderator takes effect on the next batch, and their open subscription
   Without this, Helper and Moderator presets would see bid amounts until masking lands, and
   staging deploys `main`. Step 7 replaces the refusal with the masked audience. A subscription's
   audience is therefore always `full` in this PR; the field exists for step 7.
+- **Ended auctions are the streamer's (PD-16).** Moderators see the live auction only in M4:
+  on an ended auction a moderator, even one with *View amounts*, gets `forbidden` from
+  `State`, `Verify` and `Subscribe`, counted in `auc_forbidden_total{kind="read"}`.
+- **The actor's grants expire after 30 s**, like the cache's: the batch, `subscribe` and the
+  idle check reload them when `grantsDirty` is set or they are older than `grantsTTL`. This
+  bounds the lag of a change committed on another instance (blue/green overlap), which no
+  `GrantsChanged` here reports.
 - **Undo credits per user.** A moderator's heavy commands earn credits only for their own undos,
   so a moderator cannot spend the credits the streamer earned.
 - **Ceiling refunds.** A moderator's command takes the user token and then the ceiling token;

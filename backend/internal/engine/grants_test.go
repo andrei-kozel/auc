@@ -321,8 +321,8 @@ func TestGrantsLoadErrorIsNotAdmission(t *testing.T) {
 	if got, err := e.access(ctx, h.user, mod); !errors.Is(err, down) {
 		t.Fatalf("access = %+v, %v; want the load error", got, err)
 	}
-	if res, err := e.Submit(ctx, mod, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "x"})); err == nil {
-		t.Fatalf("submit succeeded with grants unavailable: %+v", res)
+	if res, err := e.Submit(ctx, mod, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "x"})); !errors.Is(err, down) {
+		t.Fatalf("submit with grants unavailable = %+v, %v; want the load error", res, err)
 	}
 	// The streamer needs no grants.
 	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "by streamer"}))
@@ -670,8 +670,10 @@ func TestUndoCreditsArePerUser(t *testing.T) {
 
 // A moderator refused by the ceiling keeps their own token: once the ceiling refills (every
 // HeavyEvery/3), their next clear goes through without waiting HeavyEvery for their bucket.
+// HeavyEvery is 3 s: the four clears must land within the ceiling's 1 s refill, and the
+// refill comes well inside waitUntil's 5 s.
 func TestCeilingRefusalRefundsTheUserToken(t *testing.T) {
-	_, e, _, id, mods := rateAuction(t, 4, func(o *Options) { o.HeavyBurst, o.HeavyEvery = 1, 900*time.Millisecond })
+	_, e, _, id, mods := rateAuction(t, 4, func(o *Options) { o.HeavyBurst, o.HeavyEvery = 1, 3*time.Second })
 	ctx := context.Background()
 	a := e.liveActors()[0]
 	for i, m := range mods[:3] {
@@ -735,11 +737,16 @@ func TestRevokedUserBucketsAreDropped(t *testing.T) {
 }
 
 // subscribeBoth subscribes a Cohost moderator and the streamer to a fresh auction.
-func subscribeBoth(t *testing.T) (h *harness, e *Engine, fg *fakeGrants, id, mod string, modSink, streamerSink *sink) {
+func subscribeBoth(t *testing.T, mods ...func(*Options)) (h *harness, e *Engine, fg *fakeGrants, id, mod string, modSink, streamerSink *sink) {
 	t.Helper()
 	h = newHarness(t)
 	fg = &fakeGrants{}
-	e = h.engine("inst-1", func(o *Options) { o.Grants = fg })
+	e = h.engine("inst-1", func(o *Options) {
+		o.Grants = fg
+		for _, m := range mods {
+			m(o)
+		}
+	})
 	id = h.create(e, "Subs", "games")
 	mod = h.newStreamer("")
 	fg.set(h.user, mod, auction.Presets[auction.PresetCohost])
@@ -778,6 +785,9 @@ func assertDropped(t *testing.T, h *harness, e *Engine, id string, modSink, stre
 	before := len(streamerSink.all())
 	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "after drop"}))
 	streamerSink.waitFor(t, "streamer frame", func(f []realtime.ServerMessage) bool { return len(f) > before })
+	// The streamer's frame can arrive while the actor is still publishing: let the batch
+	// finish (a query runs only between batches) before counting the moderator's frames.
+	grantsApplied(t, e, id, h.user)
 	if n := len(modSink.all()); n != 2 {
 		t.Fatalf("the dropped subscription got %d frames, want 2", n)
 	}
@@ -789,6 +799,9 @@ func TestRevokeDropsTheModeratorsSubscription(t *testing.T) {
 	e.GrantsChanged(h.user)
 	grantsApplied(t, e, id, h.user)
 	assertDropped(t, h, e, id, modSink, streamerSink)
+	if n := counterValue(t, e.m.forbidden.WithLabelValues("read")); n != 1 {
+		t.Fatalf("auc_forbidden_total{kind=read} = %v, want 1 (the dropped subscription)", n)
+	}
 }
 
 func TestLosingViewAmountsDropsTheSubscription(t *testing.T) {
@@ -825,6 +838,10 @@ func TestSubscribeAdmittedFromStaleCacheIsRefusedByTheActor(t *testing.T) {
 			t.Error("the refused subscription was added")
 		}
 	})
+	// One for the subscription the reload dropped, one for the actor's refusal.
+	if n := counterValue(t, e.m.forbidden.WithLabelValues("read")); n != 2 {
+		t.Fatalf("auc_forbidden_total{kind=read} = %v, want 2", n)
+	}
 }
 
 // A pending grants change is applied before a subscription is admitted; a failed reload
@@ -868,5 +885,131 @@ func TestPermissionChangeKeepsReaders(t *testing.T) {
 		if f.Type == realtime.MsgError {
 			t.Fatalf("unexpected error frame %+v", f)
 		}
+	}
+}
+
+// An idle actor applies a grants change that could not reach it through ctl at its idle
+// check, without waiting for a batch: the revoked reader is dropped.
+func TestIdleActorAppliesDirtyGrants(t *testing.T) {
+	h, e, fg, id, mod, modSink, _ := subscribeBoth(t, func(o *Options) {
+		o.Control, o.IdleCheck = 1, 20*time.Millisecond
+	})
+	a, release := hold(t, e, id)
+	select {
+	case a.ctl <- func(*actor) {}:
+	default:
+		t.Fatal("ctl is not empty")
+	}
+	fg.remove(h.user, mod)
+	e.GrantsChanged(h.user) // ctl is full: only grantsDirty is set
+	release()
+	frames := modSink.waitFor(t, "forbidden frame", func(f []realtime.ServerMessage) bool { return len(f) >= 2 })
+	if f := frames[1]; f.Type != realtime.MsgError || f.Code != realtime.ErrCodeForbidden {
+		t.Fatalf("moderator frames = %+v, want snapshot then forbidden", frames)
+	}
+	if err := a.query(context.Background(), func(*actor) {}); err != nil {
+		t.Fatal(err)
+	}
+	if a.grantsDirty.Load() {
+		t.Fatal("grantsDirty still set after the idle reload")
+	}
+}
+
+// The actor's grants expire after grantsTTL like the cache's, so a change committed on
+// another instance (no GrantsChanged here) reaches the actor within 30 s.
+func TestActorGrantsExpireAfterTTL(t *testing.T) {
+	h := newHarness(t)
+	fg := &fakeGrants{}
+	clock := &testClock{}
+	e := h.engine("inst-1", func(o *Options) { o.Grants = fg; o.Now = clock.now })
+	id := h.create(e, "Elsewhere", "games")
+	mod := h.newStreamer("")
+	fg.set(h.user, mod, auction.Presets[auction.PresetHelper])
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "first"})) // activates
+	ctx := context.Background()
+	addLot := func(name string) error {
+		_, err := e.Submit(ctx, mod, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: name}))
+		return err
+	}
+	if err := addLot("before"); err != nil { // also loads the engine's cache
+		t.Fatalf("moderator before the revoke: %v", err)
+	}
+
+	fg.remove(h.user, mod) // revoked on another instance: nobody calls GrantsChanged here
+	clock.add(29 * time.Second)
+	if err := addLot("at 29 s"); err != nil {
+		t.Fatalf("at 29 s the actor's grants are still current: %v", err)
+	}
+
+	clock.add(2 * time.Second)
+	// The engine's cache, loaded just before the revoke, still admits the moderator, so the
+	// refusal below can only come from the actor's own grants.
+	fg.set(h.user, mod, auction.Presets[auction.PresetHelper])
+	if _, err := e.access(ctx, h.user, mod); err != nil {
+		t.Fatal(err)
+	}
+	fg.remove(h.user, mod)
+	if err := addLot("at 31 s"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("at 31 s: %v, want ErrForbidden from the reloaded grants", err)
+	}
+	st := h.state(e, id)
+	if lotByName(st, "at 29 s").ID == "" || lotByName(st, "at 31 s").ID != "" {
+		t.Fatalf("lots = %+v, want the 29 s lot and not the 31 s one", st.Lots)
+	}
+}
+
+// PD-16: in M4 moderators see the live auction only. An ended auction is the streamer's: a
+// moderator, even one who may see amounts, is refused its state, verify and subscribe.
+func TestModeratorsCannotReadEndedAuctions(t *testing.T) {
+	h := newHarness(t)
+	fg := &fakeGrants{}
+	e := h.engine("inst-1", func(o *Options) { o.Grants = fg })
+	id := h.create(e, "Over", "games")
+	cohost, helper := h.newStreamer(""), h.newStreamer("")
+	fg.set(h.user, cohost, auction.Presets[auction.PresetCohost])
+	fg.set(h.user, helper, auction.Presets[auction.PresetHelper])
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "only"}))
+	h.submit(e, id, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{}))
+	ctx := context.Background()
+
+	for _, mod := range []string{cohost, helper} {
+		if _, err := e.State(ctx, mod, id); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("state of an ended auction: %v, want ErrForbidden", err)
+		}
+		if _, err := e.Verify(ctx, mod, id); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("verify of an ended auction: %v, want ErrForbidden", err)
+		}
+		s := newSink()
+		if _, err := e.Subscribe(ctx, realtime.Principal{UserID: mod}, id, 0, s); !errors.Is(err, realtime.ErrForbidden) {
+			t.Fatalf("subscribe to an ended auction: %v, want realtime.ErrForbidden", err)
+		}
+		if f := s.all(); len(f) != 0 {
+			t.Fatalf("a refused subscriber got frames %+v", f)
+		}
+	}
+	if n := counterValue(t, e.m.forbidden.WithLabelValues("read")); n != 6 {
+		t.Fatalf("auc_forbidden_total{kind=read} = %v, want 6", n)
+	}
+	if _, _, err := e.Table(ctx, cohost, id); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("moderator table of an ended auction: %v", err)
+	}
+	if _, err := e.SubmitCommand(ctx, cohost, id, "refund-1", auction.RefundCommand([]string{uuid.NewString()})); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("moderator SubmitCommand on an ended auction: %v", err)
+	}
+
+	// The streamer still reads it.
+	st := h.state(e, id)
+	if st.Auction.Status != string(auction.StatusEnded) || lotByName(st, "only").ID == "" {
+		t.Fatalf("streamer state = %+v", st.Auction)
+	}
+	if v, err := e.Verify(ctx, h.user, id); err != nil || !v.OK {
+		t.Fatalf("streamer verify: %+v, %v", v, err)
+	}
+	s := newSink()
+	if _, err := e.Subscribe(ctx, realtime.Principal{UserID: h.user}, id, 0, s); err != nil {
+		t.Fatalf("streamer subscribe: %v", err)
+	}
+	if f := s.waitFor(t, "final snapshot", func(f []realtime.ServerMessage) bool { return len(f) > 0 }); f[0].Type != realtime.MsgSnapshot {
+		t.Fatalf("streamer frames = %+v, want the final snapshot", f)
 	}
 }

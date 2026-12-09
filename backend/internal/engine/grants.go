@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -15,9 +16,9 @@ type Grants interface {
 	Active(ctx context.Context, streamerID string) (map[string]moderators.Grant, error)
 }
 
-// grantsTTL bounds how long a cached grant set is used for admission (m4-design §6.2). On
-// this instance GrantsChanged evicts at once; the TTL bounds the lag of a change made
-// elsewhere.
+// grantsTTL bounds how long a grant set, the cache's or an actor's, is used for admission
+// (m4-design §6.2). On this instance GrantsChanged evicts at once; the TTL bounds the lag of
+// a change made elsewhere.
 const grantsTTL = 30 * time.Second
 
 // grantsCache holds each streamer's grants for access. GrantsChanged evicts the entry and
@@ -165,3 +166,15 @@ func canRead(a auction.Actor) bool {
 // isStreamer reports whether a is the streamer: saves, redemptions and creating auctions are
 // theirs alone (m4-design §3.3).
 func isStreamer(a auction.Actor) bool { return a.Kind == auction.ActorStreamer }
+
+// readRefused reports whether a read must be refused with ErrForbidden, given who and err as
+// get answered them: allow refuses who, or the auction has ended and who is not the streamer
+// (moderators see the live auction only in M4, PD-16). Other errors of get are not about
+// access and are left to the caller.
+func readRefused(who auction.Actor, err error, allow func(auction.Actor) bool) bool {
+	ended := errors.Is(err, errEnded)
+	if err != nil && !ended {
+		return false
+	}
+	return !allow(who) || (ended && !isStreamer(who))
+}

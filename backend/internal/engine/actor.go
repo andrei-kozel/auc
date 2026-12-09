@@ -128,10 +128,12 @@ type actor struct {
 	// actor decides (m4-design §6.1); nil without Options.Grants. grantsGen is the engine's
 	// grants generation before the activation load: a change in between marks them dirty at
 	// registration. grantsDirty: reload before the next batch (set by every GrantsChanged and
-	// by a reload that failed).
-	grants      map[string]moderators.Grant
-	grantsGen   int64
-	grantsDirty atomic.Bool
+	// by a reload that failed). grantsLoadedAt (engine clock): grants older than grantsTTL are
+	// reloaded too, which bounds the lag of a change committed on another instance.
+	grants         map[string]moderators.Grant
+	grantsGen      int64
+	grantsDirty    atomic.Bool
+	grantsLoadedAt time.Time
 }
 
 // grantsLoadTimeout bounds a reload of the grants in the actor goroutine.
@@ -144,16 +146,27 @@ func (a *actor) loadGrants(ctx context.Context) error {
 		a.grants = nil
 		return nil
 	}
+	at := a.e.opts.Now() // before the read: the grants are no newer than this
 	g, err := a.e.opts.Grants.Active(ctx, a.streamerID)
 	if err != nil {
 		return fmt.Errorf("engine: load grants of %s: %w", a.streamerID, err)
 	}
 	a.e.m.grantsReloads.Inc()
-	a.grants = g
+	a.grants, a.grantsLoadedAt = g, at
 	return nil
 }
 
-// reloadGrants reloads the grants in the actor goroutine (ctl, or the batch when dirty). The
+// grantsStale reports whether the grants must be reloaded before they admit anyone: a change
+// is pending (grantsDirty) or they are older than grantsTTL. Never without Options.Grants.
+func (a *actor) grantsStale() bool {
+	if a.grantsDirty.Load() {
+		return true
+	}
+	return a.e.opts.Grants != nil && a.e.opts.Now().Sub(a.grantsLoadedAt) >= grantsTTL
+}
+
+// reloadGrants reloads the grants in the actor goroutine (ctl, or the batch, subscribe and
+// the idle check when they are stale). The
 // flag is cleared first, so a GrantsChanged arriving during the load is not lost; a failed
 // load sets it again and the old grants are not used: the next batch retries and fails until
 // a load succeeds.
@@ -180,7 +193,8 @@ func (a *actor) onGrantsReloaded() {
 			delete(a.users, id)
 		}
 	}
-	// A reader who lost access is told once and dropped; the socket stays open (m4-design §6.2).
+	// A reader who lost access is told once, counted as a read refusal, and dropped; the
+	// socket stays open (m4-design §6.2).
 	var frame []byte
 	for sub := range a.subs {
 		if a.mayRead(sub.userID) {
@@ -191,6 +205,7 @@ func (a *actor) onGrantsReloaded() {
 		}
 		if !sub.cancelled.Swap(true) {
 			sub.s.Enqueue(frame)
+			a.e.m.forbidden.WithLabelValues(forbiddenRead).Inc()
 		}
 		delete(a.subs, sub)
 	}
@@ -477,6 +492,11 @@ func (a *actor) run() {
 			f(a)
 			continue
 		case <-idle.C:
+			// A change ctl could not carry, or one made on another instance, reaches an idle
+			// actor here: a revoked reader is dropped, and does not keep the actor up.
+			if a.grantsStale() {
+				a.reloadGrants()
+			}
 			if a.idle() {
 				a.stop = stopIdle
 			}
@@ -624,12 +644,14 @@ fill:
 		fail(ErrUnavailable)
 		return
 	}
-	if a.dirty && !a.reload() {
+	// Grants the actor could not reload are never used to admit anyone. They are reloaded
+	// before the state: a reload that finds the auction ended sends the final snapshot, which
+	// a reader revoked meanwhile must not get.
+	if a.grantsStale() && !a.reloadGrants() {
 		fail(ErrUnavailable)
 		return
 	}
-	// Grants the actor could not reload are never used to admit anyone.
-	if a.grantsDirty.Load() && !a.reloadGrants() {
+	if a.dirty && !a.reload() {
 		fail(ErrUnavailable)
 		return
 	}
@@ -993,19 +1015,20 @@ func (a *actor) resyncSubscribers() {
 // subscribe sends the first frame (§6.2) and adds the subscriber; runs between batches.
 // A subscription cancelled before this runs (its Subscribe call timed out) is skipped.
 // The caller was admitted from the engine's cache, which may be older than the actor's
-// grants: they are checked again here, reloading first when a change is pending. A failed
-// reload refuses the subscription (errGrantsStale); a reader who may not read gets the
-// forbidden frame and is not added.
+// grants: they are checked again here, reloading first when they are stale (grantsStale). A
+// failed reload refuses the subscription (errGrantsStale); a reader who may not read gets
+// the forbidden frame, is counted in auc_forbidden_total{kind="read"} and is not added.
 func (a *actor) subscribe(sub *subscription, afterSeq int64) error {
 	if sub.cancelled.Load() {
 		return nil
 	}
-	if a.grantsDirty.Load() && !a.reloadGrants() {
+	if a.grantsStale() && !a.reloadGrants() {
 		return errGrantsStale
 	}
 	if !a.mayRead(sub.userID) {
 		if !sub.cancelled.Swap(true) {
 			sub.s.Enqueue(errorFrame(a.id, realtime.ErrCodeForbidden, "not allowed"))
+			a.e.m.forbidden.WithLabelValues(forbiddenRead).Inc()
 		}
 		return nil
 	}
