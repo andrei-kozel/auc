@@ -87,6 +87,7 @@ export default defineConfig({
   build: {
     // dist/.vite/manifest.json: read by scripts/check-public-budget.mjs (m5-design §10.1).
     manifest: true,
+    // Vite 8's name for rollupOptions.
     rolldownOptions: {
       // The admin SPA is its own entry; Caddy serves admin.html on the admin host only.
       input: {

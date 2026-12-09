@@ -1617,7 +1617,11 @@ Choices:
   `fetch` wrapper `src/admin/api.ts`). It imports `@/shared/ui` and the generated DTOs only; a
   unit test fails on any other `@/` import. English only (internal tool; no `admin.*`
   messages in the app's i18n, so the app bundle does not carry them).
-- `vite.config.ts`: `build.rollupOptions.input` (`main`, `admin`), a dev-only middleware that
+- `vite.config.ts`: `build.rolldownOptions.input` (`main` = `index.html`, `admin` =
+  `admin.html`; Vite 8's name for `rollupOptions`). C's frontend PR adds `build.manifest` and
+  `build.rolldownOptions.output` (the `public` chunk group) in the same place; whichever lands
+  second merges the two into one `build` block (`manifest`, `rolldownOptions: {input,
+  output}`). Also a dev-only middleware that
   rewrites HTML page loads on `admin.*` hosts to `/admin.html`, `server.allowedHosts:
   ['admin.localhost']`, and one more dev proxy entry, `/admin/api` → the backend with
   `changeOrigin: false` (the backend matches `Host` against `ADMIN_BASE_URL`; without it the
