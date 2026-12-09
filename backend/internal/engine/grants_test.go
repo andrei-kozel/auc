@@ -901,6 +901,57 @@ func TestReadAdmittedFromStaleCacheIsRefusedByTheActor(t *testing.T) {
 	}
 }
 
+// A read applies a pending grants change on the actor before its check, as a subscribe does:
+// a moderator the actor has not loaded yet is admitted after the reload; a failed reload is
+// unavailable, not forbidden. Nothing else reloads the actor here: no ctl message is sent
+// (the flag is set directly) and the idle check is an hour away.
+func TestReadReloadsStaleActorGrants(t *testing.T) {
+	h, e, fg, id, mod, _, _ := subscribeBoth(t, func(o *Options) { o.IdleCheck = time.Hour })
+	ctx := context.Background()
+	a, _, _, err := e.get(ctx, id, h.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newMod := h.newStreamer("")
+	fg.setNamed(h.user, newMod, "New", auction.Presets[auction.PresetCohost])
+	e.grants.mu.Lock()
+	delete(e.grants.entries, h.user) // the cache reloads and admits newMod; the actor is not told
+	e.grants.mu.Unlock()
+	if _, ok := a.actorForQuery(t, newMod); ok {
+		t.Fatal("the actor already knows the new moderator: the test proves nothing")
+	}
+	a.grantsDirty.Store(true)
+	if _, err := e.State(ctx, newMod, id); err != nil {
+		t.Fatalf("state of the new moderator: %v", err)
+	}
+	if a.grantsDirty.Load() {
+		t.Fatal("grantsDirty still set after the read")
+	}
+
+	fg.setErr(errors.New("db down"))
+	a.grantsDirty.Store(true)
+	if _, err := e.State(ctx, mod, id); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("state with a failed reload: %v, want ErrUnavailable", err)
+	}
+	// Grants never decide the streamer: their read goes on.
+	if _, err := e.State(ctx, h.user, id); err != nil {
+		t.Fatalf("the streamer's state with a failed reload: %v", err)
+	}
+}
+
+// actorForQuery is a.actorFor(userID), asked in the actor goroutine.
+func (a *actor) actorForQuery(t *testing.T, userID string) (auction.Actor, bool) {
+	t.Helper()
+	var (
+		who auction.Actor
+		ok  bool
+	)
+	if err := a.query(context.Background(), func(a *actor) { who, ok = a.actorFor(userID) }); err != nil {
+		t.Fatal(err)
+	}
+	return who, ok
+}
+
 // A pending grants change is applied before a subscription is admitted; a failed reload
 // refuses it.
 func TestSubscribeWithDirtyGrantsReloadsOrRefuses(t *testing.T) {

@@ -346,8 +346,10 @@ type reader struct {
 // withState runs f on the auction's state: in its actor when live (retrying if the actor
 // stops in between), on the final snapshot when ended. A user that allow refuses, or a
 // moderator on an ended auction (PD-16), gets ErrForbidden before anything is read. f must
-// not keep s. Live, who is as the actor's grants say (they decide commands and
-// subscriptions too), or as the engine's cache said if the actor does not know them.
+// not keep s. Live, the engine's cache only admits: the actor's grants decide (as for
+// commands and subscriptions), reloaded first when stale (grantsStale). A user they do not
+// know or allow refuses gets ErrForbidden; a failed reload is ErrUnavailable for everyone but
+// the streamer, whom grants never decide.
 func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow func(auction.Actor) bool, f func(s *auction.Auction, v *view, r reader)) error {
 	for range attempts {
 		a, row, who, err := e.getRetry(ctx, auctionID, userID)
@@ -367,10 +369,16 @@ func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow 
 		if err != nil {
 			return e.m.refused(forbiddenRead, err)
 		}
-		refused := false
+		refused, stale := false, false
 		err = a.query(ctx, func(a *actor) {
 			// The caller was admitted by the engine's cache; the actor's grants may be newer
-			// (a reload dropped the reader's subscription already): they decide.
+			// (a reload dropped the reader's subscription already) or older (a change is
+			// pending): they decide, after the pending change, as in subscribe. The streamer
+			// is admitted without grants, so a failed reload does not refuse their read.
+			if a.grantsStale() && !a.reloadGrants() && userID != a.streamerID {
+				stale = true
+				return
+			}
 			w, ok := a.actorFor(userID)
 			if !ok || !allow(w) {
 				refused = true
@@ -381,6 +389,9 @@ func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow 
 			}}
 			f(&a.state, a.view, r)
 		})
+		if err == nil && stale {
+			return ErrUnavailable
+		}
 		if err == nil && refused {
 			return e.m.refused(forbiddenRead, ErrForbidden)
 		}
