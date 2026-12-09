@@ -314,6 +314,8 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		},
 		PublishUser: hub.PublishUser,
 		Twitch:      modTwitch, Keyring: keyring, SecureCookies: cfg.SecureCookies(), PKCE: cfg.TwitchPKCE, Metrics: modMetrics,
+		// M3's rule: never revoke a grant of a channel the streamer has connected.
+		HasChannelConnection: a.integrations.HasChannelConnection,
 	})
 	go modHandler.Run(bgCtx)
 

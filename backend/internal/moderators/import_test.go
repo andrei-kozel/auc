@@ -3,6 +3,7 @@ package moderators
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
@@ -60,7 +61,7 @@ type ienv struct {
 	failValidate atomic.Bool
 }
 
-func newImportEnv(t *testing.T) *ienv {
+func newImportEnv(t *testing.T, opts ...func(*HandlerOptions)) *ienv {
 	t.Helper()
 	f := newFixture(t)
 	e := &ienv{fixture: f, fake: twitchtest.New(t, twitchtest.Options{}), notes: &recorder{}, logs: &syncBuffer{}, metrics: NewMetrics()}
@@ -86,13 +87,17 @@ func newImportEnv(t *testing.T) *ienv {
 	}))
 	t.Cleanup(tw.Close)
 	base, _ := url.Parse(e.srv.URL)
-	e.h = NewHandler(HandlerOptions{
+	o := HandlerOptions{
 		Store: f.store, PublicBaseURL: base, Notifier: e.notes, PublishUser: e.notes.publish, Now: f.now,
 		Logger: slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Twitch: twitch.New(twitch.Config{ClientID: e.fake.ClientID, ClientSecret: e.fake.ClientSecret,
 			Issuer: tw.URL, APIURL: tw.URL + "/helix"}),
 		Keyring: crypto.NewEphemeralKeyring(), PKCE: true, Metrics: e.metrics,
-	})
+	}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	e.h = NewHandler(o)
 	mux.HandleFunc("GET /api/v1/moderators/twitch/import", e.h.ImportStart)
 	mux.HandleFunc("GET /api/v1/moderators/twitch/callback", e.h.ImportCallback)
 	return e
@@ -478,5 +483,85 @@ func TestGrantOf(t *testing.T) {
 	g, err := f.store.GrantOf(ctx, s, m)
 	if err != nil || g.UserID != m || g.Preset != auction.PresetCohost || g.Permissions != auction.Presets[auction.PresetCohost] || g.Status != StatusActive {
 		t.Fatalf("grant = %+v, %v", g, err)
+	}
+}
+
+// connHook is HasChannelConnection for a streamer whose M3 connection with tokens is to
+// channel ("" = none); err fails every lookup. It records what it was asked.
+type connHook struct {
+	channel string
+	err     error
+	mu      sync.Mutex
+	asked   []string // "<streamer id>/<twitch id>"
+}
+
+func (c *connHook) has(_ context.Context, streamerID, twitchID string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.asked = append(c.asked, streamerID+"/"+twitchID)
+	if c.err != nil {
+		return false, c.err
+	}
+	return c.channel != "" && (twitchID == "" || twitchID == c.channel), nil
+}
+
+// The import never revokes its grant while the streamer has a channel-points connection with
+// tokens for that channel (M3's rule, m3-design §5.2 step 3): whether Twitch's revoke reaches
+// the other grant of the same client is undocumented.
+func TestImportKeepsTheGrantOfAConnectedChannel(t *testing.T) {
+	tests := []struct {
+		name    string
+		channel string // the connection's channel, "" = none
+		lookup  error
+		setup   func(e *ienv)
+		wantErr string // import_error, "" = imported
+		asked   string // the Twitch id the hook is asked about ("" = unknown)
+		kept    bool
+	}{
+		{name: "connection to this channel", channel: twitchtest.DefaultUserID, asked: twitchtest.DefaultUserID, kept: true},
+		{name: "validate failed, a connection exists", channel: twitchtest.DefaultUserID,
+			setup: func(e *ienv) { e.failValidate.Store(true) }, wantErr: ImportTwitchUnavailable, kept: true},
+		{name: "the lookup fails", lookup: errors.New("db down"), asked: twitchtest.DefaultUserID, kept: true},
+		{name: "connection to another channel", channel: twitchtest.OtherUserID, asked: twitchtest.DefaultUserID},
+		{name: "no connection", asked: twitchtest.DefaultUserID},
+		// Consent from another Twitch account: its grant is not the connection's.
+		{name: "wrong account", channel: twitchtest.DefaultUserID,
+			setup: func(e *ienv) { e.fake.SetChannelUser(twitchtest.OtherUserID) }, wantErr: ImportWrongAccount,
+			asked: twitchtest.OtherUserID},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hook := &connHook{channel: tt.channel, err: tt.lookup}
+			e := newImportEnv(t, func(o *HandlerOptions) { o.HasChannelConnection = hook.has })
+			e.fake.SetModerators(twitchtest.DefaultUserID, twitchUsers("201"))
+			if tt.setup != nil {
+				tt.setup(e)
+			}
+			u, code := e.importFlow()
+			if got := u.Query().Get("import_error"); got != tt.wantErr {
+				t.Fatalf("redirect = %s, want import_error=%q", u, tt.wantErr)
+			}
+			hook.mu.Lock()
+			asked := slices.Clone(hook.asked)
+			hook.mu.Unlock()
+			if want := []string{e.streamer + "/" + tt.asked}; !slices.Equal(asked, want) {
+				t.Fatalf("asked %v, want %v", asked, want)
+			}
+			revokes := e.fake.CountCalls(http.MethodPost, "/revoke")
+			if tt.kept {
+				if revokes != 0 || e.fake.UserTokens(twitchtest.DefaultUserID) == 0 {
+					t.Fatalf("revoked (%d calls) despite the connection", revokes)
+				}
+				if !strings.Contains(e.logs.String(), "moderator import: revoke skipped") {
+					t.Fatalf("logs:\n%s", e.logs.String())
+				}
+			} else {
+				if revokes == 0 {
+					t.Fatal("not revoked")
+				}
+				e.noTokensLeft()
+			}
+			e.noSecretsLogged(code)
+		})
 	}
 }

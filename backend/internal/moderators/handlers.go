@@ -53,6 +53,12 @@ type HandlerOptions struct {
 	Metrics       *Metrics        // default unregistered
 	// ImportLimit limits import starts per user; default 5 a minute.
 	ImportLimit *httpx.KeyLimiter
+	// HasChannelConnection reports whether the streamer has a channel-points connection (M3)
+	// with tokens for Twitch channel twitchID ("" = the channel is unknown: any). The import
+	// then keeps its grant instead of revoking it, as M3 does (m3-design §5.2): whether a
+	// revoke reaches the other grant of the same client is undocumented. An error counts as
+	// connected. nil = never connected.
+	HasChannelConnection func(ctx context.Context, streamerID, twitchID string) (bool, error)
 }
 
 // Handler serves the moderator routes (m4-design §7.1, §7.2); it implements

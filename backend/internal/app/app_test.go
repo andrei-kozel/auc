@@ -25,6 +25,7 @@ import (
 	"auc/backend/internal/platform/crypto"
 	"auc/backend/internal/platform/db/dbtest"
 	"auc/backend/internal/realtime"
+	"auc/backend/internal/twitch/twitchtest"
 )
 
 // The app is reached as http://auc.test; a custom dialer routes that host to the listener,
@@ -59,18 +60,29 @@ type e2e struct {
 	done   chan error
 }
 
-func startApp(t *testing.T) *e2e {
+func startApp(t *testing.T) *e2e { return startAppWith(t, nil) }
+
+// startAppWith is startApp with all of Twitch (the login, its API) served by fake; nil = a
+// login-only provider.
+func startAppWith(t *testing.T, fake *twitchtest.Fake) *e2e {
 	t.Helper()
 	dbURL := dbtest.NewURL(t)
-	oidc := authtest.New(t)
-	key, _ := crypto.GenerateKeySpec("k1")
-	for k, v := range map[string]string{
+	var oidc *authtest.Provider
+	env := map[string]string{
 		"ENV": "dev", "ROLES": "api,worker,ingest",
 		"HTTP_ADDR": "127.0.0.1:0", "METRICS_ADDR": "127.0.0.1:0",
 		"DATABASE_URL": dbURL, "PUBLIC_BASE_URL": "http://" + publicHost,
-		"ENCRYPTION_KEY": key, "TWITCH_CLIENT_ID": oidc.ClientID, "TWITCH_CLIENT_SECRET": oidc.ClientSecret,
-		"TWITCH_ISSUER": oidc.Issuer(), "LOG_LEVEL": "debug", "SHUTDOWN_TIMEOUT": "10s",
-	} {
+		"LOG_LEVEL": "debug", "SHUTDOWN_TIMEOUT": "10s",
+	}
+	if fake != nil {
+		oidc = fake.OIDC()
+		env["TWITCH_API_URL"] = fake.APIURL()
+	} else {
+		oidc = authtest.New(t)
+	}
+	env["TWITCH_CLIENT_ID"], env["TWITCH_CLIENT_SECRET"], env["TWITCH_ISSUER"] = oidc.ClientID, oidc.ClientSecret, oidc.Issuer()
+	env["ENCRYPTION_KEY"], _ = crypto.GenerateKeySpec("k1")
+	for k, v := range env {
 		t.Setenv(k, v)
 	}
 	cfg, err := config.Load()

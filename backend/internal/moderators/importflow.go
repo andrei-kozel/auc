@@ -42,12 +42,13 @@ const (
 	importModeratorsBudget = 10 * time.Second
 	importRevokeBudget     = 10 * time.Second
 	importNotifyBudget     = 5 * time.Second
+	importConnBudget       = 5 * time.Second // HasChannelConnection before the revoke
 )
 
 // importCallbackBudget is the callback's write deadline: the exchange and validate (up to
-// 10 s each, the Twitch client's request timeout), Get Moderators, the revoke, the store and
-// the notifications, with some margin.
-var importCallbackBudget = 2*10*time.Second + importModeratorsBudget + importRevokeBudget + 5*time.Second + importNotifyBudget + 5*time.Second
+// 10 s each, the Twitch client's request timeout), Get Moderators, the connection lookup,
+// the revoke, the store and the notifications, with some margin.
+var importCallbackBudget = 2*10*time.Second + importModeratorsBudget + importConnBudget + importRevokeBudget + 5*time.Second + importNotifyBudget + 5*time.Second
 
 type importState struct {
 	State    string `json:"s"`
@@ -275,7 +276,8 @@ func (h *Handler) completeImport(ctx context.Context, userID, code, verifier str
 
 // twitchModerators exchanges the code and fetches the moderators; refusal is "" on success.
 // Once the exchange succeeded the grant is revoked on every path, a panic included, before
-// this returns: nothing is kept about it (PD-10).
+// this returns: nothing is kept about it (PD-10) — unless the streamer's channel-points
+// connection holds a grant for that channel (see revokeUnlessConnected).
 func (h *Handler) twitchModerators(ctx context.Context, userID, code, verifier string) (mods []twitch.Moderator, truncated bool, refusal string) {
 	if !h.o.PKCE {
 		verifier = ""
@@ -289,8 +291,9 @@ func (h *Handler) twitchModerators(ctx context.Context, userID, code, verifier s
 		h.o.Logger.WarnContext(ctx, "moderator import: exchange", "user_id", userID, "err", err)
 		return nil, false, ImportTwitchUnavailable
 	}
-	defer h.revoke(ctx, tok)
-	mods, truncated, refusal = h.fetchModerators(ctx, userID, tok)
+	channel := "" // the validated Twitch user; "" while unknown
+	defer func() { h.revokeUnlessConnected(ctx, userID, channel, tok) }()
+	mods, truncated, channel, refusal = h.fetchModerators(ctx, userID, tok)
 	if refusal != "" {
 		h.o.Logger.InfoContext(ctx, "moderator import refused", "user_id", userID, "code", refusal)
 	}
@@ -299,30 +302,53 @@ func (h *Handler) twitchModerators(ctx context.Context, userID, code, verifier s
 
 // fetchModerators validates the token (one of the streamer's Twitch logins, moderation:read)
 // and pages through Get Moderators, at most MaxImport of them; code is "" on success.
-func (h *Handler) fetchModerators(ctx context.Context, userID string, tok twitch.Token) (mods []twitch.Moderator, truncated bool, code string) {
+// channel is the Twitch user the token belongs to, "" if validation failed.
+func (h *Handler) fetchModerators(ctx context.Context, userID string, tok twitch.Token) (mods []twitch.Moderator, truncated bool, channel, code string) {
 	v, err := h.o.Twitch.Validate(ctx, tok.AccessToken)
 	if err != nil {
 		h.o.Logger.WarnContext(ctx, "moderator import: validate", "user_id", userID, "err", err)
-		return nil, false, ImportTwitchUnavailable
+		return nil, false, "", ImportTwitchUnavailable
 	}
 	isLogin, err := h.o.Store.HasTwitchLogin(ctx, userID, v.UserID)
 	switch {
 	case err != nil:
 		h.o.Logger.ErrorContext(ctx, "moderator import: login", "user_id", userID, "err", err)
-		return nil, false, ImportFailed
+		return nil, false, v.UserID, ImportFailed
 	case !isLogin:
-		return nil, false, ImportWrongAccount
+		return nil, false, v.UserID, ImportWrongAccount
 	case !slices.Contains(v.Scopes, twitch.ScopeModerationRead):
-		return nil, false, ImportMissingScopes
+		return nil, false, v.UserID, ImportMissingScopes
 	}
 	mctx, cancel := context.WithTimeout(ctx, importModeratorsBudget)
 	defer cancel()
 	mods, truncated, err = h.o.Twitch.WithToken(tok.AccessToken, v.UserID).GetModerators(mctx, MaxImport)
 	if err != nil {
 		h.o.Logger.WarnContext(ctx, "moderator import: get moderators", "user_id", userID, "err", err)
-		return nil, false, ImportTwitchUnavailable
+		return nil, false, v.UserID, ImportTwitchUnavailable
 	}
-	return mods, truncated, ""
+	return mods, truncated, v.UserID, ""
+}
+
+// revokeUnlessConnected revokes the grant at Twitch unless the streamer has a channel-points
+// connection with tokens for channel ("" = unknown: any connection), as M3's connect does
+// (m3-design §5.2 step 3): whether Twitch's revoke reaches the connection's grant of the same
+// client is undocumented, so a working connection is never risked. A failed lookup counts as
+// connected. The grant kept then expires unused.
+func (h *Handler) revokeUnlessConnected(ctx context.Context, userID, channel string, tok twitch.Token) {
+	if h.o.HasChannelConnection != nil {
+		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), importConnBudget)
+		connected, err := h.o.HasChannelConnection(lctx, userID, channel)
+		cancel()
+		if err != nil {
+			h.o.Logger.ErrorContext(ctx, "moderator import: channel connection", "user_id", userID, "err", err)
+			connected = true
+		}
+		if connected {
+			h.o.Logger.InfoContext(ctx, "moderator import: revoke skipped, the channel is connected", "user_id", userID)
+			return
+		}
+	}
+	h.revoke(ctx, tok)
 }
 
 // revoke revokes the grant at Twitch, best effort: a failure is logged, not shown.
