@@ -214,8 +214,12 @@ func (h *Handler) ImportCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	h.o.Metrics.imported(resultOK)
 	h.o.Logger.InfoContext(r.Context(), "moderators imported from twitch", "user_id", u.ID,
-		"active", res.Active, "pending", res.Pending, "skipped", res.Skipped, "truncated", truncated, "gone", len(res.NotModerators))
+		"active", res.Active, "pending", res.Pending, "limited", res.Limited, "skipped", res.Skipped,
+		"truncated", truncated, "gone", len(res.NotModerators))
 	params := "imported=" + strconv.Itoa(res.Active) + "&pending=" + strconv.Itoa(res.Pending) + "&skipped=" + strconv.Itoa(res.Skipped)
+	if res.Limited > 0 { // people who use auc whom the moderator limit blocked
+		params += "&limited=" + strconv.Itoa(res.Limited)
+	}
 	if truncated {
 		params += "&truncated=1"
 	}
@@ -369,7 +373,7 @@ func (h *Handler) revoke(ctx context.Context, tok twitch.Token) {
 // moderator an access message with the stored grant (m4-design §6.2). A grant removed
 // meanwhile gets none (Remove sent role none); a failed lookup is logged.
 func (h *Handler) notifyImported(ctx context.Context, streamerID string, res ImportResult) {
-	if res.Active == 0 && res.Pending == 0 {
+	if res.Active == 0 && res.Pending == 0 && res.Limited == 0 {
 		return
 	}
 	h.o.Notifier.GrantsChanged(streamerID)

@@ -31,7 +31,7 @@ Backend:
   validates, requires one of the streamer's Twitch logins (`wrong_account`) and the scope
   (`missing_scopes`), pages Get Moderators (`first=100`, at most 1,000, 10 s budget), revokes the
   token (best effort), calls `Store.Import`, then 303 to
-  `returnTo?imported=&pending=&skipped=[&truncated=1][&gone=]` or `?import_error=`
+  `returnTo?imported=&pending=&skipped=[&limited=][&truncated=1][&gone=]` or `?import_error=`
   (`cancelled`, `wrong_account`, `missing_scopes`, `twitch_unavailable`, plus `expired`/`failed`
   for a bad state as M3 does). Never logs the code, token or query string.
 - After an import: `GrantsChanged(streamer)` and an `access` message to each newly active user.

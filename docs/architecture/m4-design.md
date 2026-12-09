@@ -149,16 +149,24 @@ The channel-points connection (M3) cannot be reused: it exists only for Affiliat
 3. Page through Get Moderators (`first=100`) up to 1,000 entries (more → import the first 1,000,
    report `truncated`). Budget 10 s.
 4. **Revoke the token** (best effort; failure logged, not shown). Nothing is stored about the grant.
+   Exception, M3's rule (m3-design §5.2 step 3): when the streamer has a channel-points connection
+   with tokens for that channel (or validation failed and any connection exists, or the lookup
+   failed), the token is not revoked — whether a revoke reaches the connection's grant of the same
+   client is undocumented. It expires unused.
 5. One transaction per import, streamer row locked: for each Twitch moderator, in Twitch's order:
    - an existing grant for that `user_id` (via `user_logins(provider='twitch', provider_user_id)`)
-     or a pending row with that `twitch_user_id` → `skipped` (permissions are never overwritten);
+     → `skipped` (permissions are never overwritten);
+   - a pending row with that `twitch_user_id` → activated (as at login, keeping the row's
+     permissions) when the person now uses auc and the limit allows; else its `expires_at` restarts
+     (PD-9) and it counts as `skipped` (never logged in) or `limited` (blocked by the limit);
    - the Twitch id belongs to an auc user (has logged in before) and the limit allows → **active**
      grant (`source='twitch'`, default preset PD-7);
    - else → **pending** grant: `twitch_user_id`, `pending_name` = `user_name` (≤ 64 runes, cleaned
      like nicknames), `expires_at = now() + 30 days` (PD-9);
    - an existing user over the limit → pending with `limit` reason shown in the list (it activates
      when a slot frees up and they log in again, or the streamer re-imports).
-6. 303 to `returnTo?imported=<active>&pending=<pending>&skipped=<n>` or `?import_error=<code>`
+6. 303 to `returnTo?imported=<active>&pending=<pending>&skipped=<n>` (+ `limited=<n>` when the
+   limit blocked existing users; `pending` counts only people who never logged in) or `?import_error=<code>`
    (`cancelled`, `wrong_account`, `missing_scopes`, `twitch_unavailable`). Codes never carry
    Twitch's text; never log the code, token or query string.
 
@@ -679,7 +687,7 @@ per 10 s per user; preview and `state?atSeq` 1 per 2 s per user; log reads 5/s p
 | `POST /moderators/invites` | S | `InviteCreate{preset, permissions}` | 201 `InviteCreated{invite, url}` | 400 · 409 `limit` (`invites`) · 429 |
 | `DELETE /moderators/invites/{id}` | S | — | 204 | 404 · 409 `invite_used` |
 | `GET /moderators/twitch/import?returnTo=` | S | — | 302 to Twitch | 302 `/login` |
-| `GET /moderators/twitch/callback` | S | — | 303 `returnTo?imported=&pending=&skipped=[&truncated=1]` or `?import_error=` | — |
+| `GET /moderators/twitch/callback` | S | — | 303 `returnTo?imported=&pending=&skipped=[&limited=][&truncated=1][&gone=]` or `?import_error=` | — |
 | `POST /invites/preview` | user | `InviteToken{token}` | `InvitePreview` | 404 `invite_invalid` · 429 |
 | `POST /invites/accept` | user | `InviteToken{token}` | `Moderating` | 404 `invite_invalid` · 409 `own_invite` · 409 `already_moderator` · 409 `limit` (`moderators`) · 429 |
 | `GET /moderating` | user | — | `ModeratingList` | — |

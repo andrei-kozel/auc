@@ -513,7 +513,7 @@ func TestImportOverTheLimitActivatesLater(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := f.store.Import(ctx, s, []TwitchModerator{{UserID: "100", Login: "alice", Name: "Alice"}}, 1)
-	if err != nil || res.Active != 0 || res.Pending != 1 {
+	if err != nil || res.Active != 0 || res.Pending != 0 || res.Limited != 1 {
 		t.Fatalf("import = %+v, %v", res, err)
 	}
 	grants, _ := f.list(s)
@@ -528,6 +528,85 @@ func TestImportOverTheLimitActivatesLater(t *testing.T) {
 	}
 	if got, err := f.store.ActivatePending(ctx, a, ProviderTwitch, "100", 1); err != nil || !slices.Equal(got, []string{s}) {
 		t.Fatalf("activation with a free slot: %v, %v", got, err)
+	}
+}
+
+// A re-import activates the pending grant of an existing user the limit blocked once a slot
+// is free (m4-design §2.3 step 5), keeping what the streamer set on the row; while the limit
+// still blocks it, the row counts as limited (not skipped) and its expiry restarts (PD-9).
+func TestReimportActivatesABlockedPendingGrant(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	s := f.user("S", "1", "streamer_s")
+	first := f.user("First", "2", "")
+	a := f.user("Alice", "100", "")
+	_, token := f.invite(s, auction.PresetHelper)
+	if _, err := f.store.AcceptInvite(ctx, token, first, 1); err != nil {
+		t.Fatal(err)
+	}
+	alice := []TwitchModerator{{UserID: "100", Login: "alice", Name: "Alice"}}
+	if res, err := f.store.Import(ctx, s, alice, 1); err != nil || res.Limited != 1 || res.Pending != 0 || res.Skipped != 0 {
+		t.Fatalf("import = %+v, %v", res, err)
+	}
+	f.advance(time.Hour)
+	res, err := f.store.Import(ctx, s, alice, 1)
+	if err != nil || res.Active != 0 || res.Limited != 1 || res.Pending != 0 || res.Skipped != 0 || len(res.Activated) != 0 {
+		t.Fatalf("re-import at the limit = %+v, %v", res, err)
+	}
+	if n := f.count(`SELECT count(*) FROM moderator_grants WHERE streamer_id = $1 AND twitch_user_id = '100' AND status = 'pending' AND expires_at = $2`,
+		s, f.now().Add(PendingTTL)); n != 1 {
+		t.Fatalf("%d pending rows of Alice with a restarted expiry", n)
+	}
+	// The streamer made the row a Moderator meanwhile.
+	f.exec(`UPDATE moderator_grants SET preset = 'moderator', permissions = $2 WHERE streamer_id = $1 AND twitch_user_id = '100'`,
+		s, int64(auction.Presets[auction.PresetModerator]))
+	grants, _ := f.list(s)
+	for _, g := range grants {
+		if g.UserID == first {
+			if _, err := f.store.Remove(ctx, s, g.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	res, err = f.store.Import(ctx, s, alice, 1)
+	if err != nil || res.Active != 1 || res.Limited != 0 || res.Pending != 0 || res.Skipped != 0 || !slices.Equal(res.Activated, []string{a}) {
+		t.Fatalf("re-import with a free slot = %+v, %v", res, err)
+	}
+	grants, _ = f.list(s)
+	if len(grants) != 1 || grants[0].Status != StatusActive || grants[0].UserID != a || grants[0].Name != "Alice" ||
+		grants[0].ExpiresAt != nil || grants[0].Preset != auction.PresetModerator || grants[0].Source != SourceTwitch {
+		t.Fatalf("grants = %+v", grants)
+	}
+	if n := f.count(`SELECT count(*) FROM moderator_grants WHERE pending_name IS NOT NULL`); n != 0 {
+		t.Errorf("%d active grants keep the pending name", n)
+	}
+	// Active now: a further re-import skips it.
+	if res, err := f.store.Import(ctx, s, alice, 1); err != nil || res.Skipped != 1 || res.Active != 0 || res.Limited != 0 {
+		t.Fatalf("third import = %+v, %v", res, err)
+	}
+}
+
+// A re-import restarts the expiry of a still-pending row it skips (PD-9).
+func TestReimportRestartsPendingExpiry(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	s := f.user("S", "1", "streamer_s")
+	bob := []TwitchModerator{{UserID: "200", Login: "bob", Name: "Bob"}}
+	if res, err := f.store.Import(ctx, s, bob, 0); err != nil || res.Pending != 1 {
+		t.Fatalf("import = %+v, %v", res, err)
+	}
+	f.advance(PendingTTL - time.Hour)
+	res, err := f.store.Import(ctx, s, bob, 0)
+	if err != nil || res.Skipped != 1 || res.Pending != 0 || res.Limited != 0 {
+		t.Fatalf("re-import = %+v, %v", res, err)
+	}
+	grants, _ := f.list(s)
+	if len(grants) != 1 || grants[0].Status != StatusPending || grants[0].ExpiresAt == nil || !grants[0].ExpiresAt.Equal(f.now().Add(PendingTTL)) {
+		t.Fatalf("grants = %+v", grants)
+	}
+	f.advance(2 * time.Hour) // past the first expiry
+	if grants, _ := f.list(s); len(grants) != 1 || grants[0].Status != StatusPending {
+		t.Fatalf("after the first expiry = %+v", grants)
 	}
 }
 

@@ -565,3 +565,41 @@ func TestImportKeepsTheGrantOfAConnectedChannel(t *testing.T) {
 		})
 	}
 }
+
+// An existing user the limit blocked activates when the streamer re-imports after a slot
+// freed up (m4-design §2.3 step 5), counted as imported and told about their access.
+func TestReimportActivatesWhenASlotFrees(t *testing.T) {
+	e := newImportEnv(t, func(o *HandlerOptions) { o.MaxModerators = 1 })
+	ctx := context.Background()
+	first := e.user("First", "301", "")
+	_, token := e.invite(e.streamer, auction.PresetModerator)
+	if _, err := e.store.AcceptInvite(ctx, token, first, 1); err != nil {
+		t.Fatal(err)
+	}
+	bob := e.user("Bob", "201", "")
+	e.fake.SetModerators(twitchtest.DefaultUserID, twitchUsers("201"))
+	if u, _ := e.importFlow(); u.Query().Encode() != "imported=0&limited=1&pending=0&skipped=0" {
+		t.Fatalf("import at the limit = %s", u)
+	}
+	if len(e.notes.published) != 0 {
+		t.Fatalf("published = %+v", e.notes.published)
+	}
+	grants, _ := e.list(e.streamer)
+	for _, g := range grants {
+		if g.UserID == first {
+			if _, err := e.store.Remove(ctx, e.streamer, g.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	u, _ := e.importFlow()
+	if u.Query().Encode() != "imported=1&pending=0&skipped=0" {
+		t.Fatalf("re-import = %s", u)
+	}
+	if n := e.count(`SELECT count(*) FROM moderator_grants WHERE streamer_id = $1 AND user_id = $2 AND status = 'active'`, e.streamer, bob); n != 1 {
+		t.Fatalf("%d active grants of Bob", n)
+	}
+	if len(e.notes.published) != 1 || e.notes.published[0].userID != bob || e.notes.published[0].msg.Type != realtime.MsgAccess {
+		t.Fatalf("published = %+v", e.notes.published)
+	}
+}
