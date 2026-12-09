@@ -112,6 +112,19 @@ describe('InviteView', () => {
     expect(readInviteToken()).toBeNull()
   })
 
+  it.each([
+    [true, { id: 'u1', name: 'Mod', streamer: { handle: 'mod' } }],
+    [false, me],
+  ])('success shows the continue link only with a handle (%s)', async (linked, user) => {
+    api.previewInvite.mockResolvedValue(preview)
+    api.acceptInvite.mockResolvedValue(moderating)
+    const { wrapper } = await open({ me: user as unknown as Me })
+    await wrapper.get('[data-test="invite-accept"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('You are now a moderator of Streamy')
+    expect(wrapper.find('[data-test="invite-continue"]').exists()).toBe(linked)
+  })
+
   it('shows invalid and clears the token on 404 invite_invalid at preview', async () => {
     api.previewInvite.mockRejectedValue(err(404, 'invite_invalid'))
     const { wrapper } = await open()

@@ -151,7 +151,9 @@ const terminal = computed(() =>
         <ABanner tone="success" data-test="invite-success">
           {{ t('invite.success', { name: streamerName }) }}
         </ABanner>
-        <RouterLink class="invite__link" to="/">{{ t('invite.openApp') }}</RouterLink>
+        <RouterLink v-if="auth.hasHandle" class="invite__link" to="/" data-test="invite-continue">
+          {{ t('invite.openApp') }}
+        </RouterLink>
       </template>
 
       <template v-else-if="outcome === 'invalid'">
@@ -170,7 +172,9 @@ const terminal = computed(() =>
         <ABanner tone="info" data-test="invite-already">
           {{ t('invite.alreadyModerator', { name: streamerName }) }}
         </ABanner>
-        <RouterLink class="invite__link" to="/">{{ t('invite.openApp') }}</RouterLink>
+        <RouterLink v-if="auth.hasHandle" class="invite__link" to="/">
+          {{ t('invite.openApp') }}
+        </RouterLink>
       </template>
 
       <template v-else-if="outcome === 'limit'">
