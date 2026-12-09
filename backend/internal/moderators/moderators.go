@@ -42,6 +42,10 @@ const (
 	EndedInviteRetention = 30 * 24 * time.Hour
 	// MaxImport is the most Twitch moderators one import takes (m4-design §2.3 step 3).
 	MaxImport = 1000
+	// MaxActivationsPerLogin is the most streamers whose pending imports one login activates
+	// (ActivatePending runs before the login redirect, so its work is bounded); the oldest go
+	// first and the rest activate at later logins.
+	MaxActivationsPerLogin = 20
 )
 
 // ImportPreset is the preset of moderators imported from Twitch (PD-7).

@@ -293,8 +293,10 @@ const ProviderTwitch = "twitch"
 // provider/providerUserID as userID (m4-design §2.3; called after every login, so a row the
 // limit blocked activates once a slot is free). Each streamer is one transaction under its
 // row lock with the limit check of AcceptInvite (0 = unlimited); a row over the limit stays
-// pending. A pending row of a streamer the user already moderates is dropped. It returns
-// the streamers whose grant became active.
+// pending. A pending row of a streamer the user already moderates is dropped. One call
+// handles at most MaxActivationsPerLogin streamers, oldest import first; the rest activate
+// at later logins. It returns the streamers whose grant became active (with an error, those
+// activated before it).
 func (s *Store) ActivatePending(ctx context.Context, userID, provider, providerUserID string, limit int) ([]string, error) {
 	if provider != ProviderTwitch || !twitchIDPattern.MatchString(providerUserID) || !validID(userID) {
 		return nil, nil
@@ -302,7 +304,7 @@ func (s *Store) ActivatePending(ctx context.Context, userID, provider, providerU
 	rows, err := s.pool.Query(ctx, `
 		SELECT streamer_id::text FROM moderator_grants
 		 WHERE status = 'pending' AND twitch_user_id = $1 AND expires_at > $2 AND streamer_id <> $3
-		 ORDER BY created_at, id`, providerUserID, s.now(), userID)
+		 ORDER BY created_at, id LIMIT $4`, providerUserID, s.now(), userID, MaxActivationsPerLogin)
 	if err != nil {
 		return nil, fmt.Errorf("moderators: find pending grants: %w", err)
 	}

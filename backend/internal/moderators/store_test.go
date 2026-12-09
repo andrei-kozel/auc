@@ -658,6 +658,31 @@ func TestActivatePending(t *testing.T) {
 	}
 }
 
+// One login activates at most MaxActivationsPerLogin pending imports, oldest first; the rest
+// activate at later logins.
+func TestActivatePendingIsBounded(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	var streamers []string
+	for i := range MaxActivationsPerLogin + 1 {
+		s := f.user(fmt.Sprintf("S%d", i), fmt.Sprintf("%d", 1000+i), fmt.Sprintf("streamer_%d", i))
+		if _, err := f.store.Import(ctx, s, []TwitchModerator{{UserID: "200", Login: "bob", Name: "Bob"}}, 0); err != nil {
+			t.Fatal(err)
+		}
+		streamers = append(streamers, s)
+		f.advance(time.Second) // created_at orders the rows
+	}
+	b := f.user("Bob", "200", "")
+	got, err := f.store.ActivatePending(ctx, b, ProviderTwitch, "200", 0)
+	if err != nil || !slices.Equal(got, streamers[:MaxActivationsPerLogin]) {
+		t.Fatalf("first login = %v, %v", got, err)
+	}
+	got, err = f.store.ActivatePending(ctx, b, ProviderTwitch, "200", 0)
+	if err != nil || !slices.Equal(got, streamers[MaxActivationsPerLogin:]) {
+		t.Fatalf("second login = %v, %v", got, err)
+	}
+}
+
 // A person whose first login (and its ActivatePending) runs while an import is still open
 // does not see the import's uncommitted pending row; the import activates them after its
 // commit instead, or counts them Limited when the limit blocks them.
