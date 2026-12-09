@@ -220,14 +220,22 @@ if [ -z "$CLIENT_ID" ]; then
   CLIENT_ID=$(az ad app create --display-name "$SP_NAME" --query appId -o tsv)
   az ad sp create --id "$CLIENT_ID" -o none
 fi
-if ! az ad app federated-credential list --id "$CLIENT_ID" --query "[?name=='github-main']" -o tsv | grep -q .; then
-  az ad app federated-credential create --id "$CLIENT_ID" -o none --parameters "{
-    \"name\": \"github-main\",
-    \"issuer\": \"https://token.actions.githubusercontent.com\",
-    \"subject\": \"repo:$REPO:ref:refs/heads/main\",
-    \"audiences\": [\"api://AzureADTokenExchange\"]
-  }"
-fi
+# GitHub's OIDC subject comes in two forms: repo:owner/name:… and, for repositories using
+# immutable ids (ours, seen 2026-12-09), repo:owner@<owner id>/name@<repo id>:…. Trust both.
+OWNER_ID=$(gh api "repos/$REPO" --jq .owner.id)
+REPO_ID=$(gh api "repos/$REPO" --jq .id)
+add_subject() { # name subject
+  if ! az ad app federated-credential list --id "$CLIENT_ID" --query "[?name=='$1']" -o tsv | grep -q .; then
+    az ad app federated-credential create --id "$CLIENT_ID" -o none --parameters "{
+      \"name\": \"$1\",
+      \"issuer\": \"https://token.actions.githubusercontent.com\",
+      \"subject\": \"$2\",
+      \"audiences\": [\"api://AzureADTokenExchange\"]
+    }"
+  fi
+}
+add_subject github-main "repo:${REPO}:ref:refs/heads/main"
+add_subject github-main-ids "repo:${OWNER}@${OWNER_ID}/${REPO#*/}@${REPO_ID}:ref:refs/heads/main"
 SCOPE="/subscriptions/$AZ_SUBSCRIPTION/resourceGroups/$RG"
 if [ -z "$(az role assignment list --assignee "$CLIENT_ID" --role Contributor --scope "$SCOPE" --query '[0].id' -o tsv)" ]; then
   # A new service principal takes a moment to reach every Entra replica.
