@@ -19,8 +19,14 @@ const failed = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
 
+function cancel() {
+  const prev = controller
+  controller = undefined
+  prev?.abort()
+}
+
 async function search(value: string) {
-  controller?.abort()
+  cancel()
   const mine = new AbortController()
   controller = mine
   try {
@@ -37,9 +43,9 @@ async function search(value: string) {
 
 watch(q, (value) => {
   clearTimeout(timer)
+  cancel()
   const trimmed = value.trim()
   if (!trimmed) {
-    controller?.abort()
     items.value = undefined
     failed.value = false
     return
@@ -49,7 +55,7 @@ watch(q, (value) => {
 
 onBeforeUnmount(() => {
   clearTimeout(timer)
-  controller?.abort()
+  cancel()
 })
 </script>
 

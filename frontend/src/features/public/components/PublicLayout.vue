@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref, watch } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { ALogo } from '@/shared/ui'
 import LocaleSwitch from '@/shared/i18n/LocaleSwitch.vue'
-import { openReport, reportState, type ReportTarget } from '../report'
+import { closeReport, openReport, reportState, type ReportTarget } from '../report'
 
 // Loaded on first use: the report form and Turnstile stay out of the page's first load.
 const ReportDialog = defineAsyncComponent(() => import('@/features/report/ReportDialog.vue'))
@@ -20,6 +20,7 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const route = useRoute()
 const reportUsed = ref(false)
 watch(
   () => reportState.open,
@@ -28,6 +29,11 @@ watch(
   },
   { immediate: true },
 )
+watch(
+  () => route.fullPath,
+  () => closeReport(),
+)
+onBeforeUnmount(() => closeReport())
 
 function reportPage() {
   if (props.handle && props.reportTarget) openReport(props.handle, props.reportTarget)

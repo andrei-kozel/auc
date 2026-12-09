@@ -34,7 +34,7 @@ watch(data, (page) => {
 })
 
 async function more() {
-  if (!cursor.value || moreLoading.value) return
+  if (!cursor.value || moreLoading.value || loading.value) return
   const filter = props.filter
   moreLoading.value = true
   moreFailed.value = false

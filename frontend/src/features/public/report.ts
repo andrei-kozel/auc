@@ -25,3 +25,9 @@ export function openReport(handle: string, target: ReportTarget) {
   reportState.target = target
   reportState.open = true
 }
+
+export function closeReport() {
+  reportState.open = false
+  reportState.handle = ''
+  reportState.target = undefined
+}

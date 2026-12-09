@@ -46,7 +46,7 @@ watch(profile.data, (page) => {
 })
 
 async function more() {
-  if (!cursor.value || moreLoading.value) return
+  if (!cursor.value || moreLoading.value || profile.loading.value) return
   const id = props.participantId
   moreLoading.value = true
   moreFailed.value = false

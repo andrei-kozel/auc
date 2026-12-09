@@ -490,7 +490,7 @@ const en = {
   },
   history: {
     title: 'History',
-    lead: 'Auctions you have ended. Your public page shows them without amounts.',
+    lead: 'Auctions you have ended. What appears on your public page is set in Settings.',
     loading: 'Loading history…',
     loadFailed: 'Couldn’t load your history.',
     emptyTitle: 'No auctions yet',

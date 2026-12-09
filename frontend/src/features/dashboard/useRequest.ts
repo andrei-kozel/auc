@@ -26,7 +26,16 @@ export function useRequest<T>(run: (signal: AbortSignal) => Promise<T>, source: 
     }
   }
 
-  watch(source, () => void reload(), { immediate: true, deep: true })
+  watch(
+    source,
+    () => {
+      // Clear retained data when the request context changes so old results cannot pair with
+      // new labels, ranges, tabs or pagination cursors while loading.
+      data.value = undefined
+      void reload()
+    },
+    { immediate: true, deep: true },
+  )
   onBeforeUnmount(() => controller?.abort())
 
   return { data, error, loading, reload }

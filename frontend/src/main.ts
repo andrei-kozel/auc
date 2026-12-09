@@ -9,7 +9,7 @@ import './shared/ui/tokens/base.css'
 
 import App from './App.vue'
 import router from './router'
-import { i18n, loadLocaleMessages } from './shared/i18n'
+import { applyDocumentLang, i18n, loadLocaleMessages } from './shared/i18n'
 import { initTheme } from './shared/ui/composables/useTheme'
 
 initTheme()
@@ -26,6 +26,7 @@ void loadLocaleMessages(i18n.global.locale.value)
   .catch(() =>
     loadLocaleMessages('en').then(() => {
       i18n.global.locale.value = 'en'
+      applyDocumentLang('en')
     }),
   )
   .catch(() => {})

@@ -27,17 +27,25 @@ const request = computed(() => parseStatusFragment(route.hash))
 
 usePageMeta({ title: () => t('privacy.status.title'), noindex: () => true })
 
+let gen = 0
+
 async function load() {
+  const mine = ++gen
   const body = request.value
   if (!body) {
+    status.value = undefined
+    failure.value = undefined
     phase.value = 'missing'
     return
   }
   phase.value = 'loading'
   try {
-    status.value = await privacyApi.status(body)
+    const next = await privacyApi.status(body)
+    if (mine !== gen) return
+    status.value = next
     phase.value = 'ready'
   } catch (error) {
+    if (mine !== gen) return
     failure.value = error
     phase.value = isApiError(error, CodeNotFound) ? 'notFound' : 'error'
   }

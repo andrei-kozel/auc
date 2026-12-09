@@ -44,17 +44,28 @@ const calendar = computed(() => {
   if (!from || !to) return []
   const counts = new Map(props.activity.days.map((d) => [d.date, d.bids]))
   const max = Math.max(1, ...props.activity.days.map((d) => d.bids))
+  // Bids are grouped by created_at while auctions filter by ended_at: include any returned day
+  // that falls just outside the selected auction-end range so it stays visible.
+  let minDay = from
+  let maxDay = to
+  for (const d of props.activity.days) {
+    if (d.bids <= 0) continue
+    const parsed = parseDay(d.date)
+    if (!parsed) continue
+    if (parsed < minDay) minDay = parsed
+    if (parsed > maxDay) maxDay = parsed
+  }
   // Start on the Monday of the first week.
   const start = new Date(
-    from.getFullYear(),
-    from.getMonth(),
-    from.getDate() - ((from.getDay() + 6) % 7),
+    minDay.getFullYear(),
+    minDay.getMonth(),
+    minDay.getDate() - ((minDay.getDay() + 6) % 7),
   )
   const weeks: {
     key: string
     cells: { key: string; level: number; title: string; out: boolean }[]
   }[] = []
-  for (let week = new Date(start); week <= to; week.setDate(week.getDate() + 7)) {
+  for (let week = new Date(start); week <= maxDay; week.setDate(week.getDate() + 7)) {
     const cells = Array.from({ length: 7 }, (_, i) => {
       const day = new Date(week.getFullYear(), week.getMonth(), week.getDate() + i)
       const key = isoDay(day)
@@ -63,7 +74,7 @@ const calendar = computed(() => {
         key,
         level: level(n, max),
         title: t('dashboard.activity.cell', { date: fmt.date(day), n: fmt.num(n) }, n),
-        out: day < from || day > to,
+        out: (day < from || day > to) && n === 0,
       }
     })
     weeks.push({ key: isoDay(week), cells })

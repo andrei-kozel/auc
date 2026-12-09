@@ -46,6 +46,8 @@ export function useLivePoll(handle: Ref<string>) {
 
   async function poll() {
     if (disposed) return
+    clearTimeout(timer)
+    timer = undefined
     request?.abort()
     const mine = new AbortController()
     request = mine
@@ -80,8 +82,11 @@ export function useLivePoll(handle: Ref<string>) {
       }
       stale.value = true
       if (data.value === null) failure.value = 'other'
-      // 429, 5xx or no connection: back off (m5-design §9.3).
-      delay = livePollTiming.backoff
+      // 429, 5xx or no connection: back off, still respecting the hidden-tab stop deadline.
+      delay =
+        hiddenSince !== null && Date.now() - hiddenSince >= livePollTiming.stopAfterHidden
+          ? null
+          : livePollTiming.backoff
     }
     if (delay === null) {
       stopped = true

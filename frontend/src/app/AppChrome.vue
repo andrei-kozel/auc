@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { onBeforeUnmount } from 'vue'
 import SettleRedemptionsDialog from '@/features/redemptions/components/SettleRedemptionsDialog.vue'
+import { useSettleStore } from '@/features/redemptions/settle'
 import { useIntegrationsApp } from '@/features/integrations/useIntegrationsApp'
 import { useImportResult } from '@/features/moderators/useImportResult'
 import { useSignOutReset } from './useSignOutReset'
@@ -12,6 +14,11 @@ import { useSignOutReset } from './useSignOutReset'
 useIntegrationsApp()
 useImportResult()
 useSignOutReset()
+
+// Leaving signed-in routes for a public page unmounts AppChrome: stop any open settle dialog's
+// socket hold and pending preview refreshes so `/api/v1` stays quiet on public routes.
+const settle = useSettleStore()
+onBeforeUnmount(() => settle.reset())
 </script>
 
 <template>

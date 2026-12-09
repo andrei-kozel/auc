@@ -86,8 +86,8 @@ const sorts = computed(() =>
       </thead>
       <tbody>
         <ATr
-          v-for="viewer in data.items"
-          :key="viewer.participantId ?? `${viewer.source}:${viewer.nickname}`"
+          v-for="(viewer, index) in data.items"
+          :key="viewer.participantId ?? `${viewer.source}:${viewer.nickname}:${index}`"
           data-test="viewer-row"
         >
           <ATd>

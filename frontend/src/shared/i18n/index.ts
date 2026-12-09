@@ -113,7 +113,7 @@ export async function loadLocaleMessages(locale: Locale, instance: AppI18n = i18
   await ensureMessages(instance.global, locale)
 }
 
-function applyDocumentLang(locale: Locale): void {
+export function applyDocumentLang(locale: Locale): void {
   if (typeof document !== 'undefined') document.documentElement.lang = locale
 }
 
@@ -128,12 +128,17 @@ function persistLocale(locale: Locale): void {
   }
 }
 
+let localeGen = 0
+
 /**
  * Switches the UI language and remembers the choice in this browser. At once when its messages
- * are loaded, else once they are (the returned promise).
+ * are loaded, else once they are (the returned promise). A newer selection invalidates any
+ * earlier in-flight switch so a late chunk cannot overwrite the user's latest choice.
  */
 export function setLocale(locale: Locale, instance: AppI18n = i18n): Promise<void> {
+  const mine = ++localeGen
   const apply = () => {
+    if (mine !== localeGen) return
     instance.global.locale.value = locale
     persistLocale(locale)
   }
@@ -153,7 +158,9 @@ export function useLocale() {
     locale: computed<Locale>({
       get: () => (isLocale(locale.value) ? locale.value : 'en'),
       set: (value) => {
+        const mine = ++localeGen
         const apply = () => {
+          if (mine !== localeGen) return
           locale.value = value
           persistLocale(value)
         }

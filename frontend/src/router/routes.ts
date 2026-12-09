@@ -10,7 +10,22 @@ const handle = ':handle([a-z0-9_]{3,25})'
 const lowerCaseHandle: NavigationGuardWithThis<undefined> = (to) => {
   const value = to.params.handle
   if (typeof value !== 'string' || value === value.toLowerCase()) return true
-  return { ...to, params: { ...to.params, handle: value.toLowerCase() }, replace: true }
+  const lower = value.toLowerCase()
+  if (to.name) {
+    return {
+      name: to.name,
+      params: { ...to.params, handle: lower },
+      query: to.query,
+      hash: to.hash,
+      replace: true,
+    }
+  }
+  return {
+    path: to.path.replace(`/@${value}`, `/@${lower}`),
+    query: to.query,
+    hash: to.hash,
+    replace: true,
+  }
 }
 
 export const routes: RouteRecordRaw[] = [

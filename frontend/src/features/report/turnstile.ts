@@ -29,23 +29,43 @@ declare global {
   }
 }
 
+/** How long to wait for the Turnstile script before failing so the form offers Retry (ms). */
+export const turnstileTimeout = { ms: 15_000 }
+
 let loading: Promise<TurnstileApi> | undefined
 
-/** The Turnstile API, loading its script on first use. A failed load can be tried again. */
+/** The Turnstile API, loading its script on first use. A failed or timed-out load can be retried. */
 export function loadTurnstile(): Promise<TurnstileApi> {
   if (window.turnstile) return Promise.resolve(window.turnstile)
   loading ??= new Promise<TurnstileApi>((resolve, reject) => {
     const script = document.createElement('script')
     script.src = turnstileScript
     script.async = true
-    script.onload = () => {
-      if (window.turnstile) resolve(window.turnstile)
-      else reject(new Error('Turnstile did not start'))
+    let settled = false
+    const cleanup = () => {
+      clearTimeout(timer)
+      script.onload = null
+      script.onerror = null
     }
-    script.onerror = () => {
+    const fail = (message: string) => {
+      if (settled) return
+      settled = true
+      cleanup()
       script.remove()
-      reject(new Error('Turnstile could not be loaded'))
+      reject(new Error(message))
     }
+    const timer = setTimeout(() => fail('Turnstile timed out'), turnstileTimeout.ms)
+    script.onload = () => {
+      if (settled) return
+      if (window.turnstile) {
+        settled = true
+        cleanup()
+        resolve(window.turnstile)
+      } else {
+        fail('Turnstile did not start')
+      }
+    }
+    script.onerror = () => fail('Turnstile could not be loaded')
     document.head.appendChild(script)
   }).catch((error: unknown) => {
     loading = undefined
