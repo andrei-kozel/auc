@@ -17,6 +17,7 @@ import WheelSection from './components/WheelSection.vue'
 import BidsSection from './components/BidsSection.vue'
 import TwitchConnectCard from '@/features/integrations/components/TwitchConnectCard.vue'
 import RewardsEditor from '@/features/integrations/components/RewardsEditor.vue'
+import ModeratorsSection from '@/features/moderators/components/ModeratorsSection.vue'
 import { useIntegrationsStore } from '@/features/integrations/store'
 import { useAuthStore } from '@/features/auth/store'
 import { RouterLink } from 'vue-router'
@@ -94,6 +95,7 @@ const toc = computed(() => [
   { id: 'wheel', label: t('wheelSettings.title') },
   { id: 'bids', label: t('bidsSettings.title') },
   { id: 'twitch', label: t('integrations.title') },
+  { id: 'moderators', label: t('moderators.title') },
   { id: 'appearance', label: t('appearance.title') },
   { id: 'hotkeys', label: t('hotkeys.title') },
   { id: 'account', label: t('accountSettings.title') },
@@ -385,6 +387,8 @@ onBeforeUnmount(() => {
               <RewardsEditor />
             </div>
           </section>
+
+          <ModeratorsSection />
 
           <section id="appearance" class="settings__card" aria-labelledby="settings-appearance">
             <h2 id="settings-appearance" class="settings__h2">{{ t('appearance.title') }}</h2>

@@ -57,6 +57,25 @@ export function formatTime(value: string | number | Date, locale: string): strin
   return formatWith(value, locale, { timeStyle: 'short' })
 }
 
+const relativeUnits: [Intl.RelativeTimeFormatUnit, number][] = [
+  ['day', 86_400_000],
+  ['hour', 3_600_000],
+  ['minute', 60_000],
+]
+
+/** "in 23 hours", "через 2 дня": the largest whole unit (minutes at least); past dates read "ago". */
+export function formatRelative(
+  value: string | number | Date,
+  locale: string,
+  now = Date.now(),
+): string {
+  const ms = new Date(value).getTime() - now
+  if (Number.isNaN(ms)) return unknownDate
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'always' })
+  const [unit, size] = relativeUnits.find(([, s]) => Math.abs(ms) >= s) ?? relativeUnits[2]!
+  return rtf.format(Math.round(ms / size), unit)
+}
+
 /** What a hidden amount shows: always the same width. */
 export const maskedAmount = '•••••'
 
@@ -73,6 +92,7 @@ export function useFormat() {
     date: (value: string | number | Date) => formatDate(value, current.value),
     dateTime: (value: string | number | Date) => formatDateTime(value, current.value),
     time: (value: string | number | Date) => formatTime(value, current.value),
+    relative: (value: string | number | Date) => formatRelative(value, current.value),
     /**
      * An amount, or a fixed-width mask when amounts are hidden (blind auctions): the mask must
      * not reveal how many digits the number has.

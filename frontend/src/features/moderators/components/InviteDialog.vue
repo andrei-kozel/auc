@@ -1,0 +1,201 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { AButton, AInput, AModal, ASegmented, useToast } from '@/shared/ui'
+import { isApiError } from '@/shared/api/http'
+import { CodeRateLimited, LimitInvites } from '@/shared/api/generated/dto'
+import { CodeLimit } from '@/shared/api/contract'
+import { useModeratorsStore } from '../store'
+import { invitePresets, presetPermissions, type InvitePreset } from '../presets'
+
+/**
+ * Creates an invite link (M4-01). The link is held only in this component while the dialog is
+ * open and dropped when it closes: the server never shows it again.
+ */
+const open = defineModel<boolean>('open', { default: false })
+
+/** The most open invites the server allows at once (m4-design §3). */
+const maxOpenInvites = 10
+
+const { t } = useI18n()
+const toast = useToast()
+const store = useModeratorsStore()
+
+const preset = ref<InvitePreset>('helper')
+const url = ref('')
+const busy = ref(false)
+const error = ref('')
+const field = ref<{ focus: () => void } | null>(null)
+
+const presetOptions = computed(() =>
+  invitePresets.map((value) => ({ value, label: t(`moderators.presets.${value}`) })),
+)
+const permissions = computed(() => presetPermissions[preset.value])
+
+watch(open, (isOpen) => {
+  if (isOpen) return
+  preset.value = 'helper'
+  url.value = ''
+  error.value = ''
+  busy.value = false
+})
+
+function errorText(err: unknown): string {
+  if (isApiError(err, CodeLimit) && err.limit === LimitInvites)
+    return t('moderators.errors.limit', { max: maxOpenInvites })
+  if (isApiError(err, CodeRateLimited) || (isApiError(err) && err.status === 429))
+    return err.retryAfter
+      ? t('moderators.errors.rateLimited', { seconds: Math.ceil(err.retryAfter) })
+      : t('moderators.errors.rateLimitedSoon')
+  return t('moderators.errors.generic')
+}
+
+async function create() {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    url.value = (await store.create(preset.value)).url
+  } catch (err) {
+    error.value = errorText(err)
+  } finally {
+    busy.value = false
+  }
+}
+
+function selectLink() {
+  const input = document.querySelector<HTMLInputElement>('[data-test="invite-url"]')
+  input?.focus()
+  input?.select()
+}
+
+async function copy() {
+  try {
+    await navigator.clipboard.writeText(url.value)
+    toast.show({ message: t('moderators.dialog.copied'), tone: 'success' })
+  } catch {
+    selectLink()
+    toast.show({ message: t('moderators.dialog.copyManually'), tone: 'danger' })
+  }
+}
+</script>
+
+<template>
+  <AModal
+    v-model:open="open"
+    :title="t('moderators.dialog.title')"
+    :close-label="t('moderators.dialog.close')"
+    :persistent="busy"
+    initial-focus="[role='radio'][tabindex='0'], [data-test='invite-url']"
+  >
+    <div class="invite-dialog">
+      <template v-if="!url">
+        <div class="invite-dialog__group">
+          <span class="a-text-small invite-dialog__label">{{ t('moderators.dialog.preset') }}</span>
+          <ASegmented
+            v-model="preset"
+            :options="presetOptions"
+            :label="t('moderators.dialog.preset')"
+            block
+          />
+        </div>
+        <div class="invite-dialog__group">
+          <span class="a-text-small invite-dialog__label">{{
+            t('moderators.dialog.permissions')
+          }}</span>
+          <ul class="invite-dialog__perms">
+            <li v-for="name in permissions" :key="name">
+              {{ t(`moderators.permissions.${name}`) }}
+            </li>
+          </ul>
+        </div>
+        <p v-if="error" class="invite-dialog__error" role="alert">{{ error }}</p>
+      </template>
+      <template v-else>
+        <div class="invite-dialog__link">
+          <AInput
+            ref="field"
+            :model-value="url"
+            :label="t('moderators.dialog.linkLabel')"
+            readonly
+            data-test="invite-url"
+            @focus="selectLink"
+          />
+          <AButton variant="secondary" data-test="invite-copy" @click="copy">{{
+            t('moderators.dialog.copy')
+          }}</AButton>
+        </div>
+        <p class="invite-dialog__warning">{{ t('moderators.dialog.warning') }}</p>
+        <p class="a-text-small invite-dialog__hint">{{ t('moderators.dialog.shownOnce') }}</p>
+      </template>
+    </div>
+    <template #footer="{ close }">
+      <AButton v-if="url" data-test="invite-done" @click="close">{{
+        t('moderators.dialog.done')
+      }}</AButton>
+      <AButton :loading="busy" data-test="invite-create" v-else @click="create">{{
+        t('moderators.dialog.create')
+      }}</AButton>
+    </template>
+  </AModal>
+</template>
+
+<style scoped>
+.invite-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.invite-dialog__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.invite-dialog__label {
+  color: var(--color-text-2);
+  font-weight: var(--font-weight-medium);
+}
+
+.invite-dialog__perms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.invite-dialog__perms li {
+  padding: var(--space-1) var(--space-2-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  color: var(--color-text-2);
+  font-size: var(--font-size-sm);
+}
+
+.invite-dialog__link {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.invite-dialog__link > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.invite-dialog__error {
+  color: var(--color-danger);
+}
+
+.invite-dialog__warning {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-soft);
+}
+
+.invite-dialog__hint {
+  color: var(--color-text-2);
+}
+</style>
