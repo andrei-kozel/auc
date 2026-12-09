@@ -208,6 +208,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 			a.integrations.SetOpen(bgCtx, streamerID, open)
 		},
 		OnRedemptions: a.ingest.RedemptionsWanted,
+		Grants:        a.moderators,
 	})
 	eng.Start(bgCtx)
 	a.engine = eng
@@ -291,7 +292,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 
 	modHandler := moderators.NewHandler(moderators.HandlerOptions{
 		Store: a.moderators, Logger: a.logger, PublicBaseURL: cfg.PublicBaseURL, MaxModerators: cfg.MaxModerators,
-		Notifier: moderators.NopNotifier{}, // m4-design step 3 replaces it with the engine
+		Notifier: eng,
 		Live:     eng.Current,
 		Display: func(ctx context.Context, streamerID string) (dto.DisplayView, error) {
 			s, err := settingsStore.Get(ctx, streamerID)
