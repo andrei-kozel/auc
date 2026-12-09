@@ -211,7 +211,7 @@ async function revoke() {
 
     <AModal
       v-model:open="removeOpen"
-      :title="t('moderators.removeTitle')"
+      :title="t('moderators.removeTitle', { name: removing?.name ?? '' })"
       :close-label="t('moderators.dialog.close')"
       :persistent="removeBusy"
       size="sm"

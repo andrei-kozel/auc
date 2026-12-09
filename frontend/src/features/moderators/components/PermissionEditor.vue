@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, ASelect, ASwitch, useToast } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
@@ -50,6 +50,10 @@ function sameSet(a: ReadonlySet<string>, b: readonly string[]): boolean {
 }
 
 const changed = computed(() => !sameSet(selected.value, current.value.permissions))
+/** The server refuses an empty set; Remove is the way to take every permission away. */
+const none = computed(() => selected.value.size === 0)
+const canSave = computed(() => changed.value && !none.value)
+const noneHintId = useId()
 
 /** The preset whose set equals the toggles; Custom when none does. */
 const shownPreset = computed(
@@ -97,7 +101,7 @@ async function onConflict() {
 }
 
 async function save() {
-  if (busy.value) return
+  if (busy.value || !canSave.value) return
   busy.value = true
   error.value = ''
   try {
@@ -152,13 +156,28 @@ async function save() {
       />
     </div>
 
+    <p
+      v-if="none"
+      :id="noneHintId"
+      class="a-text-small permission-editor__hint"
+      data-test="editor-none"
+    >
+      {{ t('moderators.editor.none') }}
+    </p>
+
     <p v-if="error" class="permission-editor__error" role="alert">{{ error }}</p>
 
     <div class="permission-editor__actions">
       <AButton variant="ghost" :disabled="busy" data-test="editor-cancel" @click="emit('cancel')">
         {{ t('moderators.cancel') }}
       </AButton>
-      <AButton :loading="busy" data-test="editor-save" @click="save">
+      <AButton
+        :loading="busy"
+        :disabled="!canSave"
+        :aria-describedby="none ? noneHintId : undefined"
+        data-test="editor-save"
+        @click="save"
+      >
         {{ t('moderators.editor.save') }}
       </AButton>
     </div>
@@ -192,6 +211,10 @@ async function save() {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+.permission-editor__hint {
+  color: var(--color-text-2);
 }
 
 .permission-editor__error {

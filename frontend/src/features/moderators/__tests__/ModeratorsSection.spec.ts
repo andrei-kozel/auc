@@ -293,6 +293,11 @@ describe('ModeratorsSection', () => {
   describe('editing and removing', () => {
     const rowButton = (index: number, test: string) =>
       wrapper.findAll('[data-test="moderator-row"]')[index]!.get(`[data-test="${test}"]`)
+    /** Save is off until something changes: turn on the first permission. */
+    const toggleFirstPermission = async () => {
+      q<HTMLElement>('[data-test="permission-editor"] [role="switch"]')!.click()
+      await flushPromises()
+    }
 
     it('opens the editor from a row, saves, and shows the returned row', async () => {
       await open()
@@ -301,6 +306,7 @@ describe('ModeratorsSection', () => {
       await rowButton(0, 'moderator-edit').trigger('click')
       await flushPromises()
       expect(q('[data-test="permission-editor"]')).not.toBeNull()
+      await toggleFirstPermission()
       q<HTMLButtonElement>('[data-test="editor-save"]')!.click()
       await flushPromises()
       expect(api.updateModerator).toHaveBeenCalledTimes(1)
@@ -324,6 +330,7 @@ describe('ModeratorsSection', () => {
       fresh.items[0]!.permissions = ['refunds']
       fresh.items[0]!.version = 2
       api.listModerators.mockResolvedValue(fresh)
+      await toggleFirstPermission()
       q<HTMLButtonElement>('[data-test="editor-save"]')!.click()
       await flushPromises()
       expect(api.listModerators).toHaveBeenCalledTimes(2)
@@ -337,11 +344,21 @@ describe('ModeratorsSection', () => {
       await open()
       await rowButton(1, 'moderator-remove').trigger('click')
       await flushPromises()
-      expect(body()).toContain('Remove this moderator?')
+      expect(body()).toContain('Remove bob_tw?')
       q<HTMLButtonElement>('[data-test="remove-cancel"]')!.click()
       await flushPromises()
       expect(api.removeModerator).not.toHaveBeenCalled()
       expect(wrapper.findAll('[data-test="moderator-row"]')).toHaveLength(3)
+    })
+
+    it('names the moderator in Russian too', async () => {
+      api.listModerators.mockResolvedValue(structuredClone(list))
+      wrapper = (await mountView(ModeratorsSection, '/settings', { attach: true, locale: 'ru' }))
+        .wrapper
+      await flushPromises()
+      await rowButton(1, 'moderator-remove').trigger('click')
+      await flushPromises()
+      expect(body()).toContain('Удалить модератора bob_tw?')
     })
 
     it('removes the row on confirm', async () => {

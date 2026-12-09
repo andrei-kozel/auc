@@ -47,6 +47,8 @@ async function mountEditor(mod: Moderator = moderator) {
 }
 const toggles = () => wrapper.findAll('[role="switch"]')
 const select = () => wrapper.get('select').element as HTMLSelectElement
+const saveButton = () => wrapper.get('[data-test="editor-save"]')
+const noneHint = 'Turn on at least one permission. To take all access away, remove the moderator.'
 const checked = () =>
   toggles()
     .map((s, i) => (s.attributes('aria-checked') === 'true' ? allNames[i] : null))
@@ -116,6 +118,7 @@ describe('PermissionEditor', () => {
   it('edits a pending moderator too', async () => {
     await mountEditor({ ...moderator, status: 'pending', blocked: 'limit' })
     api.updateModerator.mockResolvedValue(moderator)
+    await toggles()[8]!.trigger('click')
     await wrapper.get('[data-test="editor-save"]').trigger('click')
     await flushPromises()
     expect(api.updateModerator).toHaveBeenCalledTimes(1)
@@ -144,14 +147,16 @@ describe('PermissionEditor', () => {
     expect(select().value).toBe('custom')
     expect(wrapper.text()).not.toContain('(changed)')
     expect(wrapper.emitted('cancel')).toBeUndefined()
+    expect(saveButton().attributes('disabled')).toBeDefined()
 
     api.updateModerator.mockResolvedValue(fresh)
-    await wrapper.get('[data-test="editor-save"]').trigger('click')
+    await toggles()[0]!.trigger('click')
+    await saveButton().trigger('click')
     await flushPromises()
     expect(api.updateModerator).toHaveBeenLastCalledWith('g1', {
       version: 5,
       preset: 'custom',
-      permissions: ['refunds'],
+      permissions: ['placeBids', 'refunds'],
     })
   })
 
@@ -159,6 +164,7 @@ describe('PermissionEditor', () => {
     await mountEditor()
     api.updateModerator.mockRejectedValue(new ApiError(409, 'conflict', 'stale'))
     api.listModerators.mockResolvedValue({ items: [], invites: [], limit: 0 })
+    await toggles()[8]!.trigger('click')
     await wrapper.get('[data-test="editor-save"]').trigger('click')
     await flushPromises()
     expect(useToast().toasts[0]?.message).toBe(
@@ -171,6 +177,7 @@ describe('PermissionEditor', () => {
     await mountEditor()
     api.updateModerator.mockRejectedValue(new ApiError(409, 'conflict', 'stale'))
     api.listModerators.mockRejectedValue(new ApiError(503, 'unavailable', 'x'))
+    await toggles()[8]!.trigger('click')
     await wrapper.get('[data-test="editor-save"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('Could not save the changes. Try again.')
@@ -180,10 +187,42 @@ describe('PermissionEditor', () => {
   it('shows the generic message on other errors and stays open', async () => {
     await mountEditor()
     api.updateModerator.mockRejectedValue(new ApiError(503, 'unavailable', 'x'))
+    await toggles()[8]!.trigger('click')
     await wrapper.get('[data-test="editor-save"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('Could not save the changes. Try again.')
     expect(wrapper.emitted('cancel')).toBeUndefined()
+  })
+
+  it('Save is off until something changes', async () => {
+    await mountEditor()
+    expect(saveButton().attributes('disabled')).toBeDefined()
+    await saveButton().trigger('click')
+    await flushPromises()
+    expect(api.updateModerator).not.toHaveBeenCalled()
+    await toggles()[8]!.trigger('click')
+    expect(saveButton().attributes('disabled')).toBeUndefined()
+    await toggles()[8]!.trigger('click')
+    expect(saveButton().attributes('disabled')).toBeDefined()
+  })
+
+  // The server refuses an empty set (400), which a retry never fixes: Remove is the way.
+  it('with every permission off Save is off and the hint points to Remove', async () => {
+    await mountEditor()
+    expect(wrapper.text()).not.toContain(noneHint)
+    for (const i of [0, 1, 11]) await toggles()[i]!.trigger('click')
+    expect(checked()).toEqual([])
+    expect(wrapper.text()).toContain('(changed)')
+    const hint = wrapper.get('[data-test="editor-none"]')
+    expect(hint.text()).toBe(noneHint)
+    expect(saveButton().attributes('disabled')).toBeDefined()
+    expect(saveButton().attributes('aria-describedby')).toBe(hint.attributes('id'))
+    await saveButton().trigger('click')
+    await flushPromises()
+    expect(api.updateModerator).not.toHaveBeenCalled()
+    await toggles()[0]!.trigger('click')
+    expect(wrapper.find('[data-test="editor-none"]').exists()).toBe(false)
+    expect(saveButton().attributes('disabled')).toBeUndefined()
   })
 
   it('Cancel emits cancel', async () => {

@@ -149,8 +149,8 @@ const en = {
     forbidden: 'You’re not allowed to do that.',
     notInvertible: 'This change can’t be undone.',
     dependents: 'Undo isn’t possible: later changes depend on this one.',
-    rolledBack: 'A rollback already reverted this change. Undo the rollback instead.',
-    tooManyDependents: 'Too many later changes depend on this one to undo it. Roll back instead.',
+    rolledBack: 'This change was rolled back.',
+    tooManyDependents: 'Too many later changes depend on this one to undo it.',
     busy: 'The server is busy. Try again in a moment.',
     handleRequired: 'Pick your public handle first (Account).',
     noAuction: 'No auction is open.',
@@ -1242,7 +1242,7 @@ const en = {
     invite: 'Invite moderator',
     edit: 'Edit',
     remove: 'Remove',
-    removeTitle: 'Remove this moderator?',
+    removeTitle: 'Remove {name}?',
     removeDescription:
       'They lose access to your auctions right away. You can invite them again later.',
     removeConfirm: 'Remove moderator',
@@ -1257,6 +1257,7 @@ const en = {
       saved: 'Changes saved',
       conflict: 'This moderator was changed elsewhere. The list is reloaded.',
       failed: 'Could not save the changes. Try again.',
+      none: 'Turn on at least one permission. To take all access away, remove the moderator.',
     },
     dialog: {
       title: 'Invite a moderator',
