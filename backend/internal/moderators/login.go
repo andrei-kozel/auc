@@ -15,7 +15,8 @@ const loginActivateBudget = 3 * time.Second
 // LoginActivator returns the auth.Handler.OnLogin hook that activates the pending Twitch
 // imports of the person who just logged in (m4-design §2.3): ActivatePending with the limit
 // (0 = unlimited) on every login, so a row the limit blocked activates once a slot is free.
-// For each streamer whose grant became active the engine is told and the user's connections
+// For each streamer whose grant became active the engine is told, the streamer's connections
+// get a moderators message (their list changed, m4-design §7.3) and the user's connections
 // get access with the grant as stored (the streamer may have edited the pending row).
 // The activation runs under loginActivateBudget (and ActivatePending handles at most
 // MaxActivationsPerLogin streamers), so a slow database cannot hold the login redirect;
@@ -39,6 +40,7 @@ func LoginActivator(store *Store, notifier Notifier, publish func(userID string,
 		defer cancel()
 		for _, streamerID := range activated {
 			notifier.GrantsChanged(streamerID)
+			listChanged(publish, streamerID)
 			m, err := store.GrantOf(nctx, streamerID, userID)
 			if errors.Is(err, ErrNotFound) {
 				continue // removed meanwhile; Remove sent role none

@@ -61,11 +61,14 @@ func TestLoginActivator(t *testing.T) {
 	if len(notes.grants) != 0 || len(notes.published) != 0 {
 		t.Fatalf("another provider notified: %v %v", notes.grants, notes.published)
 	}
+	wantLists(t, notes)
 
 	hook(ctx, b, ProviderTwitch, "200")
 	if !slices.Equal(notes.grants, []string{s1, s2}) {
 		t.Fatalf("GrantsChanged = %v, want [%s %s]", notes.grants, s1, s2)
 	}
+	// Each streamer's open Settings sees the pending row turn active.
+	wantLists(t, notes, s1, s2)
 	want := []published{
 		{b, realtime.ServerMessage{Type: realtime.MsgAccess, StreamerID: s1, Role: realtime.AccessRoleModerator,
 			Permissions: auction.Presets[auction.PresetHelper].Names(), Preset: string(auction.PresetHelper)}},
@@ -88,6 +91,7 @@ func TestLoginActivator(t *testing.T) {
 	if len(notes.grants) != 2 || len(notes.published) != 2 {
 		t.Fatalf("second login notified: %v %v", notes.grants, notes.published)
 	}
+	wantLists(t, notes, s1, s2)
 }
 
 // TestLoginActivatorLimit: at the limit the row stays pending and nothing is sent; once a
@@ -111,6 +115,7 @@ func TestLoginActivatorLimit(t *testing.T) {
 	if len(notes.grants) != 0 || len(notes.published) != 0 {
 		t.Fatalf("notified at the limit: %v %v", notes.grants, notes.published)
 	}
+	wantLists(t, notes)
 	if grants, _ := f.list(s); len(grants) != 2 || grants[1].Status != StatusPending || grants[1].Blocked != BlockedLimit {
 		t.Fatalf("grants = %+v", grants)
 	}
@@ -121,6 +126,7 @@ func TestLoginActivatorLimit(t *testing.T) {
 	if !slices.Equal(notes.grants, []string{s}) || len(notes.published) != 1 {
 		t.Fatalf("after a slot freed: %v %v", notes.grants, notes.published)
 	}
+	wantLists(t, notes, s)
 }
 
 // failingNotifier closes the pool when told, so the grant lookup that follows fails.
@@ -158,6 +164,7 @@ func TestLoginActivatorErrors(t *testing.T) {
 	if !slices.Equal(notes.grants, []string{s}) || len(notes.published) != 0 {
 		t.Fatalf("lookup failure: GrantsChanged %v, published %v", notes.grants, notes.published)
 	}
+	wantLists(t, &notes.recorder, s) // the streamer's list changed all the same
 	if out := logs.String(); !strings.Contains(out, b) || strings.Contains(out, "40404") {
 		t.Fatalf("lookup failure log = %q", out)
 	}

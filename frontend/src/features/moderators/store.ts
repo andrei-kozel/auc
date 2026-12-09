@@ -20,7 +20,7 @@ export const useModeratorsStore = defineStore('moderators', () => {
 
   const openInvites = computed(() => invites.value.filter((invite) => invite.state === 'open'))
 
-  async function load(): Promise<void> {
+  async function fetchList(): Promise<void> {
     if (status.value !== 'ready') status.value = 'loading'
     try {
       const result = await moderatorsApi.listModerators()
@@ -32,6 +32,30 @@ export const useModeratorsStore = defineStore('moderators', () => {
       if (status.value !== 'ready') status.value = 'error'
       throw error
     }
+  }
+
+  let running: Promise<void> | null = null
+  let queued: Promise<void> | null = null
+
+  /**
+   * Fetches the list. A call while a fetch runs queues one more after it (one at most), since
+   * the running answer may predate the change that prompted the call (a `moderators` message):
+   * answers never apply out of order, and the caller's promise settles with the fresh list.
+   */
+  function load(): Promise<void> {
+    if (!running) {
+      running = fetchList().finally(() => {
+        running = null
+      })
+      return running
+    }
+    queued ??= running
+      .catch(() => {})
+      .then(() => {
+        queued = null
+        return load()
+      })
+    return queued
   }
 
   /** A named preset grants its own set, so no permissions are sent. */

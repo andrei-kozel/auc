@@ -72,6 +72,13 @@ export const MsgAccess = "access";
  */
 export const MsgTeam = "team";
 /**
+ * MsgModerators: the streamer's own moderators list (GET /api/v1/moderators: grants and
+ * invites) changed (streamerId = the streamer): refetch it. Sent to the streamer's sockets
+ * only, so an open Settings page follows an accepted invite, a moderator leaving, an
+ * activated import or another tab's change (m4-design §7.3).
+ */
+export const MsgModerators = "moderators";
+/**
  * Roles in an `access` message.
  */
 export const AccessRoleModerator = "moderator";
@@ -173,8 +180,8 @@ export interface ServerMessage {
    */
   status?: string;
   /**
-   * auction, settings (since M4 also sent to moderators), access: whose auction, settings
-   * or grant it is
+   * auction, settings (since M4 also sent to moderators), access, moderators: whose
+   * auction, settings, grant or moderators list it is
    */
   streamerId?: string;
   /**

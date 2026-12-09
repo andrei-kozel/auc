@@ -63,6 +63,7 @@ func TestUpdateModerator(t *testing.T) {
 		t.Fatalf("moderator = %+v", m)
 	}
 	f.quiet(1, 1)
+	wantLists(t, f.notes, s)
 	if got := f.notes.grants[0]; got != s {
 		t.Fatalf("GrantsChanged(%s), want %s", got, s)
 	}
@@ -107,6 +108,7 @@ func TestUpdateModerator(t *testing.T) {
 	wantStatus(t, f.do(s, "PUT", "/api/v1/moderators/x", versioned), 404, dto.CodeNotFound)
 	wantStatus(t, f.do(mod, "PUT", path, moderatorBody), 403, dto.CodeHandleRequired)
 	f.quiet(4, 4)
+	wantLists(t, f.notes, s, s, s, s)
 }
 
 func TestRemoveModerator(t *testing.T) {
@@ -117,8 +119,10 @@ func TestRemoveModerator(t *testing.T) {
 
 	wantStatus(t, f.do(mod, "DELETE", "/api/v1/moderators/"+id, ""), 403, dto.CodeHandleRequired)
 	f.quiet(0, 0)
+	wantLists(t, f.notes)
 	wantStatus(t, f.do(s, "DELETE", "/api/v1/moderators/"+id, ""), 204, "")
 	f.quiet(1, 1)
+	wantLists(t, f.notes, s)
 	p := f.lastPublished()
 	if p.userID != mod || p.msg.Type != realtime.MsgAccess || p.msg.StreamerID != s || p.msg.Role != realtime.AccessRoleNone {
 		t.Fatalf("access = %+v", p)
@@ -136,6 +140,7 @@ func TestRemoveModerator(t *testing.T) {
 	}
 	wantStatus(t, f.do(s, "DELETE", "/api/v1/moderators/"+grants[0].ID, ""), 204, "")
 	f.quiet(2, 1)
+	wantLists(t, f.notes, s, s)
 }
 
 func TestModeratingAndLeave(t *testing.T) {
@@ -170,8 +175,11 @@ func TestModeratingAndLeave(t *testing.T) {
 
 	wantStatus(t, f.do(s, "DELETE", "/api/v1/moderating/"+s, ""), 404, dto.CodeNotFound)
 	f.quiet(0, 0)
+	wantLists(t, f.notes)
 	wantStatus(t, f.do(mod, "DELETE", "/api/v1/moderating/"+s, ""), 204, "")
 	f.quiet(1, 1)
+	// The streamer's open Settings drops the moderator who left.
+	wantLists(t, f.notes, s)
 	p := f.lastPublished()
 	if p.userID != mod || p.msg.Type != realtime.MsgAccess || p.msg.StreamerID != s || p.msg.Role != realtime.AccessRoleNone {
 		t.Fatalf("access = %+v", p)

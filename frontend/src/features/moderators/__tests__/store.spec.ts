@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { Invite, InviteCreated, ModeratorList } from '@/shared/api/contract'
 import * as moderatorsApi from '../api'
 import { useModeratorsStore } from '../store'
+import { deferred } from '@/__tests__/fetchMock'
 
 vi.mock('../api')
 
@@ -119,5 +120,36 @@ describe('moderators store (M4-01)', () => {
     await store.remove('g1')
     expect(api.removeModerator).toHaveBeenCalledWith('g1')
     expect(store.items).toEqual([])
+  })
+
+  it('a load during a load queues one fetch after it, and older answers never win', async () => {
+    const first = deferred<ModeratorList>()
+    const second = deferred<ModeratorList>()
+    api.listModerators.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const store = useModeratorsStore()
+    const a = store.load()
+    const b = store.load()
+    const c = store.load() // joins the queued fetch
+    expect(api.listModerators).toHaveBeenCalledTimes(1)
+    first.resolve({ ...list, items: [] })
+    await a
+    expect(store.items).toEqual([])
+    second.resolve(list)
+    await Promise.all([b, c])
+    expect(api.listModerators).toHaveBeenCalledTimes(2)
+    expect(store.items).toEqual(list.items)
+  })
+
+  it('a failed load still runs the queued one', async () => {
+    const first = deferred<ModeratorList>()
+    api.listModerators.mockReturnValueOnce(first.promise).mockResolvedValueOnce(list)
+    const store = useModeratorsStore()
+    const a = store.load()
+    const b = store.load()
+    first.reject(new Error('boom'))
+    await expect(a).rejects.toThrow('boom')
+    await b
+    expect(store.status).toBe('ready')
+    expect(store.items).toEqual(list.items)
   })
 })

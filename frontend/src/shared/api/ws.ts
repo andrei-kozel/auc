@@ -35,6 +35,7 @@ import {
   MsgAccess,
   MsgEvents,
   MsgIntegrations,
+  MsgModerators,
   MsgRedemptions,
   MsgSettings,
   MsgSnapshot,
@@ -107,6 +108,15 @@ export interface AccessMessage {
   preset?: string
 }
 
+/**
+ * A `moderators` user message (M4, m4-design §7.3): the signed-in streamer's own moderators
+ * list (grants and invites) changed: someone accepted an invite or left, an import activated,
+ * or another tab changed it. Refetch `GET /moderators`.
+ */
+export interface ModeratorsMessage {
+  streamerId: string
+}
+
 /** A `team` message (M4): the team of a followed auction's streamer changed. */
 export interface TeamMessage {
   auctionId: string
@@ -142,7 +152,7 @@ export interface LiveServerMessage {
   message?: string
   /** wheel: a new own spin. */
   spin?: Spin
-  /** auction, settings, access: whose auction, settings or grant it is (M4). */
+  /** auction, settings, access, moderators: whose auction, settings, grant or list it is (M4). */
   streamerId?: string
   /** access: `moderator` or `none`. */
   role?: string
@@ -220,6 +230,8 @@ export interface RealtimeClientOptions {
   onAccess?: (message: AccessMessage) => void
   /** The team of a followed auction changed (`team` message, M4). */
   onTeam?: (message: TeamMessage) => void
+  /** The user's own moderators list changed (`moderators` message, M4). */
+  onModeratorsChanged?: (message: ModeratorsMessage) => void
   /** The own wheel list changed or was spun (`wheel` message, from any tab). */
   onWheel?: (message: WheelMessage) => void
   /** An integration's status, listening or counts changed (`integrations` message, M3). */
@@ -819,6 +831,13 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
         safely(() => options.onAccess?.(access))
         return
       }
+      case MsgModerators: {
+        if (typeof message.streamerId !== 'string' || !message.streamerId) return
+        if (!options.onModeratorsChanged) return
+        const moderators: ModeratorsMessage = { streamerId: message.streamerId }
+        safely(() => options.onModeratorsChanged?.(moderators))
+        return
+      }
       case MsgTeam: {
         if (!message.auctionId || !Array.isArray(message.team) || !options.onTeam) return
         const team: TeamMessage = { auctionId: message.auctionId, team: message.team }
@@ -1036,6 +1055,7 @@ const redemptionsListeners = new Set<() => void>()
 const clockListeners = new Set<() => void>()
 const accessListeners = new Set<(message: AccessMessage) => void>()
 const teamListeners = new Set<(message: TeamMessage) => void>()
+const moderatorsListeners = new Set<(message: ModeratorsMessage) => void>()
 const moderatedListeners = new Set<(change: ModeratedChange) => void>()
 /** The signed-in user (the auth store keeps it current); see `RealtimeClientOptions.userId`. */
 let signedInUserId: string | undefined
@@ -1050,6 +1070,7 @@ export function getRealtimeClient(): RealtimeClient {
     onModeratedChange: emitModeratedChange,
     onAccess: emitAccess,
     onTeam: emitTeam,
+    onModeratorsChanged: emitModeratorsChanged,
     onWheel: emitWheelMessage,
     onIntegrations: emitIntegrations,
     onRedemptions: emitRedemptions,
@@ -1218,6 +1239,20 @@ export function emitTeam(message: TeamMessage): void {
 export function onTeam(listener: (message: TeamMessage) => void): () => void {
   teamListeners.add(listener)
   return () => teamListeners.delete(listener)
+}
+
+/** Passes a `moderators` user message to every listener (the shared client calls this). */
+export function emitModeratorsChanged(message: ModeratorsMessage): void {
+  notify(moderatorsListeners, message)
+}
+
+/**
+ * Calls `listener` when the signed-in streamer's moderators list changed (M4): refetch it.
+ * The socket must be open for it (`hold()`). Returns the function that removes it.
+ */
+export function onModeratorsChanged(listener: (message: ModeratorsMessage) => void): () => void {
+  moderatorsListeners.add(listener)
+  return () => moderatorsListeners.delete(listener)
 }
 
 /** Passes on a moderated streamer's `auction` or `settings` message (the shared client calls this). */

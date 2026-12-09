@@ -1264,6 +1264,7 @@ const en = {
     removeConfirm: 'Remove moderator',
     removed: 'Moderator removed',
     removeFailed: 'Could not remove the moderator. Try again.',
+    gone: 'This moderator is no longer on your team.',
     editor: {
       title: 'Permissions for {name}',
       preset: 'Role',
@@ -1499,8 +1500,7 @@ const en = {
     rolledBack: 'Rolled the auction back to right after #{seq}',
     rollbackUndone: 'Undid the rollback to #{seq}',
     requeued: '{n} Twitch bid went back to the queue | {n} Twitch bids went back to the queue',
-    keptRemoved:
-      '{n} removed Twitch bid stayed removed | {n} removed Twitch bids stayed removed',
+    keptRemoved: '{n} removed Twitch bid stayed removed | {n} removed Twitch bids stayed removed',
     more: 'and {n} more change | and {n} more changes',
     unknown: '{type}',
     undo: {

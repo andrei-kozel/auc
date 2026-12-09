@@ -233,6 +233,29 @@ func TestAuctionAndSettingsReachModerators(t *testing.T) {
 	}
 }
 
+// TestModeratorsListReachesTheStreamer: the streamer's socket (an open Settings page, which
+// follows no auction) is told when a moderator accepts an invite or leaves (browser QA: the
+// list stayed "No moderators yet" until a reload).
+func TestModeratorsListReachesTheStreamer(t *testing.T) {
+	alice := startApp(t)
+	alice.streamer(t, "alice_streams")
+	aliceID := decode[dto.Me](t, alice.do("GET", "/api/v1/me", nil, false)).User.ID
+	aliceWS := alice.helloWS(t)
+	wantModerators := func(what string) {
+		t.Helper()
+		m := readUntil(t, aliceWS, "moderators after "+what, func(m realtime.ServerMessage) bool { return m.Type == realtime.MsgModerators })
+		if m.StreamerID != aliceID {
+			t.Fatalf("%s: moderators message = %+v", what, m)
+		}
+	}
+
+	bob, _ := inviteModerator(t, alice, "helper")
+	wantModerators("create invite")
+	wantModerators("accept")
+	wantStatus(t, bob.do("DELETE", "/api/v1/moderating/"+aliceID, nil, true), http.StatusNoContent)
+	wantModerators("leave")
+}
+
 // wantForbidden asserts a 403 whose body carries the code forbidden.
 func wantForbidden(t *testing.T, resp *http.Response) {
 	t.Helper()

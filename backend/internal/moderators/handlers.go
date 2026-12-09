@@ -69,6 +69,12 @@ type Handler struct {
 	inviteIP, inviteUser *httpx.KeyLimiter
 }
 
+// listChanged tells the streamer's connections (Settings in any tab) that their moderators
+// list changed: a moderators message, after the commit (m4-design §7.3).
+func listChanged(publish func(userID string, msg realtime.ServerMessage), streamerID string) {
+	publish(streamerID, realtime.ServerMessage{Type: realtime.MsgModerators, StreamerID: streamerID})
+}
+
 // NewHandler returns a Handler; zero optional fields get defaults.
 func NewHandler(o HandlerOptions) *Handler {
 	if o.Logger == nil {
@@ -153,8 +159,8 @@ func (h *Handler) PreviewInvite(w http.ResponseWriter, r *http.Request) {
 }
 
 // AcceptInvite handles POST /api/v1/invites/accept {token} → dto.Moderating. After the
-// commit the engine is told the grants changed and the user's connections get an access
-// message (m4-design §6.2); a failing lookup of the live auction or the display settings is
+// commit the engine is told the grants changed, the user's connections get an access
+// message (m4-design §6.2) and the streamer's a moderators message (§7.3); a failing lookup of the live auction or the display settings is
 // logged and answered with what is known, as the grant is already in force.
 func (h *Handler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 	u, token, ok := h.inviteToken(w, r)
@@ -171,6 +177,7 @@ func (h *Handler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 		Type: realtime.MsgAccess, StreamerID: m.StreamerID, Role: realtime.AccessRoleModerator,
 		Permissions: m.Permissions.Names(), Preset: string(m.Preset),
 	})
+	listChanged(h.o.PublishUser, m.StreamerID)
 	out := toModerating(m)
 	h.fillModerating(r, &out)
 	httpx.WriteJSON(w, http.StatusOK, out)
@@ -291,10 +298,12 @@ func (h *Handler) CreateInvite(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	listChanged(h.o.PublishUser, u.ID) // other tabs (the message never carries the URL)
 	httpx.WriteJSON(w, http.StatusCreated, dto.InviteCreated{Invite: toInvite(inv), URL: InviteURL(h.o.PublicBaseURL, token)})
 }
 
-// RevokeInvite handles DELETE /api/v1/moderators/invites/{id} → 204.
+// RevokeInvite handles DELETE /api/v1/moderators/invites/{id} → 204; the streamer's other
+// tabs get a moderators message.
 func (h *Handler) RevokeInvite(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
 	if !ok {
@@ -308,6 +317,7 @@ func (h *Handler) RevokeInvite(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	listChanged(h.o.PublishUser, u.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -315,8 +325,9 @@ func (h *Handler) RevokeInvite(w http.ResponseWriter, r *http.Request) {
 // A named preset with no permissions listed grants the preset's set. Listed permissions are
 // stored as sent; the preset stored is the named one the streamer picked (the UI shows
 // "Co-host (changed)" when the bits differ, m4-design §3.2), or with "custom" the preset they
-// amount to (auction.PresetOf, so "custom" only when no preset matches). The engine is told, and an active moderator's connections get their new
-// access; a pending import has no connections.
+// amount to (auction.PresetOf, so "custom" only when no preset matches). The engine is told,
+// an active moderator's connections get their new access (a pending import has no
+// connections) and the streamer's a moderators message.
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
 	if !ok {
@@ -359,11 +370,12 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 			Permissions: m.Permissions.Names(), Preset: string(m.Preset),
 		})
 	}
+	listChanged(h.o.PublishUser, u.ID)
 	httpx.WriteJSON(w, http.StatusOK, toModerator(m))
 }
 
 // Remove handles DELETE /api/v1/moderators/{id} → 204; the removed moderator's connections
-// get access role none (a pending import has none).
+// get access role none (a pending import has none), the streamer's a moderators message.
 func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
 	if !ok {
@@ -382,6 +394,7 @@ func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
 	if userID != "" {
 		h.o.PublishUser(userID, realtime.ServerMessage{Type: realtime.MsgAccess, StreamerID: u.ID, Role: realtime.AccessRoleNone})
 	}
+	listChanged(h.o.PublishUser, u.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -408,7 +421,7 @@ func (h *Handler) Moderating(w http.ResponseWriter, r *http.Request) {
 }
 
 // Leave handles DELETE /api/v1/moderating/{streamerId} → 204; the user's connections (other
-// tabs) get access role none.
+// tabs) get access role none, the streamer's a moderators message.
 func (h *Handler) Leave(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
 	if !ok {
@@ -421,5 +434,6 @@ func (h *Handler) Leave(w http.ResponseWriter, r *http.Request) {
 	}
 	h.o.Notifier.GrantsChanged(streamerID)
 	h.o.PublishUser(u.ID, realtime.ServerMessage{Type: realtime.MsgAccess, StreamerID: streamerID, Role: realtime.AccessRoleNone})
+	listChanged(h.o.PublishUser, streamerID)
 	w.WriteHeader(http.StatusNoContent)
 }

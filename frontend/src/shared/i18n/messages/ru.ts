@@ -1278,6 +1278,7 @@ const ru: MessageSchema = {
     removeConfirm: 'Удалить модератора',
     removed: 'Модератор удалён',
     removeFailed: 'Не удалось удалить модератора. Попробуйте ещё раз.',
+    gone: 'Этого модератора больше нет в вашей команде.',
     editor: {
       title: 'Права: {name}',
       preset: 'Роль',

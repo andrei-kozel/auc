@@ -5,10 +5,12 @@ import {
   emitAccess,
   emitAuctionAnnouncement,
   emitModeratedChange,
+  emitModeratorsChanged,
   emitTeam,
   onAccess,
   onAuctionAnnounced,
   onModeratedChange,
+  onModeratorsChanged,
   onTeam,
   realtimeUserId,
   setRealtimeUserId,
@@ -16,6 +18,7 @@ import {
   type AuctionAnnouncement,
   type LiveServerMessage,
   type ModeratedChange,
+  type ModeratorsMessage,
   type TeamMessage,
   type RealtimeError,
   type RealtimeClientOptions,
@@ -1170,6 +1173,16 @@ describe('M4 team messages', () => {
     ])
   })
 
+  it('passes moderators messages to onModeratorsChanged', () => {
+    const onModeratorsChanged = vi.fn<(message: ModeratorsMessage) => void>()
+    const { client, last } = setup({ onModeratorsChanged })
+    client.hold()
+    last().open()
+    last().receive({ type: 'moderators', streamerId: 'u-me' })
+    last().receive({ type: 'moderators' }) // no streamer: ignored
+    expect(onModeratorsChanged.mock.calls).toEqual([[{ streamerId: 'u-me' }]])
+  })
+
   it('passes team messages to onTeam', () => {
     const onTeam = vi.fn<(message: TeamMessage) => void>()
     const { client, last } = setup({ onTeam })
@@ -1283,13 +1296,22 @@ describe('M4 team messages', () => {
     const access = vi.fn<(message: AccessMessage) => void>()
     const team = vi.fn<(message: TeamMessage) => void>()
     const moderated = vi.fn<(change: ModeratedChange) => void>()
-    const stops = [onAccess(access), onTeam(team), onModeratedChange(moderated)]
+    const moderators = vi.fn<(message: ModeratorsMessage) => void>()
+    const stops = [
+      onAccess(access),
+      onTeam(team),
+      onModeratedChange(moderated),
+      onModeratorsChanged(moderators),
+    ]
     emitAccess({ streamerId: 'u-alice', role: 'none', permissions: [] })
+    emitModeratorsChanged({ streamerId: 'u-me' })
     emitTeam({ auctionId: 'a1', team: [] })
     emitModeratedChange({ streamerId: 'u-alice', type: 'settings', version: 2 })
     for (const stop of stops) stop()
     emitAccess({ streamerId: 'u-alice', role: 'none', permissions: [] })
+    emitModeratorsChanged({ streamerId: 'u-me' })
     expect(access).toHaveBeenCalledTimes(1)
+    expect(moderators.mock.calls).toEqual([[{ streamerId: 'u-me' }]])
     expect(team).toHaveBeenCalledWith({ auctionId: 'a1', team: [] })
     expect(moderated).toHaveBeenCalledWith({ streamerId: 'u-alice', type: 'settings', version: 2 })
   })

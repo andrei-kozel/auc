@@ -369,14 +369,16 @@ func (h *Handler) revoke(ctx context.Context, tok twitch.Token) {
 	}
 }
 
-// notifyImported tells the engine the streamer's grants changed and sends each newly active
-// moderator an access message with the stored grant (m4-design §6.2). A grant removed
+// notifyImported tells the engine the streamer's grants changed, sends the streamer's
+// connections a moderators message (§7.3) and each newly active moderator an access message
+// with the stored grant (m4-design §6.2). A grant removed
 // meanwhile gets none (Remove sent role none); a failed lookup is logged.
 func (h *Handler) notifyImported(ctx context.Context, streamerID string, res ImportResult) {
 	if res.Active == 0 && res.Pending == 0 && res.Limited == 0 {
 		return
 	}
 	h.o.Notifier.GrantsChanged(streamerID)
+	listChanged(h.o.PublishUser, streamerID)
 	if len(res.Activated) == 0 {
 		return
 	}

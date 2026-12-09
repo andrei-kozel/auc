@@ -925,6 +925,7 @@ auction (ADR-0013 §1); nothing new to expire.
 | Change | Detail |
 | --- | --- |
 | user message `access` | `{type, streamerId, role: "moderator"\|"none", permissions?, preset?}` — the user's grant changed; the client updates controls or leaves |
+| user message `moderators` | `{type, streamerId}` to the streamer when their own moderators list changes; the Settings page refetches it (as built, QA; below) |
 | auction message `team` | `{type:"team", auctionId, team: TeamMember[]}` to the auction's subscribers when the team changes |
 | `error{auctionId, code:"forbidden"}` | the subscription ended (access revoked); the client leaves the auction without reconnecting |
 | user message `auction` | gains `streamerId`; also sent to the streamer's active moderators |
@@ -932,6 +933,20 @@ auction (ADR-0013 §1); nothing new to expire.
 | snapshot | per audience; `viewer`, `team` |
 | `LiveEvent` | unchanged: `actor{kind,id}` is enough for badges (names come from `team`) |
 | ops | none new; a `RolledBack` arrives as ordinary ops or one `reset` |
+
+As built (QA, 2026-12-09): browser QA found the streamer's open Settings → Moderators showing
+"No moderators yet" after an invite was accepted, until a reload: `access` reaches only the
+moderator and `team` only an auction's subscribers, and Settings follows no auction. A user
+message `moderators` `{type, streamerId}` now goes to the streamer whenever their own list
+(`GET /moderators`: grants and invites) changes, after the commit: an invite accepted, created
+or revoked, a grant updated or removed, a moderator leaving (`DELETE /moderating/{streamerId}`),
+a Twitch import, and a pending import activated on the moderator's login. It carries no list
+and never the invite URL; the page refetches. `ModeratorsSection` refetches on it and after a
+reconnect (Settings holds the socket), without a loading state; a failed refetch keeps the list.
+An open permission editor keeps its draft (a changed grant still answers Save with `conflict`);
+the editor or remove dialog of a moderator who is gone, and the revoke dialog of an invite no
+longer open, close. The store queues at most one fetch behind a running one, so answers never
+apply out of order.
 
 ### 7.4 Config
 

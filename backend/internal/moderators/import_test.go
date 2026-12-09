@@ -223,6 +223,7 @@ func TestImportHappyPath(t *testing.T) {
 	if !slices.Equal(e.notes.grants, []string{e.streamer}) {
 		t.Fatalf("GrantsChanged = %v", e.notes.grants)
 	}
+	wantLists(t, e.notes, e.streamer) // the streamer's other tabs
 	want := realtime.ServerMessage{Type: realtime.MsgAccess, StreamerID: e.streamer, Role: realtime.AccessRoleModerator,
 		Permissions: auction.Presets[ImportPreset].Names(), Preset: string(ImportPreset)}
 	if len(e.notes.published) != 1 || e.notes.published[0].userID != user ||
@@ -277,6 +278,7 @@ func TestImportRefusals(t *testing.T) {
 			if len(e.notes.grants) != 0 || len(e.notes.published) != 0 {
 				t.Fatalf("notified: %v %v", e.notes.grants, e.notes.published)
 			}
+			wantLists(t, e.notes)
 			e.noTokensLeft()
 			if got := e.metric(tt.metric); got != 1 {
 				t.Fatalf("%s = %v", tt.metric, got)
