@@ -46,6 +46,11 @@ type wheelVector struct {
 }
 
 // --- reference implementation of §2.4 (what the frontend implements) --------------------
+//
+// JavaScript rounds after every operation. Go may fuse x*y + z into one fused multiply-add
+// (arm64 does; amd64 does not), which rounds once and changes the last digit of the
+// vectors. Every product that feeds an addition or subtraction is therefore wrapped in an
+// explicit float64 conversion, which the Go spec defines as rounding and so prevents fusion.
 
 // mod360 is x mod 360 in [0, 360).
 func mod360(x float64) float64 {
@@ -62,7 +67,7 @@ func stopDeg(pos, total int64) float64 {
 	if total == 0 {
 		return 0
 	}
-	return mod360(360 - (float64(pos)+0.5)/float64(total)*360)
+	return mod360(360 - float64((float64(pos)+0.5)/float64(total)*360))
 }
 
 // spinTurns is max(2, round(DurationMs / 1500)), round half up (as JS Math.round for
@@ -76,9 +81,9 @@ func rotationAt(sp Spin, p float64) float64 {
 	p = min(max(p, 0), 1)
 	start := stopDeg(sp.PrevStopPos, sp.PrevTotal)
 	end := stopDeg(sp.StopPos(), sp.Total)
-	delta := 360*float64(spinTurns(sp.DurationMs)) + mod360(end-start)
+	delta := float64(360*float64(spinTurns(sp.DurationMs))) + mod360(end-start)
 	q := 1 - p
-	return start + delta*(1-q*q*q)
+	return start + float64(delta*(1-float64(q*q*q)))
 }
 
 // --- cases ---------------------------------------------------------------------------------
@@ -174,7 +179,7 @@ func buildVectors(t *testing.T) []wheelVector {
 			StartDeg: stopDeg(sp.PrevStopPos, sp.PrevTotal), EndDeg: stopDeg(sp.StopPos(), sp.Total),
 			Turns: spinTurns(sp.DurationMs),
 		}
-		v.DeltaDeg = 360*float64(v.Turns) + mod360(v.EndDeg-v.StartDeg)
+		v.DeltaDeg = float64(360*float64(v.Turns)) + mod360(v.EndDeg-v.StartDeg)
 		for _, p := range vectorSamples {
 			v.Samples = append(v.Samples, rotationSample{P: p, RotationDeg: rotationAt(sp, p)})
 		}

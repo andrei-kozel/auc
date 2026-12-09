@@ -102,7 +102,9 @@ A downgrade state (`suspended`) is M9's (ADR-0011, Q13) and is not added now.
 Accept transaction (ADR-0011, with the streamer row lock so two acceptances cannot exceed the limit):
 
 ```sql
--- 1. outside the tx: SELECT streamer_id FROM moderator_invites WHERE token_hash = $h  (none → 404)
+-- 1. outside the tx: SELECT streamer_id FROM moderator_invites WHERE token_hash = $h
+--    AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()  (none → 404; an ended
+--    own invite is invalid too, not own_invite)
 --    streamer_id = $user → 409 own_invite (invite stays unused)
 BEGIN;
 SELECT 1 FROM streamers WHERE user_id = $streamer FOR UPDATE;

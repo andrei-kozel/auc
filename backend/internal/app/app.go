@@ -10,6 +10,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"auc/backend/internal/integrations"
 	"auc/backend/internal/jobs"
 	"auc/backend/internal/migrations"
+	"auc/backend/internal/moderators"
 	"auc/backend/internal/platform/crypto"
 	"auc/backend/internal/platform/db"
 	"auc/backend/internal/platform/httpx"
@@ -58,6 +60,7 @@ type App struct {
 	river *river.Client[pgx.Tx]
 
 	integrations *integrations.Service
+	moderators   *moderators.Store
 	ingest       *ingest.Service
 	// startWorker starts the worker (worker.Start); a seam for tests.
 	startWorker func(context.Context) error
@@ -126,6 +129,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		return nil, err
 	}
 
+	a.moderators = moderators.NewStore(pool, moderators.Options{InviteTTL: cfg.InviteTTL})
+
 	// The River client exists before the API: handlers insert jobs in their own transactions
 	// (the webhook's inbox insert, m3-design §6.3). Workers start only in Serve, after the
 	// API has filled in what they need.
@@ -133,9 +138,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		w, err := jobs.NewWorkerClient(jobs.Deps{Pool: pool, Logger: logger, AuthStore: authStore,
 			WheelStore: wheel.NewStore(pool, wheel.Options{}),
 			// Inbox delivery needs the engine, which only the api role builds.
-			Inbox:    cfg.Has(config.RoleAPI),
-			Register: []func(*river.Workers){a.ingest.AddWorkers, a.integrations.AddWorkers},
-			Periodic: append(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs()...),
+			Inbox: cfg.Has(config.RoleAPI),
+			Register: []func(*river.Workers){a.ingest.AddWorkers, a.integrations.AddWorkers,
+				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }},
+			Periodic: slices.Concat(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs(), moderators.PeriodicJobs()),
 		})
 		if err != nil {
 			a.closeAll()
@@ -283,6 +289,21 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		})
 	go wheelHandler.Run(bgCtx)
 
+	modHandler := moderators.NewHandler(moderators.HandlerOptions{
+		Store: a.moderators, Logger: a.logger, PublicBaseURL: cfg.PublicBaseURL, MaxModerators: cfg.MaxModerators,
+		Notifier: moderators.NopNotifier{}, // m4-design step 3 replaces it with the engine
+		Live:     eng.Current,
+		Display: func(ctx context.Context, streamerID string) (dto.DisplayView, error) {
+			s, err := settingsStore.Get(ctx, streamerID)
+			if err != nil {
+				return dto.DisplayView{}, err
+			}
+			return dto.DisplayView{HideAmounts: s.Display.HideAmounts, ShowChances: s.Display.ShowChances, Pinning: s.Display.Pinning}, nil
+		},
+		PublishUser: hub.PublishUser,
+	})
+	go modHandler.Run(bgCtx)
+
 	routeLimits := httpapi.NewRouteLimits()
 	routeLimits.Run(bgCtx)
 	webhook := ingest.NewWebhook(ingest.WebhookOptions{
@@ -298,7 +319,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		PublicLimiter: publicLimiter, APILimiter: apiLimiter,
 		Engine: eng, Saves: saves.NewStore(a.pool, newID), Settings: settingsHandler, Wheel: wheelHandler,
 		Integrations: a.integrations.Handler(), Redemptions: a.ingest.Handlers(), TwitchWebhook: webhook,
-		RouteLimits: routeLimits,
+		RouteLimits: routeLimits, Moderators: modHandler,
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {

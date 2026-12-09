@@ -1,0 +1,238 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { AAvatar, ABadge, ABanner, AButton, AModal, ASkeleton, useToast } from '@/shared/ui'
+import { useFormat } from '@/shared/i18n/format'
+import { useModeratorsStore } from '../store'
+import InviteDialog from './InviteDialog.vue'
+
+/**
+ * Settings → Moderators (M4-01): current moderators (read-only for now) and the single-use
+ * invite links. It owns its store and loading state, independent of the settings draft.
+ */
+const { t, te } = useI18n()
+const fmt = useFormat()
+const toast = useToast()
+const store = useModeratorsStore()
+const dialogOpen = ref(false)
+
+function reload() {
+  void store.load().catch(() => {})
+}
+
+onMounted(reload)
+
+function presetLabel(preset: string): string {
+  return te(`moderators.presets.${preset}`) ? t(`moderators.presets.${preset}`) : preset
+}
+
+/** The invite the confirm dialog asks about; null while it is closed. */
+const revoking = ref<string | null>(null)
+const revokeBusy = ref(false)
+const revokeOpen = computed({
+  get: () => revoking.value !== null,
+  set: (isOpen: boolean) => {
+    if (!isOpen) revoking.value = null
+  },
+})
+
+async function revoke() {
+  const id = revoking.value
+  if (id === null || revokeBusy.value) return
+  revokeBusy.value = true
+  try {
+    await store.revoke(id)
+    revoking.value = null
+    toast.show({ message: t('moderators.revoked'), tone: 'success' })
+  } catch {
+    toast.show({ message: t('moderators.revokeFailed'), tone: 'danger' })
+  } finally {
+    revokeBusy.value = false
+  }
+}
+</script>
+
+<template>
+  <section id="moderators" class="settings__card" aria-labelledby="settings-moderators">
+    <h2 id="settings-moderators" class="settings__h2">{{ t('moderators.title') }}</h2>
+    <p class="moderators__lead">{{ t('moderators.lead') }}</p>
+
+    <ABanner v-if="store.status === 'error'" tone="danger">
+      {{ t('moderators.loadFailed') }}
+      <template #actions>
+        <AButton variant="secondary" size="sm" data-test="moderators-retry" @click="reload">{{
+          t('common.retry')
+        }}</AButton>
+      </template>
+    </ABanner>
+
+    <div
+      v-else-if="store.status === 'idle' || store.status === 'loading'"
+      class="moderators__loading"
+      aria-busy="true"
+      role="status"
+      :aria-label="t('moderators.loading')"
+    >
+      <ASkeleton v-for="n in 2" :key="n" shape="block" height="44px" />
+    </div>
+
+    <template v-else>
+      <ul
+        v-if="store.items.length"
+        class="moderators__list"
+        :aria-label="t('moderators.listLabel')"
+      >
+        <li
+          v-for="item in store.items"
+          :key="item.id"
+          class="moderators__row"
+          data-test="moderator-row"
+        >
+          <AAvatar :name="item.name" size="sm" decorative />
+          <span class="moderators__name">{{ item.name }}</span>
+          <ABadge size="sm" variant="surface">{{ presetLabel(item.preset) }}</ABadge>
+          <span class="moderators__status a-text-small">
+            <ABadge v-if="item.blocked === 'limit'" size="sm" tone="warning">{{
+              t('moderators.planLimit')
+            }}</ABadge>
+            <template v-else-if="item.status === 'pending'">
+              {{
+                item.expiresAt
+                  ? t('moderators.waitingUntil', { when: fmt.relative(item.expiresAt) })
+                  : t('moderators.waitingForLogin')
+              }}
+            </template>
+            <ABadge v-else size="sm" tone="success">{{ t('moderators.statusActive') }}</ABadge>
+          </span>
+        </li>
+      </ul>
+      <p v-else class="moderators__empty">{{ t('moderators.empty') }}</p>
+
+      <h3 class="moderators__h3">{{ t('moderators.invitesTitle') }}</h3>
+      <ul v-if="store.openInvites.length" class="moderators__list">
+        <li
+          v-for="invite in store.openInvites"
+          :key="invite.id"
+          class="moderators__row"
+          data-test="invite-row"
+        >
+          <span class="moderators__name">{{ presetLabel(invite.preset) }}</span>
+          <span class="moderators__status a-text-small">{{
+            t('moderators.expires', { when: fmt.relative(invite.expiresAt) })
+          }}</span>
+          <AButton
+            variant="ghost"
+            size="sm"
+            data-test="invite-revoke"
+            @click="revoking = invite.id"
+          >
+            {{ t('moderators.revoke') }}
+          </AButton>
+        </li>
+      </ul>
+      <p v-else class="moderators__empty">{{ t('moderators.noInvites') }}</p>
+
+      <div class="moderators__actions">
+        <AButton data-test="invite-open" @click="dialogOpen = true">{{
+          t('moderators.invite')
+        }}</AButton>
+      </div>
+    </template>
+
+    <InviteDialog v-model:open="dialogOpen" />
+
+    <AModal
+      v-model:open="revokeOpen"
+      :title="t('moderators.revokeTitle')"
+      :close-label="t('moderators.dialog.close')"
+      :persistent="revokeBusy"
+      size="sm"
+    >
+      <div class="moderators__confirm" data-test="revoke-dialog">
+        <p>{{ t('moderators.revokeDescription') }}</p>
+        <div class="moderators__confirm-actions">
+          <AButton
+            variant="ghost"
+            :disabled="revokeBusy"
+            data-test="revoke-cancel"
+            @click="revokeOpen = false"
+          >
+            {{ t('moderators.cancel') }}
+          </AButton>
+          <AButton
+            variant="danger-solid"
+            :loading="revokeBusy"
+            data-test="revoke-confirm"
+            @click="revoke"
+          >
+            {{ t('moderators.revokeConfirm') }}
+          </AButton>
+        </div>
+      </div>
+    </AModal>
+  </section>
+</template>
+
+<style scoped>
+.moderators__lead,
+.moderators__empty {
+  color: var(--color-text-2);
+}
+
+.moderators__loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.moderators__h3 {
+  margin-top: var(--space-5);
+  padding-bottom: var(--space-2);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-medium);
+}
+
+.moderators__list {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  list-style: none;
+}
+
+.moderators__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.moderators__name {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: var(--font-weight-medium);
+}
+
+.moderators__status {
+  color: var(--color-text-2);
+}
+
+.moderators__actions {
+  margin-top: var(--space-4);
+}
+
+.moderators__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.moderators__confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+</style>

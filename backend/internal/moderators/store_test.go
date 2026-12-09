@@ -243,6 +243,31 @@ func TestOwnInviteStaysUsable(t *testing.T) {
 	}
 }
 
+// A streamer's own invite that is no longer usable is invalid like anyone else's: the
+// own-invite answer is only for a link that still works for someone else.
+func TestOwnEndedInviteIsInvalid(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	s := f.user("S", "1", "streamer_s")
+	m := f.user("M", "2", "")
+
+	_, used := f.invite(s, auction.PresetHelper)
+	if _, err := f.store.AcceptInvite(ctx, used, m, 0); err != nil {
+		t.Fatal(err)
+	}
+	revokedInv, revoked := f.invite(s, auction.PresetHelper)
+	if err := f.store.RevokeInvite(ctx, s, revokedInv.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, expired := f.invite(s, auction.PresetHelper)
+	f.advance(24 * time.Hour)
+
+	for name, token := range map[string]string{"used": used, "revoked": revoked, "expired": expired} {
+		_, err := f.store.AcceptInvite(ctx, token, s, 0)
+		wantErr(t, "own "+name+" invite", err, ErrInviteInvalid)
+	}
+}
+
 // PD-19: accepting a second invite of the same streamer is refused and leaves it usable.
 func TestAlreadyModerator(t *testing.T) {
 	f := newFixture(t)

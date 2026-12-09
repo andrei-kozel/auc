@@ -45,6 +45,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresStreamer: true },
   },
   {
+    // Public: the page itself checks the session, and the token must never reach a guard.
+    path: '/invite',
+    name: 'invite',
+    component: () => import('@/features/moderators/InviteView.vue'),
+  },
+  {
     path: '/login',
     name: 'login',
     component: () => import('@/features/auth/views/LoginView.vue'),

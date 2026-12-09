@@ -1,0 +1,88 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import type { Invite, InviteCreated, ModeratorList } from '@/shared/api/contract'
+import * as moderatorsApi from '../api'
+import { useModeratorsStore } from '../store'
+
+vi.mock('../api')
+
+const api = vi.mocked(moderatorsApi)
+
+const invite = (over: Partial<Invite> = {}): Invite => ({
+  id: 'inv-1',
+  preset: 'helper',
+  permissions: ['placeBids'],
+  createdAt: '2026-12-09T10:00:00Z',
+  expiresAt: '2026-12-16T10:00:00Z',
+  state: 'open',
+  ...over,
+})
+
+const list: ModeratorList = {
+  items: [
+    {
+      id: 'g1',
+      name: 'Mod',
+      status: 'active',
+      source: 'invite',
+      preset: 'helper',
+      permissions: ['placeBids'],
+      version: 1,
+    },
+  ],
+  invites: [invite(), invite({ id: 'inv-2', state: 'used' })],
+  limit: 5,
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  setActivePinia(createPinia())
+})
+
+describe('moderators store (M4-01)', () => {
+  it('load fills items, invites and limit', async () => {
+    api.listModerators.mockResolvedValue(list)
+    const store = useModeratorsStore()
+    expect(store.status).toBe('idle')
+    await store.load()
+    expect(store.status).toBe('ready')
+    expect(store.items).toEqual(list.items)
+    expect(store.invites).toEqual(list.invites)
+    expect(store.limit).toBe(5)
+    expect(store.openInvites.map((i) => i.id)).toEqual(['inv-1'])
+  })
+
+  it('a failed load sets status error', async () => {
+    api.listModerators.mockRejectedValue(new Error('boom'))
+    const store = useModeratorsStore()
+    await store.load().catch(() => {})
+    expect(store.status).toBe('error')
+  })
+
+  it('create returns the URL and keeps no token in the state', async () => {
+    api.listModerators.mockResolvedValue(list)
+    const created: InviteCreated = {
+      invite: invite({ id: 'inv-3' }),
+      url: 'https://x.test/invite#t=secret',
+    }
+    api.createInvite.mockResolvedValue(created)
+    const store = useModeratorsStore()
+    await store.load()
+    const result = await store.create('helper')
+    expect(api.createInvite).toHaveBeenCalledWith({ preset: 'helper', permissions: [] })
+    expect(result.url).toBe('https://x.test/invite#t=secret')
+    expect(store.invites[0]?.id).toBe('inv-3')
+    expect(JSON.stringify(store.$state)).not.toContain('#t=')
+  })
+
+  it('revoke marks the invite revoked', async () => {
+    api.listModerators.mockResolvedValue(list)
+    api.revokeInvite.mockResolvedValue()
+    const store = useModeratorsStore()
+    await store.load()
+    await store.revoke('inv-1')
+    expect(api.revokeInvite).toHaveBeenCalledWith('inv-1')
+    expect(store.invites.find((i) => i.id === 'inv-1')?.state).toBe('revoked')
+    expect(store.openInvites).toEqual([])
+  })
+})

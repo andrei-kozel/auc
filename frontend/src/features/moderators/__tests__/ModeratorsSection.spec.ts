@@ -1,0 +1,340 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
+import { useToast } from '@/shared/ui'
+import { ApiError } from '@/shared/api/http'
+import type { Invite, ModeratorList } from '@/shared/api/contract'
+import { mountView } from '@/__tests__/mountView'
+import { deferred } from '@/__tests__/fetchMock'
+import * as moderatorsApi from '../api'
+import ModeratorsSection from '../components/ModeratorsSection.vue'
+
+vi.mock('../api')
+const api = vi.mocked(moderatorsApi)
+
+const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString()
+const invite = (id: string, state: string, preset = 'helper'): Invite => ({
+  id,
+  preset,
+  permissions: [],
+  createdAt: new Date().toISOString(),
+  expiresAt: inHours(23),
+  state,
+})
+
+const list: ModeratorList = {
+  limit: 2,
+  items: [
+    {
+      id: 'g1',
+      userId: 'u1',
+      name: 'Alice',
+      status: 'active',
+      source: 'invite',
+      preset: 'moderator',
+      permissions: [],
+      version: 1,
+    },
+    {
+      id: 'g2',
+      name: 'bob_tw',
+      status: 'pending',
+      source: 'twitch',
+      preset: 'helper',
+      permissions: [],
+      version: 1,
+      expiresAt: inHours(48),
+    },
+    {
+      id: 'g3',
+      name: 'carol_tw',
+      status: 'pending',
+      source: 'twitch',
+      preset: 'helper',
+      permissions: [],
+      version: 1,
+      blocked: 'limit',
+    },
+  ],
+  invites: [
+    invite('i1', 'open'),
+    invite('i2', 'used'),
+    invite('i3', 'revoked'),
+    invite('i4', 'expired'),
+    invite('i5', 'open', 'cohost'),
+  ],
+}
+
+const url = 'https://auc.example/invite#t=SECRET'
+let wrapper: VueWrapper
+const body = () => document.body.textContent ?? ''
+const q = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)
+
+async function open(data: ModeratorList | Error = list) {
+  if (data instanceof Error) api.listModerators.mockRejectedValue(data)
+  else api.listModerators.mockResolvedValue(structuredClone(data))
+  const result = await mountView(ModeratorsSection, '/settings', { attach: true })
+  wrapper = result.wrapper
+  await flushPromises()
+  return result
+}
+
+async function openDialog() {
+  await wrapper.get('[data-test="invite-open"]').trigger('click')
+  await flushPromises()
+}
+
+async function create() {
+  q<HTMLButtonElement>('[data-test="invite-create"]')!.click()
+  await flushPromises()
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  useToast().clearAll()
+  Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined) },
+    configurable: true,
+  })
+})
+afterEach(() => {
+  wrapper?.unmount()
+  vi.unstubAllGlobals()
+})
+
+describe('ModeratorsSection', () => {
+  it('lists moderators with preset and status, and pending rows with expiry or the plan limit', async () => {
+    await open()
+    const rows = wrapper.findAll('[data-test="moderator-row"]')
+    expect(rows).toHaveLength(3)
+    expect(rows[0]!.text()).toContain('Alice')
+    expect(rows[0]!.text()).toContain('Moderator')
+    expect(rows[1]!.text()).toContain('bob_tw')
+    expect(rows[1]!.text()).toContain('Waiting for login')
+    expect(rows[1]!.text()).toMatch(/in 2 days/)
+    expect(rows[2]!.text()).toContain('Plan limit')
+  })
+
+  it('shows only open invites, with preset and relative expiry', async () => {
+    await open()
+    const rows = wrapper.findAll('[data-test="invite-row"]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.text()).toContain('Helper')
+    expect(rows[0]!.text()).toMatch(/Expires in 23 hours/)
+    expect(rows[1]!.text()).toContain('Co-host')
+  })
+
+  it('creates an invite, shows the link and copies it', async () => {
+    await open()
+    api.createInvite.mockResolvedValue({ invite: invite('i9', 'open'), url })
+    await openDialog()
+    expect(q('[data-test="invite-url"]')).toBeNull()
+    expect(api.createInvite).not.toHaveBeenCalled()
+    await create()
+    expect(api.createInvite).toHaveBeenCalledWith({ preset: 'helper', permissions: [] })
+    expect(q<HTMLInputElement>('[data-test="invite-url"]')!.value).toBe(url)
+    expect(body()).toContain('Anyone with this link can become your moderator')
+    expect(wrapper.findAll('[data-test="invite-row"]')).toHaveLength(3)
+    q<HTMLButtonElement>('[data-test="invite-copy"]')!.click()
+    await flushPromises()
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(url)
+  })
+
+  it('moves focus to the link field after Create', async () => {
+    await open()
+    api.createInvite.mockResolvedValue({ invite: invite('i9', 'open'), url })
+    await openDialog()
+    await create()
+    await flushPromises()
+    expect(document.activeElement).toBe(q('[data-test="invite-url"]'))
+  })
+
+  it('selects the link and asks for a manual copy when the clipboard refuses', async () => {
+    await open()
+    api.createInvite.mockResolvedValue({ invite: invite('i9', 'open'), url })
+    await openDialog()
+    await create()
+    q<HTMLInputElement>('[data-test="invite-url"]')!.blur()
+    vi.mocked(navigator.clipboard.writeText).mockRejectedValue(new Error('denied'))
+    q<HTMLButtonElement>('[data-test="invite-copy"]')!.click()
+    await flushPromises()
+    const input = q<HTMLInputElement>('[data-test="invite-url"]')!
+    expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe(url.length)
+    const toast = useToast().toasts[0]
+    expect(toast?.tone).toBe('danger')
+    expect(toast?.message).toContain('Could not copy automatically')
+  })
+
+  it('lists the chosen preset permissions read-only', async () => {
+    await open()
+    await openDialog()
+    expect(body()).toContain('Place bids')
+    expect(body()).not.toContain('Refund redemptions')
+    const radios = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+    expect(radios.map((r) => r.textContent?.trim())).toEqual(['Helper', 'Moderator', 'Co-host'])
+    radios[2]!.click()
+    await flushPromises()
+    expect(body()).toContain('Refund redemptions')
+  })
+
+  it('describes each preset by the permissions it grants (m4-design §3.2)', async () => {
+    await open()
+    await openDialog()
+    const desc = () => q('.invite-dialog__desc')!.textContent!.trim()
+    // Helper: placeBids, editLots, groupLots only; no split, no AI queue.
+    expect(desc()).toBe('Moves bids into lots, edits and groups lots. Never sees amounts.')
+    const radios = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+    radios[1]!.click()
+    await flushPromises()
+    // Moderator: no changeAmounts or viewAmounts either.
+    expect(desc()).toBe(
+      'Runs the board and timer. Never sees or changes amounts, can’t pick a winner or refund.',
+    )
+    radios[2]!.click()
+    await flushPromises()
+    expect(desc()).toBe('Everything except settings. For a trusted second streamer.')
+  })
+
+  it('describes the presets in Russian', async () => {
+    api.listModerators.mockResolvedValue(structuredClone(list))
+    wrapper = (await mountView(ModeratorsSection, '/settings', { attach: true, locale: 'ru' }))
+      .wrapper
+    await flushPromises()
+    await openDialog()
+    const desc = () => q('.invite-dialog__desc')!.textContent!.trim()
+    expect(desc()).toBe('Переносит ставки в лоты, редактирует и группирует лоты. Не видит суммы.')
+    document.querySelectorAll<HTMLButtonElement>('[role="radio"]')[1]!.click()
+    await flushPromises()
+    expect(desc()).toBe(
+      'Ведёт доску и таймер. Не видит и не меняет суммы, не выбирает победителя и не делает возвраты.',
+    )
+  })
+
+  it('forgets the link when the dialog is closed and reopened', async () => {
+    await open()
+    api.createInvite.mockResolvedValue({ invite: invite('i9', 'open'), url })
+    await openDialog()
+    await create()
+    expect(q('[data-test="invite-url"]')).not.toBeNull()
+    q<HTMLButtonElement>('[data-test="modal-close"]')!.click()
+    await flushPromises()
+    await openDialog()
+    expect(q('[data-test="invite-url"]')).toBeNull()
+    expect(body()).not.toContain('SECRET')
+  })
+
+  describe('revoking', () => {
+    const dialog = () => q('[data-test="revoke-dialog"]')
+    async function askRevoke(index = 0) {
+      await wrapper.findAll('[data-test="invite-revoke"]')[index]!.trigger('click')
+      await flushPromises()
+    }
+
+    it('asks in a dialog, and Cancel revokes nothing', async () => {
+      await open()
+      const confirm = vi.spyOn(window, 'confirm')
+      await askRevoke()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(dialog()).not.toBeNull()
+      expect(body()).toContain('Revoke this invite?')
+      expect(body()).toContain('Its link will stop working.')
+      q<HTMLButtonElement>('[data-test="revoke-cancel"]')!.click()
+      await flushPromises()
+      expect(dialog()).toBeNull()
+      expect(api.revokeInvite).not.toHaveBeenCalled()
+      expect(wrapper.findAll('[data-test="invite-row"]')).toHaveLength(2)
+    })
+
+    it('revokes the chosen invite on confirm', async () => {
+      await open()
+      const pending = deferred<void>()
+      api.revokeInvite.mockReturnValue(pending.promise)
+      await askRevoke(1)
+      const button = q<HTMLButtonElement>('[data-test="revoke-confirm"]')!
+      button.click()
+      button.click()
+      await flushPromises()
+      expect(api.revokeInvite).toHaveBeenCalledTimes(1)
+      expect(api.revokeInvite).toHaveBeenCalledWith('i5')
+      expect(button.getAttribute('aria-busy')).toBe('true')
+
+      pending.resolve()
+      await flushPromises()
+      expect(dialog()).toBeNull()
+      expect(wrapper.findAll('[data-test="invite-row"]')).toHaveLength(1)
+      expect(useToast().toasts[0]?.message).toBe('Invite revoked')
+    })
+
+    it('keeps the dialog open and says so when revoking fails', async () => {
+      await open()
+      api.revokeInvite.mockRejectedValue(new ApiError(503, 'unavailable', 'x'))
+      await askRevoke()
+      q<HTMLButtonElement>('[data-test="revoke-confirm"]')!.click()
+      await flushPromises()
+      expect(dialog()).not.toBeNull()
+      expect(useToast().toasts[0]?.tone).toBe('danger')
+      expect(wrapper.findAll('[data-test="invite-row"]')).toHaveLength(2)
+    })
+
+    it('asks in Russian', async () => {
+      api.listModerators.mockResolvedValue(structuredClone(list))
+      wrapper = (await mountView(ModeratorsSection, '/settings', { attach: true, locale: 'ru' }))
+        .wrapper
+      await flushPromises()
+      await askRevoke()
+      expect(body()).toContain('Отозвать приглашение?')
+      expect(body()).toContain('Ссылка перестанет работать.')
+      expect(q('[data-test="revoke-confirm"]')!.textContent).toContain('Отозвать')
+      expect(q('[data-test="revoke-cancel"]')!.textContent).toContain('Отмена')
+    })
+  })
+
+  it('explains the open-invite limit', async () => {
+    await open()
+    api.createInvite.mockRejectedValue(
+      new ApiError(409, 'limit', 'limit', undefined, { limit: 'invites' }),
+    )
+    await openDialog()
+    await create()
+    expect(body()).toContain('You have 10 open invites. Revoke one to create another.')
+  })
+
+  it('explains rate limiting', async () => {
+    await open()
+    api.createInvite.mockRejectedValue(new ApiError(429, 'rate_limited', 'slow', 30))
+    await openDialog()
+    await create()
+    expect(body()).toContain('Too many invites created. Try again in 30 s.')
+  })
+
+  it('explains the daily cap instead of counting down an hour in seconds', async () => {
+    await open()
+    // The server answers the 20-a-day cap with Retry-After: 3600.
+    api.createInvite.mockRejectedValue(new ApiError(429, 'rate_limited', 'today', 3600))
+    await openDialog()
+    await create()
+    expect(body()).toContain('You can create up to 20 invites a day. Try again later.')
+    expect(body()).not.toContain('3600')
+  })
+
+  it('explains the daily cap in Russian', async () => {
+    api.listModerators.mockResolvedValue(structuredClone(list))
+    wrapper = (await mountView(ModeratorsSection, '/settings', { attach: true, locale: 'ru' }))
+      .wrapper
+    await flushPromises()
+    api.createInvite.mockRejectedValue(new ApiError(429, 'rate_limited', 'today', 3600))
+    await openDialog()
+    await create()
+    expect(body()).toContain('Можно создать не больше 20 приглашений в день. Попробуйте позже.')
+  })
+
+  it('shows a retry banner when loading fails', async () => {
+    await open(new ApiError(500, 'internal', 'x'))
+    expect(wrapper.text()).toContain('Could not load moderators')
+    api.listModerators.mockResolvedValue(structuredClone(list))
+    await wrapper.get('[data-test="moderators-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="moderator-row"]')).toHaveLength(3)
+  })
+})

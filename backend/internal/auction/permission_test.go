@@ -1,11 +1,43 @@
 package auction
 
 import (
+	"bytes"
+	"encoding/json"
 	"maps"
+	"os"
 	"slices"
 	"testing"
 	"time"
 )
+
+// TestPresetVectors keeps testdata/presets.json, which the frontend's presets.ts is tested
+// against, in step with Presets: the wire names of each preset in bit order. Rewrite it with
+//
+//	go test ./internal/auction -run TestPresetVectors -update
+func TestPresetVectors(t *testing.T) {
+	const path = "testdata/presets.json"
+	got := map[string][]string{}
+	for preset, perms := range Presets {
+		got[string(preset)] = perms.Names()
+	}
+	data, err := json.MarshalIndent(got, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, '\n')
+	if *updateVectors {
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	have, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (generate it with -update)", err)
+	}
+	if !bytes.Equal(have, data) {
+		t.Errorf("%s is out of date; run go test ./internal/auction -run TestPresetVectors -update", path)
+	}
+}
 
 // permVariant is one way to send a wire command, on a board built for it, and the
 // permissions m4-design §3.1 says it needs.
