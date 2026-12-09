@@ -403,8 +403,28 @@ function onDrop(event: DragEvent) {
   max-width: 200px;
 }
 
+/*
+ * The actions stay in view (browser QA at 1280 px: the table's 900 px minimum is wider than
+ * the lots panel, which scrolls sideways, and clipped the lock and "more" buttons at its right
+ * edge). The cell sticks to the scroll box's right edge with the row's own background, so the
+ * columns that scroll under it do not show through; it changes nothing while the table fits.
+ */
 .lot-row__actions {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--color-surface);
   white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.lot-row:hover > .lot-row__actions {
+  background: var(--color-surface-2);
+}
+
+.lot-row.a-tr--highlighted > .lot-row__actions,
+.lot-row--drop > .lot-row__actions {
+  background: var(--color-accent-soft);
 }
 
 .lot-row__pinned {
