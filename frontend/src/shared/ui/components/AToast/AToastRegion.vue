@@ -40,6 +40,11 @@ function hold(id: number, reason: 'hover' | 'focus', on: boolean) {
   }
 }
 
+/** Hover pauses only for a mouse: a tap has no matching leave, so it would pause for good. */
+function onPointer(id: number, event: PointerEvent, on: boolean) {
+  if (event.pointerType === 'mouse') hold(id, 'hover', on)
+}
+
 function onFocusOut(id: number, event: FocusEvent) {
   const toast = event.currentTarget as HTMLElement | null
   // Focus moving between the toast's own buttons keeps it paused.
@@ -62,8 +67,8 @@ function onFocusOut(id: number, event: FocusEvent) {
           :dismiss-label="dismissLabel"
           @action="onAction(toast)"
           @dismiss="close(toast.id)"
-          @mouseenter="hold(toast.id, 'hover', true)"
-          @mouseleave="hold(toast.id, 'hover', false)"
+          @pointerenter="onPointer(toast.id, $event, true)"
+          @pointerleave="onPointer(toast.id, $event, false)"
           @focusin="hold(toast.id, 'focus', true)"
           @focusout="onFocusOut(toast.id, $event)"
         />
@@ -80,8 +85,8 @@ function onFocusOut(id: number, event: FocusEvent) {
           :dismiss-label="dismissLabel"
           @action="onAction(toast)"
           @dismiss="close(toast.id)"
-          @mouseenter="hold(toast.id, 'hover', true)"
-          @mouseleave="hold(toast.id, 'hover', false)"
+          @pointerenter="onPointer(toast.id, $event, true)"
+          @pointerleave="onPointer(toast.id, $event, false)"
           @focusin="hold(toast.id, 'focus', true)"
           @focusout="onFocusOut(toast.id, $event)"
         />
@@ -101,6 +106,14 @@ function onFocusOut(id: number, event: FocusEvent) {
   gap: var(--space-2);
   width: min(380px, calc(100vw - 2 * var(--layout-gutter)));
   pointer-events: none;
+}
+
+/* Phones: toasts at the top, clear of bottom sheets and their confirm buttons. */
+@media (max-width: 767px) {
+  .a-toast-region {
+    top: var(--layout-gutter);
+    bottom: auto;
+  }
 }
 
 .a-toast-region__list {
