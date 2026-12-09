@@ -3,8 +3,12 @@ package privacy
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -228,5 +232,84 @@ func TestEraseWorkerFailure(t *testing.T) {
 	}
 	if got := f.str(`SELECT status FROM privacy_requests WHERE id = $1`, req); got != "failed" {
 		t.Errorf("after the last attempt: %q", got)
+	}
+}
+
+type failingExporter struct{ err error }
+
+func (f failingExporter) Export(context.Context, ErasureRecord) error { return f.err }
+
+// Completed erasures are exported to an independent NDJSON log (participant IDs + timestamps
+// only, never nicknames) so a database restore can replay them before serving traffic.
+func TestEraseExportAndRestoreReplay(t *testing.T) {
+	f := &eraseFixture{t: t, pool: dbtest.New(t)}
+	ctx := context.Background()
+	s1 := f.streamer("replay_one")
+	admin := newID()
+	f.exec(`INSERT INTO users (id, role) VALUES ($1, 'admin')`, admin)
+
+	p1 := f.participant(s1, "twitch", "tw-77", "Secret_Viewer_Name")
+	p2 := f.participant(s1, "manual", "name:secret_viewer_name", "Secret_Viewer_Name")
+	f.text(s1, p1, "private text")
+	req := f.request(admin, []string{p1, p2})
+
+	// If durable export fails, Erase returns an error and leaves the request running for retry.
+	failEraser := NewEraser(EraserOptions{
+		Pool: f.pool, Logger: slog.New(slog.DiscardHandler),
+		Exporter: failingExporter{err: errors.New("disk full")},
+	})
+	if _, err := failEraser.Erase(ctx, req); err == nil {
+		t.Fatal("expected error when exporter fails")
+	}
+	if got := f.str(`SELECT status FROM privacy_requests WHERE id = $1`, req); got != "running" {
+		t.Fatalf("status after failed export = %q, want running", got)
+	}
+
+	// Succeeding export writes participant IDs and timestamps only (never nicknames).
+	logPath := filepath.Join(t.TempDir(), "erasures.ndjson")
+	e := NewEraser(EraserOptions{
+		Pool: f.pool, Logger: slog.New(slog.DiscardHandler),
+		Exporter: NewFileErasureExporter(logPath),
+	})
+	if _, err := e.Erase(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.str(`SELECT status FROM privacy_requests WHERE id = $1`, req); got != "done" {
+		t.Fatalf("status = %q, want done", got)
+	}
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(raw)
+	if !strings.Contains(content, p1) || !strings.Contains(content, p2) {
+		t.Fatalf("erasure log missing participant ids: %s", content)
+	}
+	if strings.Contains(strings.ToLower(content), "secret_viewer") {
+		t.Fatalf("erasure log must never contain nicknames: %s", content)
+	}
+
+	// Simulate a PITR/backup restore to before the erasure: old nicknames and texts reappear
+	// and erasure_log / privacy_requests no longer have the erasure.
+	f.exec(`UPDATE participants SET nickname = 'Secret_Viewer_Name', erased_at = NULL WHERE id = ANY($1::uuid[])`, []string{p1, p2})
+	f.exec(`UPDATE participants SET source_user_key = 'name:secret_viewer_name' WHERE id = $1`, p2)
+	f.text(s1, p1, "restored text")
+	f.exec(`DELETE FROM erasure_log`)
+
+	replayed, err := e.ReplayFile(ctx, logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayed != (EraseResult{Participants: 2, Renamed: 2, Messages: 1}) {
+		t.Fatalf("replay result = %+v", replayed)
+	}
+	if got := f.int(`SELECT count(*) FROM participants WHERE nickname = 'Anonymous' AND erased_at IS NOT NULL`); got != 2 {
+		t.Fatalf("re-erased participants = %d, want 2", got)
+	}
+	if got := f.int(`SELECT count(*) FROM bid_texts`); got != 0 {
+		t.Fatalf("bid_texts after replay = %d, want 0", got)
+	}
+	if got := f.int(`SELECT count(*) FROM erasure_log WHERE request_id IS NULL`); got != 2 {
+		t.Fatalf("erasure_log replay rows = %d, want 2", got)
 	}
 }

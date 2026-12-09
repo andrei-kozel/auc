@@ -95,7 +95,7 @@ func TestM5DTOFieldAllowlists(t *testing.T) {
 		"AdminReportGroups":       {AdminReportGroups{}, "groups nextCursor"},
 		"AdminReport":             {AdminReport{}, "id handle targetKind auctionId lotNumber targetText category hasMessage message locale status resolution resolvedBy resolvedAt createdAt"},
 		"ReportResolve":           {ReportResolve{}, "ids action participantId reason"},
-		"AdminParticipant":        {AdminParticipant{}, "participantId handle source nickname erased bids firstAt lastAt"},
+		"AdminParticipant":        {AdminParticipant{}, "participantId handle source nickname erased identityMatch bids firstAt lastAt"},
 		"AdminParticipants":       {AdminParticipants{}, "items"},
 		"AdminPrivacyRequest":     {AdminPrivacyRequest{}, "id kind status handles nicknames details twitchUserId requesterUserId scope decidedBy decisionReason createdAt closedAt redactedAt candidates"},
 		"AdminPrivacyRequests":    {AdminPrivacyRequests{}, "items nextCursor"},

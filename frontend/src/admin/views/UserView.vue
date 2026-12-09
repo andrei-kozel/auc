@@ -27,16 +27,7 @@ const store = useAdminStore()
 
 const user = ref<AdminUser>()
 const error = ref('')
-
-async function load() {
-  error.value = ''
-  try {
-    user.value = await adminApi.get<AdminUser>(`/users/${props.id}`)
-  } catch (e) {
-    error.value = errorText(e)
-  }
-}
-watch(() => props.id, load, { immediate: true })
+let loadSeq = 0
 
 // Plan override form.
 const kind = ref<'grant' | 'trial'>('grant')
@@ -51,32 +42,72 @@ const planOptions = [
   { value: 'pro' as const, label: 'Pro' },
   { value: 'free' as const, label: 'Free' },
 ]
-async function grantPlan(reason: string) {
-  const body: PlanOverrideCreate = { kind: kind.value, plan: plan.value, reason }
-  if (expiresAt.value) body.expiresAt = new Date(expiresAt.value).toISOString()
-  await adminApi.post(`/users/${props.id}/plan`, body)
-  await load()
-}
 
 const revoking = ref<PlanOverride>()
 const revokeOpen = ref(false)
+const blockOpen = ref(false)
+
+const ready = computed(() => !!user.value && user.value.id === props.id)
+const blocked = computed(() => !!user.value?.blockedAt)
+
+async function load() {
+  const seq = ++loadSeq
+  const targetId = props.id
+  error.value = ''
+  try {
+    const loaded = await adminApi.get<AdminUser>(`/users/${targetId}`)
+    if (seq !== loadSeq || targetId !== props.id) return
+    user.value = loaded
+  } catch (e) {
+    if (seq !== loadSeq || targetId !== props.id) return
+    error.value = errorText(e)
+  }
+}
+
+watch(
+  () => props.id,
+  () => {
+    user.value = undefined
+    error.value = ''
+    kind.value = 'grant'
+    plan.value = 'pro'
+    expiresAt.value = ''
+    planOpen.value = false
+    revoking.value = undefined
+    revokeOpen.value = false
+    blockOpen.value = false
+    void load()
+  },
+  { immediate: true },
+)
+
+async function grantPlan(reason: string) {
+  if (!ready.value || !user.value) return
+  const targetId = user.value.id
+  const body: PlanOverrideCreate = { kind: kind.value, plan: plan.value, reason }
+  if (expiresAt.value) body.expiresAt = new Date(expiresAt.value).toISOString()
+  await adminApi.post(`/users/${targetId}/plan`, body)
+  await load()
+}
+
 function askRevoke(o: PlanOverride) {
+  if (!ready.value) return
   revoking.value = o
   revokeOpen.value = true
 }
 async function revoke(reason: string) {
-  if (!revoking.value) return
+  if (!ready.value || !revoking.value) return
   await adminApi.post(`/plan-overrides/${revoking.value.id}/revoke`, { reason })
   await load()
 }
 
-const blockOpen = ref(false)
-const blocked = computed(() => !!user.value?.blockedAt)
 function askBlock() {
-  if (store.ensureFresh()) blockOpen.value = true
+  if (ready.value && store.ensureFresh()) blockOpen.value = true
 }
 async function block(reason: string) {
-  await adminApi.post(`/users/${props.id}/${blocked.value ? 'unblock' : 'block'}`, { reason })
+  if (!ready.value || !user.value) return
+  const targetId = user.value.id
+  await adminApi.post(`/users/${targetId}/${blocked.value ? 'unblock' : 'block'}`, { reason })
   await load()
 }
 </script>
@@ -91,7 +122,12 @@ async function block(reason: string) {
         <h1>{{ user.handle ? '@' + user.handle : user.displayName }}</h1>
         <ABadge v-if="user.role === 'admin'" tone="accent">admin</ABadge>
         <ABadge v-if="user.blockedAt" tone="danger">blocked {{ dateTime(user.blockedAt) }}</ABadge>
-        <AButton class="user__block" :variant="blocked ? 'secondary' : 'danger'" @click="askBlock">
+        <AButton
+          class="user__block"
+          :variant="blocked ? 'secondary' : 'danger'"
+          :disabled="!ready"
+          @click="askBlock"
+        >
           {{ blocked ? 'Unblock' : 'Block' }}
         </AButton>
       </header>
@@ -156,7 +192,7 @@ async function block(reason: string) {
       <ACard>
         <h2>Plan: {{ user.plan.plan }} ({{ user.plan.source }})</h2>
         <p v-if="user.plan.until">Until {{ dateTime(user.plan.until) }}</p>
-        <form class="user__plan" @submit.prevent="planOpen = true">
+        <form class="user__plan" @submit.prevent="ready && (planOpen = true)">
           <ASelect v-model="kind" label="Kind" :options="kindOptions" size="sm" />
           <ASelect v-model="plan" label="Plan" :options="planOptions" size="sm" />
           <AInput
@@ -166,7 +202,7 @@ async function block(reason: string) {
             placeholder="2026-12-31T23:59"
             size="sm"
           />
-          <AButton type="submit" size="sm">Add override</AButton>
+          <AButton type="submit" size="sm" :disabled="!ready">Add override</AButton>
         </form>
         <ATable caption="Overrides" density="compact">
           <thead>
@@ -189,7 +225,12 @@ async function block(reason: string) {
               <ATd>{{ o.reason }}</ATd>
               <ATd>{{ o.revokedAt ? 'revoked ' + dateTime(o.revokedAt) : 'active' }}</ATd>
               <ATd align="end">
-                <AButton v-if="!o.revokedAt" size="sm" variant="ghost" @click="askRevoke(o)"
+                <AButton
+                  v-if="!o.revokedAt"
+                  size="sm"
+                  variant="ghost"
+                  :disabled="!ready"
+                  @click="askRevoke(o)"
                   >Revoke</AButton
                 >
               </ATd>

@@ -275,7 +275,7 @@ func (h *Handlers) ResolveReports(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		status, summary := reportStatusAct, map[string]any{"action": req.Action, "streamerId": streamerID}
+		status, summary := reportStatusAct, map[string]any{"action": req.Action, "streamerId": streamerID, "reportIds": req.IDs}
 		switch req.Action {
 		case dto.ResolveDismiss:
 			status = reportStatusDism
@@ -334,7 +334,7 @@ func (h *Handlers) ResolveReports(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		return audit.Write(ctx, tx, audit.Entry{AdminID: adminID(r), Action: audit.ReportResolve, TargetKind: audit.TargetReport,
-			TargetID: strings.Join(req.IDs, ","), Reason: reason, Summary: summary})
+			TargetID: audit.JoinTargetIDs(req.IDs), Reason: reason, Summary: summary})
 	})
 	switch {
 	case errors.Is(err, errNotFound):

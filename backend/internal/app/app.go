@@ -161,8 +161,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }, purge.AddWorkers, projector.AddWorkers,
 				func(w *river.Workers) { privacy.AddRetentionWorker(w, pool, retention, logger) },
 				func(w *river.Workers) {
+					var exporter privacy.ErasureExporter
+					if cfg.ErasureLogPath != "" {
+						exporter = privacy.NewFileErasureExporter(cfg.ErasureLogPath)
+					} else if cfg.IsProd() {
+						logger.Warn("ERASURE_LOG_PATH is not set: completed erasures will not be exported outside PostgreSQL for restore replay")
+					}
 					// engine.ParticipantsErased arrives with M5 PR 15 (engineer A): pass the engine then.
-					privacy.AddEraseWorker(w, privacy.NewEraser(privacy.EraserOptions{Pool: pool, Logger: logger, Notify: noEngineErase{}}))
+					privacy.AddEraseWorker(w, privacy.NewEraser(privacy.EraserOptions{
+						Pool: pool, Logger: logger, Notify: noEngineErase{}, Exporter: exporter,
+					}))
 				}},
 			Periodic: slices.Concat(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs(), moderators.PeriodicJobs(),
 				cdn.PeriodicJobs(), history.PeriodicJobs(), privacy.PeriodicJobs()),

@@ -35,7 +35,7 @@ func (h *Handlers) Audit(w http.ResponseWriter, r *http.Request) {
 		kind = &v
 	}
 	if v := q.Get("targetId"); v != "" {
-		if !utf8.ValidString(v) || len(v) > 1000 {
+		if !utf8.ValidString(v) || len(v) > audit.MaxTargetID {
 			invalid(w, "targetId is too long")
 			return
 		}
@@ -56,7 +56,12 @@ func (h *Handlers) Audit(w http.ResponseWriter, r *http.Request) {
 		rows, err := tx.Query(ctx, `SELECT id, COALESCE(admin_id::text, ''), action, target_kind, target_id, reason, summary, at
 			FROM admin_audit
 			WHERE ($1::uuid IS NULL OR admin_id = $1) AND ($2::text IS NULL OR target_kind = $2)
-			  AND ($3::text IS NULL OR target_id = $3) AND ($4::bigint IS NULL OR id < $4)
+			  AND ($3::text IS NULL OR target_id = $3
+			       OR summary->'reportIds' @> to_jsonb($3::text)
+			       OR summary->'participantIds' @> to_jsonb($3::text)
+			       OR summary->'requestIds' @> to_jsonb($3::text)
+			       OR summary->'userIds' @> to_jsonb($3::text))
+			  AND ($4::bigint IS NULL OR id < $4)
 			ORDER BY id DESC LIMIT $5`, adminFilter, kind, target, before, auditPage+1)
 		if err != nil {
 			return err

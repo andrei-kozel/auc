@@ -63,8 +63,8 @@ func (f *fixture) privacyWorld() privacyWorld {
 	w.p5 = part(w.s1, "twitch", "tw-88", "Someone")
 
 	w.ended, w.lot = newUUID(), newUUID()
-	f.exec(`INSERT INTO auctions (id, streamer_id, name, type, status, created_at, ended_at, end_method, final_seq)
-		VALUES ($1, $2, 'Old one', 'games', 'ended', now() - interval '2 days', now() - interval '1 day', 'none', 10)`, w.ended, w.s1)
+	f.exec(`INSERT INTO auctions (id, streamer_id, name, type, status, created_at, ended_at, end_method, final_seq, history_version)
+		VALUES ($1, $2, 'Old one', 'games', 'ended', now() - interval '2 days', now() - interval '1 day', 'none', 10, 1)`, w.ended, w.s1)
 	f.exec(`INSERT INTO history_lots (auction_id, lot_id, streamer_id, ended_at, number, name, type, lot_key, total, effective, place, won, bid_count, bidder_count)
 		VALUES ($1, $2, $3, now() - interval '1 day', 1, 'Silksong', 'games', 'silksong', 300, 300, 1, true, 2, 1)`, w.ended, w.lot, w.s1)
 	w.bidA, w.bidB, w.textKeyA = newUUID(), newUUID(), newUUID()
@@ -389,8 +389,99 @@ func TestAccessExport(t *testing.T) {
 	if r := f.do(c, "GET", path, nil); r.StatusCode != http.StatusOK {
 		t.Errorf("second download: %d", r.StatusCode)
 	}
-	want := []string{"privacy.export privacy_request " + req, "privacy.export privacy_request " + req}
+	// Re-downloading without participantIds uses the recorded scope; differing IDs are rejected (409).
+	if r := f.do(c, "GET", "/admin/api/privacy-requests/"+req+"/export", nil); r.StatusCode != http.StatusOK {
+		t.Errorf("re-download using saved scope: %d %s", r.StatusCode, r.Body)
+	}
+	if r := f.do(c, "GET", "/admin/api/privacy-requests/"+req+"/export?participantIds="+w.p5, nil); r.StatusCode != http.StatusConflict {
+		t.Errorf("re-download with different participantIds: %d %s", r.StatusCode, r.Body)
+	}
+	want := []string{"privacy.export privacy_request " + req, "privacy.export privacy_request " + req, "privacy.export privacy_request " + req}
 	if rows := f.auditRows(); !slices.Equal(rows, want) {
 		t.Errorf("audit %v", rows)
+	}
+}
+
+// Identity matches (verified Twitch ID) are flagged separately from nickname-only suggestions.
+func TestPrivacyCandidateIdentityProvenance(t *testing.T) {
+	f := newFixture(t)
+	w := f.privacyWorld()
+	// Another Twitch user at s1 who happens to share the requested nickname.
+	otherTwitch := newUUID()
+	f.exec(`INSERT INTO participants (id, streamer_id, source, source_user_key, nickname) VALUES ($1, $2, 'twitch', 'tw-999', 'Zyx_Quokka')`,
+		otherTwitch, w.s1)
+	f.user("tw-admin", "Admin", "", "admin")
+	c := f.admin("tw-admin")
+	req := f.privacyRequest("erasure", "open", "tw-77", []string{"priv_one"}, []string{"Zyx_Quokka"})
+
+	var detail dto.AdminPrivacyRequest
+	f.do(c, "GET", "/admin/api/privacy-requests/"+req, nil).decode(t, &detail)
+	byID := map[string]dto.AdminParticipant{}
+	for _, cand := range detail.Candidates {
+		byID[cand.ParticipantID] = cand
+	}
+	for _, id := range []string{w.p1, w.p3, w.p4} {
+		if !byID[id].IdentityMatch {
+			t.Errorf("expected identityMatch=true for %s, got %+v", id, byID[id])
+		}
+	}
+	for _, id := range []string{w.p2, otherTwitch} {
+		cand, ok := byID[id]
+		if !ok {
+			t.Fatalf("missing nickname candidate %s", id)
+		}
+		if cand.IdentityMatch {
+			t.Errorf("expected identityMatch=false for nickname match %s, got %+v", id, cand)
+		}
+	}
+}
+
+// Access export deduplicates bids present in both live state and history_bids (preferring
+// the ended record) and refuses to close while an ended auction awaits projection.
+func TestAccessExportDeduplicatesAndWaitsForProjection(t *testing.T) {
+	f := newFixture(t)
+	w := f.privacyWorld()
+	f.user("tw-admin", "Admin", "", "admin")
+	c := f.admin("tw-admin")
+	req := f.privacyRequest("access", "open", "tw-77", nil, nil)
+
+	// Simulate an auction that was still live when liveBids ran, and projected before the tx:
+	// w.bidA appears in both live state and history_bids.
+	amount := int64(150)
+	f.live.auctions = map[string]dto.AuctionSummary{w.s1: {ID: w.ended, Name: "Old one"}}
+	f.live.states = map[string]dto.AuctionState{w.ended: {
+		Lots: []dto.Lot{{LotHeader: dto.LotHeader{ID: w.lot, Number: 1, Name: "Silksong"}, Bids: []dto.Bid{
+			{ID: w.bidA, ParticipantID: w.p1, Amount: &amount, CreatedAt: time.Now()},
+		}}},
+	}}
+
+	// While another ended auction at s1 is still unprojected (history_version IS NULL), export
+	// returns 503 without marking the request done.
+	unprojected := newUUID()
+	f.exec(`INSERT INTO auctions (id, streamer_id, name, type, status, created_at, ended_at, end_method, final_seq)
+		VALUES ($1, $2, 'Just ended', 'games', 'ended', now() - interval '1 hour', now(), 'none', 3)`, unprojected, w.s1)
+	path := "/admin/api/privacy-requests/" + req + "/export?participantIds=" + w.p1
+	if r := f.do(c, "GET", path, nil); r.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("unprojected ended auction: got %d %s, want 503", r.StatusCode, r.Body)
+	}
+	if n := f.count(`SELECT count(*) FROM privacy_requests WHERE id = $1 AND status = 'open'`, req); n != 1 {
+		t.Fatal("request must remain open while projection is pending")
+	}
+
+	// Once projected, the export succeeds and includes w.bidA once (with endedAt set).
+	f.exec(`UPDATE auctions SET history_version = 1 WHERE id = $1`, unprojected)
+	r := f.do(c, "GET", path, nil)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("export after projection: %d %s", r.StatusCode, r.Body)
+	}
+	var out dto.AccessExport
+	r.decode(t, &out)
+	if len(out.Participants) != 1 || len(out.Participants[0].Bids) != 2 {
+		t.Fatalf("expected 2 deduplicated bids, got %+v", out.Participants)
+	}
+	for _, b := range out.Participants[0].Bids {
+		if b.EndedAt == nil {
+			t.Errorf("expected ended record to take precedence over live duplicate: %+v", b)
+		}
 	}
 }

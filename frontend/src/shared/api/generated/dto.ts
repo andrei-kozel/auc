@@ -267,6 +267,7 @@ export interface AdminParticipant {
   source: string;
   nickname: string;
   erased: boolean;
+  identityMatch?: boolean; // matched by verified Twitch identity, not only nickname
   bids: number /* int */;
   firstAt?: string /* RFC 3339 */;
   lastAt?: string /* RFC 3339 */;

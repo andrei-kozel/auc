@@ -3,6 +3,7 @@ package integrations
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -301,6 +302,23 @@ func TestTimerBindingAndListening(t *testing.T) {
 		if !r.IsEnabled {
 			t.Fatalf("%s still hidden", title)
 		}
+	}
+
+	// Blocked streamer: SetListening(false) still works (admin block path), SetListening(true) is refused.
+	if _, err := e.pool.Exec(e.ctx, `UPDATE users SET blocked_at = now(), blocked_reason = 'abuse' WHERE id = $1`, e.userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.SetListening(e.ctx, e.userID, false); err != nil {
+		t.Fatalf("disable listening while blocked: %v", err)
+	}
+	if err := e.svc.SetListening(e.ctx, e.userID, true); !errors.Is(err, errUserBlocked) {
+		t.Fatalf("enable listening while blocked = %v, want errUserBlocked", err)
+	}
+	if _, err := e.pool.Exec(e.ctx, `UPDATE users SET blocked_at = NULL, blocked_reason = NULL WHERE id = $1`, e.userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.SetListening(e.ctx, e.userID, true); err != nil {
+		t.Fatalf("enable listening after unblock: %v", err)
 	}
 
 	// Binding off: redeemable between auctions.

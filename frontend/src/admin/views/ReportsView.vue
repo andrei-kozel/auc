@@ -62,18 +62,49 @@ function target(g: AdminReportGroup): string {
   return parts.join(' · ')
 }
 
+const RESOLVE_BATCH_SIZE = 200
+
 // One report, with its message collapsed until Reveal (a second, audited call).
 const report = ref<AdminReport>()
 const reportOpen = ref(false)
+const viewingGroup = ref<AdminReportGroup>()
+const viewingIndex = ref(0)
+const reportLoading = ref(false)
+let reportSeq = 0
+
 async function openReport(id: string, reveal = false) {
+  if (!id) return
+  const seq = ++reportSeq
+  reportLoading.value = true
   try {
-    report.value = await adminApi.get<AdminReport>(
+    const loaded = await adminApi.get<AdminReport>(
       `/reports/${id}` + query({ reveal: reveal ? '1' : undefined }),
     )
+    if (seq !== reportSeq) return
+    report.value = loaded
     reportOpen.value = true
   } catch (e) {
+    if (seq !== reportSeq) return
     error.value = errorText(e)
+  } finally {
+    if (seq === reportSeq) reportLoading.value = false
   }
+}
+
+function openGroupReport(g: AdminReportGroup, index = 0) {
+  if (g.reportIds.length === 0) return
+  viewingGroup.value = g
+  viewingIndex.value = Math.max(0, Math.min(index, g.reportIds.length - 1))
+  void openReport(g.reportIds[viewingIndex.value] ?? '', false)
+}
+
+function stepReport(delta: number) {
+  const g = viewingGroup.value
+  if (!g) return
+  const nextIdx = viewingIndex.value + delta
+  if (nextIdx < 0 || nextIdx >= g.reportIds.length) return
+  viewingIndex.value = nextIdx
+  void openReport(g.reportIds[nextIdx] ?? '', false)
 }
 
 // Resolving a group.
@@ -110,10 +141,32 @@ function next() {
 }
 async function resolve(reason: string) {
   if (!resolving.value) return
-  const body: ReportResolve = { ids: resolving.value.reportIds, action: action.value, reason }
-  if (action.value === 'hide_nickname' && participant.value)
-    body.participantId = participant.value.participantId
-  await adminApi.post('/reports/resolve', body)
+  const allIds = resolving.value.reportIds
+  let done = 0
+  try {
+    for (let i = 0; i < allIds.length; i += RESOLVE_BATCH_SIZE) {
+      const batch = allIds.slice(i, i + RESOLVE_BATCH_SIZE)
+      const body: ReportResolve = { ids: batch, action: action.value, reason }
+      if (action.value === 'hide_nickname' && participant.value)
+        body.participantId = participant.value.participantId
+      await adminApi.post('/reports/resolve', body)
+      done += batch.length
+    }
+  } catch (e) {
+    if (done > 0) {
+      const remaining = allIds.length - done
+      resolving.value = {
+        ...resolving.value,
+        count: remaining,
+        reportIds: allIds.slice(done),
+      }
+      await load()
+      throw new Error(
+        `Resolved ${done} of ${allIds.length} reports; ${remaining} remain (${errorText(e)}).`,
+      )
+    }
+    throw e
+  }
   await load()
 }
 </script>
@@ -155,9 +208,7 @@ async function resolve(reason: string) {
           <ATd muted>{{ dateTime(g.firstAt) }}</ATd>
           <ATd muted>{{ dateTime(g.lastAt) }}</ATd>
           <ATd align="end" class="reports__actions">
-            <AButton size="sm" variant="ghost" @click="openReport(g.reportIds[0] ?? '')"
-              >View</AButton
-            >
+            <AButton size="sm" variant="ghost" @click="openGroupReport(g, 0)">View</AButton>
             <AButton v-if="status === 'open'" size="sm" variant="secondary" @click="askResolve(g)">
               Resolve
             </AButton>
@@ -171,6 +222,31 @@ async function resolve(reason: string) {
     <AButton v-if="cursor" variant="secondary" :loading="busy" @click="load(true)">More</AButton>
 
     <AModal v-model:open="reportOpen" title="Report" size="md">
+      <div
+        v-if="viewingGroup && viewingGroup.reportIds.length > 1"
+        class="reports__pager"
+        data-test="report-pager"
+      >
+        <AButton
+          size="sm"
+          variant="ghost"
+          :disabled="viewingIndex <= 0 || reportLoading"
+          data-test="report-prev"
+          @click="stepReport(-1)"
+        >
+          Previous
+        </AButton>
+        <span>Report {{ viewingIndex + 1 }} of {{ viewingGroup.reportIds.length }}</span>
+        <AButton
+          size="sm"
+          variant="ghost"
+          :disabled="viewingIndex >= viewingGroup.reportIds.length - 1 || reportLoading"
+          data-test="report-next"
+          @click="stepReport(1)"
+        >
+          Next
+        </AButton>
+      </div>
       <dl v-if="report" class="reports__facts">
         <dt>Streamer</dt>
         <dd>{{ report.handle ? '@' + report.handle : '—' }}</dd>
@@ -245,6 +321,13 @@ async function resolve(reason: string) {
 }
 .reports__actions {
   white-space: nowrap;
+}
+.reports__pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
 }
 .reports__facts {
   display: grid;

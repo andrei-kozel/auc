@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -340,5 +341,54 @@ func TestAuditViewer(t *testing.T) {
 	}
 	if f.count(`SELECT count(*) FROM admin_audit WHERE action = 'audit.view'`) != 3 {
 		t.Fatal("audit.view rows")
+	}
+}
+
+// Resolving 200 reports keeps all 200 UUIDs in target_id and summary without truncation.
+func TestResolve200ReportsAuditPreservesAllIDs(t *testing.T) {
+	f := newFixture(t)
+	f.user("1", "Boss", "", "admin")
+	s := f.user("200", "S", "streamer_one", "user")
+	c := f.admin("1")
+
+	ids := make([]string, 200)
+	for i := range ids {
+		ids[i] = newUUID()
+		f.exec(`INSERT INTO reports (id, streamer_id, target_kind, target_text, category) VALUES ($1, $2, 'page', 'spam', 'other')`, ids[i], s)
+	}
+	r := f.do(c, "POST", "/admin/api/reports/resolve", dto.ReportResolve{IDs: ids, Action: "dismiss", Reason: "spam wave"})
+	if r.StatusCode != 204 {
+		t.Fatalf("resolve 200: %d %s", r.StatusCode, r.Body)
+	}
+	var targetID string
+	var summaryBytes []byte
+	if err := f.pool.QueryRow(context.Background(), `SELECT target_id, summary FROM admin_audit WHERE action = 'report.resolve' ORDER BY id DESC LIMIT 1`).
+		Scan(&targetID, &summaryBytes); err != nil {
+		t.Fatal(err)
+	}
+	gotTarget := strings.Split(targetID, ",")
+	for _, id := range gotTarget {
+		if len(id) != 36 {
+			t.Fatalf("target_id contains truncated uuid %q", id)
+		}
+	}
+	var sum struct {
+		ReportIDs []string `json:"reportIds"`
+	}
+	if err := json.Unmarshal(summaryBytes, &sum); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sum.ReportIDs, ids) {
+		t.Fatalf("summary reportIds len=%d, want 200 matching ids", len(sum.ReportIDs))
+	}
+	// Audit viewer finds the batch row when filtering by even the 200th report ID.
+	r = f.do(c, "GET", "/admin/api/audit?targetKind=report&targetId="+ids[199], nil)
+	if r.StatusCode != 200 {
+		t.Fatalf("audit filter by 200th report id: %d %s", r.StatusCode, r.Body)
+	}
+	var list dto.AuditList
+	r.decode(t, &list)
+	if len(list.Items) != 1 || list.Items[0].Action != "report.resolve" {
+		t.Fatalf("audit filter result: %+v", list.Items)
 	}
 }

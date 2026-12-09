@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -45,20 +46,24 @@ func (EraseArgs) InsertOpts() river.InsertOpts {
 
 // EraserOptions configure an Eraser.
 type EraserOptions struct {
-	Pool   *pgxpool.Pool
-	Logger *slog.Logger
-	Notify ErasureNotifier // nil = nobody to tell
-	Batch  int             // participants per transaction; 0 = EraseBatch
+	Pool     *pgxpool.Pool
+	Logger   *slog.Logger
+	Notify   ErasureNotifier // nil = nobody to tell
+	Exporter ErasureExporter // nil = no independent durable export
+	Now      func() time.Time
+	Batch    int // participants per transaction; 0 = EraseBatch
 }
 
 // Eraser runs erasures (m5-design §8.2, ADR-0013, V7): it edits participants, bid_texts and
 // inbox.raw only, and writes erasure_log. Amounts, lots, events, snapshots and read models
 // hold ids and stay as they are.
 type Eraser struct {
-	pool   *pgxpool.Pool
-	logger *slog.Logger
-	notify ErasureNotifier
-	batch  int
+	pool     *pgxpool.Pool
+	logger   *slog.Logger
+	notify   ErasureNotifier
+	exporter ErasureExporter
+	now      func() time.Time
+	batch    int
 }
 
 // NewEraser returns an Eraser.
@@ -66,10 +71,13 @@ func NewEraser(o EraserOptions) *Eraser {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
 	if o.Batch <= 0 {
 		o.Batch = EraseBatch
 	}
-	return &Eraser{pool: o.Pool, logger: o.Logger, notify: o.Notify, batch: o.Batch}
+	return &Eraser{pool: o.Pool, logger: o.Logger, notify: o.Notify, exporter: o.Exporter, now: o.Now, batch: o.Batch}
 }
 
 // EraseResult counts what one run did.
@@ -103,6 +111,19 @@ func (e *Eraser) Erase(ctx context.Context, requestID string) (EraseResult, erro
 		erased, err := e.eraseBatch(ctx, requestID, decidedBy, ids, &res)
 		if err != nil {
 			return res, err
+		}
+		if e.exporter != nil && len(erased) > 0 {
+			var exported []string
+			for _, pids := range erased {
+				exported = append(exported, pids...)
+			}
+			if err := e.exporter.Export(ctx, ErasureRecord{
+				RequestID:      requestID,
+				ParticipantIDs: exported,
+				ExecutedAt:     e.now().UTC(),
+			}); err != nil {
+				return res, fmt.Errorf("privacy: export erasure record: %w", err)
+			}
 		}
 		if e.notify != nil {
 			for streamerID, ids := range erased {
@@ -190,10 +211,14 @@ func (e *Eraser) eraseBatch(ctx context.Context, requestID string, executedBy *s
 				return err
 			}
 		}
+		var reqArg *string
+		if requestID != "" {
+			reqArg = &requestID
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO erasure_log (id, request_id, participant_id, streamer_id, messages_deleted, executed_by)
 			SELECT l.id, $1, l.participant_id, l.streamer_id, l.messages, $6
 			FROM unnest($2::uuid[], $3::uuid[], $4::uuid[], $5::int[]) AS l(id, participant_id, streamer_id, messages)`,
-			requestID, logIDs, logParticipants, logStreamers, logCounts, executedBy); err != nil {
+			reqArg, logIDs, logParticipants, logStreamers, logCounts, executedBy); err != nil {
 			return err
 		}
 		// V3: the streamers' public pages show the new names after a purge.

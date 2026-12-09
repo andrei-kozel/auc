@@ -4,12 +4,17 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/httpx"
 )
+
+// accessCertsTimeout bounds a full Cloudflare Access JWKS fetch (connect + headers + body),
+// so a stalled response body fails and releases go-oidc's shared refresh for a later retry.
+var accessCertsTimeout = 10 * time.Second
 
 // CFAccessHeader carries Cloudflare Access's application token on every request that passed
 // Access (https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/).
@@ -30,7 +35,8 @@ type AccessVerifier struct {
 func NewAccessVerifier(ctx context.Context, teamDomain, aud string, keys oidc.KeySet, logger *slog.Logger) *AccessVerifier {
 	issuer := "https://" + teamDomain
 	if keys == nil {
-		keys = oidc.NewRemoteKeySet(ctx, issuer+"/cdn-cgi/access/certs")
+		keyCtx := oidc.ClientContext(ctx, &http.Client{Timeout: accessCertsTimeout})
+		keys = oidc.NewRemoteKeySet(keyCtx, issuer+"/cdn-cgi/access/certs")
 	}
 	if logger == nil {
 		logger = slog.Default()

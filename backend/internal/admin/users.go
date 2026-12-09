@@ -85,7 +85,7 @@ func (h *Handlers) Users(w http.ResponseWriter, r *http.Request) {
 			ids[i] = u.ID
 		}
 		return audit.Write(ctx, tx, audit.Entry{AdminID: adminID(r), Action: audit.UserSearch, TargetKind: audit.TargetUser,
-			TargetID: strings.Join(ids, ","), Summary: map[string]int{"results": len(items)}})
+			TargetID: audit.JoinTargetIDs(ids), Summary: map[string]any{"results": len(items), "userIds": ids}})
 	})
 	if err != nil {
 		h.fail(w, r, "user search", err)
@@ -213,7 +213,11 @@ func (h *Handlers) User(w http.ResponseWriter, r *http.Request) {
 		for _, o := range overrides {
 			out.Overrides = append(out.Overrides, overrideDTO(o))
 		}
-		out.Plan = planDTO(h.plans.Compute(overrides, now))
+		active, err := plan.ActiveOverrides(ctx, tx, id, now)
+		if err != nil {
+			return err
+		}
+		out.Plan = planDTO(h.plans.Compute(active, now))
 		return audit.Write(ctx, tx, audit.Entry{AdminID: adminID(r), Action: audit.UserView, TargetKind: audit.TargetUser, TargetID: id})
 	})
 	switch {
@@ -264,7 +268,7 @@ func (h *Handlers) GrantPlan(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var created plan.Override
 	err := h.inTx(ctx, func(tx pgx.Tx) error {
-		before, err := plan.Overrides(ctx, tx, userID)
+		before, err := plan.ActiveOverrides(ctx, tx, userID, now)
 		if err != nil {
 			return err
 		}
@@ -276,11 +280,14 @@ func (h *Handlers) GrantPlan(w http.ResponseWriter, r *http.Request) {
 		if n.Kind == plan.KindTrial {
 			action = audit.PlanTrial
 		}
+		after := make([]plan.Override, len(before)+1)
+		copy(after, before)
+		after[len(before)] = created
 		return audit.Write(ctx, tx, audit.Entry{AdminID: adminID(r), Action: action, TargetKind: audit.TargetUser,
 			TargetID: userID, Reason: reason, Summary: map[string]any{
 				"overrideId": created.ID, "kind": n.Kind, "plan": n.Plan, "expiresAt": n.ExpiresAt,
 				"before": summarize(h.plans.Compute(before, now)),
-				"after":  summarize(h.plans.Compute(append(before, created), now)),
+				"after":  summarize(h.plans.Compute(after, now)),
 			}})
 	})
 	switch {
@@ -321,17 +328,15 @@ func (h *Handlers) RevokeOverride(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		userID = o.UserID
-		after, err := plan.Overrides(ctx, tx, userID)
+		after, err := plan.ActiveOverrides(ctx, tx, userID, now)
 		if err != nil {
 			return err
 		}
-		before := make([]plan.Override, len(after))
+		prev := o
+		prev.RevokedAt = nil
+		before := make([]plan.Override, len(after)+1)
 		copy(before, after)
-		for i := range before {
-			if before[i].ID == o.ID {
-				before[i].RevokedAt = nil
-			}
-		}
+		before[len(after)] = prev
 		return audit.Write(ctx, tx, audit.Entry{AdminID: adminID(r), Action: audit.PlanRevoke, TargetKind: audit.TargetPlanOverride,
 			TargetID: id, Reason: reason, Summary: map[string]any{
 				"userId": userID, "before": summarize(h.plans.Compute(before, now)), "after": summarize(h.plans.Compute(after, now)),

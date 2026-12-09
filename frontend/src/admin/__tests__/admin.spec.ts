@@ -4,12 +4,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 import { json, mockApi, noContent } from '@/__tests__/fetchMock'
-import type { AdminMe, AdminPrivacyRequest } from '@/shared/api/generated/dto'
+import type {
+  AdminMe,
+  AdminPrivacyRequest,
+  AdminReport,
+  AdminReportGroup,
+  AdminUser,
+} from '@/shared/api/generated/dto'
 
 import { adminApi, isAdminApiError, loginUrl, navigation, query } from '../api'
 import { routes } from '../router'
 import { useAdminStore } from '../store'
 import PrivacyView from '../views/PrivacyView.vue'
+import ReportsView from '../views/ReportsView.vue'
+import UserView from '../views/UserView.vue'
 
 const me = (sessionAgeS: number): AdminMe => ({ userId: 'admin-1', name: 'Admin', sessionAgeS })
 
@@ -95,7 +103,17 @@ describe('privacy request view', () => {
         source: 'twitch',
         nickname: 'Zyx',
         erased: false,
+        identityMatch: true,
         bids: 3,
+      },
+      {
+        participantId: 'p-other-twitch',
+        handle: 'priv_one',
+        source: 'twitch',
+        nickname: 'Zyx',
+        erased: false,
+        identityMatch: false,
+        bids: 2,
       },
       {
         participantId: 'p-typed',
@@ -103,6 +121,7 @@ describe('privacy request view', () => {
         source: 'manual',
         nickname: 'Zyx',
         erased: false,
+        identityMatch: false,
         bids: 1,
       },
     ],
@@ -166,6 +185,169 @@ describe('privacy request view', () => {
     expect(assigned).toEqual([loginUrl('/privacy/r1')])
     expect(document.querySelector('[data-test="confirm"]')).toBeNull()
     expect(requests.every((r) => r.method === 'GET')).toBe(true)
+  })
+
+  it('locks scope on a completed access request re-download', async () => {
+    const doneAccess: AdminPrivacyRequest = {
+      ...request,
+      kind: 'access',
+      status: 'done',
+      scope: ['p-twitch'],
+    }
+    mockApi({
+      'GET /admin/api/privacy-requests/r1': () => json(200, doneAccess),
+    })
+    const wrapper = await mountRequest(30)
+    expect(wrapper.get('[data-test="export"]').text()).toContain('(1)')
+    const cb = wrapper.get('[data-test="choose-p-typed"] input').element as HTMLInputElement
+    expect(cb.disabled).toBe(true)
+    expect(wrapper.find('.request__lookup').exists()).toBe(false)
+  })
+})
+
+describe('reports view', () => {
+  async function mountReports() {
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    await router.push('/reports')
+    await router.isReady()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAdminStore().$patch({ me: me(30), state: 'ready', loadedAt: Date.now() })
+    const wrapper = mount(ReportsView, {
+      attachTo: document.body.appendChild(document.createElement('div')),
+      global: { plugins: [pinia, router] },
+    })
+    await flushPromises()
+    return wrapper
+  }
+
+  it('batches resolution above 200 reports and navigates every report in a group', async () => {
+    const ids = Array.from({ length: 205 }, (_, i) => `rep-${i + 1}`)
+    const group: AdminReportGroup = {
+      key: 'k1',
+      handle: 'alice',
+      targetKind: 'page',
+      count: ids.length,
+      categories: { offensive: ids.length },
+      firstAt: '2026-12-01T10:00:00Z',
+      lastAt: '2026-12-01T11:00:00Z',
+      reportIds: ids,
+    }
+    const makeReport = (id: string, reveal: boolean): AdminReport => ({
+      id,
+      handle: 'alice',
+      targetKind: 'page',
+      category: 'offensive',
+      hasMessage: true,
+      message: reveal ? `secret for ${id}` : undefined,
+      locale: 'en',
+      status: 'open',
+      createdAt: '2026-12-01T10:00:00Z',
+    })
+    const { requests } = mockApi({
+      'GET /admin/api/reports?status=open': () => json(200, { groups: [group] }),
+      'GET /admin/api/reports/rep-1': () => json(200, makeReport('rep-1', false)),
+      'GET /admin/api/reports/rep-2': () => json(200, makeReport('rep-2', false)),
+      'GET /admin/api/reports/rep-2?reveal=1': () => json(200, makeReport('rep-2', true)),
+      'POST /admin/api/reports/resolve': () => noContent(),
+    })
+
+    const wrapper = await mountReports()
+    // Open View -> step to second report -> Reveal operates on rep-2.
+    await wrapper.findAll('button').find((b) => b.text() === 'View')!.trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-test="report-pager"]')?.textContent).toContain(
+      'Report 1 of 205',
+    )
+    document.querySelector<HTMLButtonElement>('[data-test="report-next"]')!.click()
+    await flushPromises()
+    expect(document.querySelector('[data-test="report-pager"]')?.textContent).toContain(
+      'Report 2 of 205',
+    )
+    const revealBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Reveal'),
+    )!
+    revealBtn.click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('secret for rep-2')
+
+    // Resolve all 205 reports -> splits into 200 + 5 batches.
+    await wrapper.findAll('button').find((b) => b.text() === 'Resolve')!.trigger('click')
+    await flushPromises()
+    const nextButtons = Array.from(document.querySelectorAll('button')).filter(
+      (b) => b.textContent?.trim() === 'Next' && !b.hasAttribute('data-test'),
+    )
+    nextButtons[nextButtons.length - 1]!.click()
+    await flushPromises()
+    const reason = document.querySelector<HTMLTextAreaElement>('textarea')!
+    reason.value = 'mass spam'
+    reason.dispatchEvent(new Event('input'))
+    await flushPromises()
+    document.querySelector<HTMLButtonElement>('[data-test="confirm"]')!.click()
+    await flushPromises()
+
+    const posts = requests.filter((r) => r.method === 'POST' && r.url.endsWith('/reports/resolve'))
+    expect(posts).toHaveLength(2)
+    expect((posts[0]!.body as { ids: string[] }).ids).toHaveLength(200)
+    expect((posts[1]!.body as { ids: string[] }).ids).toHaveLength(5)
+  })
+})
+
+describe('user view', () => {
+  const makeUser = (id: string, handle: string): AdminUser => ({
+    id,
+    handle,
+    displayName: handle,
+    role: 'user',
+    createdAt: '2026-12-01T10:00:00Z',
+    plan: { plan: 'free', source: 'default' },
+    logins: [],
+    sessions: { app: 1, admin: 0 },
+    endedAuctions: 0,
+    moderatorOf: [],
+    moderators: [],
+    integrations: [],
+    overrides: [],
+    reports: { open: 0, total: 0 },
+  })
+
+  it('clears dialogs and ignores stale loads when switching user id', async () => {
+    let resolveB!: (r: Response) => void
+    const pendingB = new Promise<Response>((res) => {
+      resolveB = res
+    })
+    mockApi({
+      'GET /admin/api/users/u-a': () => json(200, makeUser('u-a', 'alice')),
+      'GET /admin/api/users/u-b': () => pendingB,
+    })
+
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    await router.push('/users/u-a')
+    await router.isReady()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAdminStore().$patch({ me: me(30), state: 'ready', loadedAt: Date.now() })
+    const wrapper = mount(UserView, {
+      props: { id: 'u-a' },
+      attachTo: document.body.appendChild(document.createElement('div')),
+      global: { plugins: [pinia, router] },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('@alice')
+
+    // Open Block dialog on A, then switch route prop to B before B loads.
+    await wrapper.find('.user__block').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-test="confirm"]')).not.toBeNull()
+
+    await wrapper.setProps({ id: 'u-b' })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('@alice')
+    expect(document.querySelector('[data-test="confirm"]')).toBeNull()
+
+    resolveB(json(200, makeUser('u-b', 'bob')))
+    await flushPromises()
+    expect(wrapper.text()).toContain('@bob')
   })
 })
 

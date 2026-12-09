@@ -50,34 +50,38 @@ const (
 )
 
 var (
-	errWrongKind   = errors.New("admin: wrong request kind")
-	errWrongStatus = errors.New("admin: wrong request status")
-	errUnknownIDs  = errors.New("admin: unknown participant ids")
+	errWrongKind         = errors.New("admin: wrong request kind")
+	errWrongStatus       = errors.New("admin: wrong request status")
+	errUnknownIDs        = errors.New("admin: unknown participant ids")
+	errScopeMismatch     = errors.New("admin: participant ids do not match the completed request scope")
+	errProjectionPending = errors.New("admin: ended auction history projection is still pending")
 )
 
 // --- participants ---------------------------------------------------------------------
 
 // candidateSQL finds participants by a verified Twitch id (every streamer: the Twitch
 // identity and the user's own manual identity) and by handles × nicknames (exact,
-// case-insensitive), with their bid counts from the history read model.
+// case-insensitive), with match provenance and bid counts from the history read model.
 const candidateSQL = `
 	WITH found AS (
-		SELECT id FROM participants WHERE $1 <> '' AND source = 'twitch' AND source_user_key = $1
-		UNION
-		SELECT p.id FROM participants p JOIN user_logins l ON l.provider = 'twitch' AND l.provider_user_id = $1
+		SELECT id, true AS identity_match FROM participants WHERE $1 <> '' AND source = 'twitch' AND source_user_key = $1
+		UNION ALL
+		SELECT p.id, true AS identity_match FROM participants p JOIN user_logins l ON l.provider = 'twitch' AND l.provider_user_id = $1
 		 WHERE $1 <> '' AND p.source_user_key = 'user:' || l.user_id::text
-		UNION
-		SELECT p.id FROM participants p JOIN streamers s ON s.user_id = p.streamer_id
+		UNION ALL
+		SELECT p.id, false AS identity_match FROM participants p JOIN streamers s ON s.user_id = p.streamer_id
 		 WHERE s.handle = ANY($2::text[]) AND lower(p.nickname) = ANY($3::text[])
+	), matched AS (
+		SELECT id, bool_or(identity_match) AS identity_match FROM found GROUP BY id
 	)
-	SELECT p.id::text, s.handle, p.source, p.nickname, p.erased_at IS NOT NULL,
+	SELECT p.id::text, s.handle, p.source, p.nickname, p.erased_at IS NOT NULL, m.identity_match,
 	       count(DISTINCT hb.text_key)::int, min(hb.created_at), max(hb.created_at)
-	  FROM found f
-	  JOIN participants p ON p.id = f.id
+	  FROM matched m
+	  JOIN participants p ON p.id = m.id
 	  JOIN streamers s ON s.user_id = p.streamer_id
 	  LEFT JOIN history_bids hb ON hb.streamer_id = p.streamer_id AND hb.participant_id = p.id
-	 GROUP BY p.id, s.handle
-	 ORDER BY s.handle, p.source, lower(p.nickname), p.id
+	 GROUP BY p.id, s.handle, m.identity_match
+	 ORDER BY m.identity_match DESC, s.handle, p.source, lower(p.nickname), p.id
 	 LIMIT ` + "201"
 
 // candidates runs candidateSQL; more than maxCandidates is a 400 for the caller to narrow.
@@ -96,17 +100,21 @@ func candidates(ctx context.Context, tx pgx.Tx, twitchID string, handles, nickna
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (dto.AdminParticipant, error) {
 		var p dto.AdminParticipant
-		err := row.Scan(&p.ParticipantID, &p.Handle, &p.Source, &p.Nickname, &p.Erased, &p.Bids, &p.FirstAt, &p.LastAt)
+		err := row.Scan(&p.ParticipantID, &p.Handle, &p.Source, &p.Nickname, &p.Erased, &p.IdentityMatch, &p.Bids, &p.FirstAt, &p.LastAt)
 		return p, err
 	})
 }
 
-func participantIDs(ps []dto.AdminParticipant) string {
+func participantIDSlice(ps []dto.AdminParticipant) []string {
 	ids := make([]string, len(ps))
 	for i, p := range ps {
 		ids[i] = p.ParticipantID
 	}
-	return strings.Join(ids, ",")
+	return ids
+}
+
+func participantIDs(ps []dto.AdminParticipant) string {
+	return strings.Join(participantIDSlice(ps), ",")
 }
 
 // Participants is GET /admin/api/participants?handle=&nickname= or ?twitchId=, audited as
@@ -146,9 +154,10 @@ func (h *Handlers) Participants(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		items = items[:min(len(items), maxCandidates)]
+		ids := participantIDSlice(items)
 		return audit.Write(ctx, tx, audit.Entry{AdminID: adminID(r), Action: audit.ParticipantSearch,
-			TargetKind: audit.TargetParticipant, TargetID: participantIDs(items),
-			Summary: map[string]any{"by": by, "results": len(items)}})
+			TargetKind: audit.TargetParticipant, TargetID: audit.JoinTargetIDs(ids),
+			Summary: map[string]any{"by": by, "results": len(items), "participantIds": ids}})
 	})
 	if err != nil {
 		h.fail(w, r, "participant search", err)
@@ -262,8 +271,8 @@ func (h *Handlers) PrivacyRequests(w http.ResponseWriter, r *http.Request) {
 			ids[i] = p.ID
 		}
 		return audit.Write(ctx, tx, audit.Entry{AdminID: adminID(r), Action: audit.PrivacyView,
-			TargetKind: audit.TargetPrivacyRequest, TargetID: strings.Join(ids, ","),
-			Summary: map[string]any{"status": status, "results": len(items)}})
+			TargetKind: audit.TargetPrivacyRequest, TargetID: audit.JoinTargetIDs(ids),
+			Summary: map[string]any{"status": status, "results": len(items), "requestIds": ids}})
 	})
 	if err != nil {
 		h.fail(w, r, "privacy list", err)
@@ -357,6 +366,11 @@ func (h *Handlers) privacyError(w http.ResponseWriter, r *http.Request, what str
 		httpx.WriteError(w, http.StatusConflict, dto.CodeConflict, "the request is not in a state that allows this")
 	case errors.Is(err, errUnknownIDs):
 		invalid(w, "unknown participant id")
+	case errors.Is(err, errScopeMismatch):
+		httpx.WriteError(w, http.StatusConflict, dto.CodeConflict, "completed request scope cannot be changed")
+	case errors.Is(err, errProjectionPending):
+		w.Header().Set("Retry-After", "5")
+		httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "ended auction history is still being indexed; retry shortly")
 	default:
 		h.fail(w, r, what, err)
 	}
@@ -466,14 +480,25 @@ type exportParticipant struct {
 	dto.AccessExportParticipant
 	id, streamerID string
 	live           []dto.AccessExportBid // bids in the live auction, after the ended ones
+	liveIDs        []string              // bid ids for deduplicating against history_bids
 	liveKeys       []string              // their bid_texts keys
+}
+
+func sameScope(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	sa, sb := slices.Clone(a), slices.Clone(b)
+	slices.Sort(sa)
+	slices.Sort(sb)
+	return slices.Equal(sa, sb)
 }
 
 // ExportPrivacy is GET /admin/api/privacy-requests/{id}/export?participantIds=a,b (re-login;
 // access requests): the requester's bids at the chosen participants (m5-design §8.3), from
 // history_bids for ended auctions and the engine for the live one, messages from
-// bid_texts. The first export closes the request as done; later ones download it again.
-// Audited as privacy.export.
+// bid_texts. The first export closes the request as done and locks its scope; later
+// downloads enforce the recorded scope. Audited as privacy.export.
 func (h *Handlers) ExportPrivacy(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if uuid.Validate(id) != nil {
@@ -483,21 +508,27 @@ func (h *Handlers) ExportPrivacy(w http.ResponseWriter, r *http.Request) {
 	if !auth.RequireFreshAdmin(w, r, h.now()) {
 		return
 	}
-	raw := r.URL.Query().Get("participantIds")
+	raw := strings.TrimSpace(r.URL.Query().Get("participantIds"))
 	if len(raw) > maxCandidates*40 {
 		invalid(w, "1 to 200 participant ids are required")
 		return
 	}
-	ids, ok := participantList(strings.Split(raw, ","))
-	if !ok {
-		invalid(w, "1 to 200 participant ids are required")
-		return
+	var ids []string
+	if raw != "" {
+		var ok bool
+		ids, ok = participantList(strings.Split(raw, ","))
+		if !ok {
+			invalid(w, "1 to 200 participant ids are required")
+			return
+		}
 	}
 	ctx := r.Context()
 
-	// The participants and the live auctions first: engine reads stay outside the transaction.
+	// The request, participants and live auctions first: engine reads stay outside the transaction.
 	var status, kind string
-	err := h.pool.QueryRow(ctx, `SELECT kind, status FROM privacy_requests WHERE id = $1`, id).Scan(&kind, &status)
+	var savedScope []string
+	err := h.pool.QueryRow(ctx, `SELECT kind, status, COALESCE(scope::text[], '{}') FROM privacy_requests WHERE id = $1`, id).
+		Scan(&kind, &status, &savedScope)
 	switch {
 	case db.IsNoRows(err):
 		notFound(w)
@@ -512,6 +543,18 @@ func (h *Handlers) ExportPrivacy(w http.ResponseWriter, r *http.Request) {
 		h.privacyError(w, r, "privacy export", errWrongStatus)
 		return
 	}
+	if status == privacyDone && len(savedScope) > 0 {
+		if len(ids) == 0 {
+			ids = savedScope
+		} else if !sameScope(ids, savedScope) {
+			h.privacyError(w, r, "privacy export", errScopeMismatch)
+			return
+		}
+	} else if len(ids) == 0 {
+		invalid(w, "1 to 200 participant ids are required")
+		return
+	}
+
 	rows, err := h.pool.Query(ctx, `SELECT p.id::text, p.streamer_id::text, s.handle, p.source, p.nickname
 		FROM participants p JOIN streamers s ON s.user_id = p.streamer_id
 		WHERE p.id = ANY($1::uuid[]) ORDER BY s.handle, p.source, p.id`, ids)
@@ -534,8 +577,14 @@ func (h *Handlers) ExportPrivacy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	byID := map[string]*exportParticipant{}
+	streamerSet := map[string]struct{}{}
+	streamerIDs := make([]string, 0, len(ps))
 	for _, p := range ps {
 		byID[p.id] = p
+		if _, ok := streamerSet[p.streamerID]; !ok {
+			streamerSet[p.streamerID] = struct{}{}
+			streamerIDs = append(streamerIDs, p.streamerID)
+		}
 	}
 	if err := h.liveBids(ctx, ps, byID); err != nil {
 		h.fail(w, r, "privacy export live", err)
@@ -548,7 +597,32 @@ func (h *Handlers) ExportPrivacy(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT hb.participant_id::text, hb.auction_id::text, a.name, hb.ended_at,
+		if before == privacyDone {
+			var lockedScope []string
+			if err := tx.QueryRow(ctx, `SELECT COALESCE(scope::text[], '{}') FROM privacy_requests WHERE id = $1`, id).Scan(&lockedScope); err != nil {
+				return err
+			}
+			if len(lockedScope) > 0 && !sameScope(ids, lockedScope) {
+				return errScopeMismatch
+			}
+		}
+		// Do not complete an export while an ended auction of any in-scope streamer has not yet
+		// been projected to history_bids (an auction could end right before liveBids ran).
+		var unprojected bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM auctions WHERE streamer_id = ANY($1::uuid[]) AND status = 'ended' AND history_version IS NULL
+		)`, streamerIDs).Scan(&unprojected); err != nil {
+			return err
+		}
+		if unprojected {
+			return errProjectionPending
+		}
+		// Reset per-attempt slices in case inTx retries.
+		for _, p := range ps {
+			p.Bids = p.Bids[:0]
+		}
+		endedBidIDs := map[string]struct{}{}
+		rows, err := tx.Query(ctx, `SELECT hb.bid_id::text, hb.participant_id::text, hb.auction_id::text, a.name, hb.ended_at,
 				COALESCE(hl.name, ''), hb.amount, hb.created_at, t.message
 			FROM history_bids hb
 			JOIN auctions a ON a.id = hb.auction_id
@@ -559,13 +633,14 @@ func (h *Handlers) ExportPrivacy(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		var pid string
+		var bidID, pid string
 		var b dto.AccessExportBid
 		var ended time.Time
-		_, err = pgx.ForEachRow(rows, []any{&pid, &b.AuctionID, &b.AuctionName, &ended, &b.LotName, &b.Amount, &b.CreatedAt, &b.Message},
+		_, err = pgx.ForEachRow(rows, []any{&bidID, &pid, &b.AuctionID, &b.AuctionName, &ended, &b.LotName, &b.Amount, &b.CreatedAt, &b.Message},
 			func() error {
 				e := ended
 				b.EndedAt = &e
+				endedBidIDs[bidID] = struct{}{}
 				byID[pid].Bids = append(byID[pid].Bids, b)
 				b = dto.AccessExportBid{}
 				return nil
@@ -576,8 +651,23 @@ func (h *Handlers) ExportPrivacy(w http.ResponseWriter, r *http.Request) {
 		if err := liveTexts(ctx, tx, ps); err != nil {
 			return err
 		}
+		// Reconcile live bids against history_bids by bid ID (preferring the ended record if
+		// an auction finished and projected between liveBids and this transaction).
+		n = 0
 		for _, p := range ps {
-			n += len(p.Bids) + len(p.live)
+			seenLive := map[string]struct{}{}
+			for i, lb := range p.live {
+				lid := p.liveIDs[i]
+				if _, inEnded := endedBidIDs[lid]; inEnded {
+					continue
+				}
+				if _, dup := seenLive[lid]; dup {
+					continue
+				}
+				seenLive[lid] = struct{}{}
+				p.Bids = append(p.Bids, lb)
+			}
+			n += len(p.Bids)
 		}
 		if before == privacyOpen {
 			if _, err := tx.Exec(ctx, `UPDATE privacy_requests SET status = 'done', closed_at = now(), scope = $2::uuid[],
@@ -587,7 +677,7 @@ func (h *Handlers) ExportPrivacy(w http.ResponseWriter, r *http.Request) {
 		}
 		return audit.Write(ctx, tx, audit.Entry{AdminID: adminID(r), Action: audit.PrivacyExport,
 			TargetKind: audit.TargetPrivacyRequest, TargetID: id,
-			Summary: map[string]any{"before": before, "participants": len(ps), "bids": n}})
+			Summary: map[string]any{"before": before, "participants": len(ps), "participantIds": ids, "bids": n}})
 	})
 	if err != nil {
 		h.privacyError(w, r, "privacy export", err)
@@ -595,7 +685,6 @@ func (h *Handlers) ExportPrivacy(w http.ResponseWriter, r *http.Request) {
 	}
 	out := dto.AccessExport{GeneratedAt: h.now().UTC(), Participants: make([]dto.AccessExportParticipant, len(ps))}
 	for i, p := range ps {
-		p.Bids = append(p.Bids, p.live...)
 		out.Participants[i] = p.AccessExportParticipant
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="privacy-export-`+id+`.json"`)
@@ -636,6 +725,7 @@ func (h *Handlers) liveBids(ctx context.Context, ps []*exportParticipant, byID m
 			}
 			ep.live = append(ep.live, dto.AccessExportBid{AuctionID: sum.ID, AuctionName: sum.Name, LotName: lotName,
 				Amount: amount, CreatedAt: b.CreatedAt})
+			ep.liveIDs = append(ep.liveIDs, b.ID)
 			key := b.ID
 			if b.SplitGroupID != "" {
 				key = b.SplitGroupID

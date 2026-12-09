@@ -34,32 +34,64 @@ const candidates = ref<AdminParticipant[]>([])
 const chosen = ref<Record<string, boolean>>({})
 const error = ref('')
 const notice = ref('')
+const executeOpen = ref(false)
+const rejectOpen = ref(false)
+let loadSeq = 0
+
+const scopeLocked = computed(() => {
+  const r = request.value
+  return !!r && r.kind === 'access' && r.status === 'done' && (r.scope?.length ?? 0) > 0
+})
 
 async function load() {
+  const seq = ++loadSeq
+  const targetId = props.id
   error.value = ''
   try {
-    const r = await adminApi.get<AdminPrivacyRequest>(`/privacy-requests/${props.id}`)
+    const r = await adminApi.get<AdminPrivacyRequest>(`/privacy-requests/${targetId}`)
+    if (seq !== loadSeq || targetId !== props.id) return
     request.value = r
     candidates.value = r.candidates ?? []
-    // Suggested candidates start chosen for a verified Twitch identity only; free-text
-    // matches are judged by the admin (PD5-15).
-    chosen.value = Object.fromEntries(
-      candidates.value.map((c) => [c.participantId, !!r.twitchUserId && c.source === 'twitch']),
-    )
+    if (r.kind === 'access' && r.status === 'done' && (r.scope?.length ?? 0) > 0) {
+      const saved = new Set(r.scope)
+      chosen.value = Object.fromEntries(
+        candidates.value.map((c) => [c.participantId, saved.has(c.participantId)]),
+      )
+    } else {
+      // Preselect only verified Twitch identity matches; nickname suggestions require manual review.
+      chosen.value = Object.fromEntries(
+        candidates.value.map((c) => [c.participantId, !!c.identityMatch]),
+      )
+    }
   } catch (e) {
+    if (seq !== loadSeq || targetId !== props.id) return
     error.value = errorText(e)
   }
 }
-watch(() => props.id, load, { immediate: true })
+watch(
+  () => props.id,
+  () => {
+    request.value = undefined
+    candidates.value = []
+    chosen.value = {}
+    notice.value = ''
+    executeOpen.value = false
+    rejectOpen.value = false
+    void load()
+  },
+  { immediate: true },
+)
 
 function add(p: AdminParticipant) {
+  if (scopeLocked.value) return
   if (!candidates.value.some((c) => c.participantId === p.participantId)) candidates.value.push(p)
   chosen.value[p.participantId] = true
 }
 
-const ids = computed(() =>
-  candidates.value.filter((c) => chosen.value[c.participantId]).map((c) => c.participantId),
-)
+const ids = computed(() => {
+  if (scopeLocked.value && request.value?.scope) return request.value.scope
+  return candidates.value.filter((c) => chosen.value[c.participantId]).map((c) => c.participantId)
+})
 const actionable = computed(() => {
   const r = request.value
   if (!r || r.redactedAt) return false
@@ -68,8 +100,6 @@ const actionable = computed(() => {
     : r.status === 'open' || r.status === 'done'
 })
 
-const executeOpen = ref(false)
-const rejectOpen = ref(false)
 function askExecute() {
   if (ids.value.length > 0 && ids.value.length <= 200 && store.ensureFresh())
     executeOpen.value = true
@@ -154,6 +184,7 @@ async function exportData() {
               <ATh />
               <ATh>Streamer</ATh>
               <ATh>Source</ATh>
+              <ATh>Match</ATh>
               <ATh>Nickname</ATh>
               <ATh align="end">Bids</ATh>
               <ATh>First</ATh>
@@ -165,12 +196,18 @@ async function exportData() {
               <ATd>
                 <ACheckbox
                   v-model="chosen[c.participantId]"
+                  :disabled="scopeLocked"
                   :label="`Choose ${c.nickname} at @${c.handle}`"
                   :data-test="`choose-${c.participantId}`"
                 />
               </ATd>
               <ATd>@{{ c.handle }}</ATd>
               <ATd>{{ c.source }}</ATd>
+              <ATd>
+                <ABadge size="sm" :tone="c.identityMatch ? 'accent' : 'neutral'">
+                  {{ c.identityMatch ? 'verified' : 'nickname' }}
+                </ABadge>
+              </ATd>
               <ATd>{{ c.erased ? 'Anonymous (erased)' : c.nickname }}</ATd>
               <ATd numeric>{{ c.bids }}</ATd>
               <ATd muted>{{ dateTime(c.firstAt) }}</ATd>
@@ -181,7 +218,7 @@ async function exportData() {
             </ATr>
           </tbody>
         </ATable>
-        <details class="request__lookup">
+        <details v-if="!scopeLocked" class="request__lookup">
           <summary>Find more participants</summary>
           <ParticipantLookup choose-label="Add" @choose="add" />
         </details>

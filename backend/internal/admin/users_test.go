@@ -291,6 +291,61 @@ func TestPlanOverrides(t *testing.T) {
 	}
 }
 
+// Effective plan and grant/revoke audit summaries must not be affected by the 100-row
+// displayed override history cap.
+func TestPlanEffectiveBeyondHistoryLimit(t *testing.T) {
+	f := newFixture(t)
+	adminID := f.user("1", "Boss", "", "admin")
+	streamer := f.user("200", "S", "streamer_one", "user")
+	c := f.admin("1")
+	ctx := context.Background()
+
+	// Seed an active open Pro grant followed by 105 newer revoked overrides.
+	f.exec(`INSERT INTO plan_overrides (id, user_id, kind, plan, starts_at, reason, created_by, created_at)
+		VALUES (gen_random_uuid(), $1, 'grant', 'pro', now() - interval '2 hours', 'keep pro', $2, now() - interval '2 hours')`,
+		streamer, adminID)
+	f.exec(`INSERT INTO plan_overrides (id, user_id, kind, plan, starts_at, reason, created_by, created_at, revoked_at, revoked_by)
+		SELECT gen_random_uuid(), $1, 'grant', 'free', now() - interval '1 hour' + make_interval(secs => i),
+		       'revoked ' || i, $2, now() - interval '1 hour' + make_interval(secs => i), now(), $2
+		  FROM generate_series(1, 105) i`, streamer, adminID)
+
+	var detail dto.AdminUser
+	f.do(c, "GET", "/admin/api/users/"+streamer, nil).decode(t, &detail)
+	if len(detail.Overrides) != 100 {
+		t.Fatalf("displayed overrides = %d, want 100", len(detail.Overrides))
+	}
+	if detail.Plan.Plan != "pro" || detail.Plan.Source != "grant" {
+		t.Fatalf("effective plan = %+v, want pro/grant", detail.Plan)
+	}
+
+	// Granting a free override records before=pro, after=free in the audit summary.
+	var created dto.PlanOverride
+	r := f.do(c, "POST", "/admin/api/users/"+streamer+"/plan", dto.PlanOverrideCreate{Kind: "grant", Plan: "free", Reason: "downgrade"})
+	if r.StatusCode != 201 {
+		t.Fatalf("grant: %d %s", r.StatusCode, r.Body)
+	}
+	r.decode(t, &created)
+	var grantSummary string
+	_ = f.pool.QueryRow(ctx, `SELECT summary::text FROM admin_audit WHERE action = 'plan.grant' ORDER BY id DESC LIMIT 1`).Scan(&grantSummary)
+	var gs struct{ Before, After struct{ Plan string } }
+	_ = json.Unmarshal([]byte(grantSummary), &gs)
+	if gs.Before.Plan != "pro" || gs.After.Plan != "free" {
+		t.Fatalf("grant summary = %s, want before=pro after=free", grantSummary)
+	}
+
+	// Revoking that free override restores Pro and records before=free, after=pro.
+	if r := f.do(c, "POST", "/admin/api/plan-overrides/"+created.ID+"/revoke", dto.AdminReason{Reason: "restore"}); r.StatusCode != 204 {
+		t.Fatalf("revoke: %d %s", r.StatusCode, r.Body)
+	}
+	var revokeSummary string
+	_ = f.pool.QueryRow(ctx, `SELECT summary::text FROM admin_audit WHERE action = 'plan.revoke' ORDER BY id DESC LIMIT 1`).Scan(&revokeSummary)
+	var rs struct{ Before, After struct{ Plan string } }
+	_ = json.Unmarshal([]byte(revokeSummary), &rs)
+	if rs.Before.Plan != "free" || rs.After.Plan != "pro" {
+		t.Fatalf("revoke summary = %s, want before=free after=pro", revokeSummary)
+	}
+}
+
 func TestRequireFreshAdmin(t *testing.T) {
 	now := time.Now()
 	for _, tt := range []struct {

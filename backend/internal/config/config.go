@@ -158,6 +158,11 @@ type Config struct {
 	// empty = the forms answer 503) and refuses the test keys.
 	TurnstileSiteKey string
 	TurnstileSecret  string
+
+	// ErasureLogPath is an append-only NDJSON file outside PostgreSQL where completed
+	// erasure batches are recorded (participant IDs and timestamps only) for post-restore
+	// replay via `api privacy replay <path>` (m5-design §8.2, ADR-0013 §5).
+	ErasureLogPath string
 }
 
 // Plans (PLAN_DEFAULT).
@@ -419,6 +424,8 @@ func (c *Config) loadM5(e *envReader) {
 	if c.TurnstileSecret != "" && !printableToken(c.TurnstileSecret, 256) {
 		e.fail("TURNSTILE_SECRET", errors.New("must be printable ASCII without spaces, at most 256 characters"))
 	}
+
+	c.ErasureLogPath = strings.TrimSpace(e.str("ERASURE_LOG_PATH", ""))
 }
 
 // printableToken reports whether s is 1..maxLen printable ASCII characters without spaces.

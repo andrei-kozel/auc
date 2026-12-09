@@ -253,8 +253,10 @@ pattern; GlitchTip's `BeforeSend` scrubs request data.
 - **RTO**: Stage 1 ≈ 30–60 min (PITR restore to a new service, switch `DATABASE_URL`, redeploy);
   Stage 2+ minutes (2-node automatic failover; time not published by UpCloud — *measure* in
   staging).
-- **Restore runbook** includes re-applying `erasure_log` and running the retention job before the
-  restored database takes traffic (ADR-0013 §5).
+- **Restore runbook** includes re-applying the independent durable erasure log (`ERASURE_LOG_PATH`,
+  containing participant IDs and timestamps only, stored outside the primary database alongside
+  backups) via `api privacy replay <erasure-log-path>` and running the retention job before the
+  restored database takes traffic (ADR-0013 §5, `m5-design.md` §8.2).
 - Quarterly automated restore drill: PITR into a scratch service and the latest dump into a local
   Postgres; verify row counts and that the last live auction replays to the same state as its last
   snapshot.

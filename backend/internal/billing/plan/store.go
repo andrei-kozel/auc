@@ -110,6 +110,16 @@ func Overrides(ctx context.Context, q DB, userID string) ([]Override, error) {
 	return out, nil
 }
 
+// ActiveOverrides loads all non-revoked, non-expired overrides for userID at now (uncapped),
+// for computing effective entitlements inside a transaction alongside history displays.
+func ActiveOverrides(ctx context.Context, q DB, userID string, now time.Time) ([]Override, error) {
+	m, err := activeOverrides(ctx, q, []string{userID}, now)
+	if err != nil {
+		return nil, err
+	}
+	return m[userID], nil
+}
+
 // activeOverrides loads the overrides of userIDs that may be active at now or later: not
 // revoked, not expired. Compute picks among them (starts_at is checked there).
 func activeOverrides(ctx context.Context, q DB, userIDs []string, now time.Time) (map[string][]Override, error) {

@@ -64,8 +64,29 @@ type Entry struct {
 	Summary    any
 }
 
-// maxTargetID bounds target_id: a search's matched ids (≤ 20 uuids) fit.
-const maxTargetID = 1000
+// MaxTargetID bounds target_id so it stays well below PostgreSQL's 2,704-byte B-tree
+// index row limit on admin_audit_target_idx. Multi-target batch actions store their complete
+// ID list in Summary JSONB.
+const MaxTargetID = 1000
+
+// JoinTargetIDs joins ids with commas up to MaxTargetID without splitting an ID in half.
+func JoinTargetIDs(ids []string) string {
+	var out []byte
+	for i, id := range ids {
+		need := len(id)
+		if i > 0 {
+			need++
+		}
+		if len(out)+need > MaxTargetID {
+			break
+		}
+		if i > 0 {
+			out = append(out, ',')
+		}
+		out = append(out, id...)
+	}
+	return string(out)
+}
 
 // Write inserts e in q's transaction.
 func Write(ctx context.Context, q Execer, e Entry) error {
@@ -82,8 +103,8 @@ func Write(ctx context.Context, q Execer, e Entry) error {
 		admin = &e.AdminID
 	}
 	target := e.TargetID
-	if len(target) > maxTargetID {
-		target = target[:maxTargetID]
+	if len(target) > MaxTargetID {
+		target = target[:MaxTargetID]
 	}
 	if _, err := q.Exec(ctx, `INSERT INTO admin_audit (admin_id, action, target_kind, target_id, reason, summary)
 		VALUES ($1, $2, $3, $4, $5, $6)`, admin, e.Action, e.TargetKind, target, e.Reason, summary); err != nil {
