@@ -10,6 +10,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 	"time"
 
@@ -209,4 +210,21 @@ func cloneInt(p *int64) *int64 {
 	}
 	v := *p
 	return &v
+}
+
+// ChanceBp is effective/pool in basis points rounded half up (m5-design §2.2 "winner
+// chance"); nil when pool ≤ 0. Uses 128-bit arithmetic so 9999 bp locked pools up to
+// math.MaxInt64 never overflow. The dashboard and the public history builders (dto) share
+// it; it lives here, not in dashboard, because dashboard imports dto.
+func ChanceBp(effective, pool int64) *int {
+	if pool <= 0 || effective < 0 {
+		return nil
+	}
+	q, r := effective/pool, effective%pool
+	hi, lo := bits.Mul64(uint64(r), 20_000)
+	lo, carry := bits.Add64(lo, uint64(pool), 0)
+	hi += carry
+	remBp, _ := bits.Div64(hi, lo, 2*uint64(pool))
+	bp := int(uint64(q)*10_000 + remBp)
+	return &bp
 }

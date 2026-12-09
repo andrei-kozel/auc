@@ -1428,7 +1428,7 @@ read-model rows, `PublicSettings` and the text filter), handlers in
   auction_id DESC, number` (A's §11.5 note).
 - *Participants ranking:* ties after `bids, auctions, nickname` break on participant id.
   Contributors: the first 20 per lot by first bid.
-- *Winner chance and lot chances:* `dashboard.ChanceBp`; lot chance = effective / Σ effective of
+- *Winner chance and lot chances:* `history.ChanceBp` (was `dashboard.ChanceBp`, see §11.6); lot chance = effective / Σ effective of
   the auction's lots, only with history totals.
 - **Popular lots missed the budget** on the §12.2 fixture (430 ms: distinct bidders per lot key
   from 333,000 `history_bids` rows). As §3.4 foresaw, the projection now stores each lot's
@@ -1552,13 +1552,90 @@ Where §2.2, §2.3, §5.2, §6.2 and §3.3 left a choice open:
   - Popular lots apply `type` too when given (the route sends none). Name and links come from
     the latest lot by `ended_at DESC, auction_id DESC, number ASC`; the SQL's `array_agg` must
     order the same way (§3.4 orders by `ended_at` only).
-  - `dashboard.ChanceBp(effective, pool)` is the §2.2 winner chance (half up, nil for pool 0),
+  - `dashboard.ChanceBp(effective, pool)` (now `history.ChanceBp`, see §11.6) is the §2.2 winner chance (half up, nil for pool 0),
     for the public builders too.
 - **`engine/public.go`** (stubs until PRs 14/15): `PublicLive(ctx, auctionID, PublicRules)
   (PublicSnapshot, error)` answers `ErrUnavailable`; `ParticipantsErased(ctx, streamerID,
   participantIDs)` and `Unblock(streamerID)` do nothing; `Block(ctx, streamerID) error` returns
   nil. `ErrBlocked` is declared now so handlers can map it (403 `blocked`, public 404
   `streamer_unavailable`).
+
+### 11.6 As built (M5 PR 9: dashboard and viewer profile)
+
+`internal/dashboard`: `Handler` (implements `httpapi.DashboardHandlers`; wired in `app.go` in one
+`Deps.Dashboard` line), `Store` (the SQL), `Plans`. Where §5 left a choice open:
+
+- **Gating seam.** The handlers depend on `dashboard.Plans{Dashboard(ctx, streamerID) (bool,
+  error)}`, the streamer's `Entitlements.Dashboard`, not on `internal/billing/plan` (built in
+  parallel). `app.go` wires `dashboard.DefaultPlan(cfg.PlanDefault)` (pro → allowed, no
+  overrides). **When PR 3 and PR 9 meet**, replace it with
+  `dashboard.PlansFunc(func(ctx, id) (bool, error) { e, err := a.plans.For(ctx, id); return
+  e.Dashboard, err })`; until then an admin grant does not open the dashboard under
+  `PLAN_DEFAULT=free` (QA step M5-05 needs both PRs).
+- **F requires `history_version IS NOT NULL`.** An auction that ended seconds ago and is not
+  projected yet is left out of every figure (counts, winners and bid figures alike) until its
+  rows exist, so the figures always describe one set of auctions. Each figure query joins its
+  read-model rows to the CTE of F; the summary and the profile run their queries in one
+  read-only repeatable-read transaction.
+- **Access.** No `streamer` parameter means "my own dashboard"; a user without a handle (a
+  moderator who forgot `?streamer=`) gets 403 `handle_required`. `streamer` naming one's own
+  handle (any case) is the streamer. A moderator of a **blocked** streamer gets 403 `blocked`
+  (after the role check). Search and profile accept `streamer` too but refuse moderators (403
+  `forbidden`), as §12.2 expects. The plan is checked before any parameter (a free plan with a
+  bad `from` is 403 `plan_required`).
+- **Parameters.** `to` defaults to now and `from` to `to − 90 days`; `from < to ≤ from + 366
+  days`; RFC 3339 only. `tz` defaults to `UTC`; `Local` and zones Go cannot load are 400, a
+  zone PostgreSQL does not know is 400 too. `type`/`lotType` must be a built-in type or
+  `custom:<id>`. Unknown parameters are ignored (these routes are private and `no-store`; V2 is
+  for public routes only). `GET /dashboard/lots` takes no `type`: popular lots group the lots
+  of every auction of the range by lot type.
+- **Sort orders** (ties): viewers by the figure descending, then amount descending, then
+  participant id; lots by the figure descending, then auctions descending, then key (byte
+  order, `COLLATE "C"`). The reconciliation test sorts the reference the same way.
+- **Viewer rows.** Nickname is `Anonymous` for an erased participant; `source` is the
+  participant's source. Moderators get no `participantId`.
+- **Search** (`q`, 1–64 runes): `lower(nickname) LIKE lower(q) || '%'` with `%`, `_` and `\`
+  escaped (index `participants_nickname_idx`); erased and staff participants are not listed;
+  ordered by lower-cased nickname, then id.
+- **Profile.** Any participant of the streamer (404 otherwise, and for a malformed id). Totals
+  (amount, bids, auctions, wins, first/last bid) are all-time and on every page; bids are 50 per
+  page, newest first, cursor `created_at|bid_id` (base64url, like the auction list's). A message
+  is shown while its `bid_texts` row exists and has not passed `expires_at`;
+  `messageExpired` is true when the row passed `expires_at`, or is gone and the bid is older
+  than 12 months. Winners page by `ended_at|id` in the same format.
+- **Errors.** A statement timeout or the 5 s request budget → 503 `unavailable` with
+  `Retry-After: 5`; other database errors → 500 `internal` (logged).
+- **Reconciliation test** (`dashboard/reconcile_test.go`): the generator (`gen_test.go`) plays
+  40 auctions over 120 days through the real engine with random commands (Twitch and donation
+  bids with a currency, typed names, the streamer's own bids, splits, merges, removals, deletes,
+  locks, undo, rollback, type changes, loads with store links; ends by top bid, wheel and
+  none), erases one viewer and hides one auction. **B's projection worker is not on this
+  branch:** a test helper `projectForTest` writes `history.Build`'s rows the way §2.2 describes
+  (delete, `COPY` × 3, `history_version`, `participant_count`). Ten filters (two full-range,
+  eight random instants; zones UTC, Moscow, Los Angeles, Tokyo; both buckets; with and without
+  `type`) compare every figure of every endpoint and sort with `dashboard.Reference` by
+  `reflect.DeepEqual`, winners across pages; the test also checks points = Σ `auctions.total`
+  and the split of points, and fails if the random fixture misses a case (each end method, lot
+  type ≠ auction type, a locked lot, a split, a negative correction, a staff bid, a currency,
+  each source, one Steam key in ≥ 2 auctions).
+- **EXPLAIN** (`TestExplain`, only with `AUC_DASHBOARD_EXPLAIN=1`): two streamers, each 500
+  auctions over a year, 1,000 bids per auction (500,000 each, 1,000,000 rows), 20 lots, 5,000
+  viewers with a skew; PostgreSQL 17, warm cache. 90-day range: series, winners and the
+  auction CTE use `auctions_ended_idx`; activity uses `history_bids_time_idx`; active viewers
+  and viewers use `history_participants_time_idx`; lots use `history_lots_key_idx` and
+  `history_bids_time_idx`; totals and money take a parallel seq scan of `history_bids` (the
+  planner's choice at ~12 % of the table; 30–45 ms). 366-day range (half of the table): seq
+  scans, as expected. Search uses `participants_nickname_idx`; the profile uses
+  `history_participants_streamer_idx` and `history_bids_participant_idx` (the page is cut in a
+  CTE before the joins). Times: summary ≈ 0.25 s (90 d) / 0.8 s (366 d) for its five queries,
+  viewers 0.13 / 0.64 s, lots 0.07 / 0.33 s, winners and profile < 1 ms — inside the 5 s
+  budget, above the public pages' 200 ms target (which does not apply to the dashboard).
+- **On B's platform base.** `dto/public.go` (B's PR 7) called `dashboard.ChanceBp`, and the
+  dashboard's handlers import `dto`: an import cycle once both are in one tree. `ChanceBp`
+  moved to `history` (`build.go`, pure; its table test with it), and `dashboard` and `dto` call
+  `history.ChanceBp`. B's projection worker is in the base now; the reconciliation test keeps
+  `projectForTest` (no River client needed), which writes the same rows except
+  `history_lots.bidder_ids` (PR 7's column, not read by the dashboard).
 
 ---
 

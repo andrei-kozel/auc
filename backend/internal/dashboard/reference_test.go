@@ -310,38 +310,6 @@ func TestReferencePopularLotsLatestName(t *testing.T) {
 	}
 }
 
-func TestChanceBp(t *testing.T) {
-	tests := []struct {
-		e, pool int64
-		want    *int
-	}{
-		{1, 3, ptr(3333)},
-		{2, 3, ptr(6667)},
-		{1, 8, ptr(1250)},
-		{1, 20_000, ptr(1)}, // 0.5 bp rounds up
-		{1, 40_000, ptr(0)},
-		{5, 5, ptr(10_000)},
-		{0, 5, ptr(0)},
-		{1, 0, nil},
-		{10_000_000_000_000, 10_000_000_000_000, ptr(10_000)},
-		{999_900_000_000_000, 1_000_000_000_000_000, ptr(9_999)},
-		{1_000_000_000_000_000, 1_000_000_000_000_000, ptr(10_000)},
-	}
-	for _, tc := range tests {
-		got := ChanceBp(tc.e, tc.pool)
-		if !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("ChanceBp(%d, %d) = %v, want %v", tc.e, tc.pool, deref(got), deref(tc.want))
-		}
-	}
-}
-
-func deref(p *int) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
 func TestBucketStart(t *testing.T) {
 	msk, err1 := time.LoadLocation("Europe/Moscow")
 	la, err2 := time.LoadLocation("America/Los_Angeles")

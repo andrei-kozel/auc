@@ -12,7 +12,6 @@ package dashboard
 import (
 	"cmp"
 	"fmt"
-	"math/bits"
 	"slices"
 	"time"
 
@@ -137,11 +136,7 @@ type WinnerRow struct {
 // IsChannelPoints reports whether bids of the source count as channel points (§5.2:
 // twitch; kick and vkvideo when those integrations exist). The SQL uses the same list.
 func IsChannelPoints(s auction.Source) bool {
-	switch s {
-	case auction.SourceTwitch, "kick", "vkvideo":
-		return true
-	}
-	return false
+	return slices.Contains(ChannelPointSources, string(s))
 }
 
 // Reference computes every figure of §5.2 from the final snapshots of one streamer's
@@ -377,24 +372,8 @@ func winnerRow(a *auction.Auction) WinnerRow {
 	w := a.Winner
 	return WinnerRow{
 		AuctionID: a.ID, AuctionName: a.Name, Type: a.Type, LotName: w.LotName, Method: w.Method,
-		ChanceBp: ChanceBp(w.Effective, w.PoolTotal), Total: w.Total, EndedAt: a.EndedAt,
+		ChanceBp: history.ChanceBp(w.Effective, w.PoolTotal), Total: w.Total, EndedAt: a.EndedAt,
 	}
-}
-
-// ChanceBp is effective/pool in basis points rounded half up (§2.2 "winner chance"); nil
-// when pool ≤ 0. Uses 128-bit arithmetic so 9999 bp locked pools up to math.MaxInt64 never
-// overflow.
-func ChanceBp(effective, pool int64) *int {
-	if pool <= 0 || effective < 0 {
-		return nil
-	}
-	q, r := effective/pool, effective%pool
-	hi, lo := bits.Mul64(uint64(r), 20_000)
-	lo, carry := bits.Add64(lo, uint64(pool), 0)
-	hi += carry
-	remBp, _ := bits.Div64(hi, lo, 2*uint64(pool))
-	bp := int(uint64(q)*10_000 + remBp)
-	return &bp
 }
 
 // bucketStart is date_trunc('week'|'month', local) as a local date.

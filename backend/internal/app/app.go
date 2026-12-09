@@ -24,6 +24,7 @@ import (
 	"auc/backend/internal/auth"
 	"auc/backend/internal/cdn"
 	"auc/backend/internal/config"
+	"auc/backend/internal/dashboard"
 	"auc/backend/internal/engine"
 	"auc/backend/internal/history"
 	"auc/backend/internal/httpapi"
@@ -393,6 +394,8 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		RouteLimits: routeLimits, Moderators: modHandler,
 		PublicPages: pages, PublicPage: pageHandler, AuctionHidden: pageStore.AuctionHidden,
 		Public: httpapi.NewPublicHistory(&httpapi.PublicResolve{Logger: a.logger, Pages: pages}, &history.PublicQueries{Pool: a.pool}, nil),
+		// Dashboard (m5-design §5): PLAN_DEFAULT until internal/billing/plan is wired here.
+		Dashboard: dashboard.NewHandler(dashboard.Options{Pool: a.pool, Plans: dashboard.DefaultPlan(cfg.PlanDefault), Logger: a.logger}),
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {

@@ -3,7 +3,6 @@ package dto
 import (
 	"time"
 
-	"auc/backend/internal/dashboard"
 	"auc/backend/internal/history"
 )
 
@@ -175,7 +174,7 @@ func NewPublicAuctionSummary(a history.AuctionRow, s PublicSettings, clean func(
 			w.Name = publicText(clean, a.WinnerName)
 		}
 		if s.ShowHistoryTotals && a.WinnerEffective != nil && a.WinnerPool != nil {
-			w.ChanceBp = dashboard.ChanceBp(*a.WinnerEffective, *a.WinnerPool)
+			w.ChanceBp = history.ChanceBp(*a.WinnerEffective, *a.WinnerPool)
 		}
 		out.Winner = w
 	}
@@ -216,7 +215,7 @@ func NewPublicAuctionDetail(a history.AuctionRow, lots []history.LotRowPublic, s
 		if s.ShowHistoryTotals {
 			total := l.Total
 			pl.Total = &total
-			pl.ChanceBp = dashboard.ChanceBp(l.Effective, pool)
+			pl.ChanceBp = history.ChanceBp(l.Effective, pool)
 		}
 		if s.ShowNicknames && len(l.Contributors) > 0 {
 			pl.Contributors = make([]string, len(l.Contributors))
