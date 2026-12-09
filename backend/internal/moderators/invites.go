@@ -218,8 +218,13 @@ func (s *Store) AcceptInvite(ctx context.Context, token, userID string, limit in
 	if !ok || !validID(userID) {
 		return Moderating{}, ErrInviteInvalid
 	}
+	// Only a usable invite gets past here, so an ended own invite is invalid, not own_invite.
+	// The transaction below checks usability again under the lock.
 	var streamerID string
-	err := s.pool.QueryRow(ctx, `SELECT streamer_id::text FROM moderator_invites WHERE token_hash = $1`, hash).Scan(&streamerID)
+	err := s.pool.QueryRow(ctx, `
+		SELECT streamer_id::text FROM moderator_invites
+		 WHERE token_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2`,
+		hash, s.now()).Scan(&streamerID)
 	if db.IsNoRows(err) {
 		return Moderating{}, ErrInviteInvalid
 	}
