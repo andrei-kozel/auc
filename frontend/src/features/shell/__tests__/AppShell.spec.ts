@@ -4,11 +4,14 @@ import { getActivePinia } from 'pinia'
 import { deferred, json, mockApi } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
 import { disposeStores } from '@/__tests__/pinia'
-import { setRealtimeClient } from '@/shared/api/ws'
+import { emitAccess, setRealtimeClient } from '@/shared/api/ws'
 import { useToast } from '@/shared/ui'
 import { createFakeRealtime } from '@/features/auction/__fixtures__/fakeRealtime'
 import { useIntegrationsStore } from '@/features/integrations/store'
 import { twitchItem } from '@/features/integrations/__fixtures__/integrations'
+import { moderating } from '@/features/moderation/__fixtures__/moderating'
+import { useModerationStore } from '@/features/moderation/store'
+import { reloadThrottle } from '@/shared/lib/reloader'
 import AppShell from '../AppShell.vue'
 
 const wrappers: VueWrapper[] = []
@@ -27,8 +30,11 @@ async function mountShell(path = '/history') {
 
 const reauth = () => twitchItem({ status: 'needs_reauth', errorCode: 'token_revoked' })
 const banner = (wrapper: VueWrapper) => wrapper.find('[data-test="reauth-banner"]')
+const modLink = (wrapper: VueWrapper) => wrapper.find('nav a[href="/mod"]')
 const gets = (requests: { method: string; url: string }[]) =>
   requests.filter((r) => r.method === 'GET' && r.url === '/api/v1/integrations').length
+const modGets = (requests: { method: string; url: string }[]) =>
+  requests.filter((r) => r.method === 'GET' && r.url === '/api/v1/moderating').length
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -139,5 +145,85 @@ describe('AppShell refetches the Twitch status on navigation (M3 review M27, opt
     await router.push('/account')
     await flushPromises()
     expect(gets(requests)).toBe(1)
+  })
+})
+
+describe('AppShell /mod navigation link', () => {
+  it('shows a link to /mod when the user moderates at least one streamer', async () => {
+    mockApi({ 'GET /api/v1/moderating': () => json(200, { items: [moderating()] }) })
+    const { wrapper } = await mountShell()
+    const link = modLink(wrapper)
+    expect(link.exists()).toBe(true)
+    expect(link.attributes('aria-label')).toBe('Moderating')
+    expect(link.attributes('title')).toBe('Moderating')
+  })
+
+  it('hides the /mod link when the user moderates nobody or the read fails', async () => {
+    mockApi({ 'GET /api/v1/moderating': () => json(200, { items: [] }) })
+    const empty = await mountShell()
+    expect(modLink(empty.wrapper).exists()).toBe(false)
+
+    disposeStores()
+    mockApi({ 'GET /api/v1/moderating': () => json(503, { code: 'unavailable', message: 'down' }) })
+    const failed = await mountShell()
+    expect(modLink(failed.wrapper).exists()).toBe(false)
+    expect(useToast().toasts).toHaveLength(0)
+  })
+
+  it('updates the /mod link live on access messages', async () => {
+    const throttle = reloadThrottle.ms
+    reloadThrottle.ms = 0
+    try {
+      let items = [moderating()]
+      mockApi({ 'GET /api/v1/moderating': () => json(200, { items }) })
+      const { wrapper } = await mountShell()
+      expect(modLink(wrapper).exists()).toBe(true)
+
+      items = []
+      emitAccess({ streamerId: 'u-alice', role: 'none', permissions: [] })
+      await flushPromises()
+      expect(modLink(wrapper).exists()).toBe(false)
+
+      items = [moderating({ streamerId: 'u-bob', streamerHandle: 'bob' })]
+      emitAccess({ streamerId: 'u-bob', role: 'moderator', permissions: ['placeBids'] })
+      await flushPromises()
+      expect(modLink(wrapper).exists()).toBe(true)
+    } finally {
+      reloadThrottle.ms = throttle
+    }
+  })
+
+  it('refetches the moderating list quietly on navigation', async () => {
+    let items: ReturnType<typeof moderating>[] = []
+    const { requests } = mockApi({ 'GET /api/v1/moderating': () => json(200, { items }) })
+    const { wrapper, router } = await mountShell()
+    expect(modGets(requests)).toBe(1)
+    expect(modLink(wrapper).exists()).toBe(false)
+
+    // Within throttle window: skipped.
+    await router.push('/account')
+    await flushPromises()
+    expect(modGets(requests)).toBe(1)
+
+    // After throttle window: refetches quietly and reveals the link.
+    items = [moderating()]
+    later(2001)
+    await router.push('/settings')
+    await flushPromises()
+    expect(modGets(requests)).toBe(2)
+    expect(useModerationStore().status).toBe('ready')
+    expect(modLink(wrapper).exists()).toBe(true)
+  })
+
+  it('keeps /mod shown and marked active on /mod and /mod/:handle without double-fetching', async () => {
+    const { requests } = mockApi({ 'GET /api/v1/moderating': () => json(200, { items: [] }) })
+    const { wrapper, router } = await mountShell('/mod')
+    expect(modGets(requests)).toBe(0)
+    expect(modLink(wrapper).exists()).toBe(true)
+    expect(modLink(wrapper).attributes('aria-current')).toBe('page')
+
+    await router.push('/mod/alice')
+    await flushPromises()
+    expect(modLink(wrapper).attributes('aria-current')).toBe('page')
   })
 })

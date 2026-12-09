@@ -5,12 +5,13 @@ import { RouterLink, useRouter } from 'vue-router'
 import { AButton, ALogo, useToast } from '@/shared/ui'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useAuthStore } from '@/features/auth/store'
+import AppShell from '@/features/shell/AppShell.vue'
 
 /**
- * Page frame of the moderator pages (M4-08): a slim header instead of the streamer's navigation
- * rail, which links to streamer-only pages and does not fit a 360 px phone. Moderators need not
- * have a handle, so the own board is linked only for streamers. `wide` lets the desktop board
- * use the full width.
+ * Page frame of the moderator pages (M4-08): streamers (users with a handle) keep the main
+ * navigation rail (`AppShell`) so `/mod` and `/mod/:handle` stay part of the app's navigation;
+ * moderators without a handle get a slim header with no streamer-only links. `wide` lets the
+ * desktop board use the full width.
  */
 withDefaults(defineProps<{ wide?: boolean }>(), { wide: false })
 
@@ -35,16 +36,18 @@ async function logout() {
 </script>
 
 <template>
-  <div class="mod-frame">
+  <AppShell v-if="auth.hasHandle" :wide="wide">
+    <div class="mod-frame__content" :class="{ 'mod-frame__content--wide': wide }">
+      <slot />
+    </div>
+  </AppShell>
+  <div v-else class="mod-frame">
     <header class="mod-frame__bar">
       <RouterLink to="/mod" class="mod-frame__home" :aria-label="t('moderating.title')">
         <ALogo :label="t('app.name')" tone="accent" mark-only />
         <span class="mod-frame__brand">{{ t('moderating.title') }}</span>
       </RouterLink>
       <nav class="mod-frame__nav" :aria-label="t('moderating.navLabel')">
-        <RouterLink v-if="auth.hasHandle" to="/" class="mod-frame__link" data-test="mod-own-board">
-          {{ t('moderating.ownBoard') }}
-        </RouterLink>
         <AButton
           variant="ghost"
           icon-start="log-out"
@@ -103,16 +106,7 @@ async function logout() {
   gap: var(--space-1);
 }
 
-.mod-frame__link {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height-md);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-control);
-  color: var(--color-accent-fg);
-  font-weight: var(--font-weight-medium);
-}
-
+.mod-frame__content,
 .mod-frame__main {
   width: 100%;
   max-width: 720px;
@@ -120,6 +114,7 @@ async function logout() {
   margin: 0 auto;
 }
 
+.mod-frame__content--wide,
 .mod-frame__main--wide {
   max-width: none;
 }

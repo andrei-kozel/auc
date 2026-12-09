@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import { AAvatar, AIcon, ALogo, type IconName } from '@/shared/ui'
 import { useAuthStore } from '@/features/auth/store'
 import { useIntegrationsStore } from '@/features/integrations/store'
 import ReauthBanner from '@/features/integrations/components/ReauthBanner.vue'
+import { useModerationStore } from '@/features/moderation/store'
 
 /**
  * Page frame for signed-in pages: the navigation rail from the board design and a main area.
@@ -19,21 +20,53 @@ const name = computed(() => auth.me?.user.displayName ?? '')
 
 // Every page change (a new view mounts its own shell; one view can also change its path)
 // refetches the Twitch status quietly, so a revoked token shows the Reconnect banner on pages
-// that do not hold the socket (M3 review M27, owner decision: option c). Throttled in the store.
+// that do not hold the socket (M3 review M27, owner decision: option c). Also refreshes the
+// moderating list so grants gained or lost show/hide the /mod link. Both are throttled in their
+// stores.
 const route = useRoute()
 const integrations = useIntegrationsStore()
+const moderation = useModerationStore()
+const onModRoute = computed(() => {
+  const path = route?.path ?? ''
+  return path === '/mod' || path.startsWith('/mod/')
+})
+
+onMounted(() => {
+  // /mod views load the list fresh on mount themselves.
+  if (!onModRoute.value) void moderation.ensureLoaded().catch(() => {})
+})
+
 watch(
   () => route?.path,
-  () => integrations.refreshOnNavigation(),
+  () => {
+    integrations.refreshOnNavigation()
+    if (!onModRoute.value) moderation.refreshOnNavigation()
+  },
   { immediate: true },
 )
 
-const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
-  { to: '/', icon: 'gavel', key: 'nav.board', exact: true },
-  { to: '/wheel', icon: 'target', key: 'nav.wheel' },
-  { to: '/history', icon: 'clock', key: 'nav.history' },
-  { to: '/redemptions', icon: 'coins', key: 'nav.redemptions' },
-]
+const top = computed<{ to: string; icon: IconName; key: string; exact?: boolean }[]>(() => {
+  const items: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
+    { to: '/', icon: 'gavel', key: 'nav.board', exact: true },
+    { to: '/wheel', icon: 'target', key: 'nav.wheel' },
+    { to: '/history', icon: 'clock', key: 'nav.history' },
+    { to: '/redemptions', icon: 'coins', key: 'nav.redemptions' },
+  ]
+  if (moderation.moderatesAnyone || onModRoute.value) {
+    items.push({ to: '/mod', icon: 'shield', key: 'nav.moderating' })
+  }
+  return items
+})
+
+function isItemActive(
+  item: { to: string; exact?: boolean },
+  isActive: boolean,
+  isExactActive: boolean,
+): boolean {
+  if (item.exact) return isExactActive
+  const path = route?.path ?? ''
+  return isActive || path === item.to || path.startsWith(`${item.to}/`)
+}
 </script>
 
 <template>
@@ -48,8 +81,8 @@ const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
             <a
               :href="href"
               class="shell__link"
-              :class="{ 'shell__link--active': item.exact ? isExactActive : isActive }"
-              :aria-current="(item.exact ? isExactActive : isActive) ? 'page' : undefined"
+              :class="{ 'shell__link--active': isItemActive(item, isActive, isExactActive) }"
+              :aria-current="isItemActive(item, isActive, isExactActive) ? 'page' : undefined"
               :aria-label="t(item.key)"
               :title="t(item.key)"
               @click="navigate"
@@ -224,7 +257,7 @@ const top: { to: string; icon: IconName; key: string; exact?: boolean }[] = [
   }
 }
 
-/* The rail as a top bar: six destinations must fit 360 px (QA-6). */
+/* The rail as a top bar: up to seven destinations must fit 360 px (QA-6). */
 @media (max-width: 480px) {
   .shell__rail {
     gap: var(--space-2);

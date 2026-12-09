@@ -47,6 +47,7 @@ function stateFor(permissions: PermissionName[], base: AuctionState = sampleStat
 
 async function open(
   options: {
+    me?: Me
     permissions?: PermissionName[]
     item?: Partial<Moderating>
     state?: AuctionState
@@ -68,7 +69,10 @@ async function open(
     },
     ...options.routes,
   })
-  const view = await mountView(ModeratorView, '/mod/alice', { me, props: { handle: 'alice' } })
+  const view = await mountView(ModeratorView, '/mod/alice', {
+    me: options.me ?? me,
+    props: { handle: 'alice' },
+  })
   mounted.push(view.wrapper)
   await flushPromises()
   if (options.snapshot !== false) {
@@ -295,6 +299,14 @@ describe('ModeratorView on a desktop', () => {
     expect(has(wrapper, 'top-end-auction')).toBe(false)
     expect(has(wrapper, 'bid-delete')).toBe(false)
     expect(has(wrapper, 'bid-place')).toBe(true)
+  })
+
+  it('shows the main navigation rail with /mod active for a streamer', async () => {
+    const streamer: Me = { ...me, streamer: { handle: 'bob' } }
+    const { wrapper } = await open({ me: streamer, permissions: presetPermissions.helper })
+    const rail = wrapper.get('nav.shell__rail')
+    expect(rail.get('a[href="/mod"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.findAll('main')).toHaveLength(1)
   })
 })
 

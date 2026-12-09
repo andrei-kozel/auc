@@ -13,6 +13,12 @@ import { leaveStreamer, listModerating } from '@/features/moderators/api'
 
 export type ModerationStatus = 'idle' | 'loading' | 'ready' | 'error'
 
+/**
+ * A navigation refetches the list at most this often. Counted from the end of the last read,
+ * whichever caused it.
+ */
+export const moderationNavigationRefresh = { ms: 2000 }
+
 export const useModerationStore = defineStore('moderation', () => {
   const items = shallowRef<Moderating[]>([])
   const status = ref<ModerationStatus>('idle')
@@ -20,9 +26,18 @@ export const useModerationStore = defineStore('moderation', () => {
   const failure = shallowRef<unknown>(null)
   /** Bumped by reset(): a leave answering for the previous account changes nothing. */
   let epoch = 0
+  /** List requests in flight, and when the last one ended (for `refreshOnNavigation`). */
+  let listInFlight = 0
+  let listEnded = -Infinity
 
   const reloader = createReloader(
-    () => listModerating(),
+    () => {
+      listInFlight += 1
+      return listModerating().finally(() => {
+        listInFlight -= 1
+        listEnded = Date.now()
+      })
+    },
     (result) => {
       items.value = result?.items ?? []
       status.value = 'ready'
@@ -47,6 +62,17 @@ export const useModerationStore = defineStore('moderation', () => {
   async function ensureLoaded(): Promise<void> {
     if (status.value === 'ready') return
     await load()
+  }
+
+  /**
+   * The signed-in shell moved to another page: refetch quietly so grants gained or lost while on
+   * pages without a socket update the navigation rail. Skipped before the first load, while a
+   * read is out, and within `moderationNavigationRefresh.ms` of the last read.
+   */
+  function refreshOnNavigation(): void {
+    if (status.value !== 'ready' || listInFlight > 0) return
+    if (Date.now() - listEnded < moderationNavigationRefresh.ms) return
+    void reloader.load().catch(() => {})
   }
 
   /** The streamer with public handle `handle` (case-insensitive), if the user moderates them. */
@@ -124,6 +150,7 @@ export const useModerationStore = defineStore('moderation', () => {
     moderatesAnyone,
     load,
     ensureLoaded,
+    refreshOnNavigation,
     byHandle,
     leave,
     reset,

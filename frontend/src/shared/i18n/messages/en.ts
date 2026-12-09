@@ -95,6 +95,7 @@ const en = {
     settings: 'Settings',
     account: 'Account: {name}',
     redemptions: 'Redemptions',
+    moderating: 'Moderating',
   },
   auctionTypes: {
     games: 'Games',

@@ -62,8 +62,9 @@ describe('ModeratingListView', () => {
     const carl = wrapper.get('[data-test="mod-item-carl"]')
     expect(carl.text()).toContain('No live auction')
     expect(carl.text()).toContain('Helper')
-    // No handle: no link to an own board.
-    expect(wrapper.find('[data-test="mod-own-board"]').exists()).toBe(false)
+    // No handle: slim header only, no streamer navigation rail.
+    expect(wrapper.find('nav.shell__rail').exists()).toBe(false)
+    expect(wrapper.find('a[href="/"]').exists()).toBe(false)
   })
 
   it('an empty list offers to start one’s own auctions, or the own board for a streamer', async () => {
@@ -74,7 +75,11 @@ describe('ModeratingListView', () => {
 
     const second = await open(streamer, () => json(200, { items: [] }))
     expect(second.wrapper.get('[data-test="mod-list-empty"] a').attributes('href')).toBe('/')
-    expect(second.wrapper.find('[data-test="mod-own-board"]').exists()).toBe(true)
+    // Streamers see the main navigation rail on /mod with the Moderating destination active.
+    const rail = second.wrapper.get('nav.shell__rail')
+    expect(rail.find('a[href="/"]').exists()).toBe(true)
+    expect(rail.get('a[href="/mod"]').attributes('aria-current')).toBe('page')
+    expect(second.wrapper.findAll('main')).toHaveLength(1)
   })
 
   it('a failed load shows an error with a retry', async () => {
