@@ -198,7 +198,7 @@ func (a *actor) onGrantsReloaded() {
 		}
 	}
 	// A reader who lost access is told once, counted as a read refusal, and dropped; the
-	// socket stays open (m4-design §6.2).
+	// socket stays open and forgets the subscription (Ended; m4-design §6.2).
 	var frame []byte
 	for sub := range a.subs {
 		if a.mayRead(sub.userID) {
@@ -209,6 +209,7 @@ func (a *actor) onGrantsReloaded() {
 		}
 		if !sub.cancelled.Swap(true) {
 			sub.s.Enqueue(frame)
+			sub.s.Ended(a.id)
 			a.e.m.forbidden.WithLabelValues(forbiddenRead).Inc()
 		}
 		delete(a.subs, sub)
@@ -1074,6 +1075,7 @@ func (a *actor) subscribe(sub *subscription, afterSeq int64) error {
 	if !ok || !canRead(who) {
 		if !sub.cancelled.Swap(true) {
 			sub.s.Enqueue(errorFrame(a.id, realtime.ErrCodeForbidden, "not allowed"))
+			sub.s.Ended(a.id) // before Subscribe returns: the socket does not keep it
 			a.e.m.forbidden.WithLabelValues(forbiddenRead).Inc()
 		}
 		return nil

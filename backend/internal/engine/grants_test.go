@@ -807,6 +807,12 @@ func assertDropped(t *testing.T, h *harness, e *Engine, id string, modSink, stre
 	if n := len(modSink.all()); n != 2 {
 		t.Fatalf("the dropped subscription got %d frames, want 2", n)
 	}
+	if ids := modSink.endedIDs(); len(ids) != 1 || ids[0] != id {
+		t.Fatalf("Ended calls = %v, want one for %s", ids, id)
+	}
+	if ids := streamerSink.endedIDs(); len(ids) != 0 {
+		t.Fatalf("the streamer's subscription was ended: %v", ids)
+	}
 }
 
 func TestRevokeDropsTheModeratorsSubscription(t *testing.T) {
@@ -849,6 +855,9 @@ func TestSubscribeAdmittedFromStaleCacheIsRefusedByTheActor(t *testing.T) {
 	if len(frames) != 1 || frames[0].Type != realtime.MsgError || frames[0].Code != realtime.ErrCodeForbidden {
 		t.Fatalf("frames = %+v, want one forbidden error", frames)
 	}
+	if ids := s.endedIDs(); len(ids) != 1 || ids[0] != id {
+		t.Fatalf("Ended calls = %v, want one for %s", ids, id)
+	}
 	_ = a.query(context.Background(), func(a *actor) {
 		if _, ok := a.subs[sub]; ok {
 			t.Error("the refused subscription was added")
@@ -857,6 +866,38 @@ func TestSubscribeAdmittedFromStaleCacheIsRefusedByTheActor(t *testing.T) {
 	// One for the subscription the reload dropped, one for the actor's refusal.
 	if n := counterValue(t, e.m.forbidden.WithLabelValues("read")); n != 2 {
 		t.Fatalf("auc_forbidden_total{kind=read} = %v, want 2", n)
+	}
+}
+
+// A read admitted from the engine's cache is checked again by the actor's own grants: here
+// the actor has reloaded (the grant is gone) while the cache, never told, still admits.
+func TestReadAdmittedFromStaleCacheIsRefusedByTheActor(t *testing.T) {
+	h, e, fg, id, mod, _, _ := subscribeBoth(t)
+	ctx := context.Background()
+	a, _, _, err := e.get(ctx, id, h.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fg.remove(h.user, mod)
+	var reloaded bool
+	if err := a.query(ctx, func(a *actor) { reloaded = a.reloadGrants() }); err != nil || !reloaded {
+		t.Fatalf("reload: %v, %v", err, reloaded)
+	}
+	if _, _, who, err := e.get(ctx, id, mod); err != nil || !canRead(who) {
+		t.Fatalf("the cache no longer admits the moderator (%+v, %v): the test proves nothing", who, err)
+	}
+	before := counterValue(t, e.m.forbidden.WithLabelValues("read"))
+	if _, err := e.State(ctx, mod, id); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("state: %v, want ErrForbidden", err)
+	}
+	if _, err := e.Verify(ctx, mod, id); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("verify: %v, want ErrForbidden", err)
+	}
+	if n := counterValue(t, e.m.forbidden.WithLabelValues("read")); n != before+2 {
+		t.Fatalf("auc_forbidden_total{kind=read} = %v, want %v", n, before+2)
+	}
+	if _, err := e.State(ctx, h.user, id); err != nil {
+		t.Fatalf("the streamer's state: %v", err)
 	}
 }
 
@@ -925,6 +966,9 @@ func TestIdleActorAppliesDirtyGrants(t *testing.T) {
 	}
 	if err := a.query(context.Background(), func(*actor) {}); err != nil {
 		t.Fatal(err)
+	}
+	if ids := modSink.endedIDs(); len(ids) != 1 {
+		t.Fatalf("Ended calls = %v, want one", ids)
 	}
 	if a.grantsDirty.Load() {
 		t.Fatal("grantsDirty still set after the idle reload")

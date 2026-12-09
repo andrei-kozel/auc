@@ -157,10 +157,23 @@ func lotByName(st dto.AuctionState, name string) dto.Lot {
 type sink struct {
 	mu     sync.Mutex
 	frames []realtime.ServerMessage
+	ended  []string // auction ids passed to Ended
 	signal chan struct{}
 }
 
 func newSink() *sink { return &sink{signal: make(chan struct{}, 1024)} }
+
+func (s *sink) Ended(auctionID string) {
+	s.mu.Lock()
+	s.ended = append(s.ended, auctionID)
+	s.mu.Unlock()
+}
+
+func (s *sink) endedIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.ended...)
+}
 
 func (s *sink) Enqueue(msg []byte) {
 	var m realtime.ServerMessage

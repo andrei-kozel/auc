@@ -367,15 +367,23 @@ func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow 
 		if err != nil {
 			return e.m.refused(forbiddenRead, err)
 		}
+		refused := false
 		err = a.query(ctx, func(a *actor) {
-			r := reader{who: who, team: func(context.Context) ([]dto.TeamMember, error) {
+			// The caller was admitted by the engine's cache; the actor's grants may be newer
+			// (a reload dropped the reader's subscription already): they decide.
+			w, ok := a.actorFor(userID)
+			if !ok || !allow(w) {
+				refused = true
+				return
+			}
+			r := reader{who: w, team: func(context.Context) ([]dto.TeamMember, error) {
 				return slices.Clone(a.lastTeam), nil // f runs in the actor; its result leaves it
 			}}
-			if w, ok := a.actorFor(userID); ok {
-				r.who = w
-			}
 			f(&a.state, a.view, r)
 		})
+		if err == nil && refused {
+			return e.m.refused(forbiddenRead, ErrForbidden)
+		}
 		if !errors.Is(err, errActorGone) {
 			return err
 		}

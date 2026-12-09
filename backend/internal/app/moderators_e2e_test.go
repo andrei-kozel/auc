@@ -1,13 +1,15 @@
 package app
 
 import (
-	"context"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/coder/websocket"
+
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/realtime"
 )
 
 // TestInviteEndToEnd: a streamer invites, a user without a handle previews and accepts, and
@@ -56,7 +58,6 @@ func TestModeratorPermissionsEndToEnd(t *testing.T) {
 	alice := startApp(t)
 	alice.login("/")
 	wantStatus(t, alice.do("POST", "/api/v1/me/handle", dto.ClaimHandleRequest{Handle: "alice_streams"}, true), http.StatusCreated)
-	aliceID := decode[dto.Me](t, alice.do("GET", "/api/v1/me", nil, false)).User.ID
 	resp := alice.do("POST", "/api/v1/auctions", dto.CreateAuctionRequest{Name: "Friday games", Type: "games"}, true)
 	wantStatus(t, resp, http.StatusCreated)
 	path := "/api/v1/auctions/" + decode[dto.AuctionSummary](t, resp).ID
@@ -89,12 +90,114 @@ func TestModeratorPermissionsEndToEnd(t *testing.T) {
 	if len(list.Items) != 1 {
 		t.Fatalf("moderators = %+v", list.Items)
 	}
-	if _, err := alice.app.moderators.Remove(context.Background(), aliceID, list.Items[0].ID); err != nil {
-		t.Fatal(err)
-	}
-	alice.app.engine.GrantsChanged(aliceID)
+	wantStatus(t, alice.do("DELETE", "/api/v1/moderators/"+list.Items[0].ID, nil, true), http.StatusNoContent)
 	wantForbidden(t, bob.do("POST", cmds, command(auction.CmdLotAdd, 3, auction.AddLot{Name: "Nope"}), true))
 	wantStatus(t, alice.do("POST", cmds, command(auction.CmdLotAdd, 3, auction.AddLot{Name: "Still works", Amount: 1}), true), http.StatusOK)
+}
+
+// inviteModerator has the logged-in streamer alice invite with preset and a new user Bob
+// accept; it returns Bob's client and his moderator row as alice lists it.
+func inviteModerator(t *testing.T, alice *e2e, preset string) (*e2e, dto.Moderator) {
+	t.Helper()
+	resp := alice.do("POST", "/api/v1/moderators/invites", dto.InviteCreate{Preset: preset}, true)
+	wantStatus(t, resp, http.StatusCreated)
+	_, token, ok := strings.Cut(decode[dto.InviteCreated](t, resp).URL, "#t=")
+	if !ok {
+		t.Fatal("invite url has no token")
+	}
+	bob := alice.asNewBrowser()
+	alice.oidc.SetUser("bob-subject", "Bob")
+	bob.login("/")
+	wantStatus(t, bob.do("POST", "/api/v1/invites/accept", dto.InviteToken{Token: token}, true), http.StatusOK)
+	list := decode[dto.ModeratorList](t, alice.do("GET", "/api/v1/moderators", nil, false))
+	if len(list.Items) != 1 || list.Items[0].Status != dto.ModeratorActive {
+		t.Fatalf("moderators = %+v", list.Items)
+	}
+	return bob, list.Items[0]
+}
+
+// TestTeamManagementEndToEnd: a cohost reads the auction over the socket; turned into a
+// helper (no View amounts until step 7) he is told his new access and loses the
+// subscription; removed, he is told he has none and moderates nobody.
+func TestTeamManagementEndToEnd(t *testing.T) {
+	alice := startApp(t)
+	alice.streamer(t, "alice_streams")
+	aliceID := decode[dto.Me](t, alice.do("GET", "/api/v1/me", nil, false)).User.ID
+	resp := alice.do("POST", "/api/v1/auctions", dto.CreateAuctionRequest{Name: "Team night", Type: "games"}, true)
+	wantStatus(t, resp, http.StatusCreated)
+	auctionID := decode[dto.AuctionSummary](t, resp).ID
+	bob, grant := inviteModerator(t, alice, "cohost")
+
+	ws := bob.helloWS(t)
+	sendWS(t, ws, realtime.ClientMessage{Type: realtime.MsgSubscribe, AuctionID: auctionID})
+	snap := readWS(t, ws)
+	if snap.Type != realtime.MsgSnapshot || snap.State == nil || snap.State.Viewer.Role != dto.RoleModerator {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+
+	// To helper: the access message and the subscription's end come from different
+	// goroutines (the handler, the auction's actor), so either may arrive first.
+	resp = alice.do("PUT", "/api/v1/moderators/"+grant.ID, dto.ModeratorUpdate{Version: grant.Version, Preset: "helper"}, true)
+	wantStatus(t, resp, http.StatusOK)
+	var access, ended *realtime.ServerMessage
+	for access == nil || ended == nil {
+		m := readUntil(t, ws, "access or forbidden", func(m realtime.ServerMessage) bool {
+			return m.Type == realtime.MsgAccess || m.Type == realtime.MsgError
+		})
+		switch m.Type {
+		case realtime.MsgAccess:
+			access = &m
+		default:
+			ended = &m
+		}
+	}
+	if access.StreamerID != aliceID || access.Role != realtime.AccessRoleModerator || access.Preset != "helper" || len(access.Permissions) == 0 {
+		t.Fatalf("access = %+v", access)
+	}
+	if ended.AuctionID != auctionID || ended.Code != realtime.ErrCodeForbidden {
+		t.Fatalf("error = %+v, want forbidden for %s", ended, auctionID)
+	}
+
+	wantStatus(t, alice.do("DELETE", "/api/v1/moderators/"+grant.ID, nil, true), http.StatusNoContent)
+	m := readUntil(t, ws, "access", func(m realtime.ServerMessage) bool { return m.Type == realtime.MsgAccess })
+	if m.StreamerID != aliceID || m.Role != realtime.AccessRoleNone || m.Preset != "" || len(m.Permissions) != 0 {
+		t.Fatalf("access after removal = %+v", m)
+	}
+	resp = bob.do("GET", "/api/v1/moderating", nil, false)
+	wantStatus(t, resp, http.StatusOK)
+	if list := decode[dto.ModeratingList](t, resp); len(list.Items) != 0 {
+		t.Fatalf("moderating = %+v", list.Items)
+	}
+}
+
+// TestAuctionAndSettingsReachModerators: an active moderator's sockets get the streamer's
+// auction and settings messages, with streamerId; so do the streamer's own.
+func TestAuctionAndSettingsReachModerators(t *testing.T) {
+	alice := startApp(t)
+	alice.streamer(t, "alice_streams")
+	aliceID := decode[dto.Me](t, alice.do("GET", "/api/v1/me", nil, false)).User.ID
+	bob, _ := inviteModerator(t, alice, "moderator")
+	aliceWS, bobWS := alice.helloWS(t), bob.helloWS(t)
+
+	resp := alice.do("POST", "/api/v1/auctions", dto.CreateAuctionRequest{Name: "Team night", Type: "games"}, true)
+	wantStatus(t, resp, http.StatusCreated)
+	auctionID := decode[dto.AuctionSummary](t, resp).ID
+	for who, ws := range map[string]*websocket.Conn{"alice": aliceWS, "bob": bobWS} {
+		m := readUntil(t, ws, "auction", func(m realtime.ServerMessage) bool { return m.Type == realtime.MsgAuction })
+		if m.AuctionID != auctionID || m.Status != "live" || m.StreamerID != aliceID {
+			t.Fatalf("%s: auction message = %+v", who, m)
+		}
+	}
+
+	st := decode[dto.Settings](t, alice.do("GET", "/api/v1/settings", nil, false))
+	st.Display.HideAmounts = !st.Display.HideAmounts
+	wantStatus(t, alice.do("PUT", "/api/v1/settings", st, true), http.StatusOK)
+	for who, ws := range map[string]*websocket.Conn{"alice": aliceWS, "bob": bobWS} {
+		m := readUntil(t, ws, "settings", func(m realtime.ServerMessage) bool { return m.Type == realtime.MsgSettings })
+		if m.Version != st.Version+1 || m.StreamerID != aliceID {
+			t.Fatalf("%s: settings message = %+v", who, m)
+		}
+	}
 }
 
 // wantForbidden asserts a 403 whose body carries the code forbidden.
