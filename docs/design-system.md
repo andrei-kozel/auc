@@ -184,7 +184,6 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | `AChip` | `type` (lot type), `dotColor`, `pressed`, `removeLabel`, `disabled`, `numeric` | `toggle`, `remove` | Static unless `pressed` is set |
 | `AScore` | `score` **req**, `max` 10, `thresholds` `{review: 4, autoAdd: 7}`, `size` sm·md·lg, `label` | | Bands Reject 1–3 · Review 4–6 · Auto-add 7–10; `scoreBand()` exported |
 | `ACard` | `as`, `variant` raised·flat·outlined, `padding` none·sm·md·lg, `radius` inner·lg·xl | | Slots `header`, default, `footer` |
-| `AKpi` | `label` **req**, `value` **req**, `delta`, `deltaTone`, `accent` | | Stat tile |
 | `AAvatar` | `name` **req**, `src`, `text`, `size` xs 22·sm 28·md 36·lg 56, `tone` accent·soft·info·neutral, `ring`, `decorative` | | Initials fallback when `src` fails; `initials()` exported |
 | `AAvatarGroup` | `items` **req**, `label` **req**, `max`, `size` | | Overlapping stack with "+N" |
 | `ASkeleton` | `shape` text·pill·circle·block, `width`, `height` | | aria-hidden; mark the container `aria-busy` |

@@ -3,15 +3,7 @@ import SettingsFailedNotice from '@/features/settings/components/SettingsFailedN
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import {
-  ABanner,
-  AButton,
-  AEmptyState,
-  AInput,
-  ASkeleton,
-  useFitToViewport,
-  useToast,
-} from '@/shared/ui'
+import { ABanner, AButton, AEmptyState, AInput, ASkeleton, useToast } from '@/shared/ui'
 import { getRealtimeClient } from '@/shared/api/ws'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { CodeAuctionNotFound } from '@/shared/api/contract'
@@ -22,7 +14,6 @@ import { useAuctionStore } from '../store'
 import ConnectionBanner from '../components/ConnectionBanner.vue'
 import NewAuctionDialog from '../components/NewAuctionDialog.vue'
 import BoardTopBar from '../components/BoardTopBar.vue'
-import BoardSummary from '../components/BoardSummary.vue'
 import AddLotForm from '../components/AddLotForm.vue'
 import LotTable from '../components/LotTable.vue'
 import BidQueue from '../components/BidQueue.vue'
@@ -62,15 +53,6 @@ const addLotForm = ref<InstanceType<typeof AddLotForm>>()
 const searchInput = ref<InstanceType<typeof AInput>>()
 const queue = ref<InstanceType<typeof BidQueue>>()
 const timerPanel = ref<InstanceType<typeof TimerPanel>>()
-const side = ref<HTMLElement>()
-const boardEl = ref<HTMLElement>()
-// 20 px: the shell's padding (--space-5) above and below.
-useFitToViewport(side, {
-  stickyTop: 20,
-  bottomGap: 20,
-  minHeight: 360,
-  watchEl: boardEl,
-})
 
 const display = computed(() => settingsStore.settings.display)
 /** Amounts and chances hidden (also while the settings are unknown). */
@@ -226,7 +208,7 @@ watch(
 
 <template>
   <AppShell wide>
-    <div ref="boardEl" class="board">
+    <div class="board" :class="{ 'board--live': store.live }">
       <ConnectionBanner :status="store.connection" @retry="retryConnection" />
       <SettingsFailedNotice />
 
@@ -312,8 +294,6 @@ watch(
             </RouterLink>
           </template>
         </ABanner>
-
-        <BoardSummary :hide-amounts="hideAmounts" />
 
         <template v-if="store.isLive && store.live.limits">
           <ABanner
@@ -401,7 +381,7 @@ watch(
             </p>
           </section>
 
-          <aside ref="side" class="board__side">
+          <aside class="board__side">
             <TimerPanel
               ref="timerPanel"
               :timer="store.live.timer"
@@ -411,6 +391,7 @@ watch(
               :readonly="timerReadonly"
             />
             <BidQueue
+              class="board__queue"
               ref="queue"
               :bids="sortedQueue"
               :sort="display.queueSort"
@@ -476,16 +457,17 @@ watch(
 }
 
 .board__grid {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) clamp(360px, 23vw, 460px);
   gap: var(--space-4);
+  min-height: 0;
 }
 
 .board__lots {
   display: flex;
-  flex: 999 1 620px;
   flex-direction: column;
+  min-height: 0;
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-4) var(--space-4) var(--space-3);
@@ -526,22 +508,45 @@ watch(
 }
 
 .board__side {
-  /* Timer and queue stay in view: no taller than the viewport, sticky while the lots scroll;
-     the queue list scrolls inside its panel (QA round 2). */
-  position: sticky;
-  top: var(--space-5);
   display: flex;
-  flex: 1 1 360px;
   flex-direction: column;
-  max-height: var(--fit-max-height, none);
   gap: var(--space-4);
-  max-width: 100%;
   min-width: 0;
+  min-height: 0;
+}
+
+/* The queue scrolls inside its panel (QA round 2); on a large screen it takes the rest of the
+   column (below). The child selector outranks the panel's own `flex`. */
+.board__side > .board__queue {
+  flex: none;
+  max-height: 80dvh;
+}
+
+@media (max-width: 1099px) {
+  .board__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .board__link {
   align-self: center;
   color: var(--color-accent-fg);
   font-weight: var(--font-weight-medium);
+}
+
+/* On a large screen (1100 × 900 and up) the board is exactly one screen tall: the lot table
+   and the queue scroll inside their cards, so the extra space goes to rows, not empty gaps.
+   Below that height timer, summary and a usable queue do not fit, so the page scrolls and the
+   queue keeps its cap (above). */
+@media (min-width: 1100px) and (min-height: 900px) {
+  .board--live {
+    height: calc(100dvh - 2 * var(--space-5));
+  }
+
+  .board__side > .board__queue {
+    flex: 1 1 0;
+    min-height: 240px;
+    max-height: none;
+  }
 }
 </style>

@@ -21,8 +21,6 @@ describe('auction board', () => {
     const chances = wrapper.findAll('[data-test="lot-chance"]').map((c) => c.text())
     // 6420 / 23000 = 27.91 %
     expect(chances[0]).toBe('27.91%')
-    expect(wrapper.get('[data-test="summary-total"]').text()).toContain('23,000 pts')
-    expect(wrapper.get('[data-test="summary-leader"]').text()).toContain('Elden Ring')
   })
 
   it('filters by name and #number', async () => {
@@ -221,7 +219,6 @@ describe('auction board', () => {
       },
     })
     expect(wrapper.get('[data-test="lot-total"]').classes()).toContain('a-hidden-amount')
-    expect(wrapper.get('[data-test="summary-total"]').text()).toContain('•••••')
   })
 
   it('shows the ended state read-only', async () => {
@@ -287,8 +284,6 @@ describe('auction board', () => {
     const { wrapper } = await mountBoard({ state: limited })
     expect(wrapper.get('[data-test="limit-bids"]').text()).toContain('limit of 9 bids')
     expect(wrapper.get('[data-test="limit-lots"]').text()).toContain('limit of 4 lots')
-    expect(wrapper.get('[data-test="summary-bids"]').text()).toContain('9 of 9')
-    expect(wrapper.get('[data-test="summary-bids"]').text()).toContain('Limit reached')
   })
 
   it('no limit banners below the limits', async () => {

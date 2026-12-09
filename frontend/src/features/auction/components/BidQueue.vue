@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useIntegrationsStore } from '@/features/integrations/store'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ABadge, AButton, AEmptyState, ASelect, useFocusRecovery } from '@/shared/ui'
 import type { Bid } from '@/shared/api/contract'
@@ -56,6 +56,13 @@ async function focusAdd() {
   adding.value = true
   await new Promise((resolve) => setTimeout(resolve))
   form.value?.focus()
+}
+
+/** Closes manual entry and puts focus back on "Add bid", so Enter opens it again. */
+async function closeAdd() {
+  adding.value = false
+  await nextTick()
+  ;(addToggle.value?.$el as HTMLElement | undefined)?.focus()
 }
 
 /** Moves focus to the first queued bid (or the heading when the queue is empty). */
@@ -116,7 +123,7 @@ const twitchConnected = computed(() => integrations.connected)
       >
         {{ t('queue.addToggle') }}
       </AButton>
-      <AddQueueBidForm v-else ref="form" />
+      <AddQueueBidForm v-else ref="form" @done="closeAdd" />
     </template>
 
     <!-- Only this part scrolls: the header, sort and manual entry stay in view. -->

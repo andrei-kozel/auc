@@ -7,7 +7,11 @@ import { useCommand } from '../useCommand'
 import { useFormat } from '@/shared/i18n/format'
 import { checkAmount } from '../amountInput'
 
-/** Manual queue entry (M1-02): nickname, message, amount → `queue.add`. */
+/**
+ * Manual queue entry (M1-02): nickname, message, amount → `queue.add`. `done` asks the queue to
+ * close the form: on Cancel or Escape, and once every sent bid is in and nothing new was typed.
+ */
+const emit = defineEmits<{ done: [] }>()
 const { t } = useI18n()
 const fmt = useFormat()
 const { run, busy } = useCommand()
@@ -17,6 +21,10 @@ const message = ref('')
 const amount = ref('')
 const tried = ref(false)
 const first = ref<InstanceType<typeof AInput>>()
+/** Bids sent and not answered yet (several can be in flight while typing quickly). */
+let inFlight = 0
+
+const empty = () => !nickname.value && !message.value && !amount.value
 
 const amountCheck = computed(() => checkAmount(amount.value, t, { min: 1, num: fmt.num }))
 
@@ -32,13 +40,18 @@ async function submit() {
   amount.value = ''
   tried.value = false
   first.value?.focus()
+  inFlight++
   const result = await run('queue.add', payload)
+  inFlight--
   // Failed: give the text back, unless the user has started typing the next bid.
-  if (!result && !nickname.value && !message.value && !amount.value) {
+  if (!result && empty()) {
     nickname.value = sent.nickname
     message.value = sent.message
     amount.value = sent.amount
+    return
   }
+  // All in and the user is not on to the next one: the form has done its job.
+  if (result && inFlight === 0 && empty()) emit('done')
 }
 
 defineExpose({ focus: () => first.value?.focus() })
@@ -51,6 +64,7 @@ defineExpose({ focus: () => first.value?.focus() })
     novalidate
     data-test="queue-add-form"
     @submit.prevent="submit"
+    @keydown.esc.stop="emit('done')"
   >
     <div class="queue-add__row">
       <div class="queue-add__nick">
@@ -87,6 +101,9 @@ defineExpose({ focus: () => first.value?.focus() })
       <!-- Never disabled while busy: Enter must keep working for quick successive bids. -->
       <AButton type="submit" size="sm" icon-start="plus" data-test="queue-add-submit">
         {{ t('queue.submit') }}
+      </AButton>
+      <AButton variant="ghost" size="sm" data-test="queue-add-cancel" @click="emit('done')">
+        {{ t('queue.cancelAdd') }}
       </AButton>
       <ASpinner v-if="busy" :size="14" :label="t('lots.adding')" />
     </div>

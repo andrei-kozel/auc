@@ -176,7 +176,7 @@ describe('split target deleted elsewhere (BUG-11)', () => {
 })
 
 describe('hide amounts hides standings (BUG-12)', () => {
-  it('masks chances, bars and the leader’s amount and percent', async () => {
+  it('masks chances and bars', async () => {
     const { wrapper } = await mountBoard({ settings: hidden })
     expect(wrapper.findAll('[data-test="lot-chance"]').map((c) => c.text())).toEqual([
       '•••',
@@ -185,17 +185,15 @@ describe('hide amounts hides standings (BUG-12)', () => {
       '•••',
     ])
     expect(wrapper.find('.lot-row__bar').exists()).toBe(false)
-    expect(wrapper.get('[data-test="summary-leader"]').text()).not.toMatch(/\d/)
   })
 })
 
 describe('ended board (BUG-13)', () => {
-  it('no leader card, no live pill, no import or saves; export stays', async () => {
+  it('no live pill, no import or saves; export stays', async () => {
     const { wrapper } = await mountBoard({ state: ended() })
     expect(wrapper.get('[data-test="board-ended"]').text()).toContain(
       'This auction has ended. Winner: Elden Ring with 7,000 pts.',
     )
-    expect(wrapper.find('[data-test="summary-leader"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="connection-pill"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="tools-import"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="tools-saves"]').exists()).toBe(false)

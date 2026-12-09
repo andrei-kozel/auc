@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
-import { lastOf } from '@/__tests__/fetchMock'
+import { json, lastOf } from '@/__tests__/fetchMock'
 import { cleanup, commands, mountBoard, page } from './boardHarness'
 import { draggingBid } from '../dragState'
 import { bid, sampleState } from '../__fixtures__/builders'
@@ -70,6 +70,46 @@ describe('bid queue', () => {
         payload: { nickname: 'viewer_one', message: 'silksong pls', amount: 300 },
       },
     ])
+  })
+
+  it('closes manual entry once the bid is in, and on Cancel or Escape', async () => {
+    const { wrapper } = await mountBoard({ attach: true })
+    const open = async () => {
+      await wrapper.get('[data-test="queue-add-toggle"]').trigger('click')
+      await flushPromises()
+    }
+    await open()
+    await wrapper.get('input[data-test="queue-add-amount"]').setValue('300')
+    await wrapper.get('[data-test="queue-add-form"]').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-test="queue-add-form"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.get('[data-test="queue-add-toggle"]').element)
+
+    await open()
+    await wrapper.get('[data-test="queue-add-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="queue-add-form"]').exists()).toBe(false)
+
+    await open()
+    await wrapper.get('input[data-test="queue-add-nickname"]').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('[data-test="queue-add-form"]').exists()).toBe(false)
+  })
+
+  it('keeps manual entry open when the bid fails', async () => {
+    const { wrapper } = await mountBoard({
+      routes: {
+        'POST /api/v1/auctions/auc-1/commands': () =>
+          json(409, { code: 'limit', message: 'x', limit: 'bids' }),
+      },
+    })
+    await wrapper.get('[data-test="queue-add-toggle"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('input[data-test="queue-add-amount"]').setValue('300')
+    await wrapper.get('[data-test="queue-add-form"]').trigger('submit')
+    await flushPromises()
+    const amount = wrapper.get('input[data-test="queue-add-amount"]')
+    expect((amount.element as HTMLInputElement).value).toBe('300')
   })
 
   it('offers "To {lot}" on an exact name match and places the bid', async () => {
