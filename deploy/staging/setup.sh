@@ -20,7 +20,8 @@
 #   ENCRYPTION_KEY         generated if missing. Keep it: changing it logs everyone out and makes
 #                          stored Twitch tokens unreadable.
 #   TWITCH_EVENTSUB_SECRET generated if missing
-#   LOCATION (germanywestcentral), RG (auc-staging), APP (auc-staging), IMAGE_TAG (main)
+#   LOCATION (germanywestcentral), PG_LOCATION (switzerlandnorth), RG (auc-staging),
+#   APP (auc-staging), IMAGE_TAG (main)
 #   ASSUME_YES=1           skip the confirmation prompt
 set -euo pipefail
 
@@ -43,6 +44,10 @@ remember() {
 : "${AZ_SUBSCRIPTION:?set AZ_SUBSCRIPTION to the subscription id to deploy into}"
 : "${TWITCH_CLIENT_ID:?}" "${TWITCH_CLIENT_SECRET:?}" "${GHCR_PULL_TOKEN:?}"
 LOCATION=${LOCATION:-germanywestcentral}
+# New subscriptions often may not create PostgreSQL in every region (Germany West Central and
+# West Europe refused ours: "location is restricted"). Zurich is the nearest that allowed it.
+# Check a region with: az postgres flexible-server list-skus -l <region> --query '[0].reason'
+PG_LOCATION=${PG_LOCATION:-switzerlandnorth}
 RG=${RG:-auc-staging}
 APP=${APP:-auc-staging}
 ENV_NAME=${ENV_NAME:-auc-staging-env}
@@ -100,9 +105,9 @@ if [ -z "${DATABASE_URL:-}" ]; then
     PG_SERVER="$APP-pg-$(openssl rand -hex 3)" # the name is a global DNS name
     PG_PASSWORD=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | cut -c1-40)
     echo "Creating PostgreSQL server $PG_SERVER (takes several minutes)…"
-    az postgres flexible-server create -g "$RG" -n "$PG_SERVER" -l "$LOCATION" \
+    az postgres flexible-server create -g "$RG" -n "$PG_SERVER" -l "$PG_LOCATION" \
       --tier Burstable --sku-name Standard_B1ms --storage-size 32 --version 17 \
-      --high-availability Disabled --backup-retention 7 \
+      --zonal-resiliency Disabled --backup-retention 7 \
       --admin-user aucadmin --admin-password "$PG_PASSWORD" \
       --public-access 0.0.0.0 --yes -o none --only-show-errors
   else
@@ -110,8 +115,8 @@ if [ -z "${DATABASE_URL:-}" ]; then
     PG_PASSWORD=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | cut -c1-40)
     az postgres flexible-server update -g "$RG" -n "$PG_SERVER" --admin-password "$PG_PASSWORD" -o none
   fi
-  az postgres flexible-server db show -g "$RG" -s "$PG_SERVER" -d auc -o none 2>/dev/null ||
-    az postgres flexible-server db create -g "$RG" -s "$PG_SERVER" -d auc -o none
+  az postgres flexible-server db show -g "$RG" -s "$PG_SERVER" -n auc -o none 2>/dev/null ||
+    az postgres flexible-server db create -g "$RG" -s "$PG_SERVER" -n auc -o none
   PG_HOST=$(az postgres flexible-server show -g "$RG" -n "$PG_SERVER" --query fullyQualifiedDomainName -o tsv)
   DATABASE_URL="postgres://aucadmin:$PG_PASSWORD@$PG_HOST:5432/auc?sslmode=verify-full"
   remember DATABASE_URL "$DATABASE_URL"

@@ -5,10 +5,11 @@
 	admin off
 	auto_https off
 	servers {
-		# The ingress (Envoy) connects from a private address and appends the client to
+		# The ingress (Envoy) connects from the shared address space (seen: 100.100.x.x, inside
+		# 100.64.0.0/10, which private_ranges does not cover) and appends the client to
 		# X-Forwarded-For. Strict mode reads that list from the right, so addresses a client
 		# puts in the header itself are never taken as its IP.
-		trusted_proxies static private_ranges
+		trusted_proxies static private_ranges 100.64.0.0/10
 		trusted_proxies_strict
 		client_ip_headers X-Forwarded-For
 	}
