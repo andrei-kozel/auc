@@ -80,13 +80,9 @@ func TestModeratorPermissionsEndToEnd(t *testing.T) {
 	wantStatus(t, bob.do("POST", "/api/v1/invites/accept", dto.InviteToken{Token: token}, true), http.StatusOK)
 
 	wantStatus(t, bob.do("POST", cmds, command(auction.CmdLotAdd, 1, auction.AddLot{Name: "Hades"}), true), http.StatusOK)
-	resp = bob.do("POST", cmds, command(auction.CmdLotDelete, 2, auction.DeleteLot{LotID: lotID}), true)
-	wantStatus(t, resp, http.StatusForbidden)
-	if body := decode[dto.ErrorBody](t, resp); body.Code != dto.CodeForbidden {
-		t.Fatalf("delete body = %+v", body)
-	}
+	wantForbidden(t, bob.do("POST", cmds, command(auction.CmdLotDelete, 2, auction.DeleteLot{LotID: lotID}), true))
 	// Until step 7 a moderator without view-amounts is refused reads.
-	wantStatus(t, bob.do("GET", path, nil, false), http.StatusForbidden)
+	wantForbidden(t, bob.do("GET", path, nil, false))
 	wantStatus(t, alice.do("POST", cmds, command(auction.CmdLotAdd, 2, auction.AddLot{Name: "Celeste", Amount: 10}), true), http.StatusOK)
 
 	list := decode[dto.ModeratorList](t, alice.do("GET", "/api/v1/moderators", nil, false))
@@ -97,6 +93,15 @@ func TestModeratorPermissionsEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	alice.app.engine.GrantsChanged(aliceID)
-	wantStatus(t, bob.do("POST", cmds, command(auction.CmdLotAdd, 3, auction.AddLot{Name: "Nope"}), true), http.StatusForbidden)
+	wantForbidden(t, bob.do("POST", cmds, command(auction.CmdLotAdd, 3, auction.AddLot{Name: "Nope"}), true))
 	wantStatus(t, alice.do("POST", cmds, command(auction.CmdLotAdd, 3, auction.AddLot{Name: "Still works", Amount: 1}), true), http.StatusOK)
+}
+
+// wantForbidden asserts a 403 whose body carries the code forbidden.
+func wantForbidden(t *testing.T, resp *http.Response) {
+	t.Helper()
+	wantStatus(t, resp, http.StatusForbidden)
+	if body := decode[dto.ErrorBody](t, resp); body.Code != dto.CodeForbidden {
+		t.Fatalf("%s %s: body %+v, want code %q", resp.Request.Method, resp.Request.URL.Path, body, dto.CodeForbidden)
+	}
 }
