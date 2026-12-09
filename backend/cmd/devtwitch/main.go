@@ -12,12 +12,16 @@
 //	go run ./cmd/devtwitch -addr 127.0.0.1:5556
 //
 // Moderators of a channel (for trying the moderator import) are seeded with -moderators
-// "<channel id>=<login>,<login>;<channel id>=<login>", e.g.
+// "<channel id>=<mod>,<mod>;<channel id>=<mod>" where <mod> is "<numeric id>:<login>" or just
+// "<login>" (then the id is derived from the login: 100000000 + FNV-32 mod 900000000, always
+// numeric as the backend requires), e.g.
 //
-//	go run ./cmd/devtwitch -moderators "12345=alice,bob;67890=carol"
+//	go run ./cmd/devtwitch -scopes moderation:read -moderators "12345=900001:alice,bob"
 //
-// each moderator gets the id "mod-<login>" and the display name <login>; the connected channel
-// needs the moderation:read scope (-scopes) for Get Moderators to answer.
+// The display name is the login. Seeded moderators are also known to the fake as users, so QA
+// can log in as one (activation on first login) by POSTing {"loginUser": "<id>"} to the control
+// API (POST /_control/settings) before logging in. The connected channel needs
+// the moderation:read scope (-scopes) for Get Moderators to answer.
 //
 // Then start the backend with the variables it prints (`make dev-login` / `make dev-twitch`).
 package main
@@ -25,14 +29,19 @@ package main
 import (
 	"flag"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"net"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"auc/backend/internal/twitch/twitchtest"
 )
+
+var numericID = regexp.MustCompile(`^[0-9]{1,32}$`)
 
 func isLoopback(host string) bool {
 	if host == "localhost" {
@@ -42,7 +51,16 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// parseModerators reads "<channel id>=<login>,<login>;<channel id>=<login>".
+// derivedModeratorID is a stable numeric id for a login: 100000000 + FNV-32 mod 900000000
+// (clear of the fake's default users 12345 and 67890).
+func derivedModeratorID(login string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(login))
+	return strconv.FormatUint(100000000+uint64(h.Sum32())%900000000, 10)
+}
+
+// parseModerators reads "<channel id>=<mod>,<mod>;<channel id>=<mod>" where <mod> is
+// "<numeric id>:<login>" or "<login>".
 func parseModerators(s string) (map[string][]twitchtest.User, error) {
 	out := map[string][]twitchtest.User{}
 	for _, part := range strings.Split(s, ";") {
@@ -54,10 +72,21 @@ func parseModerators(s string) (map[string][]twitchtest.User, error) {
 		if !ok || channel == "" {
 			return nil, fmt.Errorf("%q: want <channel id>=<login>,<login>", part)
 		}
-		for _, l := range strings.Split(logins, ",") {
-			if l = strings.TrimSpace(l); l != "" {
-				out[channel] = append(out[channel], twitchtest.User{ID: "mod-" + strings.ToLower(l), Login: strings.ToLower(l), DisplayName: l})
+		for _, m := range strings.Split(logins, ",") {
+			if m = strings.TrimSpace(m); m == "" {
+				continue
 			}
+			id, login, hasID := strings.Cut(m, ":")
+			if !hasID {
+				id, login = "", id
+			}
+			if login == "" || hasID && !numericID.MatchString(id) {
+				return nil, fmt.Errorf("%q: want <numeric id>:<login> or <login>", m)
+			}
+			if id == "" {
+				id = derivedModeratorID(strings.ToLower(login))
+			}
+			out[channel] = append(out[channel], twitchtest.User{ID: id, Login: strings.ToLower(login), DisplayName: login})
 		}
 	}
 	return out, nil
@@ -73,7 +102,7 @@ func main() {
 	channel := flag.String("channel", "", "Twitch user id authorised on connect (default: the login account; "+twitchtest.OtherUserID+" is a second channel)")
 	affiliate := flag.Bool("affiliate", true, "whether the connected channel is Affiliate/Partner")
 	scopes := flag.String("scopes", "", "comma-separated scopes to grant on connect (default: what is asked)")
-	moderators := flag.String("moderators", "", `moderators per channel: "<channel id>=<login>,<login>;<channel id>=<login>" (ids are "mod-<login>")`)
+	moderators := flag.String("moderators", "", `moderators per channel: "<channel id>=<mod>,<mod>;<channel id>=<mod>", <mod> = "<numeric id>:<login>" or "<login>" (id derived from the login)`)
 	backend := flag.String("backend", "http://localhost:8080", "backend base URL, for the printed EventSub callback")
 	allowRemote := flag.Bool("allow-remote", false, "listen on a non-loopback address (the fake has no authentication)")
 	flag.Parse()
@@ -107,6 +136,9 @@ func main() {
 		log.Fatalf("devtwitch: -moderators: %v", err)
 	}
 	for channel, list := range mods {
+		for _, m := range list {
+			f.AddUser(m) // known as users, so QA can log in as them
+		}
 		f.SetModerators(channel, list)
 	}
 

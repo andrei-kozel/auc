@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sync"
 	"testing"
 
 	"auc/backend/internal/twitch"
@@ -71,6 +72,42 @@ func TestGetModerators(t *testing.T) {
 		}
 		if n != 3 {
 			t.Fatalf("calls = %d, want 3", n)
+		}
+	})
+
+	t.Run("sends Client-Id and the bearer token", func(t *testing.T) {
+		f := twitchtest.New(t, twitchtest.Options{})
+		var mu sync.Mutex
+		var hdr http.Header
+		proxy := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == path {
+				mu.Lock()
+				hdr = r.Header.Clone()
+				mu.Unlock()
+			}
+			f.Handler().ServeHTTP(w, r)
+		}))
+		c := twitch.New(twitch.Config{ClientID: f.ClientID, ClientSecret: f.ClientSecret, Issuer: f.Issuer(), APIURL: proxy + "/helix"})
+		tok, err := c.ExchangeCode(ctx, authorize(t, f, twitch.ScopeModerationRead), redirectURI, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := c.WithToken(tok.AccessToken, me).GetModerators(ctx, 1000); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if hdr.Get("Client-Id") != f.ClientID || hdr.Get("Authorization") != "Bearer "+tok.AccessToken {
+			t.Fatalf("headers = %v", hdr)
+		}
+	})
+
+	t.Run("max below 1", func(t *testing.T) {
+		f := twitchtest.New(t, twitchtest.Options{})
+		f.SetModerators(me, fakeMods(3))
+		mods, trunc, err := modUser(t, f, me, twitch.ScopeModerationRead).GetModerators(ctx, -1)
+		if err != nil || trunc || len(mods) != 0 || f.CountCalls(http.MethodGet, path) != 0 {
+			t.Fatalf("= %v, %v, %v", mods, trunc, err)
 		}
 	})
 
