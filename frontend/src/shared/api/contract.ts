@@ -176,6 +176,8 @@ export const MaxSavedLotAmount = MaxBidsPerAuction * MaxBidAmount
 export const MaxTimerMs = 86_400_000
 export const MaxSplitParts = 20
 export const MaxMergeSources = 50
+/** Events one undo may take back, the action and its dependents together (m4-design §4.3). */
+export const MaxUndoTargets = 50
 export const MaxSaveNameLength = 100
 export const MaxCustomTypes = 20
 export const BuiltinAuctionTypes = [

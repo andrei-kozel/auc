@@ -381,6 +381,33 @@ client flow: send `undo{seqs}` → `dependents{seqs}` → show them → send the
 `dependents` answer (someone acted meanwhile) re-opens the dialog with the new list; after two
 rounds the dialog suggests rollback.
 
+As built (PR 9):
+- `footprint` lives in `footprint.go`; the aspect kinds are unexported `EntityKind` constants,
+  so tygo does not export them. Events not in the table (bid events, `BidQueued`,
+  `TimerChanged`, auction meta, facts) use `Touches()`, which already says exactly that. A
+  merge writes every aspect of its target too, as the table says, so a rename of the target
+  followed by a merge into it makes the merge a dependent of the rename.
+- `MaxUndoTargets` is the existing constant that already capped `undo{seqs}` (`model.go`).
+  `too_many_dependents` is checked after the dependents themselves are checked (invertible,
+  permission): a refund among them is `not_invertible` and someone else's action without
+  *Undo others* is `forbidden` whatever the count, so rollback is offered only for an undo
+  that is merely too big. 50 events pass, 51 are refused.
+- The `rolled_back` check is left as a comment at its place in `DecideUndo` (after "part of an
+  undo", before "not invertible"); PR 10 adds it with `RolledBack`.
+- `CommandTargets` also leaves out events that are not `Undoable`. Otherwise "undo this
+  action" on an integration's auto-placement (`BidQueued` paid + `BidMoved`, or + `LotAdded`)
+  would always be `not_invertible` because of the paid arrival; now it sends the placement
+  (and the auto-created lot) back, and the bid returns to the queue (§10.3 M4-05).
+- Log UI: *Undo* sits on a command group's header when the auction is live, the group has
+  targets (`undoTargets` in `log/undo.ts`: `undoable`, not undone or rolled back, no
+  auto-extend), and every target's actor is the viewer or the viewer has *Undo others* (the
+  original command's permission is left to the server). The dialog lists every dependent
+  found so far (not only the newest answer's), described by the log's helpers; entries not
+  in the loaded list are fetched unfiltered from `before = max + 1` back, at most 25 pages.
+  The rollback hint appears from the third `dependents` answer on. `too_many_dependents` and
+  `rolled_back` show a message in the same dialog (text only until PR 11); other refusals are
+  toasts.
+
 ### 4.4 Undo of a `RolledBack`
 
 `Invert(RolledBack)` → internal `unrollback{p}` → `RollbackReverted` (undo-only, same payload,

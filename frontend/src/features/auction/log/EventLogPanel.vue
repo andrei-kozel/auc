@@ -3,7 +3,8 @@
  * The auction's event log (M4-04, m4-design §8): newest first, grouped by command, filtered by
  * person and category, older pages on scroll, and refreshed while open when the auction moves
  * on. Undone entries are greyed with the undo that took them back. Amounts follow the viewer's
- * audience and the streamer's Hide amounts.
+ * audience and the streamer's Hide amounts. An action the viewer may undo offers Undo (M4-05),
+ * which asks before taking later changes back too (UndoDialog).
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -12,10 +13,15 @@ import { useFormat } from '@/shared/i18n/format'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { RoleStreamer } from '@/shared/api/contract'
 import { useSettingsStore } from '@/features/settings/store'
+import { useAuthStore } from '@/features/auth/store'
 import { useAuctionStore } from '../store'
 import { useCapabilities } from '../useCapabilities'
 import { actorName, describeEntry, groupEntries, type DescribeContext } from './describe'
+import type { LogEntry } from '@/shared/api/generated/dto'
 import { useEventLog } from './useEventLog'
+import { useLogUndo } from './useLogUndo'
+import { mayUndo, undoTargets } from './undo'
+import UndoDialog from './UndoDialog.vue'
 
 const open = defineModel<boolean>('open', { default: false })
 
@@ -24,9 +30,11 @@ const fmt = useFormat()
 const store = useAuctionStore()
 const settings = useSettingsStore()
 const caps = useCapabilities()
+const auth = useAuthStore()
 
 const auctionId = computed(() => store.live?.meta.id)
 const log = useEventLog(auctionId)
+const undo = useLogUndo(auctionId, () => log.items.value)
 
 /** The categories of the filter, in the order shown (rollback arrives with M4-06). */
 const categoryNames = [
@@ -69,11 +77,23 @@ const ctx = computed<DescribeContext>(() => ({
   displayHidden: settings.effectiveHideAmounts,
 }))
 
+/** The seqs Undo sends for a group, or none when the viewer cannot undo it here. */
+function undoableSeqs(entries: LogEntry[]): number[] {
+  if (!store.isLive) return []
+  const targets = undoTargets(entries)
+  const userId = auth.me?.user?.id
+  const allowed = entries
+    .filter((e) => targets.includes(e.seq))
+    .every((e) => mayUndo(e.actor, store.viewer, userId))
+  return allowed ? targets : []
+}
+
 const groups = computed(() =>
   groupEntries(log.items.value).map((g) => {
     const first = g.entries[g.entries.length - 1]! // the command's first event (oldest)
     return {
       key: g.cmdSeq,
+      undo: undoableSeqs(g.entries),
       actor: actorName(first.actor, ctx.value),
       at: first.at,
       seq: first.seq,
@@ -84,6 +104,13 @@ const groups = computed(() =>
     }
   }),
 )
+
+/** The log's context with the names of dependents fetched for the undo dialog. */
+const undoCtx = computed<DescribeContext>(() => ({
+  ...ctx.value,
+  people: { ...undo.people.value, ...ctx.value.people },
+  lots: { ...undo.lots.value, ...ctx.value.lots },
+}))
 
 const filtered = computed(() => log.actor.value !== '' || log.categories.value.length > 0)
 
@@ -173,6 +200,18 @@ onBeforeUnmount(() => {
             <span class="log__actor">{{ g.actor }}</span>
             <time class="log__time a-num" :datetime="g.at">{{ fmt.time(g.at) }}</time>
             <span class="log__seq a-num">#{{ g.seq }}</span>
+            <AButton
+              v-if="g.undo.length"
+              variant="ghost"
+              size="sm"
+              icon-start="undo"
+              :aria-label="t('log.undo.actionLabel', { seq: g.seq })"
+              :disabled="undo.busy.value"
+              :data-test="`log-undo-${g.key}`"
+              @click="undo.start(g.undo)"
+            >
+              {{ t('log.undo.action') }}
+            </AButton>
           </div>
           <div
             v-for="{ entry, lines } in g.entries"
@@ -209,6 +248,16 @@ onBeforeUnmount(() => {
       </div>
     </div>
   </AModal>
+  <UndoDialog
+    v-model:open="undo.open.value"
+    :ask="undo.ask.value"
+    :entries="undo.dependentEntries.value"
+    :ctx="undoCtx"
+    :busy="undo.busy.value"
+    :loading="undo.loadingEntries.value"
+    @confirm="undo.confirm()"
+    @close="undo.close()"
+  />
 </template>
 
 <style scoped>

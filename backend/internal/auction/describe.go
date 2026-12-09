@@ -170,11 +170,17 @@ func Undoable(e Event) bool {
 
 // CommandTargets returns the seqs "undo this action" sends for the events of one command:
 // all of them except an auto-extend TimerChanged{extend} (PD-24), which the undo of the bid
-// that caused it leaves alone.
+// that caused it leaves alone, and except events that are not Undoable. The latter is a paid
+// bid's arrival in the integration's command that also auto-placed it: undoing that action
+// sends the bid back to the queue (m4-design §4.3 "As built (PR 9)"). Nothing is left when no
+// event of the command can be undone.
 func CommandTargets(events []Event) []int64 {
 	out := make([]int64, 0, len(events))
 	for _, e := range events {
 		if p, ok := e.Payload.(TimerChanged); ok && p.Reason == TimerReasonExtend {
+			continue
+		}
+		if !Undoable(e) {
 			continue
 		}
 		out = append(out, e.Seq)

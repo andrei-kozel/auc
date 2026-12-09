@@ -1,6 +1,6 @@
 /** The event log over HTTP (M4-04, m4-design §7.1). */
 import { api } from '@/shared/api/http'
-import type { EventLog } from '@/shared/api/generated/dto'
+import type { EventLog, LogEntry, LogLot } from '@/shared/api/generated/dto'
 
 /** One page request: `before` pages back from `nextBefore`; no categories means all. */
 export interface LogQuery {
@@ -21,4 +21,39 @@ export function fetchLog(auctionId: string, query: LogQuery = {}): Promise<Event
   return api.get<EventLog>(
     `/api/v1/auctions/${encodeURIComponent(auctionId)}/events${qs ? `?${qs}` : ''}`,
   )
+}
+
+/** Log entries found by seq, with the names they need. */
+export interface FoundEntries {
+  entries: LogEntry[]
+  people: Record<string, string>
+  lots: Record<string, LogLot>
+}
+
+/** Pages searched at most by `fetchEntries` (the undo tail is ~1,000 events: 20 pages). */
+const maxSearchPages = 25
+
+/**
+ * Finds the entries `seqs` in the unfiltered log, newest first from just above the newest of
+ * them (M4-05: the dependents of an undo, which a filtered or partly loaded list may not hold).
+ * Seqs it cannot find are left out.
+ */
+export async function fetchEntries(auctionId: string, seqs: number[]): Promise<FoundEntries> {
+  const want = new Set(seqs)
+  const out: FoundEntries = { entries: [], people: {}, lots: {} }
+  if (want.size === 0) return out
+  const oldest = Math.min(...want)
+  let before: number | undefined = Math.max(...want) + 1
+  for (let i = 0; i < maxSearchPages && before !== undefined && want.size > 0; i++) {
+    const page = await fetchLog(auctionId, { before, limit: 50 })
+    Object.assign(out.people, page.people)
+    Object.assign(out.lots, page.lots)
+    for (const it of page.items) {
+      if (want.delete(it.seq)) out.entries.push(it)
+    }
+    const last = page.items[page.items.length - 1]?.seq
+    if (last === undefined || last <= oldest) break
+    before = page.nextBefore
+  }
+  return out
 }

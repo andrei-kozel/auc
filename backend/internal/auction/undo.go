@@ -1,6 +1,9 @@
 package auction
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
 
 // Invert returns the commands that reverse e. Events that cannot be reversed return
 // CodeNotInvertible: final events (AuctionEnded) block undo across them, system facts
@@ -69,8 +72,8 @@ func Invert(e Event) ([]Command, error) {
 }
 
 // Dependents returns the events in log that must be undone together with targets: later
-// events, not yet undone, whose touched entities overlap the targets' (transitively).
-// log must be gap-free in seq order and contain every target and everything after the
+// events, not yet undone, whose footprint overlaps the targets' (transitively; m4-design
+// §4.3). log must be gap-free in seq order and contain every target and everything after the
 // first one; a log with a gap, a seq out of order or an event without payload is an error
 // (M0 review L18).
 func Dependents(log []Event, targets []int64) ([]int64, error) {
@@ -80,27 +83,33 @@ func Dependents(log []Event, targets []int64) ([]int64, error) {
 	return dependents(log, targets), nil
 }
 
+// dependents scans the log from the earliest target in seq order. Undone events, undo
+// markers, inverse events (Causation != 0) and facts are skipped. An event that is not a
+// target is a dependent iff its footprint meets W, the union of the targets' footprints and
+// those of the dependents found so far; W grows as it goes, so a dependent of a dependent is
+// one too (m4-design §4.3).
 func dependents(log []Event, targets []int64) []int64 {
 	if len(targets) == 0 {
 		return nil
 	}
 	undone := undoneSeqs(log)
 	first := slices.Min(targets)
-	touched := map[EntityRef]bool{}
+	written := map[EntityRef]bool{}
 	var deps []int64
 	for _, e := range log {
 		if e.Seq < first || undone[e.Seq] || e.Type == EventUndoApplied || e.Causation != 0 || isFact(e.Type) {
 			continue
 		}
+		fp := footprint(e)
 		isTarget := slices.Contains(targets, e.Seq)
-		if !isTarget && !overlaps(e.Touches(), touched) {
+		if !isTarget && !overlaps(fp, written) {
 			continue
 		}
 		if !isTarget {
 			deps = append(deps, e.Seq)
 		}
-		for _, r := range e.Touches() {
-			touched[r] = true
+		for _, r := range fp {
+			written[r] = true
 		}
 	}
 	return deps
@@ -147,6 +156,10 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 		case e.Causation != 0:
 			return nil, errorf(CodeNotInvertible, "event %d is part of an undo", seq)
 		}
+		// M4 PR 10 (m4-design §4.3, §4.4): the rolled_back refusal goes here, after "part of
+		// an undo" and before "not invertible": a target inside the range (toSeq, fromSeq] of
+		// a RolledBack that is not itself undone → CodeRolledBack with Error.Seq = that
+		// RolledBack's seq.
 		if _, err := Invert(e); err != nil {
 			return nil, err
 		}
@@ -176,13 +189,24 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 		}
 	}
 	// The dependents are checked like targets before the client is asked to confirm them:
-	// confirming would only meet the same refusal.
+	// confirming would only meet the same refusal. A PaidBidsRemoved among them makes the undo
+	// not_invertible: a refunded or removed paid bid never comes back (m4-design §4.3).
 	for _, d := range missing {
 		if _, err := Invert(bySeq[d]); err != nil {
 			return nil, err
 		}
 		if err := canUndoSeq(d); err != nil {
 			return nil, err
+		}
+	}
+	// Checked after the dependents themselves: a refused dependent (a refund among them,
+	// another person's action) is refused whatever the count, and rollback is offered only
+	// for an undo that is merely too big.
+	if n := len(targets) + len(missing); n > MaxUndoTargets {
+		return nil, &Error{
+			Code: CodeTooManyDependents, Seq: targets[0],
+			Msg: fmt.Sprintf("undoing event %d takes %d events back, more than %d; roll back to before it instead",
+				targets[0], n, MaxUndoTargets),
 		}
 	}
 	if len(missing) > 0 {

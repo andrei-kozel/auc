@@ -57,7 +57,7 @@ const (
 
 	MaxSplitParts   = 20
 	MaxMergeSources = 50
-	MaxUndoTargets  = 50
+	MaxUndoTargets  = 50 // seqs of one undo, and targets + dependents together (m4-design §4.3)
 
 	MaxLinksPerLot = 10
 	MaxLinkURLLen  = 2048
