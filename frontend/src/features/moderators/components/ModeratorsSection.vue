@@ -196,7 +196,7 @@ async function revoke() {
           t('moderators.import.button')
         }}</AButton>
         <p class="moderators__note a-text-small" data-test="import-note">
-          {{ t('moderators.import.note') }}
+          {{ t('moderators.import.note', { preset: t('moderators.presets.helper') }) }}
         </p>
       </div>
     </template>

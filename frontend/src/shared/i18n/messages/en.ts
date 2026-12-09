@@ -1242,13 +1242,14 @@ const en = {
     invite: 'Invite moderator',
     import: {
       button: 'Import from Twitch',
-      note: 'Imported moderators start as Helper. You can change that afterwards.',
+      note: 'Imported moderators start as {preset}. You can change that afterwards.',
       added: '{n} added',
       pending: '{n} will join when they first log in',
       skipped: '{n} already on your team',
+      limited: '{n} couldn’t be added: your moderator limit is reached.',
       none: 'No new moderators to import.',
       truncated: 'Only the first 1,000 were imported.',
-      gone: '{n} is no longer a moderator on Twitch; they were kept. | {n} are no longer moderators on Twitch; they were kept.',
+      gone: '{n} is no longer a moderator on Twitch and was kept. | {n} are no longer moderators on Twitch and were kept.',
       errors: {
         cancelled: 'Import cancelled. Nothing was changed.',
         wrong_account: 'Log in to Twitch with your channel’s account and try again.',

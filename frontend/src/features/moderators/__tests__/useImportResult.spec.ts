@@ -65,8 +65,45 @@ describe('Twitch moderator import result', () => {
     mockApi({})
     await visit('/settings?imported=1&pending=0&skipped=0&truncated=1&gone=2')
     expect(last()?.message).toBe(
-      '1 added. Only the first 1,000 were imported. 2 are no longer moderators on Twitch; they were kept.',
+      '1 added. Only the first 1,000 were imported. 2 are no longer moderators on Twitch and were kept.',
     )
+  })
+
+  it('only skipped is neutral', async () => {
+    mockApi({})
+    await visit('/settings?imported=0&pending=0&skipped=3')
+    expect(last()).toMatchObject({ message: '3 already on your team.', tone: 'neutral' })
+  })
+
+  it('names the people the limit blocked apart from pending', async () => {
+    mockApi({})
+    await visit('/settings?imported=1&pending=2&skipped=0&limited=3')
+    expect(last()).toMatchObject({
+      message:
+        '1 added, 2 will join when they first log in. 3 couldn’t be added: your moderator limit is reached.',
+      tone: 'success',
+    })
+  })
+
+  it('only limited is one neutral sentence', async () => {
+    mockApi({})
+    const { router } = await visit('/settings?imported=0&pending=0&skipped=0&limited=1#moderators')
+    expect(last()).toMatchObject({
+      message: '1 couldn’t be added: your moderator limit is reached.',
+      tone: 'neutral',
+    })
+    expect(router.currentRoute.value.fullPath).toBe('/settings#moderators')
+  })
+
+  it.each([
+    [1, 'Не удалось добавить 1 модератора: достигнут лимит модераторов.'],
+    [3, 'Не удалось добавить 3 модераторов: достигнут лимит модераторов.'],
+    [5, 'Не удалось добавить 5 модераторов: достигнут лимит модераторов.'],
+    [21, 'Не удалось добавить 21 модератора: достигнут лимит модераторов.'],
+  ])('ru limited plural for %i', async (n, message) => {
+    mockApi({})
+    await visit(`/settings?imported=0&pending=0&skipped=0&limited=${n}`, 'ru')
+    expect(last()?.message).toBe(message)
   })
 
   it.each([
@@ -119,7 +156,7 @@ describe('Twitch moderator import result', () => {
     mockApi({})
     await visit('/settings?imported=0&pending=0&skipped=0&gone=1')
     expect(last()?.message).toBe(
-      'No new moderators to import. 1 is no longer a moderator on Twitch; they were kept.',
+      'No new moderators to import. 1 is no longer a moderator on Twitch and was kept.',
     )
   })
 

@@ -449,7 +449,10 @@ describe('ModeratorsSection', () => {
       .wrapper
     await flushPromises()
     expect(wrapper.get('[data-test="import-open"]').text()).toBe('Импортировать из Twitch')
-    expect(wrapper.get('[data-test="import-note"]').text()).toContain('Helper')
+    // The note names the preset as the role picker does.
+    expect(wrapper.get('[data-test="import-note"]').text()).toBe(
+      'Импортированные модераторы получают роль «Помощник». Позже её можно изменить.',
+    )
   })
 
   it('shows a retry banner when loading fails', async () => {
