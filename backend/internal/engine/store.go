@@ -626,9 +626,10 @@ func (s *store) commit(ctx context.Context, b commitBatch) error {
 			return err
 		}
 		// A delivered bid's text exists from ingest (auction_id NULL): the commit links it to
-		// the auction, once (m3-design §4.3). Lock each text's participant FOR SHARE (same id
+		// the auction, once (m3-design §4.3). Lock each text's participant FOR KEY SHARE (same id
 		// order as privacy.Eraser's FOR UPDATE) so an in-flight delivery cannot re-insert a
-		// message after erasure deletes it.
+		// message after erasure deletes it, while never conflicting with ingest's ON CONFLICT DO
+		// UPDATE (FOR NO KEY UPDATE) on the same participant row.
 		if len(b.Texts) > 0 {
 			pids := make([]string, 0, len(b.Texts))
 			seen := make(map[string]struct{}, len(b.Texts))
@@ -639,7 +640,7 @@ func (s *store) commit(ctx context.Context, b commitBatch) error {
 				}
 			}
 			rows, err := tx.Query(ctx, `SELECT id::text, erased_at IS NOT NULL
-				FROM participants WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE`, pids)
+				FROM participants WHERE id = ANY($1::uuid[]) ORDER BY id FOR KEY SHARE`, pids)
 			if err != nil {
 				return fmt.Errorf("lock bid text participants: %w", err)
 			}
