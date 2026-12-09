@@ -107,6 +107,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if err := h.o.Store.RequireStreamer(r.Context(), u.ID); err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	grants, invites, err := h.o.Store.List(r.Context(), u.ID)
 	if err != nil {
 		h.fail(w, r, err)
@@ -158,6 +162,10 @@ func (h *Handler) CreateInvite(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) RevokeInvite(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
 	if !ok {
+		return
+	}
+	if err := h.o.Store.RequireStreamer(r.Context(), u.ID); err != nil {
+		h.fail(w, r, err)
 		return
 	}
 	if err := h.o.Store.RevokeInvite(r.Context(), u.ID, r.PathValue("id")); err != nil {

@@ -183,6 +183,8 @@ func TestCreateWithoutHandle(t *testing.T) {
 	f := newHFixture(t)
 	u := f.user("U", "1", "")
 	wantStatus(t, f.do(u, "POST", "/api/v1/moderators/invites", moderatorBody), 403, dto.CodeHandleRequired)
+	wantStatus(t, f.do(u, "GET", "/api/v1/moderators", ""), 403, dto.CodeHandleRequired)
+	wantStatus(t, f.do(u, "DELETE", "/api/v1/moderators/invites/"+u, ""), 403, dto.CodeHandleRequired)
 }
 
 func TestRevokeInviteRoute(t *testing.T) {
