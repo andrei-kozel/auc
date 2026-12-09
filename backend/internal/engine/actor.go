@@ -183,7 +183,7 @@ func (a *actor) onGrantsReloaded() {
 	// A reader who lost access is told once and dropped; the socket stays open (m4-design §6.2).
 	var frame []byte
 	for sub := range a.subs {
-		if who, ok := a.actorFor(sub.userID); ok && canRead(who) {
+		if a.mayRead(sub.userID) {
 			continue
 		}
 		if frame == nil {
@@ -194,6 +194,13 @@ func (a *actor) onGrantsReloaded() {
 		}
 		delete(a.subs, sub)
 	}
+}
+
+// mayRead reports whether userID may read this auction by the actor's grants. An empty user
+// never may (internal callers do not subscribe).
+func (a *actor) mayRead(userID string) bool {
+	who, ok := a.actorFor(userID)
+	return ok && canRead(who)
 }
 
 // actorFor is who userID is on this auction by the actor's grants: the streamer, a moderator
@@ -985,21 +992,38 @@ func (a *actor) resyncSubscribers() {
 
 // subscribe sends the first frame (§6.2) and adds the subscriber; runs between batches.
 // A subscription cancelled before this runs (its Subscribe call timed out) is skipped.
-func (a *actor) subscribe(sub *subscription, afterSeq int64) {
+// The caller was admitted from the engine's cache, which may be older than the actor's
+// grants: they are checked again here, reloading first when a change is pending. A failed
+// reload refuses the subscription (errGrantsStale); a reader who may not read gets the
+// forbidden frame and is not added.
+func (a *actor) subscribe(sub *subscription, afterSeq int64) error {
 	if sub.cancelled.Load() {
-		return
+		return nil
+	}
+	if a.grantsDirty.Load() && !a.reloadGrants() {
+		return errGrantsStale
+	}
+	if !a.mayRead(sub.userID) {
+		if !sub.cancelled.Swap(true) {
+			sub.s.Enqueue(errorFrame(a.id, realtime.ErrCodeForbidden, "not allowed"))
+		}
+		return nil
 	}
 	if afterSeq > 0 {
 		if lives, ok := a.tail.liveFrom(afterSeq, a.state.Seq); ok {
 			sub.s.Enqueue(eventsFrame(a.id, lives))
 			a.subs[sub] = struct{}{}
-			return
+			return nil
 		}
 	}
 	st := a.view.state(&a.state)
 	sub.s.Enqueue(snapshotFrame(a.id, &st))
 	a.subs[sub] = struct{}{}
+	return nil
 }
+
+// errGrantsStale: the actor's grants could not be refreshed, so nobody is admitted.
+var errGrantsStale = errors.New("engine: grants could not be reloaded")
 
 // maybeSnapshot writes a snapshot in the background every SnapshotEvery events (§4.7).
 func (a *actor) maybeSnapshot() {

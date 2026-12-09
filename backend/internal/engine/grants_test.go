@@ -799,6 +799,64 @@ func TestLosingViewAmountsDropsTheSubscription(t *testing.T) {
 	assertDropped(t, h, e, id, modSink, streamerSink)
 }
 
+// A subscription admitted from the engine's stale cache and added after the reload is
+// refused by the actor itself.
+func TestSubscribeAdmittedFromStaleCacheIsRefusedByTheActor(t *testing.T) {
+	h, e, fg, id, mod, _, _ := subscribeBoth(t)
+	fg.remove(h.user, mod)
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	a, _, _, err := e.get(context.Background(), id, h.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSink()
+	sub := &subscription{s: s, userID: mod, audience: audienceFull}
+	var subErr error
+	if err := a.query(context.Background(), func(a *actor) { subErr = a.subscribe(sub, 0) }); err != nil || subErr != nil {
+		t.Fatalf("query %v, subscribe %v", err, subErr)
+	}
+	frames := s.all()
+	if len(frames) != 1 || frames[0].Type != realtime.MsgError || frames[0].Code != realtime.ErrCodeForbidden {
+		t.Fatalf("frames = %+v, want one forbidden error", frames)
+	}
+	_ = a.query(context.Background(), func(a *actor) {
+		if _, ok := a.subs[sub]; ok {
+			t.Error("the refused subscription was added")
+		}
+	})
+}
+
+// A pending grants change is applied before a subscription is admitted; a failed reload
+// refuses it.
+func TestSubscribeWithDirtyGrantsReloadsOrRefuses(t *testing.T) {
+	h, e, fg, id, mod, _, _ := subscribeBoth(t)
+	a, _, _, err := e.get(context.Background(), id, h.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fg.setErr(errors.New("db down"))
+	var subErr error
+	s := newSink()
+	sub := &subscription{s: s, userID: mod, audience: audienceFull}
+	_ = a.query(context.Background(), func(a *actor) {
+		a.grantsDirty.Store(true)
+		subErr = a.subscribe(sub, 0)
+	})
+	if !errors.Is(subErr, errGrantsStale) || len(s.all()) != 0 {
+		t.Fatalf("subscribe = %v, frames %+v; want errGrantsStale and no frames", subErr, s.all())
+	}
+	fg.setErr(nil)
+	fg.remove(h.user, mod)
+	_ = a.query(context.Background(), func(a *actor) { subErr = a.subscribe(sub, 0) })
+	if subErr != nil {
+		t.Fatalf("subscribe after recovery: %v", subErr)
+	}
+	if f := s.all(); len(f) != 1 || f[0].Code != realtime.ErrCodeForbidden {
+		t.Fatalf("frames = %+v, want one forbidden error", f)
+	}
+}
+
 func TestPermissionChangeKeepsReaders(t *testing.T) {
 	h, e, fg, id, mod, modSink, _ := subscribeBoth(t)
 	fg.set(h.user, mod, auction.Presets[auction.PresetCohost]&^auction.PermRollback)
