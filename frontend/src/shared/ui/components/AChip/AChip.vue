@@ -28,7 +28,14 @@ const interactive = computed(() => props.pressed !== undefined)
 </script>
 
 <template>
-  <span class="a-chip" :class="{ 'a-chip--pressed': pressed, 'a-num': numeric }">
+  <span
+    class="a-chip"
+    :class="{
+      'a-chip--pressed': pressed,
+      'a-chip--interactive': interactive || removeLabel,
+      'a-num': numeric,
+    }"
+  >
     <component
       :is="interactive ? 'button' : 'span'"
       class="a-chip__body"
@@ -108,6 +115,27 @@ const interactive = computed(() => props.pressed !== undefined)
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--color-text-2);
+}
+
+/*
+ * Touch screens: filter chips and remove buttons are full-size targets; static chips stay 28 px.
+ * The buttons reach over the chip's border so the whole chip is the target.
+ */
+@media (pointer: coarse) {
+  .a-chip--interactive {
+    height: var(--touch-target-min);
+  }
+
+  .a-chip--interactive .a-chip__body,
+  .a-chip__remove {
+    height: calc(100% + 2 * var(--border-width));
+    margin-block: calc(-1 * var(--border-width));
+  }
+
+  .a-chip__remove {
+    width: var(--touch-target-min);
+    margin-right: calc(-1 * var(--border-width));
+  }
 }
 
 .a-chip__remove:hover {

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
@@ -186,6 +188,16 @@ describe('SplitBidDialog', () => {
     expect(commands(api.requests)[0]?.payload).toMatchObject({
       parts: [{ amount: 40 }, { amount: 60 }],
     })
+  })
+
+  it('wraps each row in a narrow sheet: lot on its own line (M4-08 QA)', () => {
+    // jsdom has no layout or container queries: check the rule (measured at 360 px in Chromium).
+    const source = readFileSync(resolve(__dirname, '../components/SplitBidDialog.vue'), 'utf8')
+    expect(source).toMatch(/\.split \{[^}]*container: split \/ inline-size;/)
+    const narrow = /@container split \(max-width: 479px\) \{([\s\S]*?)\n\}/.exec(source)?.[1] ?? ''
+    expect(narrow).toMatch(/\.split__row \{[^}]*flex-wrap: wrap;/)
+    expect(narrow).toMatch(/\.split__row-lot \{[^}]*flex: 1 1 100%;/)
+    expect(narrow).toMatch(/\.split__row-value \{[^}]*min-width: 0;/)
   })
 
   describe('with amounts hidden (H9)', () => {

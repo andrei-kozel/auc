@@ -84,6 +84,15 @@ function onClick(event: MouseEvent) {
   height: var(--space-10);
 }
 
+/* Touch screens: the small and 40 px sizes grow to a full-size target. */
+@media (pointer: coarse) {
+  .a-icon-button--sm,
+  .a-icon-button--md {
+    width: var(--touch-target-min);
+    height: var(--touch-target-min);
+  }
+}
+
 .a-icon-button--xl {
   width: var(--control-height-lg);
   height: var(--control-height-lg);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onlySheetsOpen } from '../../composables/openModals'
 import AToast from './AToast.vue'
 import { useToast } from './useToast'
 
@@ -54,7 +55,12 @@ function onFocusOut(id: number, event: FocusEvent) {
 </script>
 
 <template>
-  <section class="a-toast-region" :aria-label="label">
+  <section
+    class="a-toast-region"
+    :class="{ 'a-toast-region--sheet-open': onlySheetsOpen }"
+    :aria-label="label"
+    data-test="toast-region"
+  >
     <!-- Two live regions: errors interrupt, everything else waits its turn. -->
     <div role="status" aria-live="polite" class="a-toast-region__list">
       <TransitionGroup name="a-toast">
@@ -108,11 +114,19 @@ function onFocusOut(id: number, event: FocusEvent) {
   pointer-events: none;
 }
 
-/* Phones: toasts at the top, clear of bottom sheets and their confirm buttons. */
+/*
+ * Phones: toasts at the top, clear of bottom sheets and their confirm buttons. A side sheet alone
+ * (the log) fills the screen with its close button top right, so then they go to the bottom.
+ */
 @media (max-width: 767px) {
   .a-toast-region {
     top: var(--layout-gutter);
     bottom: auto;
+  }
+
+  .a-toast-region--sheet-open {
+    top: auto;
+    bottom: var(--layout-gutter);
   }
 }
 

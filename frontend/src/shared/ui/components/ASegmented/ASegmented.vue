@@ -123,6 +123,15 @@ function isTabStop(option: SegmentedOption<T>, index: number) {
   height: 36px;
 }
 
+/* Touch screens: every segment is a full-size target, the short "%" included. */
+@media (pointer: coarse) {
+  .a-segmented__item,
+  .a-segmented--sm .a-segmented__item {
+    height: var(--touch-target-min);
+    min-width: var(--touch-target-min);
+  }
+}
+
 .a-segmented--block .a-segmented__item {
   flex: 1;
 }

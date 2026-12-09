@@ -1038,6 +1038,19 @@ As built (PR 13, 2026-12-09), where this section left the choice open:
   handle redirects to `/mod` when `GET /moderating` lists anyone (route meta `moderatorHome`);
   other streamer routes still ask for a handle.
 
+As built (QA, 2026-12-09), from the browser re-run at 360 px with touch emulation:
+
+- **Touch targets** are a design-system rule: under `(pointer: coarse)` small buttons, icon
+  buttons (32 and 40 px), small fields, segmented controls, filter chips and the toast's action
+  and Dismiss grow to `--touch-target-min` (44 px). A mouse keeps the compact sizes.
+- **Split sheet.** Below 480 px of dialog width (a container query, not the viewport) each row
+  wraps: the lot on a full-width line, amount, share and remove on the next; the rows no longer
+  scroll inside the sheet.
+- **Toasts** stay at the top on phones, except while a side sheet (the log) is the only open
+  layer: it fills the screen with its close button top right, so they go to the bottom. A dialog
+  over it (a bottom sheet) sends them back to the top, off its confirm button.
+- **Team tab** lists the granted permissions without *Review AI*, which gates nothing until M6.
+
 ---
 
 ## 9. Work split and implementation order

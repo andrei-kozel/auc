@@ -88,6 +88,9 @@
   --control-height-sm: 32px;
   --control-height-md: 44px;
   --control-height-lg: 52px;
+  /* Smallest tap target on touch screens (WCAG 2.5.5, m4-design §8): small controls grow to it
+     under `(pointer: coarse)`. */
+  --touch-target-min: 44px;
   --icon-size-xs: 12px;
   --icon-size-sm: 14px;
   --icon-size-md: 16px;

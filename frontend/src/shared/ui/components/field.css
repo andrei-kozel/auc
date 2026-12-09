@@ -55,6 +55,13 @@
   border-radius: var(--radius-sm);
 }
 
+/* Touch screens: small fields are full-size targets (m4-design §8); desktop keeps 32 px. */
+@media (pointer: coarse) {
+  .a-field--sm .a-field__control {
+    min-height: var(--touch-target-min);
+  }
+}
+
 .a-field--invalid .a-field__control {
   border: var(--border-width-strong) solid var(--color-danger);
 }

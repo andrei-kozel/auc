@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
+import { onlySheetsOpen } from '../../../composables/openModals'
 import AModal from '../AModal.vue'
 
 const Host = defineComponent({
@@ -109,14 +110,39 @@ describe('AModal', () => {
     const button = document.querySelector('[data-test="modal-close"]')!
     expect(button.classList).toContain('a-modal__close')
     expect(button.classList).toContain('a-icon-button--md') // 40 px on desktop, as before
-    // jsdom applies no media queries: check the rule itself (the browser check is in QA).
-    const source = readFileSync(resolve(__dirname, '../AModal.vue'), 'utf8')
-    const rule =
-      /@media \(pointer: coarse\) \{\s*\.a-modal__header \.a-modal__close \{([^}]*)\}/.exec(source)
-    expect(rule?.[1]).toMatch(/width: var\(--control-height-md\)/)
-    expect(rule?.[1]).toMatch(/height: var\(--control-height-md\)/)
+    // jsdom applies no media queries: check the rule itself (the browser check is in QA). The
+    // design system grows md icon buttons on touch screens (touchTargets.spec.ts).
+    const source = readFileSync(resolve(__dirname, '../../AIconButton/AIconButton.vue'), 'utf8')
+    const rule = /@media \(pointer: coarse\) \{\s*([^{]*)\{([^}]*)\}/.exec(source)
+    expect(rule?.[1]).toContain('.a-icon-button--md')
+    expect(rule?.[2]).toMatch(/width: var\(--touch-target-min\)/)
+    expect(rule?.[2]).toMatch(/height: var\(--touch-target-min\)/)
     const tokens = readFileSync(resolve(__dirname, '../../../tokens/tokens.css'), 'utf8')
-    expect(tokens).toMatch(/--control-height-md: 44px;/)
+    expect(tokens).toMatch(/--touch-target-min: 44px;/)
     wrapper.unmount()
+  })
+
+  it('reports itself while open, so toasts on phones keep clear of side sheets', async () => {
+    const Sheets = defineComponent({
+      components: { AModal },
+      setup: () => ({ sheet: ref(true), dialog: ref(false) }),
+      template: `
+        <div>
+          <AModal v-model:open="sheet" title="Log" placement="end"><p>x</p></AModal>
+          <AModal v-model:open="dialog" title="Undo"><p>y</p></AModal>
+        </div>`,
+    })
+    const wrapper = mount(Sheets, { attachTo: document.body })
+    await flushPromises()
+    expect(onlySheetsOpen.value).toBe(true)
+    // A centred dialog (a bottom sheet on phones) on top: toasts go back to the top.
+    ;(wrapper.vm as unknown as { dialog: boolean }).dialog = true
+    await flushPromises()
+    expect(onlySheetsOpen.value).toBe(false)
+    ;(wrapper.vm as unknown as { dialog: boolean }).dialog = false
+    await flushPromises()
+    expect(onlySheetsOpen.value).toBe(true)
+    wrapper.unmount()
+    expect(onlySheetsOpen.value).toBe(false)
   })
 })

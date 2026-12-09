@@ -379,13 +379,6 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
 }
 
-/* Touch screens: log actions get full-size targets (m4-design §8, ≥ 44 px). */
-@media (pointer: coarse) {
-  .log__head :deep(.a-button) {
-    min-height: 44px;
-  }
-}
-
 .log__actor {
   font-weight: var(--font-weight-medium);
 }

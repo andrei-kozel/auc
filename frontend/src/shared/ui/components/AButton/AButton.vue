@@ -117,6 +117,14 @@ function onClick(event: MouseEvent) {
   font-size: var(--font-size-sm);
 }
 
+/* Touch screens: small buttons are full-size targets; desktop keeps the compact size. */
+@media (pointer: coarse) {
+  .a-button--sm {
+    height: var(--touch-target-min);
+    min-width: var(--touch-target-min);
+  }
+}
+
 .a-button--lg {
   height: var(--control-height-lg);
   padding: 0 var(--space-6);

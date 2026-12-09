@@ -90,6 +90,18 @@ const emit = defineEmits<{ action: []; dismiss: [] }>()
   padding: 0;
 }
 
+/* Touch screens: the action and Dismiss are full-size targets. */
+@media (pointer: coarse) {
+  .a-toast__action,
+  .a-toast__dismiss {
+    height: var(--touch-target-min);
+  }
+
+  .a-toast__dismiss {
+    width: var(--touch-target-min);
+  }
+}
+
 .a-toast__action:hover,
 .a-toast__dismiss:hover {
   background: color-mix(in srgb, currentColor 14%, transparent);
