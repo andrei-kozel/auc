@@ -1,0 +1,160 @@
+# English words masked on public pages (m5-design §6.2, PD5-13).
+#
+# Seeded from the LDNOOBW "en" list (CC BY 4.0, see NOTICE) and reviewed by hand for M5:
+# multi-word phrases were dropped, and so were words that are not profanity in a game,
+# film or anime title or a nickname (sex, sexy, nude, erotic, hardcore, escort, butt, suck,
+# damn, hentai, negro, "cum" as in "summa cum laude", "dick" as in "Moby Dick", coon,
+# dyke, xxx …). Insults, slurs and compounds missing from the seed were added (dumbass,
+# retard, gook …).
+#
+# Format: one entry per line; "#" starts a comment. "word*" matches a word that starts
+# with "word"; any other entry matches the whole word only. Entries are compared after
+# the same normalisation as the text (homoglyphs, leetspeak, repeated letters).
+# The product owner reviews this list (PD5-13); add every miss and remove every false
+# positive together with a line in testdata/.
+
+# fuck and compounds
+fuck*
+motherfuck*
+mothafuck*
+clusterfuck*
+dumbfuck*
+titfuck*
+assfuck*
+fck
+fcking
+fuk
+fukin*
+fuking
+fucc*
+phuck*
+
+# shit and compounds
+shit*
+bullshit*
+horseshit*
+batshit*
+apeshit*
+dipshit*
+chickenshit*
+
+# ass, arse
+ass
+asses
+asshole*
+asswipe*
+asshat*
+assmunch*
+assclown*
+dumbass*
+jackass*
+smartass*
+fatass*
+arse
+arsehole*
+arsewipe*
+
+# bitch, bastard, cunt, twat, whore, slut
+bitch*
+biatch*
+bastard*
+cunt*
+twat*
+whore*
+slut*
+skank*
+
+# genitals and sex acts, vulgar
+cock
+cocks
+cocksucker*
+cockhead*
+dickhead*
+dickwad*
+dickface*
+pussy
+pussies
+anal
+anilingus
+blowjob*
+handjob*
+rimjob*
+footjob*
+bukkake
+creampie*
+cumshot*
+cumslut*
+cunnilingus
+fellatio
+deepthroat*
+gangbang*
+fingerbang*
+jizz*
+splooge*
+queef*
+dildo*
+schlong*
+boner
+boners
+boob
+boobs
+tit
+tits
+titties
+titty
+porn
+porno
+pornhub
+wank*
+jerkoff*
+jackoff*
+circlejerk*
+bollocks
+tosser*
+piss
+pissed
+pissing
+pisser
+pisshead*
+goatse
+bunghole*
+butthole*
+cornhole*
+douchebag*
+milf*
+
+# slurs
+nigger*
+nigga*
+niggaz
+fag
+fags
+faggot*
+fagget*
+kike*
+spic
+spics
+wetback*
+raghead*
+towelhead*
+beaner*
+gook
+gooks
+paki
+pakis
+darkie*
+jigaboo*
+jiggaboo*
+honkey*
+tranny*
+shemale*
+retard
+retards
+retarded
+
+# violence
+rape
+raped
+rapes
+raping
+rapist*

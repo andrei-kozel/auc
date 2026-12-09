@@ -1,0 +1,206 @@
+# English lines the filter must leave unchanged (m5-design §6.2). One case per line.
+# Every false positive found goes here, with the list fix.
+
+# words that contain a listed word
+class
+Classic WoW
+Class of '09
+Assassin's Creed Valhalla
+Assassin's Creed Mirage
+assassination
+Assam tea
+Assault Rifle
+Assembly
+Asset Flip
+Assist
+Mass Effect
+Bass Pro Shop
+Bassoon
+Passengers
+Grass Simulator
+Glass Onion
+Brass Eye
+Embassy
+Ambassador
+Cassette
+Hassle
+Lasso
+as is
+as soon as possible
+Cocktail Party
+Cockpit Simulator
+Cockney
+Cockroach
+Peacock
+Hancock
+Hitchcock
+Babcock
+Shuttlecock
+Woodcock
+Cocoa
+Coconut
+Dickens Collection
+Dickensian
+Dickinson
+Dickie
+Moby Dick
+Philip K. Dick
+Scunthorpe United
+Sussex
+Essex
+Middlesex
+Shiitake Ramen
+shitake mushrooms
+Shitsuji
+Shitamachi Rocket
+Sherlock Holmes
+Shift Happens
+Shinobi
+Shih Tzu
+The Shining
+Matsushita
+Butterfly
+Button Mash
+Bitcoin
+Cumberland
+Cumulus clouds
+Cucumber
+Circumstances
+Accumulate
+Analysis
+Analyst
+Analytics
+Analog
+Canal
+Banal
+Grape Juice
+Grapefruit
+Rapeseed oil
+Drapes
+Scrape
+Therapist
+Therapy
+Titanfall 2
+Titanic
+Title Fight
+Titmouse
+Competitive
+Petition
+Constitution
+Hitman
+Pussycat
+Puss in Boots
+Spice Girls
+Spicy Ramen
+Hispanic
+Arsenal
+Arsenic
+Sparse
+Raccoon
+Tycoon
+Fagin
+Pakistan
+Retardant
+Wankel engine
+Pianist
+Pissarro
+Scuba
+Sushi
+Hitachi
+Bastardization of the genre
+
+# acronyms that spell clean words
+S.T.A.L.K.E.R. 2
+F.E.A.R.
+S.H.I.E.L.D.
+A.S.A.P.
+N.A.S.A.
+M.A.S.H.
+L.A. Noire
+A B C D E
+G.T.A.
+
+# numbers
+455 points
+5318008
+80085
+Top 100
+1337
+
+# nicknames
+xXx_killer_xXx
+xXx_Sniper_xXx
+xX_Pro_Xx
+Ninja
+Shroud
+Pokimane
+TheGrefg
+Faker
+s1mple
+B1ad3
+NaVi_fan_2007
+
+# titles
+Hollow Knight: Silksong
+The Last of Us Part II
+Red Dead Redemption 2
+Baldur's Gate 3
+Elden Ring
+Disco Elysium
+Hades II
+Stardew Valley
+Factorio
+Dark Souls III
+Sekiro: Shadows Die Twice
+Cyberpunk 2077
+Half-Life 2
+Portal 2
+Doom Eternal
+Fallout: New Vegas
+Mass Effect Legendary Edition
+Grand Theft Auto V
+Minecraft
+Terraria
+Hogwarts Legacy
+Spider-Man 2
+God of War Ragnarök
+Bloodborne
+Death Stranding
+Hell Let Loose
+Hellblade
+Breaking Bad
+Better Call Saul
+The Sopranos
+Succession
+Attack on Titan
+Fullmetal Alchemist: Brotherhood
+Cowboy Bebop
+Neon Genesis Evangelion
+Spirited Away
+Your Name
+One Piece
+Naruto Shippuden
+Jujutsu Kaisen
+Chainsaw Man
+Frieren: Beyond Journey's End
+Spy x Family
+Hunter x Hunter
+The Shawshank Redemption
+Fight Club
+Pulp Fiction
+Inception
+Interstellar
+Dune: Part Two
+Oppenheimer
+Everything Everywhere All at Once
+Parasite
+Whiplash
+Blade Runner 2049
+Mad Max: Fury Road
+The Matrix
+Shrek 2
+Kung Fu Panda
+WALL-E
+Ratatouille
+Let's go!
+GG WP

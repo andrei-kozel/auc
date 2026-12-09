@@ -1,0 +1,59 @@
+# Words that contain a listed word or root but are clean (m5-design §6.2). An allowed word
+# is never masked. Same format and normalisation as en.txt: "word*" = prefix, else whole.
+# Several entries document cases the matcher already passes (whole-word entries, anchored
+# roots); they stay so that a later change of the lists cannot regress them.
+
+# English
+class
+classic*
+assassin*
+assess*
+asset*
+assist*
+cocktail*
+cockpit*
+dickens*
+sussex
+shiitake*
+shitake*
+shitsu*
+shitamachi
+hancock
+scunthorpe
+wankel*
+bastardiz*
+bastardis*
+pissarro
+analys*
+spicy
+therapist*
+grape*
+titan*
+title*
+
+# Russian
+оскорблять
+оскорбление*
+употреблять
+употребление*
+корабля
+рубля
+колебаться
+гребля
+хлеба
+небо
+ребенок
+себе
+мандарин*
+мандат*
+мандолин*
+мандал*
+мандраж*
+бляха*
+бляшк*
+ебург
+страхуй*
+педикюр*
+застрахуй*
+скипидар*
+мандел*

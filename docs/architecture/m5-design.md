@@ -1205,6 +1205,66 @@ must not be released without 15).
 - **C:** 8 → 12 → 13 → 20.
 - **D:** 3 → 4 → 10 → 11 → 16 → 17 → 18 (+ admin part of 20).
 
+### 11.5 As built (M5 PR 2: pure libraries)
+
+Where §2.2, §2.3, §5.2, §6.2 and §3.3 left a choice open:
+
+- **`history.Build`** returns `Rows{Lots []LotRow, Bids []BidRow, Participants []ParticipantRow,
+  ParticipantCount}` (one struct per table, fields as the columns). Lots are in place order, bids
+  by lot place then position, participants by id. Staff participants get a row with
+  `staff = true` (the table has the column); `ParticipantCount` counts the others. `Build` runs
+  `auction.Check` and returns `ErrNotProjectable` (wrapped) for a live auction, a non-empty queue
+  or a broken snapshot; `staff == nil` means nobody is staff. `history.Version = 1` lives in
+  `build.go` (it versions `Build` and `LotKey`). The property test generates random ended
+  snapshots directly (the random command generator is internal to `auction`'s tests); the
+  engine-driven property is the reconciliation test of PR 9.
+- **`history.LotKey`.** A link that does not parse as http(s) with a host is skipped; none left →
+  the name. Shikimori ids take an optional one-letter prefix (`[a-z]?`), any `shikimori.*` host;
+  IMDb ids are lower-cased; `url:` keys keep the path's case (decoded), drop a default port and
+  keep any other. Only the store shapes listed in §2.3 reduce to ids (no `youtube.com/shorts`).
+  Names keep combining marks as letters.
+- **Profanity** (`internal/profanity`). API as §6.2 plus `New(Lists)` for custom lists.
+  - A word is a run of letters, digits, marks, `@`, `$`, invisible format characters and
+    enclosed letters (`ⓕ`). A word with no letter (`455`, `5318008`) is never masked.
+  - Repeated letters: the skeletons are run-length encoded and an entry matches when every run is
+    at least as long as the entry's, so `asss` matches `ass` but `as` does not (plain collapsing
+    would mask "as"). Roots run on the collapsed Cyrillic skeleton.
+  - An entry is compared with the skeleton of its own script: Latin entries with the Latin
+    skeleton, Cyrillic ones with the Cyrillic skeleton. Phonetic Latin spellings of Russian
+    (`blyat`, `pizdec`) are entries of `ru.txt`.
+  - Roots (`ru_roots.txt`): `еб` before a vowel, `л` or `н` (`ебло`, `ебнуть`), never after a bare
+    `с`/`не` (`себе`, `небо`); `бля` only before `д`, `т` or the end (`бляха`, `бляшка` pass);
+    `г[ао]ндон`; `дроч` added. Each root has a required literal that gates the regular
+    expression (cost).
+  - Split letters: up to 3 separator characters between letters; the whole span is masked, the
+    separators too (`f.u.c.k` → `f******`). Masking keeps the first visible character whatever it
+    is (`$hit` → `$***`).
+  - Known limits, for the PO review: a non-word character inside a word (`f*ck`, `b!tch`) and
+    compounds without a listed prefix (`идинахуй`) pass. Left out of the lists because of titles:
+    `dick`, `cum`, `damn`, `hell`, `sex`, `butt`, `suck`, `hentai` (see the list headers).
+  - Benchmark (`BenchmarkClean64`, `BenchmarkCleanLotName`; Ryzen 9 5900X, `-cpu 1`, idle):
+    `Clean` of a 64-rune nickname 1.2–3.4 µs (≤ 5 µs; up to 4.9 µs on a loaded machine), a
+    200-rune lot name 5.7 µs (2,000 lots ≈ 11 ms); no allocation when nothing matches.
+    `golang.org/x/text` becomes a direct dependency.
+- **`dashboard.Reference(snapshots []auction.Auction, staff func(string) bool, f Filter)
+  (Figures, error)`.** `Filter{From, To, Type, Loc, Bucket, LotType}`; figures are untruncated in
+  a fixed order (viewers and lots by id/key, winners newest first) and the reconciliation test
+  sorts them as the endpoint does. It reads the snapshots directly, not `history.Build`, and
+  shares only `TextKey`, `Effective` and `LotKey`. Choices:
+  - Series: only buckets with an auction, named by the local start date (`YYYY-MM-DD`).
+  - Money: a bid with a currency and no original amount adds 0 to its currency.
+  - Channel points: `dashboard.IsChannelPoints` (`twitch`, later `kick`, `vkvideo`).
+  - Popular lots apply `type` too when given (the route sends none). Name and links come from
+    the latest lot by `ended_at DESC, auction_id DESC, number ASC`; the SQL's `array_agg` must
+    order the same way (§3.4 orders by `ended_at` only).
+  - `dashboard.ChanceBp(effective, pool)` is the §2.2 winner chance (half up, nil for pool 0),
+    for the public builders too.
+- **`engine/public.go`** (stubs until PRs 14/15): `PublicLive(ctx, auctionID, PublicRules)
+  (PublicSnapshot, error)` answers `ErrUnavailable`; `ParticipantsErased(ctx, streamerID,
+  participantIDs)` and `Unblock(streamerID)` do nothing; `Block(ctx, streamerID) error` returns
+  nil. `ErrBlocked` is declared now so handlers can map it (403 `blocked`, public 404
+  `streamer_unavailable`).
+
 ---
 
 ## 12. Tests and QA

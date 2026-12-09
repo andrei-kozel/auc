@@ -1,0 +1,216 @@
+# English lines the filter must change (m5-design §6.2). One case per line; "#" comments.
+# The product owner reviews this corpus (PD5-13); add every miss found.
+
+# plain
+fuck
+Fuck
+FUCK
+fUcK
+fuck you
+what the fuck
+Fucking awesome stream
+FuCkInG hell
+fucker
+fucked up
+fuckery
+fuckface
+fuckboy
+motherfucker
+MotherFucker420
+mothafucka
+clusterfuck
+dumbfuck
+phuck
+phuckin
+fck this
+fcking great
+fuk off
+fukin hell
+fucc
+shit
+Shit happens
+holy shit
+bullshit
+BULLSHIT
+sHiT
+shitty game
+shithead
+shitpost
+shitshow
+dipshit
+horseshit
+batshit crazy
+apeshit
+chickenshit
+ass
+kiss my ass
+asses
+asshole
+assholes
+dumbass
+jackass
+smartass
+fatass
+asshat
+asswipe
+arse
+arsehole
+bitch
+Bitch please
+bitches
+bitchy
+bitchass
+biatch
+son of a bitch
+BITCH
+bastard
+bastards
+cunt
+cunty
+twat
+twats
+whore
+whores
+slut
+slutty
+skank
+cock
+cocks
+cocksucker
+dickhead
+dickheads
+dickwad
+pussy
+pussies
+anal
+blowjob
+handjob
+rimjob
+bukkake
+creampie
+cumshot
+jizz
+dildo
+schlong
+boner
+boobs
+tits
+titties
+porn
+porno
+pornhub
+wank
+wanker
+wankers
+wanking
+jerkoff
+circlejerk
+bollocks
+tosser
+piss off
+pissed
+pissing
+douchebag
+milf
+nigger
+nigga
+niggas
+niggaz
+fag
+fags
+faggot
+faggots
+fagget
+kike
+kikes
+spic
+spics
+wetback
+raghead
+towelhead
+beaner
+gook
+gooks
+paki
+pakis
+darkie
+jigaboo
+honkey
+tranny
+shemale
+retard
+retards
+retarded
+rape
+rapes
+rapist
+
+# homoglyphs (Cyrillic letters in English words)
+fuсk
+ѕhіt
+аss
+bіtch
+сunt
+
+# leetspeak
+sh1t
+$hit
+5hit
+@ss
+a55
+a$$hole
+assh0le
+b1tch
+wh0re
+pu$$y
+c0ck
+b00bs
+p0rn
+n1gger
+f4g
+p1ss
+
+# repeated letters
+fuuuuuck
+fuckkkk
+shiiiit
+asss
+sluuut
+cuuunt
+whooore
+fuuuck yeah
+
+# split letters
+f.u.c.k
+f u c k
+F-U-C-K
+f_u_c_k
+f*u*c*k
+f . u . c . k
+s.h.i.t
+s h i t
+b.i.t.c.h
+a.s.s
+c.u.n.t
+f.u.c.k.i.n.g
+s-h-i-t-t-y
+
+# full-width and enclosed letters
+ｆｕｃｋ
+ＳＨＩＴ
+ⓕⓤⓒⓚ
+ⓢⓗⓘⓣ
+
+# nicknames and lot names
+xX_fuckboy_Xx
+FuckThisGame
+Fuck_Off_42
+ShitLord_99
+Ass_Kicker
+Bitch_Lasagna
+shit_happens
+The Fucking Lot
+Lot named fuck
+this is bullshit
+you are a bitch
+tits out
