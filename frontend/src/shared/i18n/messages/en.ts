@@ -1269,6 +1269,11 @@ const en = {
       editSettings: 'Edit settings',
       rollback: 'Roll back the auction',
     },
+    presetDescriptions: {
+      helper: 'Adds and splits bids, works the AI queue. Never sees amounts.',
+      moderator: 'Runs the board and timer. Can’t pick a winner or refund.',
+      cohost: 'Everything except settings. For a trusted second streamer.',
+    },
     presets: {
       helper: 'Helper',
       moderator: 'Moderator',

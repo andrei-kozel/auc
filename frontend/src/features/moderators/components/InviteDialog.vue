@@ -99,6 +99,9 @@ async function copy() {
             block
           />
         </div>
+        <p class="invite-dialog__desc">
+          {{ t(`moderators.presetDescriptions.${preset}`) }}
+        </p>
         <div class="invite-dialog__group">
           <span class="a-text-small invite-dialog__label">{{
             t('moderators.dialog.permissions')
@@ -183,6 +186,10 @@ async function copy() {
 .invite-dialog__link > :first-child {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.invite-dialog__desc {
+  color: var(--color-text-2);
 }
 
 .invite-dialog__error {

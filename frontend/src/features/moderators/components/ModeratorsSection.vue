@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABadge, ABanner, AButton, ASkeleton, useToast } from '@/shared/ui'
+import { AAvatar, ABadge, ABanner, AButton, ASkeleton, useToast } from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
 import { useModeratorsStore } from '../store'
 import InviteDialog from './InviteDialog.vue'
@@ -73,6 +73,7 @@ async function revoke(id: string) {
           class="moderators__row"
           data-test="moderator-row"
         >
+          <AAvatar :name="item.name" size="sm" decorative />
           <span class="moderators__name">{{ item.name }}</span>
           <ABadge size="sm" variant="surface">{{ presetLabel(item.preset) }}</ABadge>
           <span class="moderators__status a-text-small">
