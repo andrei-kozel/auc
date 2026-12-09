@@ -143,9 +143,10 @@ func permissionTable() map[string][]permVariant {
 			ev := h.do(streamer, RenameLot{LotID: id(h, "A"), Name: "z"})
 			return Undo{Seqs: []int64{ev[0].Seq}}
 		}, need: PermEditLots | PermUndoOthers}},
+		// The harness binds the history like the engine (PrepareRollback).
 		CmdRollback: {{cmd: func(h *harness) Command {
-			return BindHistory(Rollback{ToSeq: 1, SeenSeq: h.state.Seq}, RollbackInput{ToSeq: 1, UpToSeq: h.state.Seq})
-		}, need: PermRollback | PermUndoOthers, fails: CodeInvalid}}, // not implemented until M4 PR 10
+			return Rollback{ToSeq: 1, SeenSeq: h.state.Seq}
+		}, need: PermRollback | PermUndoOthers}},
 	}
 }
 
@@ -397,21 +398,6 @@ func TestHistoryHooks(t *testing.T) {
 	}
 	if cmd := BindHistory(AddLot{Name: "x"}, in); cmd != (AddLot{Name: "x"}) {
 		t.Errorf("BindHistory changed another command: %#v", cmd)
-	}
-}
-
-func TestRollbackIsRefusedUntilImplemented(t *testing.T) {
-	h := permBoard(t)
-	cmd := BindHistory(Rollback{ToSeq: 1, SeenSeq: h.state.Seq}, RollbackInput{ToSeq: 1, UpToSeq: h.state.Seq})
-	if _, err := h.try(streamer, cmd); CodeOf(err) != CodeInvalid {
-		t.Fatalf("rollback: err = %v, want invalid (not implemented)", err)
-	}
-	if _, err := PrepareRollback(Auction{}, 1, nil); CodeOf(err) != CodeInvalid {
-		t.Fatalf("PrepareRollback: err = %v, want invalid (not implemented)", err)
-	}
-	h.do(streamer, EndAuction{})
-	if _, err := h.try(streamer, cmd); CodeOf(err) != CodeEnded {
-		t.Fatalf("rollback after the end: err = %v, want ended", err)
 	}
 }
 

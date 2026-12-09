@@ -67,6 +67,8 @@ func Invert(e Event) ([]Command, error) {
 		return []Command{replaceLots{RemoveIDs: ids, Add: p.Removed}}, nil
 	case TimerChanged:
 		return []Command{restoreTimer{To: p.From}}, nil
+	case RolledBack:
+		return []Command{unrollback{Rollback: p}}, nil
 	}
 	return nil, errorf(CodeNotInvertible, "%s cannot be undone", e.Type)
 }
@@ -156,10 +158,9 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 		case e.Causation != 0:
 			return nil, errorf(CodeNotInvertible, "event %d is part of an undo", seq)
 		}
-		// M4 PR 10 (m4-design §4.3, §4.4): the rolled_back refusal goes here, after "part of
-		// an undo" and before "not invertible": a target inside the range (toSeq, fromSeq] of
-		// a RolledBack that is not itself undone → CodeRolledBack with Error.Seq = that
-		// RolledBack's seq.
+		if err := checkNotRolledBack(log, undone, targets, seq); err != nil { // m4-design §4.3, §4.4
+			return nil, err
+		}
 		if _, err := Invert(e); err != nil {
 			return nil, err
 		}

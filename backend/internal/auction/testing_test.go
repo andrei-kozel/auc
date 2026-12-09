@@ -102,6 +102,12 @@ func (h *harness) try(actor Actor, cmd Command) ([]Event, error) {
 		}
 		cmd = BindParticipants(cmd, ids)
 	}
+	// Like the engine: read the history a rollback needs (outside the actor there).
+	if n, ok := HistoryNeeded(cmd); ok {
+		if in, err := PrepareRollback(Auction{}, n, eventsOf(h.log)); err == nil {
+			cmd = BindHistory(cmd, in)
+		}
+	}
 	given := h.state.Clone()
 	d, err := DecideCommand(h.state, cmd, h.ctx(actor))
 	if !reflect.DeepEqual(given, h.state) {

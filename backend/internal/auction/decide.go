@@ -241,6 +241,8 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 		return decideUnmerge(s, c, ctx)
 	case replaceLots:
 		return decideReplaceLotsInverse(s, c, ctx)
+	case unrollback:
+		return decideUnrollback(s, c)
 	}
 	return nil, errorf(CodeInvalid, "unknown command")
 }

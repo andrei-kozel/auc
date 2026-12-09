@@ -132,6 +132,8 @@ type generator struct {
 	// withEnd lets the generator end the auction.
 	withEnd bool
 	paid    int
+	// extra, when set, may return a command first (rollback_property_test.go).
+	extra func() (Actor, Command, bool)
 }
 
 func (g *generator) pickLot() (Lot, bool) {
@@ -211,6 +213,11 @@ func (g *generator) decided() PaidChoice {
 // command returns a random command; it is often invalid in the current state, which the
 // properties must survive as well.
 func (g *generator) command() (Actor, Command) {
+	if g.extra != nil {
+		if a, c, ok := g.extra(); ok {
+			return a, c
+		}
+	}
 	r := g.rng
 	amount := func() int64 { return int64(r.IntN(1000) + 1) }
 	switch r.IntN(34) {
@@ -523,7 +530,7 @@ func checkConfirmOutcome(t *testing.T, before, after Auction, c WheelConfirm, er
 }
 
 // replayEquals checks that replaying the JSON-encoded log from scratch reproduces the state.
-func replayEquals(t *testing.T, h *harness) {
+func replayEquals(t testing.TB, h *harness) {
 	t.Helper()
 	var s Auction
 	for _, e := range h.log {
@@ -557,6 +564,7 @@ func undoNewestSeeds(t *testing.T, mu *sync.Mutex, undone map[EventType]int) {
 		t.Run(fmt.Sprint("seed-", seed), func(t *testing.T) {
 			t.Parallel()
 			g := newGenerator(t, seed)
+			g.extra = g.rollbackNow(20) // RolledBack is undoable too (m4-design §4.4)
 			for step := range 60 {
 				if queued, ok := g.maybeInject(); ok {
 					// Its arrival in the queue cannot be undone either (M1 review H1).

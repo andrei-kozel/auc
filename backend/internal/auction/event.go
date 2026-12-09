@@ -35,6 +35,8 @@ const (
 	EventUndoApplied        EventType = "UndoApplied"
 	EventWheelSpun          EventType = "WheelSpun"
 	EventPaidBidsRemoved    EventType = "PaidBidsRemoved"
+	EventRolledBack         EventType = "RolledBack"       // M4 (m4-design §4.5)
+	EventRollbackReverted   EventType = "RollbackReverted" // undo of a RolledBack (m4-design §4.4)
 )
 
 // IsFinal reports whether events of type t are final: they cannot be undone and block undo
@@ -504,6 +506,8 @@ var payloadCodecs = map[EventType]payloadCodec{
 	EventUndoApplied:        codec[UndoApplied](1),
 	EventWheelSpun:          codec[WheelSpun](1),
 	EventPaidBidsRemoved:    codec[PaidBidsRemoved](1),
+	EventRolledBack:         codec[RolledBack](1),
+	EventRollbackReverted:   codec[RollbackReverted](1),
 }
 
 func payloadVersion(t EventType) int { return payloadCodecs[t].version }

@@ -33,25 +33,28 @@ const (
 
 // Change.Field values. The value shapes are listed per field.
 const (
-	ChangeFieldName     = "name"     // lot, auction: string → string
-	ChangeFieldPinned   = "pinned"   // lot: bool → bool
-	ChangeFieldLock     = "lock"     // lot: basis points or null → basis points or null
-	ChangeFieldAdded    = "added"    // lot: to ChangeLot; bid: to ChangeBid
-	ChangeFieldRemoved  = "removed"  // lot: from ChangeLot; bid: from ChangeBid
-	ChangeFieldAmount   = "amount"   // bid: number (from when removed, to when added); masked without View amounts
-	ChangeFieldPlace    = "place"    // bid: lot id or null (the queue) → lot id or null
-	ChangeFieldMerged   = "merged"   // lot (the target): from the source lot ids, to the number of bids moved
-	ChangeFieldUnmerged = "unmerged" // lot (the target): to the source lot ids that are back
-	ChangeFieldReplace  = "replace"  // auction: to the ReplaceReason (clear | load | import | undo)
-	ChangeFieldReturned = "returned" // bid (no id): to the number of bids sent back to the queue
-	ChangeFieldDropped  = "dropped"  // bid (no id): to the number of manual bids discarded
-	ChangeFieldState    = "state"    // timer: ChangeTimer → ChangeTimer; auction: "live" → "ended"
-	ChangeFieldReason   = "reason"   // timer: to the TimerReason
-	ChangeFieldType     = "type"     // auction: AuctionType → AuctionType
-	ChangeFieldWinner   = "winner"   // auction: to ChangeWinner
-	ChangeFieldOutcome  = "outcome"  // wheel: to the winning lot id; bid (no id): to the PaidOutcome
-	ChangeFieldUndone   = "undone"   // event: to the seqs undone
-	ChangeFieldMore     = "more"     // event: to the number of changes left out
+	ChangeFieldName        = "name"        // lot, auction: string → string
+	ChangeFieldPinned      = "pinned"      // lot: bool → bool
+	ChangeFieldLock        = "lock"        // lot: basis points or null → basis points or null
+	ChangeFieldAdded       = "added"       // lot: to ChangeLot; bid: to ChangeBid
+	ChangeFieldRemoved     = "removed"     // lot: from ChangeLot; bid: from ChangeBid
+	ChangeFieldAmount      = "amount"      // bid: number (from when removed, to when added); masked without View amounts
+	ChangeFieldPlace       = "place"       // bid: lot id or null (the queue) → lot id or null
+	ChangeFieldMerged      = "merged"      // lot (the target): from the source lot ids, to the number of bids moved
+	ChangeFieldUnmerged    = "unmerged"    // lot (the target): to the source lot ids that are back
+	ChangeFieldReplace     = "replace"     // auction: to the ReplaceReason (clear | load | import | undo)
+	ChangeFieldReturned    = "returned"    // bid (no id): to the number of bids sent back to the queue
+	ChangeFieldDropped     = "dropped"     // bid (no id): to the number of manual bids discarded
+	ChangeFieldState       = "state"       // timer: ChangeTimer → ChangeTimer; auction: "live" → "ended"
+	ChangeFieldReason      = "reason"      // timer: to the TimerReason
+	ChangeFieldType        = "type"        // auction: AuctionType → AuctionType
+	ChangeFieldWinner      = "winner"      // auction: to ChangeWinner
+	ChangeFieldOutcome     = "outcome"     // wheel: to the winning lot id; bid (no id): to the PaidOutcome
+	ChangeFieldUndone      = "undone"      // event: to the seqs undone
+	ChangeFieldRolledBack  = "rolledBack"  // event: to the seq rolled back to; from it when that rollback is undone
+	ChangeFieldRequeued    = "requeued"    // bid (no id): to the number of paid redemptions a rollback sent to the queue
+	ChangeFieldKeptRemoved = "keptRemoved" // bid (no id): to the number of paid redemptions a rollback left removed
+	ChangeFieldMore        = "more"        // event: to the number of changes left out
 )
 
 // ChangeLot is the value of a lot's added and removed changes.
@@ -129,6 +132,8 @@ var categories = map[EventType]Category{
 	EventAuctionEnded:       CategorySystem,
 	EventPaidBidsRemoved:    CategoryPaid,
 	EventUndoApplied:        CategoryUndo,
+	EventRolledBack:         CategoryRollback,
+	EventRollbackReverted:   CategoryRollback,
 }
 
 // CategoryOf returns the log category of an event type, or "" for an unknown type.
@@ -144,8 +149,7 @@ func ParseCategory(c string) (Category, bool) {
 	return "", false
 }
 
-// TypesIn returns the event types of the given categories, sorted. A category without event
-// types yet (rollback) contributes none.
+// TypesIn returns the event types of the given categories, sorted.
 func TypesIn(cats []Category) []EventType {
 	var out []EventType
 	for t, c := range categories {
@@ -341,6 +345,18 @@ func Describe(e Event) []Change {
 				d.bidRemoved(rb.LotID, rb.Bid)
 			}
 		}
+	case RolledBack:
+		d.add(ChangeEntityEvent, "", ChangeFieldRolledBack, nil, p.ToSeq)
+		if n := len(p.Requeued); n > 0 {
+			d.add(ChangeEntityBid, "", ChangeFieldRequeued, nil, n)
+		}
+		if n := len(p.KeptRemoved); n > 0 {
+			d.add(ChangeEntityBid, "", ChangeFieldKeptRemoved, nil, n)
+		}
+		d.rollback(p)
+	case RollbackReverted:
+		d.add(ChangeEntityEvent, "", ChangeFieldRolledBack, p.ToSeq, nil)
+		d.rollback(RolledBack(p).reversed())
 	}
 	return d.done()
 }
@@ -408,6 +424,93 @@ func (d *describer) bidAdded(lotID string, b Bid) {
 func (d *describer) bidRemoved(lotID string, b Bid) {
 	d.add(ChangeEntityBid, b.ID, ChangeFieldRemoved, bidValue(lotID, b), nil)
 	d.add(ChangeEntityBid, b.ID, ChangeFieldAmount, b.Amount, nil)
+}
+
+// rollback describes the diff of a rollback (or of its undo, reversed): the name and type,
+// lots that leave or enter (headers only: their bids go with them), lots that change, and
+// bids that move, enter or leave otherwise.
+func (d *describer) rollback(p RolledBack) {
+	if m := p.Meta; m != nil {
+		if m.From.Name != m.To.Name {
+			d.add(ChangeEntityAuction, "", ChangeFieldName, m.From.Name, m.To.Name)
+		}
+		if m.From.Type != m.To.Type || m.From.TypeLabel != m.To.TypeLabel {
+			d.add(ChangeEntityAuction, "", ChangeFieldType,
+				AuctionType{Type: m.From.Type, TypeLabel: m.From.TypeLabel}, AuctionType{Type: m.To.Type, TypeLabel: m.To.TypeLabel})
+		}
+	}
+	before, after := map[string]Lot{}, map[string]Lot{}
+	for _, l := range p.Removed {
+		before[l.ID] = l
+	}
+	for _, l := range p.Added {
+		after[l.ID] = l
+	}
+	for _, l := range p.Removed {
+		if _, ok := after[l.ID]; !ok {
+			d.lotRemoved(l)
+		}
+	}
+	for _, l := range p.Added {
+		b, ok := before[l.ID]
+		if !ok {
+			d.lotHeader(ChangeFieldAdded, l)
+			continue
+		}
+		if b.Name != l.Name {
+			d.add(ChangeEntityLot, l.ID, ChangeFieldName, b.Name, l.Name)
+		}
+		if b.Pinned != l.Pinned {
+			d.add(ChangeEntityLot, l.ID, ChangeFieldPinned, b.Pinned, l.Pinned)
+		}
+		if !intPtrEqual(b.LockedBP, l.LockedBP) {
+			d.add(ChangeEntityLot, l.ID, ChangeFieldLock, b.LockedBP, l.LockedBP)
+		}
+	}
+	type at struct {
+		lotID string // "" = the queue
+		bid   Bid
+		whole bool // the bid goes or comes with its whole lot
+	}
+	places := func(lots []Lot, other map[string]Lot, queue []Bid) (map[string]at, []string) {
+		out := map[string]at{}
+		var order []string
+		for _, l := range lots {
+			_, stays := other[l.ID]
+			for _, b := range l.Bids {
+				out[b.ID] = at{lotID: l.ID, bid: b, whole: !stays}
+				order = append(order, b.ID)
+			}
+		}
+		for _, b := range queue {
+			out[b.ID] = at{bid: b}
+			order = append(order, b.ID)
+		}
+		return out, order
+	}
+	var qFrom, qTo []Bid
+	if p.Pending != nil {
+		qFrom, qTo = p.Pending.From, p.Pending.To
+	}
+	from, fromOrder := places(p.Removed, after, qFrom)
+	to, toOrder := places(p.Added, before, qTo)
+	for _, id := range fromOrder {
+		f := from[id]
+		t, ok := to[id]
+		switch {
+		case !ok && !f.whole:
+			d.bidRemoved(f.lotID, f.bid)
+		case ok && f.lotID != t.lotID:
+			d.add(ChangeEntityBid, id, ChangeFieldPlace, place(f.lotID), place(t.lotID))
+		}
+	}
+	for _, id := range toOrder {
+		if t := to[id]; !t.whole {
+			if _, ok := from[id]; !ok {
+				d.bidAdded(t.lotID, t.bid)
+			}
+		}
+	}
 }
 
 // split is a queued bid replaced by parts in lots, or (reverted) the parts back to the bid.
