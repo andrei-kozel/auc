@@ -1253,6 +1253,32 @@ Where this document was open, PR 1 chose:
   created by an older `setup.sh` would otherwise stop starting). A QA run with `free` on
   staging must change the deploy step as well.
 
+**As built (M5 PR 6).** Where this document was open, PR 6 chose:
+
+- *Packages:* `internal/cdn` (`Queue`, `QueueStreamer`, `StreamerTag`, the `cdn.purge` job,
+  `Cloudflare` client), `internal/publicpage` (`Resolver` with the 5 s cache, `Store`,
+  `Handler` implementing `PublicPageHandlers`). The profile handler and the shared handle
+  check (`httpapi.PublicResolve.Page`) live in `httpapi/public.go`; `Deps.PublicPages`
+  carries the resolver. `auth.Handler.PublicStreamer` is no longer routed (left in place for
+  D to delete with the `auth` changes of PR 11, to avoid a conflict).
+- *Resolution* also returns the board's `hideAmounts`/`showChances` and
+  `streamer_settings.version` (PR 14 needs them for `PublicRules`). Writes through
+  `publicpage` drop the local cache entry after commit; other instances follow within 5 s.
+- *Headers:* `httpx.PublicCache(w, class, handle)` with classes `CacheHistory`, `CacheLive`,
+  `CacheLiveNone` and a fourth, **`CacheMissing`** (`public, max-age=30`, edge `max-age=60`,
+  no tag) for a well-formed handle nobody holds: no write ever purges a handle that does not
+  exist, so a newly claimed handle would otherwise stay 404 at the edge for an hour.
+  Malformed or non-canonical handles keep the history class without a tag (they can never
+  exist). A 503 is never cached (`httpx.NoStoreHeaders`). A private page's 404 on `/live`
+  uses `CacheLiveNone` (§4.2 row 3).
+- *Profile* of a private page: `private: true` with `showNicknames` and `showTotals` false.
+- *Purge job:* `DELETE … FOR UPDATE SKIP LOCKED`, `MaxAttempts: 3`, unique per 15 s period;
+  metrics `auc_cdn_purge_requests_total{result=ok|error|skipped}`, `auc_cdn_purge_queue`
+  and `auc_cdn_purge_oldest_seconds` (the alert "oldest row older than 5 min" reads this).
+  Without `CLOUDFLARE_API_TOKEN` the job deletes the rows and counts `skipped`.
+- *Not in PR 6:* filling `AuctionSummary.hidden` in `GET /api/v1/auctions?status=ended`
+  needs the list query in `internal/engine` (A's file); A adds `public_hidden` to it.
+
 ### 11.3 Starting before M4 PR 11
 
 M4 PR 11 changes `internal/engine` (rollback preparation, preview, `state?atSeq`, `/verify`) and

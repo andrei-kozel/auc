@@ -22,6 +22,7 @@ import (
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
+	"auc/backend/internal/cdn"
 	"auc/backend/internal/config"
 	"auc/backend/internal/engine"
 	"auc/backend/internal/httpapi"
@@ -35,6 +36,7 @@ import (
 	"auc/backend/internal/platform/db"
 	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/platform/obs"
+	"auc/backend/internal/publicpage"
 	"auc/backend/internal/realtime"
 	"auc/backend/internal/saves"
 	"auc/backend/internal/settings"
@@ -136,13 +138,15 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	// (the webhook's inbox insert, m3-design §6.3). Workers start only in Serve, after the
 	// API has filled in what they need.
 	if cfg.Has(config.RoleWorker) {
+		purge := a.cdnPurgeJob()
 		w, err := jobs.NewWorkerClient(jobs.Deps{Pool: pool, Logger: logger, AuthStore: authStore,
 			WheelStore: wheel.NewStore(pool, wheel.Options{}),
 			// Inbox delivery needs the engine, which only the api role builds.
 			Inbox: cfg.Has(config.RoleAPI),
 			Register: []func(*river.Workers){a.ingest.AddWorkers, a.integrations.AddWorkers,
-				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }},
-			Periodic: slices.Concat(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs(), moderators.PeriodicJobs()),
+				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }, purge.AddWorkers},
+			Periodic: slices.Concat(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs(), moderators.PeriodicJobs(),
+				cdn.PeriodicJobs()),
 		})
 		if err != nil {
 			a.closeAll()
@@ -180,6 +184,18 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		a.servers = append(a.servers, &namedServer{name: "metrics", srv: newServer(cfg.MetricsAddr, mux)})
 	}
 	return a, nil
+}
+
+// cdnPurgeJob is cdn.purge (m5-design §4.3): it sends queued purge tags to Cloudflare, or
+// only deletes them when CLOUDFLARE_API_TOKEN is not set (dev, staging without Cloudflare).
+func (a *App) cdnPurgeJob() *cdn.Job {
+	m := cdn.NewMetrics()
+	a.metrics.Registry.MustRegister(m.Collectors()...)
+	job := &cdn.Job{Pool: a.pool, Logger: a.logger, Metrics: m}
+	if a.cfg.CloudflarePurgeEnabled() {
+		job.Purger = &cdn.Cloudflare{Token: a.cfg.CloudflareAPIToken, ZoneID: a.cfg.CloudflareZoneID}
+	}
+	return job
 }
 
 func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto.Keyring) error {
@@ -333,6 +349,10 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	})
 	go webhook.Run(bgCtx)
 
+	// Public page (M5): handle resolution for /api/public and the streamer's page settings.
+	pages := publicpage.NewResolver(a.pool)
+	pageHandler := &publicpage.Handler{Logger: a.logger, Store: publicpage.NewStore(a.pool, newID), Resolver: pages}
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Logger: a.logger, Config: cfg, Pool: a.pool, Auth: authHandler, Sessions: sessions,
 		WS: hub, Metrics: a.metrics, Draining: a.draining.Load,
@@ -340,6 +360,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		Engine: eng, Saves: saves.NewStore(a.pool, newID), Settings: settingsHandler, Wheel: wheelHandler,
 		Integrations: a.integrations.Handler(), Redemptions: a.ingest.Handlers(), TwitchWebhook: webhook,
 		RouteLimits: routeLimits, Moderators: modHandler,
+		PublicPages: pages, PublicPage: pageHandler,
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {

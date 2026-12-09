@@ -28,6 +28,7 @@ import (
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/platform/obs"
+	"auc/backend/internal/publicpage"
 	"auc/backend/internal/saves"
 	"auc/backend/internal/settings"
 	"auc/backend/internal/wheel"
@@ -74,10 +75,13 @@ type Deps struct {
 	Public     PublicHandlers     // public history (B, M5 PR 7)
 	PublicLive http.Handler       // GET /api/public/s/{handle}/live (A, M5 PR 14)
 	PublicPage PublicPageHandlers // public-page settings, visibility, redactions (B, M5 PR 6)
-	Dashboard  DashboardHandlers  // dashboard and viewer profile (A, M5 PR 9)
-	Reports    ReportHandlers     // report form (D, M5 PR 10)
-	Privacy    PrivacyHandlers    // privacy request intake (D, M5 PR 10)
-	Admin      AdminHandlers      // admin API (D, M5 PRs 11, 16, 17)
+	// PublicPages resolves handles for every public route and serves the profile
+	// (GET /api/public/s/{handle}); nil answers the profile 501.
+	PublicPages *publicpage.Resolver
+	Dashboard   DashboardHandlers // dashboard and viewer profile (A, M5 PR 9)
+	Reports     ReportHandlers    // report form (D, M5 PR 10)
+	Privacy     PrivacyHandlers   // privacy request intake (D, M5 PR 10)
+	Admin       AdminHandlers     // admin API (D, M5 PRs 11, 16, 17)
 	// AdminAuth attaches the user of a valid admin session on the admin host (D, M5 PR 11:
 	// the admin cookie, sessions.kind = 'admin', the Cloudflare Access JWT when configured).
 	// nil attaches nobody: every admin route behind the admin check answers 401.
@@ -114,7 +118,6 @@ func NewRouter(d Deps) http.Handler {
 
 	// /api/public: anonymous and cacheable. No session middleware, so no Set-Cookie.
 	public := http.NewServeMux()
-	public.HandleFunc("GET /api/public/s/{handle}", d.Auth.PublicStreamer)
 	public.HandleFunc("/api/public/", notFound)
 	v1 := http.NewServeMux()
 	mountPublic(public, v1, d)

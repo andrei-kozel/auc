@@ -1,11 +1,14 @@
 package httpapi
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
 
 	"auc/backend/internal/auth"
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/httpx"
+	"auc/backend/internal/publicpage"
 )
 
 // PublicHandlers serve the public history of a streamer (docs/architecture/m5-design.md
@@ -32,9 +35,14 @@ type PublicPageHandlers interface {
 }
 
 // mountPublic adds the M5 public routes to the /api/public mux and the public-page settings
-// to the /api/v1 mux. The profile (GET /api/public/s/{handle}) stays with auth.Handler until
-// M5 PR 6 moves it to the new cache headers. Nil handlers mount stubs that answer 501.
+// to the /api/v1 mux. Nil handlers mount stubs that answer 501.
 func mountPublic(public, v1 *http.ServeMux, d Deps) {
+	if d.PublicPages != nil {
+		pr := &PublicResolve{Logger: d.Logger, Pages: d.PublicPages}
+		public.HandleFunc("GET /api/public/s/{handle}", pr.Profile)
+	} else {
+		public.Handle("GET /api/public/s/{handle}", publicStub(true, http.HandlerFunc(notImplemented)))
+	}
 	var p PublicHandlers = notImplementedM5{}
 	if d.Public != nil {
 		p = d.Public
@@ -82,7 +90,78 @@ func publicConfig(turnstileSiteKey string) http.HandlerFunc {
 		h := w.Header()
 		h.Set("Cache-Control", "public, max-age=300")
 		h.Set("Cloudflare-CDN-Cache-Control", "max-age=3600")
-		h.Set("Cache-Tag", "html")
+		h.Set("Cache-Tag", httpx.TagHTML)
 		httpx.WriteJSON(w, http.StatusOK, body)
 	}
+}
+
+// PublicResolve resolves the {handle} of a public route (m5-design §3.1) and serves the
+// profile. Every public handler starts with Page.
+type PublicResolve struct {
+	Logger *slog.Logger
+	Pages  *publicpage.Resolver
+}
+
+// Page resolves r's {handle}. It answers the request itself and returns false when the
+// handle cannot be served: 404 not_found (no such streamer), 404 streamer_unavailable
+// (blocked), 404 private (unless allowPrivate), 503 on a database failure. class is the cache
+// class of those answers (the history class, or the live class for the live board).
+func (p *PublicResolve) Page(w http.ResponseWriter, r *http.Request, class httpx.CacheClass, allowPrivate bool) (publicpage.Page, bool) {
+	raw := r.PathValue("handle")
+	handle := auth.NormalizeHandle(raw)
+	// Only the canonical form is served (one cache entry per page); reserved and malformed
+	// handles cannot belong to anyone and are answered without a query (M0 L3).
+	if raw != handle || auth.CheckHandle(handle) != auth.HandleOK {
+		httpx.PublicCache(w, httpx.CacheHistory, "")
+		httpx.WriteError(w, http.StatusNotFound, dto.CodeNotFound, "no such streamer")
+		return publicpage.Page{}, false
+	}
+	page, err := p.Pages.Resolve(r.Context(), handle)
+	switch {
+	case errors.Is(err, publicpage.ErrNotFound):
+		httpx.PublicCache(w, httpx.CacheMissing, "")
+		httpx.WriteError(w, http.StatusNotFound, dto.CodeNotFound, "no such streamer")
+		return publicpage.Page{}, false
+	case err != nil:
+		p.unavailable(w, r, "resolve", err)
+		return publicpage.Page{}, false
+	case page.Blocked:
+		httpx.PublicCache(w, class, handle)
+		httpx.WriteError(w, http.StatusNotFound, dto.CodeStreamerUnavailable, "this page is unavailable")
+		return publicpage.Page{}, false
+	case page.Settings.Private && !allowPrivate:
+		if class == httpx.CacheLive {
+			class = httpx.CacheLiveNone
+		}
+		httpx.PublicCache(w, class, handle)
+		httpx.WriteError(w, http.StatusNotFound, dto.CodePrivate, "this page is private")
+		return publicpage.Page{}, false
+	}
+	return page, true
+}
+
+// unavailable answers a database failure on a public route: 503, never cached.
+func (p *PublicResolve) unavailable(w http.ResponseWriter, r *http.Request, op string, err error) {
+	if p.Logger != nil {
+		p.Logger.ErrorContext(r.Context(), "public: "+op, "err", err, "request_id", httpx.RequestID(r.Context()))
+	}
+	httpx.NoStoreHeaders(w)
+	w.Header().Set("Retry-After", "1")
+	httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
+}
+
+// Profile handles GET /api/public/s/{handle}: the page header. A private page answers 200
+// with private: true and nothing else switched on, so the page can say so (PD5-8).
+func (p *PublicResolve) Profile(w http.ResponseWriter, r *http.Request) {
+	page, ok := p.Page(w, r, httpx.CacheHistory, true)
+	if !ok {
+		return
+	}
+	out := dto.PublicStreamer{Handle: page.Handle, DisplayName: page.DisplayName, Private: page.Settings.Private}
+	if !out.Private {
+		out.ShowNicknames = page.Settings.ShowNicknames
+		out.ShowTotals = page.Settings.ShowHistoryTotals
+	}
+	httpx.PublicCache(w, httpx.CacheHistory, page.Handle)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
