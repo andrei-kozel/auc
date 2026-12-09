@@ -1,27 +1,46 @@
 #!/usr/bin/env bash
-# One-time setup of the staging environment on Azure Container Apps (deploy/staging/README.md).
-# Creates the resource group, the Container Apps environment and the app (web + api containers,
-# scale 0..1), an Entra app that GitHub Actions logs in as (OIDC, no stored Azure secret), and
-# sets the repository variables the staging workflow reads.
+# One-time setup of the staging environment on Azure (deploy/staging/README.md). Creates the
+# resource group, an Azure Database for PostgreSQL Flexible Server, the Container Apps
+# environment and the app (web + api containers, scale 0..1), an Entra app that GitHub Actions
+# logs in as (OIDC, no stored Azure secret), and sets the repository variables the staging
+# workflow reads.
 #
-# Run it yourself after `az login`; it never picks a subscription for you. Re-running it updates
-# the app's configuration and secrets and keeps the rest.
+# Run it after `az login`; it never picks a subscription for you. Re-running it updates the
+# app's configuration and secrets and keeps the rest.
 #
-# Required environment:
-#   AZ_SUBSCRIPTION        the subscription id to use (checked against `az account show`)
-#   DATABASE_URL           Neon *direct* connection string (not -pooler; River uses LISTEN),
-#                          with sslmode=verify-full
-#   TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET
-#   GHCR_PULL_TOKEN        GitHub classic token with only read:packages, for pulling the images
-# Optional:
-#   ENCRYPTION_KEY         default: a new one (keep it; changing it logs everyone out and makes
-#                          stored Twitch tokens unreadable)
-#   TWITCH_EVENTSUB_SECRET default: a new random one
+# Settings come from the environment or from deploy/staging/.env.staging (git-ignored), which
+# the script reads first. Values it generates are appended to that file (mode 600) and never
+# printed, so re-runs reuse them:
+#   AZ_SUBSCRIPTION        required: the subscription id to use (checked against `az account show`)
+#   TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET   required
+#   GHCR_PULL_TOKEN        required: GitHub classic token with only read:packages
+#   DATABASE_URL           optional: an existing database (sslmode=verify-full; for Neon the
+#                          direct endpoint, not -pooler, since River uses LISTEN). Without it the
+#                          script creates the Flexible Server and writes DATABASE_URL.
+#   ENCRYPTION_KEY         generated if missing. Keep it: changing it logs everyone out and makes
+#                          stored Twitch tokens unreadable.
+#   TWITCH_EVENTSUB_SECRET generated if missing
 #   LOCATION (germanywestcentral), RG (auc-staging), APP (auc-staging), IMAGE_TAG (main)
+#   ASSUME_YES=1           skip the confirmation prompt
 set -euo pipefail
 
+cd "$(dirname "$0")/../.."
+ENV_FILE=deploy/staging/.env.staging
+if [ -f "$ENV_FILE" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+fi
+touch "$ENV_FILE"
+chmod 600 "$ENV_FILE"
+# remember NAME VALUE: append a generated value to the env file (never printed).
+remember() {
+  local q="'"
+  printf "%s='%s'\n" "$1" "${2//$q/$q\\$q$q}" >>"$ENV_FILE"
+}
+
 : "${AZ_SUBSCRIPTION:?set AZ_SUBSCRIPTION to the subscription id to deploy into}"
-: "${DATABASE_URL:?set DATABASE_URL (Neon direct endpoint, sslmode=verify-full)}"
 : "${TWITCH_CLIENT_ID:?}" "${TWITCH_CLIENT_SECRET:?}" "${GHCR_PULL_TOKEN:?}"
 LOCATION=${LOCATION:-germanywestcentral}
 RG=${RG:-auc-staging}
@@ -32,13 +51,15 @@ REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
 OWNER=${REPO%%/*}
 GHCR_USER=${GHCR_USER:-$OWNER}
 
-case "$DATABASE_URL" in
-  *-pooler.*) echo "DATABASE_URL is Neon's pooled endpoint; use the direct one (River needs LISTEN)" >&2; exit 1 ;;
-esac
-case "$DATABASE_URL" in
-  *sslmode=verify-full*) ;;
-  *) echo "DATABASE_URL must use sslmode=verify-full (the server refuses anything else with ENV=prod)" >&2; exit 1 ;;
-esac
+if [ -n "${DATABASE_URL:-}" ]; then
+  case "$DATABASE_URL" in
+    *-pooler.*) echo "DATABASE_URL is Neon's pooled endpoint; use the direct one (River needs LISTEN)" >&2; exit 1 ;;
+  esac
+  case "$DATABASE_URL" in
+    *sslmode=verify-full*) ;;
+    *) echo "DATABASE_URL must use sslmode=verify-full (the server refuses anything else with ENV=prod)" >&2; exit 1 ;;
+  esac
+fi
 
 current=$(az account show --query id -o tsv)
 if [ "$current" != "$AZ_SUBSCRIPTION" ]; then
@@ -47,21 +68,56 @@ if [ "$current" != "$AZ_SUBSCRIPTION" ]; then
 fi
 echo "Subscription: $(az account show --query '[name, id]' -o tsv | paste -sd' ' -)"
 echo "Tenant:       $(az account show --query tenantId -o tsv)"
-read -r -p "Create or update staging in this subscription? [y/N] " ok
-[ "$ok" = "y" ] || exit 1
+if [ "${ASSUME_YES:-}" != "1" ]; then
+  read -r -p "Create or update staging in this subscription? [y/N] " ok
+  [ "$ok" = "y" ] || exit 1
+fi
 
 if [ -z "${ENCRYPTION_KEY:-}" ]; then
-  ENCRYPTION_KEY=$(cd "$(dirname "$0")/../../backend" && CGO_ENABLED=0 go run ./cmd/api keygen 2>/dev/null)
-  echo "New ENCRYPTION_KEY generated. Save it somewhere safe (a password manager):"
-  echo "  $ENCRYPTION_KEY"
+  ENCRYPTION_KEY=$(cd backend && CGO_ENABLED=0 go run ./cmd/api keygen 2>/dev/null)
+  remember ENCRYPTION_KEY "$ENCRYPTION_KEY"
+  echo "New ENCRYPTION_KEY saved to $ENV_FILE; copy it to a password manager too."
 fi
-TWITCH_EVENTSUB_SECRET=${TWITCH_EVENTSUB_SECRET:-$(openssl rand -hex 32)}
+if [ -z "${TWITCH_EVENTSUB_SECRET:-}" ]; then
+  TWITCH_EVENTSUB_SECRET=$(openssl rand -hex 32)
+  remember TWITCH_EVENTSUB_SECRET "$TWITCH_EVENTSUB_SECRET"
+fi
 
 az extension add --name containerapp --upgrade --only-show-errors
 az provider register -n Microsoft.App --wait -o none
 az provider register -n Microsoft.OperationalInsights --wait -o none
+az provider register -n Microsoft.DBforPostgreSQL --wait -o none
 
 az group create -n "$RG" -l "$LOCATION" -o none
+
+# Database: Azure Database for PostgreSQL Flexible Server, the smallest burstable size (B1ms,
+# 32 GB), which the Azure free account covers for 12 months. Public access limited to Azure
+# services (0.0.0.0): Container Apps on the consumption plan has no fixed outbound address.
+# TLS is required by the server and verified by the app (verify-full).
+if [ -z "${DATABASE_URL:-}" ]; then
+  PG_SERVER=$(az postgres flexible-server list -g "$RG" --query '[0].name' -o tsv)
+  if [ -z "$PG_SERVER" ]; then
+    PG_SERVER="$APP-pg-$(openssl rand -hex 3)" # the name is a global DNS name
+    PG_PASSWORD=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | cut -c1-40)
+    echo "Creating PostgreSQL server $PG_SERVER (takes several minutes)…"
+    az postgres flexible-server create -g "$RG" -n "$PG_SERVER" -l "$LOCATION" \
+      --tier Burstable --sku-name Standard_B1ms --storage-size 32 --version 17 \
+      --high-availability Disabled --backup-retention 7 \
+      --admin-user aucadmin --admin-password "$PG_PASSWORD" \
+      --public-access 0.0.0.0 --yes -o none --only-show-errors
+  else
+    # Exists from an earlier run whose URL was not saved: set a new password.
+    PG_PASSWORD=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | cut -c1-40)
+    az postgres flexible-server update -g "$RG" -n "$PG_SERVER" --admin-password "$PG_PASSWORD" -o none
+  fi
+  az postgres flexible-server db show -g "$RG" -s "$PG_SERVER" -d auc -o none 2>/dev/null ||
+    az postgres flexible-server db create -g "$RG" -s "$PG_SERVER" -d auc -o none
+  PG_HOST=$(az postgres flexible-server show -g "$RG" -n "$PG_SERVER" --query fullyQualifiedDomainName -o tsv)
+  DATABASE_URL="postgres://aucadmin:$PG_PASSWORD@$PG_HOST:5432/auc?sslmode=verify-full"
+  remember DATABASE_URL "$DATABASE_URL"
+  echo "Database $PG_HOST ready; DATABASE_URL saved to $ENV_FILE."
+fi
+
 if ! az containerapp env show -n "$ENV_NAME" -g "$RG" -o none 2>/dev/null; then
   # Consumption only; creates a Log Analytics workspace for the container logs.
   az containerapp env create -n "$ENV_NAME" -g "$RG" -l "$LOCATION" -o none
@@ -122,6 +178,8 @@ properties:
           # Caddy in the same replica is the only trusted proxy and writes one address here.
           - { name: TRUSTED_PROXY_CIDRS, value: "127.0.0.1/32" }
           - { name: CLIENT_IP_HEADER, value: X-Client-IP }
+          # B1ms allows about 50 connections; migrations open their own small pool on start.
+          - { name: DB_MAX_CONNS, value: "15" }
           - { name: DATABASE_URL, secretRef: database-url }
           - { name: ENCRYPTION_KEY, secretRef: encryption-key }
           - { name: TWITCH_CLIENT_ID, value: "$TWITCH_CLIENT_ID" }

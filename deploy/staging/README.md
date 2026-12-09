@@ -7,14 +7,14 @@ A test environment that sleeps when nobody uses it. Not the production setup (th
 | --- | --- |
 | App | One Container App, two containers in each replica: `web` (Caddy with the built SPA, proxies `/api`, `/ws`, `/webhooks` to localhost) and `api` (`backend/Dockerfile`, `ENV=prod`, all roles) |
 | Scale | 0 to 1 replica. 0 when idle; never more than 1, because realtime fan-out is in-process until Stage 2 |
-| Database | Neon free tier, **direct** endpoint (River uses `LISTEN`, which the `-pooler` endpoint breaks) |
+| Database | Azure Database for PostgreSQL Flexible Server, B1ms, 32 GB, PostgreSQL 17, always on (free for 12 months with an Azure free account). Reachable from Azure services only, TLS verified (`verify-full`). Any other database works through `DATABASE_URL`; for Neon use the **direct** endpoint, since River uses `LISTEN` and the `-pooler` endpoint breaks it |
 | Images | GHCR: `auc-api` and `auc-web`, tagged with the commit and `main` |
 | Deploy | `.github/workflows/staging.yml`: after a green `ci` run on main, build and push both images, then update the app. GitHub logs in to Azure over OIDC; no Azure secret is stored in GitHub |
 | TLS / URL | The Container Apps ingress: `https://auc-staging.<env domain>.azurecontainerapps.io` |
 
 ## What to expect
 
-- **First request after idle** takes a few seconds (start, migrations, Neon waking up). If the
+- **First request after idle** takes a few seconds (start and migrations). If the
   previous replica was killed instead of stopped, the first command on an auction can wait up to
   10 s for its lease.
 - **Periodic jobs** (Twitch reconcile, cleanups) only run while a replica is up.
@@ -25,27 +25,25 @@ A test environment that sleeps when nobody uses it. Not the production setup (th
 
 ## One-time setup
 
-1. **Neon:** create a project in an EU region close to Frankfurt (AWS `eu-central-1`). Copy the
-   connection string of the **direct** endpoint (not `-pooler`) and change `sslmode=require` to
-   `sslmode=verify-full`.
-2. **GitHub token for pulling images:** a classic personal access token with only
-   `read:packages`. Container Apps uses it to pull from GHCR.
-3. **Images:** merge this to main. After CI, the `staging` workflow builds and pushes both
-   images; its deploy job is skipped until step 4 has run.
-4. **Azure:** install the CLI (`brew install azure-cli`), `az login`, and pick the subscription
-   to use (`az account set -s <id>`). Then, from the repo root:
+1. **GitHub token for pulling images:** a classic personal access token with only
+   `read:packages` ([create one](https://github.com/settings/tokens/new?scopes=read:packages&description=auc-staging-ghcr-pull)).
+   Container Apps uses it to pull from GHCR.
+2. **Secrets file:** `deploy/staging/.env.staging` (git-ignored) with
+   `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` and `GHCR_PULL_TOKEN`.
+3. **Images:** they are built by the `staging` workflow after every green CI run on main; its
+   deploy job is skipped until step 4 has run.
+4. **Azure:** install the CLI (`brew install azure-cli`), `az login`, pick the subscription
+   (`az account set -s <id>`), then from the repo root:
 
    ```sh
-   AZ_SUBSCRIPTION=<subscription id> \
-   DATABASE_URL='postgres://…neon.tech/neondb?sslmode=verify-full&channel_binding=require' \
-   TWITCH_CLIENT_ID=… TWITCH_CLIENT_SECRET=… \
-   GHCR_PULL_TOKEN=ghp_… \
-   deploy/staging/setup.sh
+   AZ_SUBSCRIPTION=<subscription id> deploy/staging/setup.sh
    ```
 
-   It asks before changing anything and prints a new `ENCRYPTION_KEY`: keep it (a password
-   manager). Pass it as `ENCRYPTION_KEY=…` when re-running the script, or everyone is logged out
-   and stored Twitch tokens become unreadable.
+   It asks before changing anything. It creates the database and generates the database
+   password, `ENCRYPTION_KEY` and the EventSub secret, and appends them to
+   `deploy/staging/.env.staging` without printing them. Keep that file (and copy
+   `ENCRYPTION_KEY` to a password manager): a new key logs everyone out and makes stored Twitch
+   tokens unreadable.
 5. **Twitch:** add the three redirect URLs the script prints to the Twitch app.
 
 From then on every green push to main deploys. Run the workflow by hand from the Actions tab
@@ -55,8 +53,10 @@ From then on every green push to main deploys. Run the workflow by hand from the
 
 With nothing running, the app costs nothing; while a replica is up it uses 0.5 vCPU and 1 GiB,
 which the monthly Container Apps free allowance covers for light testing. Log Analytics (the
-container logs) is billed by volume, which is small at this log level. Neon free has no cost.
-Check the Azure pricing pages for the current allowances.
+container logs) is billed by volume, which is small at this log level. The database is always
+on: free for the first 12 months of an Azure free account, then roughly €15 a month. Before
+then, move to a free database (Neon, with `DATABASE_URL`) or delete staging. Check the Azure
+pricing pages for the current allowances.
 
 ## Remove it
 
