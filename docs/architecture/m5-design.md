@@ -1279,6 +1279,25 @@ Where this document was open, PR 1 chose:
 - *Not in PR 6:* filling `AuctionSummary.hidden` in `GET /api/v1/auctions?status=ended`
   needs the list query in `internal/engine` (A's file); A adds `public_hidden` to it.
 
+**As built (M5 PR 5).** `internal/history/project.go` and `jobs.go`:
+
+- `Projector.Project(ctx, auctionID)` locks the auction row (`FOR UPDATE`), loads the
+  snapshot at `final_seq` and the streamer's staff ids, calls `Build`, and in the same
+  transaction deletes and `COPY`s the three tables, sets `history_version`/`participant_count`
+  and queues `s:{handle}`; after commit it drops the local resolution cache
+  (`OnProjected`). A live or missing auction is skipped. A missing snapshot
+  (`ErrSnapshotMissing`) or `ErrNotProjectable` cancels the job (`river.JobCancel`, no
+  retries); the sweep tries again every 5 min and `auc_history_projections_total{result=
+  "failed"}` counts it. Other errors retry (10 attempts).
+- Jobs: `history.project{auctionId}` (unique by args for 1 h, 1 min timeout),
+  `history.sweep` (every 5 min, ≤ 500, `RunOnStart`; uses the River client from the job
+  context), `history.reconcile` (every 24 h, unique per 20 h, `RunOnStart`, 30 min timeout).
+  The reconcile also flags a lot set that differs from the snapshot's and re-projects
+  directly (not through a job, which the 1 h uniqueness could swallow). A mismatch in
+  `auctions.total` cannot be repaired by a re-projection and is reported on every run.
+- The end hook inserts the job from a goroutine with a 5 s timeout (`app.queueProjection`);
+  the cdn writer helper of this step is `cdn.Queue`/`QueueStreamer` from PR 6.
+
 ### 11.3 Starting before M4 PR 11
 
 M4 PR 11 changes `internal/engine` (rollback preparation, preview, `state?atSeq`, `/verify`) and
