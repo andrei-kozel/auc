@@ -233,7 +233,8 @@ This is SPEC's table plus the two permissions M1 added (`groupLots` follows "Gro
 `editSettings` follows "Edit AI rules and settings", off in every preset). A grant stores
 `preset` and `permissions`; the stored preset is the one last picked, and the UI shows
 "Moderator (changed)" when the bits differ from the preset's. Saving with bits equal to no preset
-stores `preset = 'custom'`. Permissions added in later milestones are off for existing grants until
+stores `preset = 'custom'` only when Custom was picked; a named preset with other bits keeps its
+name, shown as "Co-host (changed)" (decided 2026-12-09 after QA finding F1). Permissions added in later milestones are off for existing grants until
 the streamer turns them on (no silent widening). The one exception is PD-25: migration 00012
 added `viewAmounts` to grants and invites on the Helper and Moderator presets, before launch.
 

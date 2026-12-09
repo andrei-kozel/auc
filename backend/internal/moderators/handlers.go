@@ -312,9 +312,10 @@ func (h *Handler) RevokeInvite(w http.ResponseWriter, r *http.Request) {
 }
 
 // Update handles PUT /api/v1/moderators/{id} {version, preset, permissions} → dto.Moderator.
-// A named preset with no permissions listed grants the preset's set; listed permissions are
-// stored as sent with the preset they amount to (auction.PresetOf, so "custom" only when no
-// preset matches). The engine is told, and an active moderator's connections get their new
+// A named preset with no permissions listed grants the preset's set. Listed permissions are
+// stored as sent; the preset stored is the named one the streamer picked (the UI shows
+// "Co-host (changed)" when the bits differ, m4-design §3.2), or with "custom" the preset they
+// amount to (auction.PresetOf, so "custom" only when no preset matches). The engine is told, and an active moderator's connections get their new
 // access; a pending import has no connections.
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
@@ -339,7 +340,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		perms = p
-	} else {
+	} else if _, named := auction.Presets[preset]; !named {
 		preset = auction.PresetOf(perms)
 	}
 	if err := h.o.Store.RequireStreamer(r.Context(), u.ID); err != nil {

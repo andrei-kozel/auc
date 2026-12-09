@@ -72,19 +72,25 @@ func TestUpdateModerator(t *testing.T) {
 		t.Fatalf("access = %+v", p)
 	}
 
-	// The Helper set sent as custom is stored as helper; one more makes it custom.
+	// The Helper set sent as custom is stored as helper; a set matching no preset sent as
+	// custom stays custom; a named preset with other bits keeps the name ("Helper (changed)").
 	helper := auction.Presets[auction.PresetHelper].Names()
 	rec = put(version(), "custom", helper)
 	wantStatus(t, rec, 200, "")
 	if got := decode[dto.Moderator](t, rec).Preset; got != "helper" {
 		t.Fatalf("preset = %q, want helper", got)
 	}
-	rec = put(version(), "helper", []string{"placeBids"})
+	rec = put(version(), "custom", []string{"placeBids"})
 	wantStatus(t, rec, 200, "")
 	if got := decode[dto.Moderator](t, rec).Preset; got != "custom" {
 		t.Fatalf("preset = %q, want custom", got)
 	}
-	f.quiet(3, 3)
+	rec = put(version(), "helper", []string{"placeBids"})
+	wantStatus(t, rec, 200, "")
+	if got := decode[dto.Moderator](t, rec); got.Preset != "helper" || !slices.Equal(got.Permissions, []string{"placeBids"}) {
+		t.Fatalf("moderator = %+v, want helper with placeBids", got)
+	}
+	f.quiet(4, 4)
 
 	// Failures notify nobody.
 	cur := version()
@@ -100,7 +106,7 @@ func TestUpdateModerator(t *testing.T) {
 	wantStatus(t, f.do(s, "PUT", "/api/v1/moderators/00000000-0000-0000-0000-000000000000", versioned), 404, dto.CodeNotFound)
 	wantStatus(t, f.do(s, "PUT", "/api/v1/moderators/x", versioned), 404, dto.CodeNotFound)
 	wantStatus(t, f.do(mod, "PUT", path, moderatorBody), 403, dto.CodeHandleRequired)
-	f.quiet(3, 3)
+	f.quiet(4, 4)
 }
 
 func TestRemoveModerator(t *testing.T) {

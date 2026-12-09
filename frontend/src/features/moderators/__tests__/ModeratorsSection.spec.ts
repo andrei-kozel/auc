@@ -6,6 +6,7 @@ import type { Invite, ModeratorList } from '@/shared/api/contract'
 import { mountView } from '@/__tests__/mountView'
 import { deferred } from '@/__tests__/fetchMock'
 import * as moderatorsApi from '../api'
+import { presetPermissions } from '../presets'
 import ModeratorsSection from '../components/ModeratorsSection.vue'
 
 vi.mock('../api')
@@ -31,7 +32,7 @@ const list: ModeratorList = {
       status: 'active',
       source: 'invite',
       preset: 'moderator',
-      permissions: [],
+      permissions: [...presetPermissions.moderator],
       version: 1,
     },
     {
@@ -40,7 +41,7 @@ const list: ModeratorList = {
       status: 'pending',
       source: 'twitch',
       preset: 'helper',
-      permissions: [],
+      permissions: [...presetPermissions.helper],
       version: 1,
       expiresAt: inHours(48),
     },
@@ -50,7 +51,7 @@ const list: ModeratorList = {
       status: 'pending',
       source: 'twitch',
       preset: 'helper',
-      permissions: [],
+      permissions: [...presetPermissions.helper],
       version: 1,
       blocked: 'limit',
     },
@@ -115,6 +116,17 @@ describe('ModeratorsSection', () => {
     expect(rows[1]!.text()).toContain('Waiting for login')
     expect(rows[1]!.text()).toMatch(/in 2 days/)
     expect(rows[2]!.text()).toContain('Plan limit')
+    expect(wrapper.text()).not.toContain('(changed)')
+  })
+
+  it('shows "Co-host (changed)" when the permissions differ from the picked preset', async () => {
+    const cohost = {
+      ...list.items[0]!,
+      preset: 'cohost',
+      permissions: presetPermissions.cohost.filter((p) => p !== 'timer'),
+    }
+    await open({ ...list, items: [cohost] })
+    expect(wrapper.get('[data-test="moderator-row"]').text()).toContain('Co-host (changed)')
   })
 
   it('shows only open invites, with preset and relative expiry', async () => {
@@ -186,14 +198,14 @@ describe('ModeratorsSection', () => {
     await openDialog()
     const desc = () => q('.invite-dialog__desc')!.textContent!.trim()
     // Helper: placeBids, editLots, groupLots, viewAmounts; no changeAmounts or delete.
-    expect(desc()).toBe('Moves bids into lots, edits and groups lots. Can’t change amounts or delete.')
+    expect(desc()).toBe(
+      'Moves bids into lots, edits and groups lots. Can’t change amounts or delete.',
+    )
     const radios = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
     radios[1]!.click()
     await flushPromises()
     // Moderator: no changeAmounts, pickWinner or refunds.
-    expect(desc()).toBe(
-      'Runs the board and timer. Can’t change amounts, pick a winner or refund.',
-    )
+    expect(desc()).toBe('Runs the board and timer. Can’t change amounts, pick a winner or refund.')
     radios[2]!.click()
     await flushPromises()
     expect(desc()).toBe('Everything except settings. For a trusted second streamer.')
