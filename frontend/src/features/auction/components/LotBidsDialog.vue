@@ -10,6 +10,8 @@ import { CodeConflict } from '@/shared/api/generated/dto'
 import { sourceLabel } from '../sources'
 import { isPaid } from '../paidBids'
 import { useCapabilities } from '../useCapabilities'
+import { useActorBadges } from '../useActorBadges'
+import ActorBadge from './ActorBadge.vue'
 
 /**
  * Every bid record of a lot (SPEC "Bid data model"): who put what in, and the remove action
@@ -24,6 +26,7 @@ const command = useCommand()
 const { busy } = command
 const removal = usePaidRemoval(command)
 const caps = useCapabilities()
+const badges = useActorBadges()
 
 /** The remove column: live, and the viewer may delete (M4-03). */
 const canRemoveAny = computed(() => !props.readonly && caps.canCommand('bid.remove'))
@@ -95,6 +98,7 @@ async function removeBid(bid: Bid) {
                 <span class="lot-bids__who">
                   <strong>{{ bid.nickname }}</strong>
                   <ASourceBadge :source="bid.source" :label="sourceLabel(bid.source, t)" />
+                  <ActorBadge :badge="badges.bid(bid.id)" />
                 </span>
               </td>
               <td class="lot-bids__message">

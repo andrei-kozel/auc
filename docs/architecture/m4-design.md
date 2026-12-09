@@ -842,6 +842,19 @@ auction (ADR-0013 §1); nothing new to expire.
 | M4-08 | route `/mod/:handle` (`requiresAuth`, no handle needed) → `features/moderation/ModeratorView.vue`; `/mod` lists `GET /moderating`. Layout ≥ 1024 px reuses the board components with capabilities; < 768 px the phone layout below. `/` for a user without a handle who moderates someone → `/mod` instead of the handle picker |
 | all | `useAuctionStore.loadFor(auctionId)` next to `load()`; `ws.ts`: `onAccess`, `onTeam`, per-subscription `forbidden` → leave; `commandErrors.ts`: new codes; i18n `moderators.*`, `invite.*`, `log.*`, `rollback.*`, `badges.*` (en + ru) |
 
+As built (PR 12, M4-07): `useActorBadges()` is one small Pinia store per app, so every board
+component (and the moderator view of M4-08) reads the same badges; the auction store gained
+`onLiveEvents(listener)`, called after a batch applies with the state before it. Choices the
+table leaves open: a `lot.update` whose header differs from the previous state only in
+`effective` (a locked lot following the others' totals) is not badged; `lot.order`,
+`bid.remove`, `reset` (a rollback sent as one op) and `names` badge nothing; a bid added to a
+lot badges both the lot row and the bid (queue card, or row in the lot's bids dialog); an actor
+without an id is not badged (it cannot be told from oneself); a person no longer on the team
+shows as "Someone". The badge is "Changed by {name}" for screen readers, and a polite live
+region announces a teammate's change ("Bob changed lot #3 Silksong"); Twitch changes are badged
+but not announced. The team list sits in the top bar (avatars, a popover with name, role and
+"(you)") and appears once the streamer has at least one moderator.
+
 **Phone layout at 360 px (M4-08, high level).** One column, no drag and drop. Top: auction name,
 timer (controls only with `timer`), connection pill. Tabs: **Queue** (cards: Place in lot… picker,
 New lot, Split, Delete — each only with its permission; paid-bid removal opens the paid dialog),

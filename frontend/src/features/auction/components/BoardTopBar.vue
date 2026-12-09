@@ -23,6 +23,8 @@ import { useCommand } from '../useCommand'
 import { useCapabilities } from '../useCapabilities'
 import { auctionTypeLabel, chipType, customPrefix } from '../auctionTypes'
 import TwitchStatusPill from '@/features/integrations/components/TwitchStatusPill.vue'
+import BoardTeam from './BoardTeam.vue'
+import TeamChangeAnnouncer from './TeamChangeAnnouncer.vue'
 
 /** Board header (design 1): name, type, status, connection and the auction-level actions. */
 const props = withDefaults(defineProps<{ customTypes?: CustomAuctionType[] }>(), {
@@ -245,6 +247,8 @@ async function applyType(close: () => void) {
       {{ connection.text }}
     </AStatusPill>
     <TwitchStatusPill />
+    <BoardTeam />
+    <TeamChangeAnnouncer />
 
     <div class="top-bar__actions">
       <AButton variant="secondary" icon-start="clock" data-test="top-log" @click="emit('log')">

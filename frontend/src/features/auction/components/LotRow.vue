@@ -10,11 +10,13 @@ import { useCommand } from '../useCommand'
 import { chipType, lotTypeLabel } from '../auctionTypes'
 import { useAuctionStore } from '../store'
 import { useCapabilities } from '../useCapabilities'
+import { useActorBadges } from '../useActorBadges'
 import { BidDragType } from '../amountInput'
 import { draggingBid } from '../dragState'
 import ContributorsPopover from './ContributorsPopover.vue'
 import LotActionsMenu from './LotActionsMenu.vue'
 import LockPercentPopover from './LockPercentPopover.vue'
+import ActorBadge from './ActorBadge.vue'
 
 /** One row of the lot table (design 1): also a drop target for queued bids. */
 const props = defineProps<{
@@ -41,6 +43,9 @@ const fmt = useFormat()
 const rename = useCommand()
 const pin = useCommand()
 const caps = useCapabilities()
+const badges = useActorBadges()
+/** Who else changed this lot in the last seconds (M4-07). */
+const badge = computed(() => badges.lot(props.lot.id))
 
 // What this viewer may do with the lot (M4-03); nothing on a read-only board.
 const canRename = computed(() => !props.readonly && caps.canCommand('lot.rename'))
@@ -201,6 +206,7 @@ function onDrop(event: DragEvent) {
         >
           <AIcon name="coins" :size="14" :label="t('paidBids.lotMark')" />
         </span>
+        <ActorBadge v-if="badge" :badge="badge" />
         <AIconButton
           v-if="canRename"
           ref="renameTrigger"

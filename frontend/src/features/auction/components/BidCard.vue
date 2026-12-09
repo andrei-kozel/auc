@@ -9,12 +9,14 @@ import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { usePaidRemoval } from '../usePaidRemoval'
 import { useCapabilities } from '../useCapabilities'
+import { useActorBadges } from '../useActorBadges'
 import { isPaid } from '../paidBids'
 import { sourceLabel } from '../sources'
 import { BidDragType } from '../amountInput'
 import { draggingBid } from '../dragState'
 import PlaceInLotPopover from './PlaceInLotPopover.vue'
 import NewLotFromBidPopover from './NewLotFromBidPopover.vue'
+import ActorBadge from './ActorBadge.vue'
 
 /** A queued bid (design 1): drag onto a lot, or use the buttons (keyboard). */
 const props = defineProps<{ bid: Bid; readonly: boolean; hideAmounts: boolean }>()
@@ -27,6 +29,9 @@ const command = useCommand()
 const { run, busy } = command
 const removal = usePaidRemoval(command)
 const caps = useCapabilities()
+const badges = useActorBadges()
+/** Who else added or changed this bid in the last seconds (M4-07). */
+const badge = computed(() => badges.bid(props.bid.id))
 
 // What this viewer may do with the bid (M4-03); nothing on a read-only board. Placing covers the
 // buttons and dragging; a channel-point bid's delete also needs refunds.
@@ -133,6 +138,7 @@ function onDragEnd() {
       }}</span>
       <span class="bid-card__unit">{{ t('queue.pts') }}</span>
       <span class="bid-card__spacer" />
+      <ActorBadge v-if="badge" :badge="badge" />
       <ASourceBadge :source="bid.source" :label="sourceText" />
     </div>
     <p class="bid-card__who">

@@ -179,6 +179,11 @@ const en = {
     spinWheel: 'Spin wheel',
     endAuction: 'End auction',
     connectionLabel: 'Live updates: {status}',
+    team: 'Team',
+    teamLabel: 'Team: {n} person | Team: {n} people',
+    teamYou: '(you)',
+    roleStreamer: 'Streamer',
+    roleModerator: 'Moderator',
   },
   lots: {
     amountNotNegative: 'Amount can’t be negative.',
@@ -1341,6 +1346,14 @@ const en = {
     rateLimited: 'Too many attempts, try again in a minute',
     failed: 'Something went wrong. Try again.',
     unreachable: 'Can’t reach the server. Check your connection and try again.',
+  },
+  badges: {
+    changedBy: 'Changed by {name}',
+    twitch: 'Twitch',
+    someone: 'Someone',
+    announceLot: '{name} changed lot #{number} {lot}',
+    announceLots: '{name} changed {n} lot | {name} changed {n} lots',
+    announceQueue: '{name} added {n} bid to the queue | {name} added {n} bids to the queue',
   },
   log: {
     open: 'Log',
