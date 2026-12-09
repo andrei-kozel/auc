@@ -277,20 +277,36 @@ func (s *store) writeSnapshot(ctx context.Context, id, instance string, epoch in
 // --- names and texts --------------------------------------------------------------------
 
 func (s *store) names(ctx context.Context, ids []string) (map[string]string, error) {
-	out := map[string]string{}
+	names, _, err := s.participants(ctx, ids)
+	return names, err
+}
+
+// participants loads the nicknames of ids and which of them are staff: a user's own manual
+// participant (`user:<id>`, the streamer or a moderator; m5-design §2.2, Bid.Staff).
+func (s *store) participants(ctx context.Context, ids []string) (names map[string]string, staff map[string]bool, err error) {
+	names, staff = map[string]string{}, map[string]bool{}
 	if len(ids) == 0 {
-		return out, nil
+		return names, staff, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id::text, nickname FROM participants WHERE id = ANY($1::uuid[])`, ids)
+	rows, err := s.pool.Query(ctx, `
+		SELECT id::text, nickname, source = 'manual' AND source_user_key LIKE 'user:%'
+		FROM participants WHERE id = ANY($1::uuid[])`, ids)
 	if err != nil {
-		return nil, fmt.Errorf("engine: load names: %w", err)
+		return nil, nil, fmt.Errorf("engine: load names: %w", err)
 	}
 	var id, nick string
-	_, err = pgx.ForEachRow(rows, []any{&id, &nick}, func() error { out[id] = nick; return nil })
+	var isStaff bool
+	_, err = pgx.ForEachRow(rows, []any{&id, &nick, &isStaff}, func() error {
+		names[id] = nick
+		if isStaff {
+			staff[id] = true
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("engine: load names: %w", err)
+		return nil, nil, fmt.Errorf("engine: load names: %w", err)
 	}
-	return out, nil
+	return names, staff, nil
 }
 
 func (s *store) texts(ctx context.Context, keys []string) (map[string]string, error) {

@@ -15,7 +15,10 @@ import (
 // the full audience's DTOs; the masked audience's are derived from them (stateIn,
 // dto.MaskAmounts; m4-design §6.3).
 type view struct {
-	names  map[string]string // participant id → nickname
+	names map[string]string // participant id → nickname
+	// staff holds the participants that are a user's own (manual, `user:<id>`: the streamer
+	// or a moderator, m5-design §2.2); only true entries. Keyed like names and pruned with it.
+	staff  map[string]bool
 	texts  map[string]string // message key → message
 	limits dto.Limits
 }
@@ -25,6 +28,7 @@ func (v *view) privileged() dto.PrivilegedView {
 		ViewAmounts: true,
 		Names:       dto.NameMap(v.names),
 		Messages:    func(key string) string { return v.texts[key] },
+		Staff:       func(id string) bool { return v.staff[id] },
 	}
 }
 

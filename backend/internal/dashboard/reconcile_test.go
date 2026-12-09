@@ -186,8 +186,15 @@ func checkCoverage(t *testing.T, pool *pgxpool.Pool, streamerID string, snaps []
 	t.Helper()
 	staff := staffOf(t, pool, streamerID)
 	seen := map[string]bool{}
+	labels := map[string]bool{}
 	for _, a := range snaps {
 		seen["end:"+string(a.Winner.Method)] = true
+		if a.Status == auction.StatusEnded && a.TypeLabel != "" {
+			labels[a.TypeLabel] = true
+			if a.Winner.Method != auction.EndNone {
+				seen["custom type winner"] = true
+			}
+		}
 		for _, l := range a.Lots {
 			if l.Type != a.Type {
 				seen["lot type differs"] = true
@@ -212,8 +219,10 @@ func checkCoverage(t *testing.T, pool *pgxpool.Pool, streamerID string, snaps []
 			}
 		}
 	}
+	seen["custom type with two labels"] = len(labels) >= 2
 	for _, k := range []string{"end:topBid", "end:wheel", "end:none", "lot type differs", "locked lot", "split bid",
-		"negative correction", "staff bid", "currency", "source:twitch", "source:manual", "source:donationalerts"} {
+		"negative correction", "staff bid", "currency", "source:twitch", "source:manual", "source:donationalerts",
+		"custom type winner", "custom type with two labels"} {
 		if !seen[k] {
 			t.Errorf("the fixture has no %s", k)
 		}
@@ -264,7 +273,7 @@ func sumAuctionTotals(t *testing.T, pool *pgxpool.Pool, streamerID string, f rec
 func summaryDTO(ref Figures, f recFilter) dto.DashboardSummary {
 	out := dto.DashboardSummary{
 		Range: dto.DashboardRange{From: f.from, To: f.to, TZ: f.tz, Type: f.typ, Bucket: string(f.bucket)},
-		Auctions: dto.DashboardAuctions{Total: ref.Auctions.Total, ByType: typeCounts(ref.Auctions.ByType),
+		Auctions: dto.DashboardAuctions{Total: ref.Auctions.Total, ByType: typeCounts(ref.Auctions.ByType, ref.Auctions.TypeLabels),
 			Series: []dto.DashboardBucket{}},
 		Totals: dto.DashboardTotals{Points: ref.Totals.Points, ChannelPoints: ref.Totals.ChannelPoints,
 			Donations: ref.Totals.Donations, Manual: ref.Totals.Manual, Money: []dto.MoneyTotal{}},
@@ -272,7 +281,7 @@ func summaryDTO(ref Figures, f recFilter) dto.DashboardSummary {
 		Activity:      dto.DashboardActivity{Days: []dto.DayCount{}, Weekdays: ref.Activity.Weekdays[:]},
 	}
 	for _, b := range ref.Auctions.Series {
-		out.Auctions.Series = append(out.Auctions.Series, dto.DashboardBucket{Start: b.Start, Count: b.Count, ByType: typeCounts(b.ByType)})
+		out.Auctions.Series = append(out.Auctions.Series, dto.DashboardBucket{Start: b.Start, Count: b.Count, ByType: typeCounts(b.ByType, ref.Auctions.TypeLabels)})
 	}
 	for _, c := range sortedKeys(ref.Totals.Money) {
 		out.Totals.Money = append(out.Totals.Money, dto.MoneyTotal{Currency: c, Amount: ref.Totals.Money[c]})
@@ -332,7 +341,7 @@ func lotsDTO(ref []LotStat, sort string) []dto.LotStat {
 func winnersDTO(ref []WinnerRow) []dto.WinnerRow {
 	var out []dto.WinnerRow
 	for _, w := range ref {
-		out = append(out, dto.WinnerRow{AuctionID: w.AuctionID, AuctionName: w.AuctionName, Type: w.Type,
+		out = append(out, dto.WinnerRow{AuctionID: w.AuctionID, AuctionName: w.AuctionName, Type: w.Type, TypeLabel: w.TypeLabel,
 			LotName: w.LotName, Method: string(w.Method), ChanceBp: w.ChanceBp, Total: w.Total, EndedAt: w.EndedAt.UTC()})
 	}
 	return out

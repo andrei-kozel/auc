@@ -105,8 +105,9 @@ func TestReferenceFixture(t *testing.T) {
 	}
 	want := Figures{
 		Auctions: AuctionCounts{
-			Total:  3,
-			ByType: map[string]int{"games": 2, "movies": 1},
+			Total:      3,
+			ByType:     map[string]int{"games": 2, "movies": 1},
+			TypeLabels: map[string]string{},
 			Series: []SeriesBucket{
 				{Start: "2026-11-02", Count: 1, ByType: map[string]int{"games": 1}},  // a1: Tue 3 Nov 00:30 MSK
 				{Start: "2026-11-09", Count: 1, ByType: map[string]int{"movies": 1}}, // a2: Tue 10 Nov
@@ -307,6 +308,36 @@ func TestReferencePopularLotsLatestName(t *testing.T) {
 	}
 	if len(got.Lots) != 1 || got.Lots[0].Name != "Doom" || got.Lots[0].Auctions != 2 || got.Lots[0].Key != "name:doom" {
 		t.Errorf("lots = %+v", got.Lots)
+	}
+}
+
+// TestReferenceTypeLabels: a custom type is named by the label of its latest auction in F;
+// built-in types have no label; a winner row carries its auction's label.
+func TestReferenceTypeLabels(t *testing.T) {
+	custom := func(id, label, endedAt string, l auction.Lot) auction.Auction {
+		a := ended(id, "custom:k1", "Custom "+id, endedAt, top(l, l.Total), l)
+		a.TypeLabel = label
+		return a
+	}
+	snaps := []auction.Auction{
+		custom("c2", "Speed runs", "2026-11-20T20:00:00Z", lot("c2l1", 1, "B", "", bid("cb2", "v1", 20, auction.SourceTwitch, "2026-11-20T19:00:00Z"))),
+		custom("c1", "Speedruns", "2026-11-03T20:00:00Z", lot("c1l1", 1, "A", "", bid("cb1", "v1", 10, auction.SourceTwitch, "2026-11-03T19:00:00Z"))),
+		ended("g1", "games", "Games", "2026-11-10T20:00:00Z", nil),
+	}
+	got, err := Reference(snaps, nil, Filter{From: at("2026-11-01T00:00:00Z"), To: at("2026-12-01T00:00:00Z")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"custom:k1": "Speed runs"}; !reflect.DeepEqual(got.Auctions.TypeLabels, want) {
+		t.Errorf("labels = %v, want %v", got.Auctions.TypeLabels, want)
+	}
+	if len(got.Winners) != 2 || got.Winners[0].TypeLabel != "Speed runs" || got.Winners[1].TypeLabel != "Speedruns" {
+		t.Errorf("winners = %+v", got.Winners)
+	}
+	// Up to the first auction only: its label.
+	got, _ = Reference(snaps, nil, Filter{From: at("2026-11-01T00:00:00Z"), To: at("2026-11-15T00:00:00Z")})
+	if want := map[string]string{"custom:k1": "Speedruns"}; !reflect.DeepEqual(got.Auctions.TypeLabels, want) {
+		t.Errorf("labels before the rename = %v, want %v", got.Auctions.TypeLabels, want)
 	}
 }
 

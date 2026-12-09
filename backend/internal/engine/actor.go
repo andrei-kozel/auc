@@ -792,6 +792,13 @@ fill:
 				a.view.names[id] = nick
 			}
 		}
+		// The acting user's own participant (`user:<id>`) is staff (Bid.Staff).
+		if env.actorParticipantID != "" {
+			if a.view.staff == nil {
+				a.view.staff = map[string]bool{}
+			}
+			a.view.staff[env.actorParticipantID] = true
+		}
 		if env.expectSeq != 0 && env.expectSeq != a.state.Seq {
 			env.res = reply{err: &ConflictError{Seq: a.state.Seq}}
 			continue
@@ -1248,6 +1255,11 @@ func (a *actor) pruneView() {
 	for id := range a.view.names {
 		if !keepID[id] {
 			delete(a.view.names, id)
+		}
+	}
+	for id := range a.view.staff {
+		if !keepID[id] {
+			delete(a.view.staff, id)
 		}
 	}
 	for k := range a.view.texts {

@@ -28,9 +28,11 @@ const filterF = `a.streamer_id = $1 AND a.status = 'ended' AND a.history_version
 
 const cteF = `f AS (SELECT a.id FROM auctions a WHERE ` + filterF + `)`
 
-// Summary: auction counts per bucket and type ($5 = week|month, $6 = time zone).
+// Summary: auction counts per bucket and type ($5 = week|month, $6 = time zone), with the
+// type label of the group's latest auction (a custom type's name, empty for built-ins).
 const qSeries = `
-SELECT to_char(date_trunc($5::text, a.ended_at AT TIME ZONE $6::text), 'YYYY-MM-DD'), a.type, count(*)
+SELECT to_char(date_trunc($5::text, a.ended_at AT TIME ZONE $6::text), 'YYYY-MM-DD'), a.type, count(*),
+       (array_agg(a.type_label ORDER BY a.ended_at DESC, a.id DESC))[1]
   FROM auctions a
  WHERE ` + filterF + `
  GROUP BY 1, 2`
@@ -123,7 +125,7 @@ SELECT g.lot_key, g.name, g.links, g.auctions, coalesce(b.bidders, 0) AS bidders
 
 // Winners, newest first, keyset by (ended_at, id) < ($5, $6) when $5 is not null.
 const qWinners = `
-SELECT a.id::text, a.name, a.type, coalesce(a.winner_name, ''), a.end_method,
+SELECT a.id::text, a.name, a.type, a.type_label, coalesce(a.winner_name, ''), a.end_method,
        coalesce(a.winner_effective, 0), coalesce(a.winner_pool, 0), coalesce(a.winner_total, 0), a.ended_at
   FROM auctions a
  WHERE ` + filterF + ` AND a.end_method IN ('topBid', 'wheel')
@@ -228,22 +230,28 @@ func (s *Store) Summary(ctx context.Context, q Query) (dto.DashboardSummary, err
 		}
 		byType := map[string]int{}
 		series := map[string]map[string]int{}
-		var start, typ string
+		// labels: each type's label from its latest bucket, which holds its latest auction
+		// (buckets are named by their local start date, so they order as strings).
+		labels, labelAt := map[string]string{}, map[string]string{}
+		var start, typ, label string
 		var n int
-		if _, err := pgx.ForEachRow(rows, []any{&start, &typ, &n}, func() error {
+		if _, err := pgx.ForEachRow(rows, []any{&start, &typ, &n, &label}, func() error {
 			out.Auctions.Total += n
 			byType[typ] += n
 			if series[start] == nil {
 				series[start] = map[string]int{}
 			}
 			series[start][typ] += n
+			if at, seen := labelAt[typ]; !seen || start > at {
+				labels[typ], labelAt[typ] = label, start
+			}
 			return nil
 		}); err != nil {
 			return err
 		}
-		out.Auctions.ByType = typeCounts(byType)
+		out.Auctions.ByType = typeCounts(byType, labels)
 		for _, start := range sortedKeys(series) {
-			b := dto.DashboardBucket{Start: start, ByType: typeCounts(series[start])}
+			b := dto.DashboardBucket{Start: start, ByType: typeCounts(series[start], labels)}
 			for _, c := range b.ByType {
 				b.Count += c.Count
 			}
@@ -408,7 +416,7 @@ func (s *Store) Winners(ctx context.Context, q Query) (dto.DashboardWinners, err
 		w         dto.WinnerRow
 		eff, pool int64
 	)
-	_, err = pgx.ForEachRow(rows, []any{&w.AuctionID, &w.AuctionName, &w.Type, &w.LotName, &w.Method, &eff, &pool, &w.Total, &w.EndedAt}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&w.AuctionID, &w.AuctionName, &w.Type, &w.TypeLabel, &w.LotName, &w.Method, &eff, &pool, &w.Total, &w.EndedAt}, func() error {
 		item := w
 		item.EndedAt = item.EndedAt.UTC()
 		item.ChanceBp = history.ChanceBp(eff, pool)

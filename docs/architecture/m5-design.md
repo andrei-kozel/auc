@@ -1707,6 +1707,30 @@ Built on B's PR 6 (merged into this branch): `httpapi.PublicResolve.Page` and
   other waits `AcquireRetry` and answers 503, as commands do. Cloudflare's `stale-if-error=60`
   covers the switch.
 
+### 11.9 As built (A: the DTO fields B added for C, M5 PR 19)
+
+- **`Bid.staff`.** The engine's view keeps a `staff` set beside its names: loaded with the
+  names from `participants` (`source = 'manual' AND source_user_key LIKE 'user:%'`, the same
+  test as the projection and the live board), and the acting user's own participant joins it
+  when one of their commands resolves it. `dto.PrivilegedView.Staff` feeds `NewBid`, so
+  snapshots, ops, ended auctions and both audiences (amounts masked or not) carry it. A typed
+  queue nickname is always `name:…`, never staff. Pruned with the names.
+- **`typeLabel`** on `TypeCount` (summary `byType` and every series bucket) and `WinnerRow`:
+  from `auctions.type_label`. A custom type is named by the label of its **latest auction in
+  F** (`ended_at DESC, id DESC`; the series uses the same name in every bucket, so a chart
+  legend has one name per type); a winner row carries its own auction's label. Built-in types
+  have none (omitted). `dashboard.Reference` computes the same (`AuctionCounts.TypeLabels`,
+  `WinnerRow.TypeLabel`), and the reconciliation fixture switches every fourth auction to a
+  custom type with one of two labels in turn (the coverage check requires a custom-type
+  winner and two labels).
+- **`AuctionSummary.hidden`:** `public_hidden` is one of the engine's summary columns, so
+  `GET /api/v1/auctions?status=ended` items (and `GET /api/v1/auctions/current`) carry it.
+- **Still open on this branch:** the dashboard gates through `dashboard.DefaultPlan`
+  (`PLAN_DEFAULT`), not `plan.Service`: D's `internal/billing/plan` is in D's PR. When both are
+  in, wire `dashboard.PlansFunc` over `a.plans.For` as §11.6 says. Likewise D's admin passes
+  no-op engine hooks for `Block`/`Unblock`/`ParticipantsErased` until this branch's engine is
+  in the same tree.
+
 ---
 
 ## 12. Tests and QA

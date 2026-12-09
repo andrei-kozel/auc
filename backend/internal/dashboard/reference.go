@@ -55,6 +55,10 @@ type Figures struct {
 type AuctionCounts struct {
 	Total  int
 	ByType map[string]int
+	// TypeLabels names the custom types of ByType: the type label of the type's latest
+	// auction in F (ended_at desc, id desc). Built-in types have no entry. The series uses
+	// the same names.
+	TypeLabels map[string]string
 	// Series has one entry per bucket that holds at least one auction, oldest first. A
 	// bucket is date_trunc('week'|'month', ended_at AT TIME ZONE tz), named by its local
 	// start date "YYYY-MM-DD".
@@ -126,6 +130,7 @@ type WinnerRow struct {
 	AuctionID   string
 	AuctionName string
 	Type        string
+	TypeLabel   string // the auction's custom type label, "" for built-ins
 	LotName     string // Winner.LotName, the name at the end
 	Method      auction.EndMethod
 	ChanceBp    *int  // Winner.Effective / Winner.PoolTotal in basis points, half up; nil when PoolTotal = 0
@@ -174,7 +179,7 @@ func Reference(snapshots []auction.Auction, staff func(participantID string) boo
 	})
 
 	out := Figures{
-		Auctions: AuctionCounts{ByType: map[string]int{}},
+		Auctions: AuctionCounts{ByType: map[string]int{}, TypeLabels: map[string]string{}},
 		Totals:   Totals{Money: map[string]int64{}},
 	}
 	series := map[string]*SeriesBucket{}
@@ -189,6 +194,11 @@ func Reference(snapshots []auction.Auction, staff func(participantID string) boo
 	for pos, a := range inF {
 		out.Auctions.Total++
 		out.Auctions.ByType[a.Type]++
+		if a.TypeLabel != "" {
+			out.Auctions.TypeLabels[a.Type] = a.TypeLabel // inF is oldest first: the latest wins
+		} else {
+			delete(out.Auctions.TypeLabels, a.Type)
+		}
 		start := bucketStart(a.EndedAt.In(f.Loc), f.Bucket)
 		b := series[start]
 		if b == nil {
@@ -371,7 +381,7 @@ func winnerLotID(a *auction.Auction) string {
 func winnerRow(a *auction.Auction) WinnerRow {
 	w := a.Winner
 	return WinnerRow{
-		AuctionID: a.ID, AuctionName: a.Name, Type: a.Type, LotName: w.LotName, Method: w.Method,
+		AuctionID: a.ID, AuctionName: a.Name, Type: a.Type, TypeLabel: a.TypeLabel, LotName: w.LotName, Method: w.Method,
 		ChanceBp: history.ChanceBp(w.Effective, w.PoolTotal), Total: w.Total, EndedAt: a.EndedAt,
 	}
 }

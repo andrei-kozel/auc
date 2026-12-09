@@ -387,11 +387,12 @@ func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
-// typeCounts is a count map as a list ordered by type (byte order).
-func typeCounts(m map[string]int) []dto.TypeCount {
+// typeCounts is a count map as a list ordered by type (byte order), with each custom type's
+// label from labels (built-in types have none).
+func typeCounts(m map[string]int, labels map[string]string) []dto.TypeCount {
 	out := make([]dto.TypeCount, 0, len(m))
 	for _, t := range sortedKeys(m) {
-		out = append(out, dto.TypeCount{Type: t, Count: m[t]})
+		out = append(out, dto.TypeCount{Type: t, TypeLabel: labels[t], Count: m[t]})
 	}
 	return out
 }

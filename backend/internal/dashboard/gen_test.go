@@ -196,6 +196,12 @@ var genLinked = []auction.SavedLot{
 
 var genTypes = []string{"games", "movies", "anime", "series"}
 
+// genCustomType is the custom type every fourth auction switches to, with one of two labels
+// in turn, so the dashboard has to name it by its latest auction (TypeCount.typeLabel).
+const genCustomType = auction.CustomTypePrefix + "speedruns"
+
+var genCustomLabels = [2]string{"Speedruns", "Speed runs"}
+
 // generator drives one streamer's auctions through the engine.
 type generator struct {
 	t        testing.TB
@@ -457,6 +463,14 @@ func (g *generator) auction(i, steps int) string {
 		g.t.Fatalf("create: %v", err)
 	}
 	var last int64
+	if i%4 == 3 {
+		set := auction.SetAuctionType{Type: genCustomType, TypeLabel: genCustomLabels[(i/4)%2]}
+		if res, ok := g.submit(sum.ID, auction.CmdAuctionSetType, set); !ok {
+			g.t.Fatalf("set custom type on %s was refused", sum.ID)
+		} else {
+			last = res.Seq
+		}
+	}
 	for range steps {
 		g.step(sum.ID, &last)
 	}
