@@ -93,6 +93,7 @@ const ru: MessageSchema = {
     settings: 'Настройки',
     account: 'Аккаунт: {name}',
     redemptions: 'Покупки наград',
+    moderating: 'Модерация',
   },
   auctionTypes: {
     games: 'Игры',
