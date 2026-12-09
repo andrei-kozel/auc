@@ -130,6 +130,7 @@ async function dropBid(lotId: string, bidId: string) {
       v-if="store.phase === 'ended'"
       :winner="store.live.meta.winner"
       :hide-amounts="hideAmounts"
+      :show-chances="display.showChances"
       :streamer="moderating.streamerName"
     />
 
@@ -153,7 +154,7 @@ async function dropBid(lotId: string, bidId: string) {
           </div>
         </div>
 
-        <LotTools />
+        <LotTools :hide-export="hideAmounts" />
         <AddLotForm v-if="!readonly && caps.canCommand('lot.add')" />
 
         <LotTable

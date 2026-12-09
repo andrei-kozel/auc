@@ -11,7 +11,12 @@ import { winnerChances } from '@/features/history/winnerFacts'
  * Hide amounts, PD-15), and that the page opens the next auction by itself. Ended auctions'
  * history is the streamer's (PD-16), so there is no history link.
  */
-const props = defineProps<{ winner: Winner | undefined; hideAmounts: boolean; streamer: string }>()
+const props = defineProps<{
+  winner: Winner | undefined
+  hideAmounts: boolean
+  showChances: boolean
+  streamer: string
+}>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -24,7 +29,7 @@ const text = computed(() => {
     return winner.method === 'wheel'
       ? t('ended.winnerWheelHidden', { name: winner.lotName })
       : t('ended.winnerHidden', { name: winner.lotName })
-  if (winner.method === 'wheel' && chance.value)
+  if (winner.method === 'wheel' && props.showChances && chance.value)
     return t('ended.winnerWheel', {
       name: winner.lotName,
       amount: fmt.num(winner.total),

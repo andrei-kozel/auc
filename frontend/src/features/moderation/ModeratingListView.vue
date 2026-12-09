@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { ABadge, ABanner, AButton, AEmptyState, AIcon, ASkeleton } from '@/shared/ui'
+import { getRealtimeClient } from '@/shared/api/ws'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useAuthStore } from '@/features/auth/store'
 import ModerationFrame from './components/ModerationFrame.vue'
@@ -24,8 +25,19 @@ function reload() {
   void moderation.load().catch(() => {})
 }
 
+let releaseSocket: (() => void) | undefined
+
 // Always fresh: an invite may have been accepted, or a grant removed, since the list was read.
-onMounted(reload)
+// Hold the realtime socket while this page is open so live auction and grant updates arrive.
+onMounted(() => {
+  releaseSocket = getRealtimeClient().hold()
+  reload()
+})
+
+onBeforeUnmount(() => {
+  releaseSocket?.()
+  releaseSocket = undefined
+})
 </script>
 
 <template>

@@ -29,11 +29,11 @@ type AuthStore = ReturnType<typeof useAuthStore>
 /** Does the signed-in user moderate anyone? Any failure counts as no. */
 export type ModeratesCheck = () => Promise<boolean>
 
-/** Asks the moderation store (`GET /moderating`, once). */
+/** Asks the moderation store (`GET /moderating`), refreshing so grants from other tabs apply. */
 export const moderatesAnyone: ModeratesCheck = async () => {
   const moderation = useModerationStore()
   try {
-    await moderation.ensureLoaded()
+    await moderation.load()
   } catch {
     return false
   }

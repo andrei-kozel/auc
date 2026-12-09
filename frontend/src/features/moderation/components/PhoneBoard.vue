@@ -145,6 +145,7 @@ async function submitLot(name: string) {
       v-if="store.phase === 'ended'"
       :winner="store.live.meta.winner"
       :hide-amounts="hideAmounts"
+      :show-chances="display.showChances"
       :streamer="moderating.streamerName"
     />
 

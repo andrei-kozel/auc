@@ -34,6 +34,7 @@ const store = useAuctionStore()
 const settings = useSettingsStore()
 const wide = useWideLayout()
 
+const handleKey = computed(() => props.handle.trim().toLowerCase())
 const item = computed(() => moderation.byHandle(props.handle))
 /** Shown before the list answers: hide everything rather than reveal a blind auction. */
 const unknownDisplay: DisplayView = { hideAmounts: true, showChances: false, pinning: true }
@@ -87,15 +88,20 @@ function retry() {
   else loadList()
 }
 
+/** Bumped on handle change and unmount so a late Leave response cannot disturb another board. */
+let visitEpoch = 0
+let releaseSocket: (() => void) | undefined
+
 // Another streamer in the same view (a link from /mod/a to /mod/b): start over.
-watch(
-  () => props.handle,
-  () => {
-    wasModerator.value = false
-    left.value = false
-    store.leave()
-  },
-)
+// Keyed on the normalized handle so case-only URL changes do not clear the active auction.
+watch(handleKey, () => {
+  visitEpoch += 1
+  wasModerator.value = false
+  left.value = false
+  leaving.value = false
+  leaveOpen.value = false
+  store.leave()
+})
 watch(
   item,
   (next) => {
@@ -127,10 +133,12 @@ watch(
 async function confirmLeave() {
   const target = item.value
   if (!target || leaving.value) return
+  const mine = visitEpoch
   leaving.value = true
   try {
     await moderation.leave(target.streamerId)
   } catch (error) {
+    if (mine !== visitEpoch) return
     // Already gone (removed meanwhile): the outcome the user asked for.
     if (!isApiError(error) || error.status !== 404) {
       toast.show({
@@ -141,6 +149,7 @@ async function confirmLeave() {
       return
     }
   }
+  if (mine !== visitEpoch) return
   leaving.value = false
   left.value = true
   leaveOpen.value = false
@@ -153,9 +162,15 @@ function retryConnection() {
   getRealtimeClient().reconnect()
 }
 
-onMounted(loadList)
+onMounted(() => {
+  releaseSocket = getRealtimeClient().hold()
+  loadList()
+})
 
 onBeforeUnmount(() => {
+  visitEpoch += 1
+  releaseSocket?.()
+  releaseSocket = undefined
   store.leave()
   settings.setModeratedDisplay(null)
 })

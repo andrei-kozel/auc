@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
+import { setRealtimeClient } from '@/shared/api/ws'
 import { json, mockApi } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
 import type { Me } from '@/shared/api/generated/dto'
+import { createFakeRealtime } from '@/features/auction/__fixtures__/fakeRealtime'
 import { moderating } from '../__fixtures__/moderating'
 import ModeratingListView from '../ModeratingListView.vue'
 
@@ -20,8 +22,13 @@ async function open(me: Me, respond: () => Response) {
   return { ...view, api }
 }
 
+beforeEach(() => {
+  setRealtimeClient(createFakeRealtime())
+})
+
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
+  setRealtimeClient(undefined)
   vi.unstubAllGlobals()
 })
 

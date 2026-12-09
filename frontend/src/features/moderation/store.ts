@@ -7,7 +7,7 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { AccessRoleNone, type Moderating } from '@/shared/api/contract'
-import { onAccess, onModeratedChange } from '@/shared/api/ws'
+import { onAccess, onModeratedChange, onRealtimeOpen } from '@/shared/api/ws'
 import { createReloader } from '@/shared/lib/reloader'
 import { leaveStreamer, listModerating } from '@/features/moderators/api'
 
@@ -81,6 +81,7 @@ export const useModerationStore = defineStore('moderation', () => {
     const known = items.value.some((item) => item.streamerId === message.streamerId)
     if (message.role === AccessRoleNone) {
       items.value = items.value.filter((item) => item.streamerId !== message.streamerId)
+      reloader.schedule() // a list request still out may predate this change
       return
     }
     if (!known) {
@@ -96,6 +97,7 @@ export const useModerationStore = defineStore('moderation', () => {
           }
         : item,
     )
+    reloader.schedule()
   })
   // A moderated streamer's auction went live or ended, or their display settings changed
   // (PD-15): the list carries both, so it is fetched again.
@@ -103,9 +105,15 @@ export const useModerationStore = defineStore('moderation', () => {
     if (status.value === 'idle') return
     reloader.schedule()
   })
+  // A reconnect may have missed `auction`, `settings` or `access` messages: read the list again.
+  const stopOpen = onRealtimeOpen(() => {
+    if (status.value === 'idle') return
+    reloader.schedule()
+  })
   onScopeDispose(() => {
     stopAccess()
     stopChanges()
+    stopOpen()
     reloader.dispose()
   })
 
