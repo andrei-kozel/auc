@@ -132,6 +132,20 @@ func (s *Store) PutSettings(ctx context.Context, streamerID string, in dto.Publi
 	return in, h, nil
 }
 
+// AuctionHidden reports whether the auction is hidden from the public page; false for an
+// unknown auction. The caller has checked the user's access already.
+func (s *Store) AuctionHidden(ctx context.Context, auctionID string) (bool, error) {
+	var hidden bool
+	err := s.pool.QueryRow(ctx, `SELECT public_hidden FROM auctions WHERE id = $1`, auctionID).Scan(&hidden)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("publicpage: auction hidden: %w", err)
+	}
+	return hidden, nil
+}
+
 // SetHidden hides or shows one of the streamer's auctions (live or ended) on the public page
 // and returns the handle. ErrAuctionMissing when it is not the streamer's.
 func (s *Store) SetHidden(ctx context.Context, streamerID, auctionID string, hidden bool) (string, error) {

@@ -52,7 +52,7 @@ func TestM5DTOFieldAllowlists(t *testing.T) {
 		"AuctionSummary":        {AuctionSummary{}, "id name type typeLabel status createdAt endedAt winner lotCount bidCount total hidden"},
 		// Dashboard (privileged: the streamer, moderators with View amounts for the figures).
 		"DashboardRange":    {DashboardRange{}, "from to tz type bucket"},
-		"TypeCount":         {TypeCount{}, "type count"},
+		"TypeCount":         {TypeCount{}, "type typeLabel count"},
 		"DashboardBucket":   {DashboardBucket{}, "start count byType"},
 		"DashboardAuctions": {DashboardAuctions{}, "total byType series"},
 		"MoneyTotal":        {MoneyTotal{}, "currency amount"},
@@ -64,7 +64,7 @@ func TestM5DTOFieldAllowlists(t *testing.T) {
 		"DashboardViewers":  {DashboardViewers{}, "items"},
 		"LotStat":           {LotStat{}, "key name type links auctions bidders amount wins"},
 		"DashboardLots":     {DashboardLots{}, "items"},
-		"WinnerRow":         {WinnerRow{}, "auctionId auctionName type lotName method chanceBp total endedAt"},
+		"WinnerRow":         {WinnerRow{}, "auctionId auctionName type typeLabel lotName method chanceBp total endedAt"},
 		"DashboardWinners":  {DashboardWinners{}, "items nextCursor"},
 		"ViewerMatch":       {ViewerMatch{}, "participantId nickname source"},
 		"ViewerSearch":      {ViewerSearch{}, "items"},

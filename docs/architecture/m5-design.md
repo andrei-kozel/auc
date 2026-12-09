@@ -1366,6 +1366,17 @@ read-model rows, `PublicSettings` and the text filter), handlers in
   A failed purge fails the run (the new revision is already live; old HTML could stay at the
   edge up to a day), so somebody notices.
 - Roadmap Stage 1 notes carry the production Caddyfile lines and the deploy purge.
+- *For C (second commit of this step):* the CI step `npm run check:budget` (C's
+  `check-public-budget.mjs`) lands with C's frontend PR, which adds the script. DTO gaps C found:
+  - `AuctionState.hidden` (omitted when false) on `GET /api/v1/auctions/{id}` only, read from
+    `auctions.public_hidden` in the httpapi handler after `engine.State` checked access (503 if
+    that read fails, rather than a wrong "visible"). Not on `AuctionMeta`: the engine builds
+    that and the `auction` op replaces it, and visibility is not an auction event.
+  - `Bid.staff` (omitted when false): the bid's participant is `user:<id>` (§2.2). **A fills it**
+    in the engine's view (the names map is loaded from `participants`; `source_user_key LIKE
+    'user:%'`); until then it is always absent.
+  - `TypeCount.typeLabel` and `WinnerRow.typeLabel` (omitted for built-in types, as
+    `AuctionSummary.typeLabel`). **A fills them** in the dashboard queries (step 9).
 
 ### 11.3 Starting before M4 PR 11
 

@@ -43,3 +43,25 @@ func TestEndedAuctionIsProjected(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 }
+
+// GET /api/v1/auctions/{id} says whether the auction is hidden from the public page.
+func TestAuctionStateCarriesHidden(t *testing.T) {
+	e := startApp(t)
+	e.login("/")
+	wantStatus(t, e.do("POST", "/api/v1/me/handle", dto.ClaimHandleRequest{Handle: "cool_streamer"}, true), http.StatusCreated)
+	resp := e.do("POST", "/api/v1/auctions", dto.CreateAuctionRequest{Name: "Hide me", Type: "games"}, true)
+	wantStatus(t, resp, http.StatusCreated)
+	id := decode[dto.AuctionSummary](t, resp).ID
+
+	resp = e.do("GET", "/api/v1/auctions/"+id, nil, false)
+	wantStatus(t, resp, http.StatusOK)
+	if decode[dto.AuctionState](t, resp).Hidden {
+		t.Fatal("a new auction is hidden")
+	}
+	wantStatus(t, e.do("PUT", "/api/v1/auctions/"+id+"/visibility", dto.AuctionVisibility{Hidden: true}, true), http.StatusNoContent)
+	resp = e.do("GET", "/api/v1/auctions/"+id, nil, false)
+	wantStatus(t, resp, http.StatusOK)
+	if !decode[dto.AuctionState](t, resp).Hidden {
+		t.Fatal("hidden auction reported as visible")
+	}
+}

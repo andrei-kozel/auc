@@ -380,7 +380,8 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 
 	// Public page (M5): handle resolution for /api/public and the streamer's page settings.
 	pages := a.pages
-	pageHandler := &publicpage.Handler{Logger: a.logger, Store: publicpage.NewStore(a.pool, newID), Resolver: pages}
+	pageStore := publicpage.NewStore(a.pool, newID)
+	pageHandler := &publicpage.Handler{Logger: a.logger, Store: pageStore, Resolver: pages}
 
 	router := httpapi.NewRouter(httpapi.Deps{
 		Logger: a.logger, Config: cfg, Pool: a.pool, Auth: authHandler, Sessions: sessions,
@@ -389,7 +390,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		Engine: eng, Saves: saves.NewStore(a.pool, newID), Settings: settingsHandler, Wheel: wheelHandler,
 		Integrations: a.integrations.Handler(), Redemptions: a.ingest.Handlers(), TwitchWebhook: webhook,
 		RouteLimits: routeLimits, Moderators: modHandler,
-		PublicPages: pages, PublicPage: pageHandler,
+		PublicPages: pages, PublicPage: pageHandler, AuctionHidden: pageStore.AuctionHidden,
 		Public: httpapi.NewPublicHistory(&httpapi.PublicResolve{Logger: a.logger, Pages: pages}, &history.PublicQueries{Pool: a.pool}, nil),
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})

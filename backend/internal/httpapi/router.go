@@ -78,10 +78,12 @@ type Deps struct {
 	// PublicPages resolves handles for every public route and serves the profile
 	// (GET /api/public/s/{handle}); nil answers the profile 501.
 	PublicPages *publicpage.Resolver
-	Dashboard   DashboardHandlers // dashboard and viewer profile (A, M5 PR 9)
-	Reports     ReportHandlers    // report form (D, M5 PR 10)
-	Privacy     PrivacyHandlers   // privacy request intake (D, M5 PR 10)
-	Admin       AdminHandlers     // admin API (D, M5 PRs 11, 16, 17)
+	// AuctionHidden fills AuctionState.Hidden on GET /api/v1/auctions/{id} (nil: omitted).
+	AuctionHidden func(ctx context.Context, auctionID string) (bool, error)
+	Dashboard     DashboardHandlers // dashboard and viewer profile (A, M5 PR 9)
+	Reports       ReportHandlers    // report form (D, M5 PR 10)
+	Privacy       PrivacyHandlers   // privacy request intake (D, M5 PR 10)
+	Admin         AdminHandlers     // admin API (D, M5 PRs 11, 16, 17)
 	// AdminAuth attaches the user of a valid admin session on the admin host (D, M5 PR 11:
 	// the admin cookie, sessions.kind = 'admin', the Cloudflare Access JWT when configured).
 	// nil attaches nobody: every admin route behind the admin check answers 401.
@@ -161,7 +163,7 @@ func NewRouter(d Deps) http.Handler {
 	root.Handle("POST /api/v1/auth/logout-all", v1Chain(user(http.HandlerFunc(d.Auth.LogoutAll)), d.Sessions.AttachNoTouch))
 
 	if d.Engine != nil || d.Saves != nil {
-		h := &auctionHandlers{logger: d.Logger, engine: d.Engine, saves: d.Saves,
+		h := &auctionHandlers{logger: d.Logger, engine: d.Engine, saves: d.Saves, hidden: d.AuctionHidden,
 			ent:        auction.Entitlements{MaxBids: cfg.MaxBidsPerAuction, MaxLots: cfg.MaxLotsPerAuction},
 			verifyLast: map[string]time.Time{}}
 		// Bodies of up to 1 MiB, in their own chain (the group default stays MAX_BODY_BYTES).

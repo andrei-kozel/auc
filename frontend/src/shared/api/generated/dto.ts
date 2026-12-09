@@ -523,6 +523,7 @@ export interface DashboardRange {
  */
 export interface TypeCount {
   type: string;
+  typeLabel?: string; // display name of a custom type, absent for built-ins
   count: number /* int */;
 }
 /**
@@ -630,6 +631,7 @@ export interface WinnerRow {
   auctionId: string;
   auctionName: string;
   type: string;
+  typeLabel?: string; // display name of a custom type, absent for built-ins
   lotName: string;
   method: string; // topBid | wheel
   chanceBp?: number /* int */; // absent when the pool is unknown or 0
@@ -1113,6 +1115,13 @@ export interface AuctionState {
    */
   viewer?: Viewer;
   team?: TeamMember[];
+  /**
+   * Hidden: the streamer hid the auction from the public page (PUT …/visibility,
+   * m5-design §3.2). Set by GET /api/v1/auctions/{id} only; WebSocket snapshots and ops
+   * never carry it (the client keeps the value from GET or from its own PUT). Omitted when
+   * false.
+   */
+  hidden?: boolean;
 }
 /**
  * AuctionMeta is the auction's own fields (the `auction` op replaces them).
@@ -1215,6 +1224,12 @@ export interface Bid {
    * one redemption leave the auction together (docs/architecture/m3-design.md §2.2).
    */
   redemptionId?: string;
+  /**
+   * Staff: the participant is the streamer's or a moderator's own (`user:<id>`, e.g. Add
+   * cost; m5-design §2.2). Never shown publicly, so never offered for "hide publicly".
+   * Omitted when false. Filled by the engine's view (A).
+   */
+  staff?: boolean;
 }
 /**
  * LiveEvent is one committed event as ops. A WebSocket `events` frame carries the events of

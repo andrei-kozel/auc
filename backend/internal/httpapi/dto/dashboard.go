@@ -40,8 +40,9 @@ type DashboardRange struct {
 
 // TypeCount is a count per auction type.
 type TypeCount struct {
-	Type  string `json:"type"`
-	Count int    `json:"count"`
+	Type      string `json:"type"`
+	TypeLabel string `json:"typeLabel,omitempty"` // display name of a custom type, absent for built-ins
+	Count     int    `json:"count"`
 }
 
 // DashboardBucket is one point of the auction-count series.
@@ -136,6 +137,7 @@ type WinnerRow struct {
 	AuctionID   string    `json:"auctionId"`
 	AuctionName string    `json:"auctionName"`
 	Type        string    `json:"type"`
+	TypeLabel   string    `json:"typeLabel,omitempty"` // display name of a custom type, absent for built-ins
 	LotName     string    `json:"lotName"`
 	Method      string    `json:"method"`             // topBid | wheel
 	ChanceBp    *int      `json:"chanceBp,omitempty"` // absent when the pool is unknown or 0

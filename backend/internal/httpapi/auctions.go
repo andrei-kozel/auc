@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"math"
@@ -23,6 +24,8 @@ type auctionHandlers struct {
 	engine *engine.Engine
 	saves  *saves.Store
 	ent    auction.Entitlements // the bounds a save is checked against (those of lots.replace)
+	// hidden reads auctions.public_hidden for GET …/{id} (nil: never hidden).
+	hidden func(ctx context.Context, auctionID string) (bool, error)
 
 	verifyMu    sync.Mutex
 	verifyLast  map[string]time.Time // user → last verify, for the 1 per 10 s limit
@@ -114,6 +117,15 @@ func (h *auctionHandlers) get(w http.ResponseWriter, r *http.Request, uid string
 	if err != nil {
 		h.writeEngineError(w, r, err)
 		return
+	}
+	if h.hidden != nil {
+		// After State, which checked the user's access. A wrong "not hidden" could make a
+		// streamer think a hidden auction is public: no guess, 503.
+		if st.Hidden, err = h.hidden(r.Context(), st.Auction.ID); err != nil {
+			h.logger.ErrorContext(r.Context(), "auction hidden flag", "auction", st.Auction.ID, "err", err)
+			httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
+			return
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
