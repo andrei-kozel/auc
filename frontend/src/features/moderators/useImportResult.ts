@@ -41,8 +41,9 @@ export function useImportResult(): void {
       const q = route.query
       if (!keys.some((k) => q[k] !== undefined)) return
 
-      if (typeof q.import_error === 'string') {
-        const code = knownErrors.has(q.import_error) ? q.import_error : 'generic'
+      if (q.import_error !== undefined) {
+        const raw = Array.isArray(q.import_error) ? q.import_error[0] : q.import_error
+        const code = raw && knownErrors.has(raw) ? raw : 'generic'
         toast.show({
           message: t(`moderators.import.errors.${code}`),
           tone: 'danger',

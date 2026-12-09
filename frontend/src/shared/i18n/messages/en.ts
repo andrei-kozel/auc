@@ -1248,7 +1248,7 @@ const en = {
       skipped: '{n} already on your team',
       none: 'No new moderators to import.',
       truncated: 'Only the first 1,000 were imported.',
-      gone: '{n} are no longer moderators on Twitch; they were kept.',
+      gone: '{n} is no longer a moderator on Twitch; they were kept. | {n} are no longer moderators on Twitch; they were kept.',
       errors: {
         cancelled: 'Import cancelled. Nothing was changed.',
         wrong_account: 'Log in to Twitch with your channel’s account and try again.',

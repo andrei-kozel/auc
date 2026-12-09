@@ -105,12 +105,35 @@ describe('Twitch moderator import result', () => {
     expect(requests).toHaveLength(0)
   })
 
+  it.each([
+    [1, 1, '1 добавлен, 1 присоединится при первом входе, 1 уже в вашей команде.'],
+    [2, 2, '2 добавлены, 2 присоединятся при первом входе, 1 уже в вашей команде.'],
+    [5, 5, '5 добавлено, 5 присоединятся при первом входе, 1 уже в вашей команде.'],
+  ])('ru plurals for %i', async (imported, pending, message) => {
+    mockApi({})
+    await visit(`/settings?imported=${imported}&pending=${pending}&skipped=1`, 'ru')
+    expect(last()?.message).toBe(message)
+  })
+
+  it('en gone is singular for 1', async () => {
+    mockApi({})
+    await visit('/settings?imported=0&pending=0&skipped=0&gone=1')
+    expect(last()?.message).toBe(
+      'No new moderators to import. 1 is no longer a moderator on Twitch; they were kept.',
+    )
+  })
+
+  it('an array-valued import_error is still an error', async () => {
+    mockApi({})
+    await visit('/settings?import_error=cancelled&import_error=failed')
+    expect(last()).toMatchObject({
+      message: 'Import cancelled. Nothing was changed.',
+      tone: 'danger',
+    })
+  })
+
   it('speaks Russian', async () => {
     mockApi({})
-    await visit('/settings?imported=2&pending=3&skipped=1', 'ru')
-    expect(last()?.message).toBe(
-      '2 добавлено, 3 присоединятся при первом входе, 1 уже в вашей команде.',
-    )
     await visit('/settings?import_error=wrong_account', 'ru')
     expect(last()?.message).toBe(
       'Войдите в Twitch под аккаунтом вашего канала и попробуйте ещё раз.',
