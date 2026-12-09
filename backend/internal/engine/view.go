@@ -11,8 +11,9 @@ import (
 	"auc/backend/internal/moderators"
 )
 
-// view turns domain state into privileged DTOs, joining nicknames and messages. In M1 the
-// only privileged user is the streamer, who holds View amounts.
+// view turns domain state into privileged DTOs, joining nicknames and messages. It builds
+// the full audience's DTOs; the masked audience's are derived from them (stateIn,
+// dto.MaskAmounts; m4-design §6.3).
 type view struct {
 	names  map[string]string // participant id → nickname
 	texts  map[string]string // message key → message
@@ -46,6 +47,15 @@ func (v *view) state(s *auction.Auction) dto.AuctionState {
 		out.Pending[i] = dto.NewBid(b, pv)
 	}
 	return out
+}
+
+// stateIn is the state in an audience: amounts masked for audienceMasked.
+func (v *view) stateIn(s *auction.Auction, aud audience) dto.AuctionState {
+	st := v.state(s)
+	if aud == audienceMasked {
+		st = dto.MaskState(st)
+	}
+	return st
 }
 
 func (v *view) bid(b auction.Bid) dto.Bid { return dto.NewBid(b, v.privileged()) }

@@ -402,11 +402,11 @@ func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow 
 }
 
 // State returns the auction's privileged state: from the actor when live, from the final
-// snapshot when ended. The streamer and moderators who may see amounts (canRead).
+// snapshot when ended. The streamer and their moderators (canRead), each in their audience.
 func (e *Engine) State(ctx context.Context, userID, auctionID string) (dto.AuctionState, error) {
 	var out dto.AuctionState
 	err := e.withState(ctx, userID, auctionID, canRead, func(s *auction.Auction, v *view, r reader) {
-		out = v.state(s)
+		out = v.stateIn(s, audienceOf(r.who))
 		out.Viewer = viewerOf(r.who)
 		out.Team = r.team(ctx)
 	})
@@ -451,10 +451,11 @@ func (e *Engine) Table(ctx context.Context, userID, auctionID string) (auction.S
 
 // Verify proves the "Done when" totals rule on the live state: invariants hold, every lot
 // total equals its bid sum, and a replay of the whole log equals the live state. The log is
-// streamed from the database, never held in memory at once. Who may: as State.
+// streamed from the database, never held in memory at once. Who may: the streamer and
+// moderators with View amounts (it replays the whole log, so it is not every reader's).
 func (e *Engine) Verify(ctx context.Context, userID, auctionID string) (dto.VerifyResult, error) {
 	var s auction.Auction
-	if err := e.withState(ctx, userID, auctionID, canRead, func(st *auction.Auction, _ *view, _ reader) { s = st.Clone() }); err != nil {
+	if err := e.withState(ctx, userID, auctionID, canViewAmounts, func(st *auction.Auction, _ *view, _ reader) { s = st.Clone() }); err != nil {
 		return dto.VerifyResult{}, err
 	}
 	out := dto.VerifyResult{Seq: s.Seq, Problems: []string{}}
@@ -511,7 +512,7 @@ func (e *Engine) Subscribe(ctx context.Context, p realtime.Principal, auctionID 
 			if err != nil {
 				return nil, err
 			}
-			state := v.state(&st)
+			state := v.stateIn(&st, audienceOf(who))
 			state.Viewer, state.Team = viewerOf(who), e.team(ctx, row.StreamerID)
 			s.Enqueue(snapshotFrame(auctionID, &state))
 			return func() {}, nil
@@ -524,7 +525,7 @@ func (e *Engine) Subscribe(ctx context.Context, p realtime.Principal, auctionID 
 		case err != nil:
 			return nil, err
 		}
-		sub := &subscription{s: s, userID: p.UserID, audience: audienceFull}
+		sub := &subscription{s: s, userID: p.UserID} // the actor sets the audience (subscribe)
 		var subErr error
 		err = a.query(ctx, func(a *actor) { subErr = a.subscribe(sub, afterSeq) })
 		if err == nil && subErr != nil {

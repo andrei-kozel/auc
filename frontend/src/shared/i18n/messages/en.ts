@@ -422,6 +422,8 @@ const en = {
   split: {
     lotGone: 'This lot was deleted. Pick another one.',
     vanished: 'This bid was placed or deleted elsewhere.',
+    unavailable:
+      'You can’t see this bid’s amount, and a split is made of points, so you can’t split it. Someone with the See hidden amounts permission can.',
     title: 'Split bid',
     close: 'Close',
     toSplit: 'pts to split',

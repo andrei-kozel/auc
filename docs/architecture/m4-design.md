@@ -223,9 +223,9 @@ Defined once in the domain (`auction.Presets`, §4.1) and exported to TypeScript
 
 | Permission | Helper | Moderator | Co-host |
 | --- | --- | --- | --- |
-| placeBids, editLots, groupLots | ✓ | ✓ | ✓ |
+| placeBids, editLots, groupLots, viewAmounts (PD-25) | ✓ | ✓ | ✓ |
 | split, delete, reviewAI, timer, undoOthers | — | ✓ | ✓ |
-| changeAmounts, pickWinner, refunds, viewAmounts | — | — | ✓ |
+| changeAmounts, pickWinner, refunds | — | — | ✓ |
 | rollback (PD-1) | — | — | ✓ |
 | editSettings | — | — | — |
 
@@ -234,7 +234,8 @@ This is SPEC's table plus the two permissions M1 added (`groupLots` follows "Gro
 `preset` and `permissions`; the stored preset is the one last picked, and the UI shows
 "Moderator (changed)" when the bits differ from the preset's. Saving with bits equal to no preset
 stores `preset = 'custom'`. Permissions added in later milestones are off for existing grants until
-the streamer turns them on (no silent widening).
+the streamer turns them on (no silent widening). The one exception is PD-25: migration 00012
+added `viewAmounts` to grants and invites on the Helper and Moderator presets, before launch.
 
 ### 3.3 Streamer-only, never grantable (PD-13, PD-14, PD-16)
 
@@ -632,6 +633,14 @@ decided by the owning actor with fresh grants.
   (`full` always; `masked` lazily); a subscription records its user and audience. The tail keeps
   `full` JSON; a masked resume re-masks on demand.
 - Log entries (§7.1) mask `Change`s with `field == "amount"` on bids for the masked audience.
+- Built (PR 7, 2026-12-09): `dto.MaskAmounts`/`dto.MaskState` (`httpapi/dto/mask.go`); the
+  actor sets a subscription's audience in `subscribe`, re-snapshots it when a grants reload
+  flips `viewAmounts`, and encodes the masked `events` frame only when a masked subscriber
+  exists. `GET /verify` stays with the streamer and *View amounts* (it replays the whole log);
+  every other read is open to any grant. Golden `testdata/ops/masked_*.json` fixtures prove
+  masked ops keep a masked client copy exact. Known gap: `queue.split` needs amounts, so a
+  masked moderator cannot split; since PD-25 that is only a moderator whose streamer switched
+  *View amounts* off.
 
 ### 6.4 Rollback preparation (outside the actor)
 
@@ -975,6 +984,7 @@ Interfaces first: PRs 1 and 2 on day 1–2; C works against fixtures until 3–5
 | PD-21 | Removed or deleted moderators in the log | always "Former moderator" | **Their current name; "Deleted user" after account deletion.** The streamer needs to know who did what |
 | PD-22 | Rollback on a phone | desktop only | **Allowed, with the same preview.** Moderators may only have a phone during a stream |
 | PD-23 | Can moderators remove themselves? | only the streamer removes | **Yes ("Leave")** |
+| PD-25 | Do the presets include *View amounts*? | Co-host only | **Every preset (2026-12-09).** The board, amounts included, is on stream anyway, so hiding them from moderators protects nothing. The streamer can still switch it off per moderator, who then reads the masked audience (§6.3). *Hide amounts* stays a display setting and is not enforced on the server for moderators |
 | PD-24 | What "undo one action" undoes from the log | single events | **All events of the command** (e.g. a lot with its first bid), never the timer auto-extension; single events stay possible through the API |
 
 Not re-asked: login with Twitch; single-use 24 h invites; managing moderators is streamer-only;

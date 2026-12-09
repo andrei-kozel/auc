@@ -82,7 +82,7 @@ Every auction is capped at 10,000 bids. Viewers never pay.
 - Imported Twitch moderators get the Helper preset and become active on their first login, with a notice and a Leave button; people who never log in are forgotten after 30 days. Import uses a one-time Twitch consent, keeps no token, and only adds moderators.
 - The moderator limit counts active moderators only; until billing exists (M9) there is no limit. Accepting an invite when already a moderator is refused.
 - Only the streamer creates auctions, manages moderators, integrations, settings, saves, history and the redemptions page. *Edit settings* covers the auction's name and type (and AI rules later).
-- Moderators see the live auction and its log, not history. The streamer's *Hide amounts* and *Show chances* apply on their screens; *View amounts* governs per-person amounts. Everyone with access sees the log; a removed moderator keeps their name in it, a deleted account shows "Deleted user".
+- Moderators see the live auction and its log, not history. The streamer's *Hide amounts* and *Show chances* apply on their screens; *View amounts* governs per-person amounts; every preset includes it (the board is on stream anyway), and the streamer can switch it off per moderator. Everyone with access sees the log; a removed moderator keeps their name in it, a deleted account shows "Deleted user".
 - Everyone on the board sees a 5-second badge naming who changed a lot or bid (not for their own actions). Moderators can leave a streamer's team themselves.
 
 **Personal data (GDPR)**
@@ -449,7 +449,7 @@ Moderators work on the streamer's live auction from their own browser, with the 
 | Timer | Start, pause, add or remove time | no | yes | yes |
 | Pick winner | Spin the wheel, end the auction | no | no | yes |
 | Refunds | Remove channel-point bids from the auction (refund or remove without refund); settle redemptions at the end of the auction | no | no | yes |
-| View amounts | See per-person amounts and the dashboard | no | no | yes |
+| View amounts | See per-person amounts and the dashboard | yes | yes | yes |
 | Edit AI rules and settings | Rename the auction and change its type; AI rules (M6). The streamer's settings page stays the streamer's | no | no | no |
 | Undo others | Revert actions made by other people | no | yes | yes |
 | Roll back | Restore the auction to an earlier event (also needs *Undo others*) | no | no | yes |

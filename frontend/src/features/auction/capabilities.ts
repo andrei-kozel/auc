@@ -102,3 +102,20 @@ export function canCommand(
   if (options.paid && !has(rule.withPaid)) return false
   return true
 }
+
+/**
+ * Does `viewer` receive per-bid amounts (m4-design §6.3)? Without `viewAmounts` the server sends
+ * every bid without `amount`, `originalAmount` and `currency`; lot totals, effective and chances
+ * still arrive. No viewer = the streamer = yes.
+ */
+export function seesBidAmounts(viewer: Viewer | undefined): boolean {
+  return can(viewer, 'viewAmounts')
+}
+
+/**
+ * Are per-bid amounts (a bid card, a lot's bid list, per-person sums, paid points) shown masked?
+ * Yes when the streamer's Hide amounts is on (PD-15) or the viewer may not see them.
+ */
+export function bidAmountsHidden(viewer: Viewer | undefined, hideAmounts: boolean): boolean {
+  return hideAmounts || !seesBidAmounts(viewer)
+}

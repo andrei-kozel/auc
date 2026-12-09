@@ -52,10 +52,11 @@ var Presets = map[Preset]Permission{
 }
 
 const (
-	presetHelper    = PermPlaceBids | PermEditLots | PermGroupLots
+	// Every preset sees amounts: the board is on stream anyway (PD-25). A streamer can still
+	// take View amounts away from one moderator, who then reads the masked audience (§6.3).
+	presetHelper    = PermPlaceBids | PermEditLots | PermGroupLots | PermViewAmounts
 	presetModerator = presetHelper | PermSplit | PermDelete | PermReviewAI | PermTimer | PermUndoOthers
-	presetCohost    = presetModerator | PermChangeAmounts | PermPickWinner | PermRefunds | PermViewAmounts |
-		PermRollback
+	presetCohost    = presetModerator | PermChangeAmounts | PermPickWinner | PermRefunds | PermRollback
 )
 
 // PresetOf returns the preset whose permissions are exactly p, or PresetCustom.

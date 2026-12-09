@@ -295,10 +295,10 @@ func TestClientCommandPermissionsMatchDecide(t *testing.T) {
 }
 
 func TestPresets(t *testing.T) {
-	// m4-design §3.2.
+	// m4-design §3.2; every preset sees amounts (PD-25).
 	want := map[Preset][]PermissionName{
-		PresetHelper: {PermissionNamePlaceBids, PermissionNameEditLots, PermissionNameGroupLots},
-		PresetModerator: {PermissionNamePlaceBids, PermissionNameEditLots, PermissionNameGroupLots,
+		PresetHelper: {PermissionNamePlaceBids, PermissionNameEditLots, PermissionNameGroupLots, PermissionNameViewAmounts},
+		PresetModerator: {PermissionNamePlaceBids, PermissionNameEditLots, PermissionNameGroupLots, PermissionNameViewAmounts,
 			PermissionNameSplit, PermissionNameDelete, PermissionNameReviewAI, PermissionNameTimer, PermissionNameUndoOthers},
 		PresetCohost: {PermissionNamePlaceBids, PermissionNameEditLots, PermissionNameGroupLots,
 			PermissionNameSplit, PermissionNameDelete, PermissionNameReviewAI, PermissionNameTimer, PermissionNameUndoOthers,

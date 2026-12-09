@@ -1,0 +1,132 @@
+{
+  "name": "a channel-point redemption arrives (auto-add never: queue) (masked audience)",
+  "before": {
+    "seq": 3,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "Silksong",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 100,
+        "effective": 100,
+        "bids": [
+          {
+            "id": "id-0002",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    },
+    "spin": null
+  },
+  "events": [
+    {
+      "seq": 4,
+      "type": "BidQueued",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "integration",
+        "id": "0193a000-0000-7000-8000-0000000000c1"
+      },
+      "ops": [
+        {
+          "op": "bid.add",
+          "where": "pending",
+          "index": 0,
+          "bid": {
+            "id": "inbox-1",
+            "participantId": "p-twitch-twitch_viewer",
+            "nickname": "twitch_viewer",
+            "message": "silksong pls",
+            "source": "twitch",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "",
+            "redemptionId": "inbox-1"
+          }
+        }
+      ]
+    }
+  ],
+  "after": {
+    "seq": 4,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [
+      {
+        "id": "id-0001",
+        "number": 1,
+        "name": "Silksong",
+        "type": "games",
+        "links": [],
+        "pinned": false,
+        "total": 100,
+        "effective": 100,
+        "bids": [
+          {
+            "id": "id-0002",
+            "participantId": "p-streamer",
+            "nickname": "Streamer",
+            "source": "manual",
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "0193a000-0000-7000-8000-000000000001"
+          }
+        ]
+      }
+    ],
+    "pending": [
+      {
+        "id": "inbox-1",
+        "participantId": "p-twitch-twitch_viewer",
+        "nickname": "twitch_viewer",
+        "message": "silksong pls",
+        "source": "twitch",
+        "fromQueue": true,
+        "createdAt": "2026-11-21T12:00:00Z",
+        "placedBy": "",
+        "redemptionId": "inbox-1"
+      }
+    ],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    },
+    "spin": null
+  }
+}

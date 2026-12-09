@@ -4,7 +4,7 @@
  */
 import { computed } from 'vue'
 import type { PermissionName } from '@/shared/api/generated/commands'
-import { can, canCommand, isStreamer, type CommandOptions } from './capabilities'
+import { bidAmountsHidden, can, canCommand, isStreamer, type CommandOptions } from './capabilities'
 import { useAuctionStore } from './store'
 
 /**
@@ -20,5 +20,10 @@ export function useCapabilities() {
     streamer: () => isStreamer(viewer.value),
     can: (p: PermissionName) => can(viewer.value, p),
     canCommand: (type: string, options?: CommandOptions) => canCommand(viewer.value, type, options),
+    /**
+     * Per-bid amounts shown masked: the streamer's Hide amounts (`hideAmounts`, which also governs
+     * lot totals) or no `viewAmounts` (§6.3, the server leaves them out).
+     */
+    hideBidAmounts: (hideAmounts: boolean) => bidAmountsHidden(viewer.value, hideAmounts),
   }
 }

@@ -65,11 +65,23 @@ type subscription struct {
 	audience  audience // what the subscriber sees
 }
 
-// audience is what a subscriber is shown. Until masked reads (m4-design §6.3, step 7) every
-// reader sees everything.
+// audience is what a subscriber is shown (m4-design §6.3): everything, or every bid without
+// its amount (moderators without View amounts).
 type audience string
 
-const audienceFull audience = "full"
+const (
+	audienceFull   audience = "full"
+	audienceMasked audience = "masked"
+)
+
+// audienceOf is the audience of a reader: full for the streamer and moderators with View
+// amounts, masked for other moderators.
+func audienceOf(who auction.Actor) audience {
+	if canViewAmounts(who) {
+		return audienceFull
+	}
+	return audienceMasked
+}
 
 type stopReason int
 
@@ -198,15 +210,31 @@ func (a *actor) onGrantsReloaded() {
 	}
 	// A reader who lost access is told once, counted as a read refusal, and dropped; the
 	// socket stays open and forgets the subscription (Ended; m4-design §6.2).
+	// A reader whose View amounts flipped gets a fresh snapshot in the new audience (§6.2):
+	// the client's bids are in the old one, and ops only ever add to them.
+	// The team is refreshed first, so a re-snapshot (stateFor) carries the current one.
+	team := a.team()
+	teamChanged := !slices.Equal(team, a.lastTeam)
+	a.lastTeam = team
 	var frame []byte
 	for sub := range a.subs {
-		if !a.mayRead(sub.userID) {
+		if sub.cancelled.Load() {
+			delete(a.subs, sub)
+			continue
+		}
+		who, ok := a.actorFor(sub.userID)
+		if !ok || !canRead(who) {
 			a.dropReader(sub, &frame)
+			continue
+		}
+		if aud := audienceOf(who); aud != sub.audience {
+			sub.audience = aud
+			st := a.stateFor(who)
+			sub.s.Enqueue(snapshotFrame(a.id, &st))
 		}
 	}
 	// Those who remain hear of a change of the team: who is on it, not what they may do.
-	if team := a.team(); !slices.Equal(team, a.lastTeam) {
-		a.lastTeam = team
+	if teamChanged {
 		a.publish(teamFrame(a.id, team))
 	}
 }
@@ -688,6 +716,7 @@ fill:
 	var (
 		stored   []storedEvent
 		lives    []json.RawMessage
+		liveEvs  []dto.LiveEvent // lives before encoding, masked lazily for the masked audience
 		texts    []auction.BidText
 		saveLots []auction.SavedLot
 		resets   []bool
@@ -804,13 +833,15 @@ fill:
 				}
 				return
 			}
-			live, err := json.Marshal(liveEvent(ev, ops))
+			le := liveEvent(ev, ops)
+			live, err := json.Marshal(le)
 			if err != nil {
 				panic(err) // our own DTOs always marshal
 			}
 			data := datas[i]
 			stored = append(stored, storedEvent{Event: ev, ClientCmdID: env.clientCmdID, UserID: env.userID, Data: data, size: len(data)})
 			lives = append(lives, live)
+			liveEvs = append(liveEvs, le)
 			resets = append(resets, isReset(ops))
 			log = append(log, ev)
 			ended = ended || auction.IsFinal(ev.Type)
@@ -912,7 +943,7 @@ fill:
 			}
 			a.tail.append(se.Event, live, se.size)
 		}
-		a.publish(eventsFrame(a.id, lives))
+		a.publishEvents(liveEvs, lives)
 	}
 
 	// Announce an end before answering, so the streamer's other tabs hear about it no later
@@ -1028,11 +1059,45 @@ func (a *actor) publish(frame []byte) {
 	}
 }
 
+// publishEvents sends a committed batch to every subscriber in their audience. lives are
+// evs encoded for the full audience; the masked frame is built only when someone needs it.
+func (a *actor) publishEvents(evs []dto.LiveEvent, lives []json.RawMessage) {
+	full := eventsFrame(a.id, lives)
+	var masked []byte
+	for sub := range a.subs {
+		if sub.cancelled.Load() {
+			delete(a.subs, sub)
+			continue
+		}
+		if sub.audience != audienceMasked {
+			sub.s.Enqueue(full)
+			continue
+		}
+		if masked == nil {
+			ms := make([]json.RawMessage, len(evs))
+			for i, ev := range evs {
+				ms[i] = mustMarshal(dto.MaskAmounts(ev))
+			}
+			masked = eventsFrame(a.id, ms)
+		}
+		sub.s.Enqueue(masked)
+	}
+}
+
+func mustMarshal(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err) // our own DTOs always marshal
+	}
+	return b
+}
+
 // resyncSubscribers sends every subscriber a snapshot with their own viewer; subscribers
 // who may do the same share one encoded frame.
 func (a *actor) resyncSubscribers() {
-	st := a.view.state(&a.state)
-	st.Team = a.lastTeam
+	full := a.view.state(&a.state)
+	full.Team = a.lastTeam
+	var masked *dto.AuctionState
 	type viewerKey struct {
 		kind  auction.ActorKind
 		perms auction.Permission
@@ -1052,9 +1117,18 @@ func (a *actor) resyncSubscribers() {
 			a.dropReader(sub, &forbidden)
 			continue
 		}
+		sub.audience = audienceOf(who)
 		k := viewerKey{who.Kind, who.Permissions}
 		f, ok := frames[k]
 		if !ok {
+			st := full
+			if sub.audience == audienceMasked {
+				if masked == nil {
+					m := dto.MaskState(full)
+					masked = &m
+				}
+				st = *masked
+			}
 			st.Viewer = viewerOf(who)
 			f = snapshotFrame(a.id, &st)
 			frames[k] = f
@@ -1063,15 +1137,16 @@ func (a *actor) resyncSubscribers() {
 	}
 }
 
-// stateFor is the state as who sees it: with their viewer and the team.
+// stateFor is the state as who sees it: in their audience, with their viewer and the team.
 func (a *actor) stateFor(who auction.Actor) dto.AuctionState {
-	st := a.view.state(&a.state)
+	st := a.view.stateIn(&a.state, audienceOf(who))
 	st.Viewer, st.Team = viewerOf(who), a.lastTeam
 	return st
 }
 
 // subscribe sends the first frame (§6.2) and adds the subscriber; runs between batches. A
-// resume (afterSeq within the tail) gets the missed events and, with Grants, the team.
+// streamer's resume (afterSeq within the tail) gets the missed events and, with Grants, the
+// team; a moderator always gets a snapshot (their grant may have changed while away).
 // A subscription cancelled before this runs (its Subscribe call timed out) is skipped.
 // The caller was admitted from the engine's cache, which may be older than the actor's
 // grants: they are checked again here, reloading first when they are stale (grantsStale). A
@@ -1093,7 +1168,11 @@ func (a *actor) subscribe(sub *subscription, afterSeq int64) error {
 		}
 		return nil
 	}
-	if afterSeq > 0 {
+	sub.audience = audienceOf(who)
+	// Only the streamer resumes from the tail. A moderator's grant may have changed while they
+	// were away (no access message reaches a closed socket): their client may hold bids in the
+	// other audience and stale viewer permissions, so they always get a fresh snapshot.
+	if afterSeq > 0 && who.Kind != auction.ActorModerator {
 		if lives, ok := a.tail.liveFrom(afterSeq, a.state.Seq); ok {
 			sub.s.Enqueue(eventsFrame(a.id, lives))
 			// The subscriber may have missed a team message while away. Without Grants the

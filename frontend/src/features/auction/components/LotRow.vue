@@ -72,6 +72,8 @@ watch(canRename, (on) => {
 const dropping = ref(false)
 
 const contributors = computed(() => contributorsOf(props.lot))
+/** Per-bid amounts (drop hint, per-person sums) masked; the lot total follows `hideAmounts`. */
+const hideBidAmounts = computed(() => caps.hideBidAmounts(props.hideAmounts))
 /** Channel-point bids in this lot (M3-05): removing the lot asks about them. */
 const hasPaid = computed(() => paidCountOf(props.lot) > 0)
 const store = useAuctionStore()
@@ -212,9 +214,9 @@ function onDrop(event: DragEvent) {
         />
         <span v-if="dropping && draggingBid" class="lot-row__drop-hint a-num">
           {{
-            hideAmounts
+            hideBidAmounts || draggingBid.amount === undefined
               ? t('lots.dropHereHidden')
-              : t('lots.dropHere', { amount: fmt.num(draggingBid.amount ?? 0) })
+              : t('lots.dropHere', { amount: fmt.num(draggingBid.amount) })
           }}
         </span>
       </div>
@@ -241,7 +243,7 @@ function onDrop(event: DragEvent) {
       <ContributorsPopover
         :lot-name="lot.name"
         :contributors="contributors"
-        :hide-amounts="hideAmounts"
+        :hide-amounts="hideBidAmounts"
       />
     </ATd>
     <ATd align="end" class="lot-row__actions">

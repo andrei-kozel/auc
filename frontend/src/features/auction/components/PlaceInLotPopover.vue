@@ -22,11 +22,12 @@ const matches = computed(() =>
   open.value ? store.orderedLots.filter((lot) => matchesSearch(lot, query.value)).slice(0, 50) : [],
 )
 const noLots = computed(() => store.lotCount === 0)
+// A bid without an amount (no View amounts, m4-design §6.3) reads as hidden, never as 0.
 const label = computed(() =>
-  props.hideAmounts
+  props.hideAmounts || props.bid.amount === undefined
     ? t('queue.placeLabelHidden', { nickname: props.bid.nickname })
     : t('queue.placeLabel', {
-        amount: fmt.num(props.bid.amount ?? 0),
+        amount: fmt.num(props.bid.amount),
         nickname: props.bid.nickname,
       }),
 )
