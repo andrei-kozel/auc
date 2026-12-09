@@ -1374,6 +1374,13 @@ taking the pool or a transaction so the admin writes its audit row in the same o
 - `app.go` builds one `plan.Service` from `PLAN_DEFAULT` for the dashboard (A, PR 9) and the
   admin area (PR 11).
 
+**As built (M5 PR 4, retention).** `privacy.retention` (`internal/privacy/retention.go`) runs
+the four rules of §8.4 in that order, each as its own statement over at most 5,000 rows,
+repeated until a batch is short; the privacy-request redaction is batched the same way. The
+gauge `auc_retention_last_success_timestamp_seconds` is set only when every rule succeeded;
+`auc_retention_deleted_total{kind}` uses `bid_messages`, `reports`, `privacy_requests`
+(rows redacted, not deleted) and `admin_audit`. It is registered in every worker process.
+
 **As built (M5 PR 6).** Where this document was open, PR 6 chose:
 
 - *Packages:* `internal/cdn` (`Queue`, `QueueStreamer`, `StreamerTag`, the `cdn.purge` job,
