@@ -158,3 +158,76 @@ func (e Entitlements) maxLots() int {
 	}
 	return e.MaxLots
 }
+
+// CommandPermissions describes which permissions one client command needs, by wire name,
+// for the frontend to gate board controls (m4-design §3.1). It only describes: the
+// permission() methods and the paid-bid check are the enforcement, and
+// TestClientCommandPermissionsMatchDecide proves the two agree.
+type CommandPermissions struct {
+	Type         string   `json:"type"`
+	Always       []string `json:"always"`
+	WithAmount   []string `json:"withAmount,omitempty"`   // also needed when the command carries an amount
+	UnlessAppend []string `json:"unlessAppend,omitempty"` // also needed unless the mode is append
+	WithPaid     []string `json:"withPaid,omitempty"`     // also needed when paid bids are affected
+	Notes        string   `json:"notes,omitempty"`
+}
+
+// ClientCommandPermissions returns one entry per ClientCommandTypes, in that order.
+func ClientCommandPermissions() []CommandPermissions {
+	const (
+		editLots      = string(PermissionNameEditLots)
+		changeAmounts = string(PermissionNameChangeAmounts)
+		del           = string(PermissionNameDelete)
+		refunds       = string(PermissionNameRefunds)
+		placeBids     = string(PermissionNamePlaceBids)
+		timer         = string(PermissionNameTimer)
+		pickWinner    = string(PermissionNamePickWinner)
+		editSettings  = string(PermissionNameEditSettings)
+	)
+	one := func(typ string, always ...string) CommandPermissions {
+		return CommandPermissions{Type: typ, Always: always}
+	}
+	paid := func(typ string) CommandPermissions {
+		c := one(typ, del)
+		c.WithPaid = []string{refunds}
+		return c
+	}
+	byType := map[string]CommandPermissions{
+		CmdLotAdd:         {Type: CmdLotAdd, Always: []string{editLots}, WithAmount: []string{changeAmounts}},
+		CmdLotRename:      one(CmdLotRename, editLots),
+		CmdLotPin:         one(CmdLotPin, editLots),
+		CmdLotDelete:      paid(CmdLotDelete),
+		CmdLotsClear:      paid(CmdLotsClear),
+		CmdBidRemove:      paid(CmdBidRemove),
+		CmdQueueDelete:    paid(CmdQueueDelete),
+		CmdLotAddCost:     one(CmdLotAddCost, changeAmounts),
+		CmdLotSetAmount:   one(CmdLotSetAmount, changeAmounts),
+		CmdLotLock:        one(CmdLotLock, changeAmounts),
+		CmdQueueAdd:       one(CmdQueueAdd, changeAmounts),
+		CmdLotMerge:       one(CmdLotMerge, string(PermissionNameGroupLots)),
+		CmdQueuePlace:     one(CmdQueuePlace, placeBids),
+		CmdQueueCreateLot: one(CmdQueueCreateLot, placeBids),
+		CmdQueueSplit:     one(CmdQueueSplit, string(PermissionNameSplit)),
+		CmdTimerStart:     one(CmdTimerStart, timer),
+		CmdTimerPause:     one(CmdTimerPause, timer),
+		CmdTimerReset:     one(CmdTimerReset, timer),
+		CmdTimerAdd:       one(CmdTimerAdd, timer),
+		CmdTimerSet:       one(CmdTimerSet, timer),
+		CmdAuctionRename:  one(CmdAuctionRename, editSettings),
+		CmdAuctionSetType: one(CmdAuctionSetType, editSettings),
+		CmdAuctionEnd:     one(CmdAuctionEnd, pickWinner),
+		CmdWheelSpin:      one(CmdWheelSpin, pickWinner),
+		CmdWheelConfirm:   one(CmdWheelConfirm, pickWinner),
+		CmdRollback:       one(CmdRollback, string(PermissionNameRollback), string(PermissionNameUndoOthers)),
+		CmdUndo:           {Type: CmdUndo, Always: []string{}, Notes: "per target"},
+		CmdLotsReplace: {Type: CmdLotsReplace, Always: []string{editLots, changeAmounts},
+			UnlessAppend: []string{del}, WithPaid: []string{refunds}},
+	}
+	out := make([]CommandPermissions, 0, len(ClientCommandTypes))
+	for _, typ := range ClientCommandTypes {
+		if e, ok := byType[typ]; ok {
+			out = append(out, e)
+		}
+	}
+	return out
+}
