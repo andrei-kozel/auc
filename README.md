@@ -56,7 +56,10 @@ one terminal and `make frontend` in another (each keeps running, so they cannot 
 
 **Twitch login.** Create an application at <https://dev.twitch.tv/console/apps> with the OAuth
 redirect URL `http://localhost:5173/api/v1/auth/twitch/callback`, and put its client id and secret
-in `.env`. Without them the server starts, but login answers "unavailable".
+in `.env`. Without them the server starts, but login answers "unavailable". The same app needs two
+more redirect URLs: `http://localhost:5173/api/v1/integrations/twitch/callback` for connecting
+channel points and `http://localhost:5173/api/v1/moderators/twitch/callback` for importing a
+channel's moderators (in production, `https://<your domain>/...` for all three).
 
 **No Twitch app yet?** `make dev-login` runs a fake Twitch login on `127.0.0.1:5556` that
 logs you in at once as `Cool_Streamer` (flags `-user` and `-id` change that). Put these in

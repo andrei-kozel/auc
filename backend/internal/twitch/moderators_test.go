@@ -129,6 +129,31 @@ func TestGetModerators(t *testing.T) {
 		}
 	})
 
+	// Twitch may answer fewer than `first` per page: when the page budget runs out with a
+	// cursor left, the list is partial and must say so (no "gone" from a partial list).
+	t.Run("short pages end truncated", func(t *testing.T) {
+		f := twitchtest.New(t, twitchtest.Options{})
+		f.SetModerators(me, fakeMods(250))
+		proxy := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == path {
+				q := r.URL.Query()
+				q.Set("first", "10")
+				r.URL.RawQuery = q.Encode()
+			}
+			f.Handler().ServeHTTP(w, r)
+		}))
+		c := twitch.New(twitch.Config{ClientID: f.ClientID, ClientSecret: f.ClientSecret, Issuer: f.Issuer(), APIURL: proxy + "/helix"})
+		tok, err := c.ExchangeCode(ctx, authorize(t, f, twitch.ScopeModerationRead), redirectURI, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mods, trunc, err := c.WithToken(tok.AccessToken, me).GetModerators(ctx, 200)
+		// 200/100 + 2 = 4 pages of 10.
+		if err != nil || !trunc || len(mods) != 40 {
+			t.Fatalf("len = %d, trunc = %v, err = %v", len(mods), trunc, err)
+		}
+	})
+
 	t.Run("manage moderators scope is enough", func(t *testing.T) {
 		f := twitchtest.New(t, twitchtest.Options{})
 		f.SetModerators(me, fakeMods(2))

@@ -129,9 +129,10 @@ type Moderator struct {
 const moderatorsPageSize = 100
 
 // GetModerators lists the broadcaster's moderators in Twitch's order, at most max of them.
-// truncated is true when Twitch has more than max. Needs moderation:read (or
-// channel:manage:moderators); a token without it answers ErrNeedsReauth. A max below 1
-// returns nothing (and truncated false) without calling Twitch.
+// truncated is true when Twitch has more than max, or when the pages run out (max/100 + 2 of
+// them, Twitch answering short pages) with a cursor left: the list is partial then. Needs
+// moderation:read (or channel:manage:moderators); a token without it answers ErrNeedsReauth.
+// A max below 1 returns nothing (and truncated false) without calling Twitch.
 func (u *User) GetModerators(ctx context.Context, max int) (mods []Moderator, truncated bool, err error) {
 	if max < 1 {
 		return nil, false, nil
@@ -160,7 +161,7 @@ func (u *User) GetModerators(ctx context.Context, max int) (mods []Moderator, tr
 		}
 		after = out.Pagination.Cursor
 	}
-	return mods, false, nil
+	return mods, true, nil // a cursor is left: Twitch has more than we read
 }
 
 // GetCustomRewards lists the channel's custom rewards (all, or only those this client may

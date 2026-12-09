@@ -16,12 +16,13 @@
 // "<login>" (then the id is derived from the login: 100000000 + FNV-32 mod 900000000, always
 // numeric as the backend requires), e.g.
 //
-//	go run ./cmd/devtwitch -scopes moderation:read -moderators "12345=900001:alice,bob"
+//	go run ./cmd/devtwitch -moderators "12345=900001:alice,bob"
 //
 // The display name is the login. Seeded moderators are also known to the fake as users, so QA
 // can log in as one (activation on first login) by POSTing {"loginUser": "<id>"} to the control
-// API (POST /_control/settings) before logging in. The connected channel needs
-// the moderation:read scope (-scopes) for Get Moderators to answer.
+// API (POST /_control/settings) before logging in. Leave -scopes unset: the fake then grants
+// what each consent asks for (moderation:read for the import, the channel-points scopes for
+// connect); a fixed -scopes list would break the other flow in the same session.
 //
 // Then start the backend with the variables it prints (`make dev-login` / `make dev-twitch`).
 package main
@@ -70,7 +71,7 @@ func parseModerators(s string) (map[string][]twitchtest.User, error) {
 		channel, logins, ok := strings.Cut(part, "=")
 		channel = strings.TrimSpace(channel)
 		if !ok || channel == "" {
-			return nil, fmt.Errorf("%q: want <channel id>=<login>,<login>", part)
+			return nil, fmt.Errorf("%q: want <channel id>=<mod>,<mod>, <mod> = <numeric id>:<login> or <login>", part)
 		}
 		for _, m := range strings.Split(logins, ",") {
 			if m = strings.TrimSpace(m); m == "" {
