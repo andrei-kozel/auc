@@ -251,14 +251,6 @@ onBeforeUnmount(() => {
   color: var(--color-danger);
 }
 
-/* Touch screens: the close button is a full-size target (m4-design §8, ≥ 44 px); 40 px on desktop. */
-@media (pointer: coarse) {
-  .a-modal__header .a-modal__close {
-    width: var(--control-height-md);
-    height: var(--control-height-md);
-  }
-}
-
 .a-modal__title {
   flex: 1;
   font-size: var(--font-size-4xl);

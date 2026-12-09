@@ -20,4 +20,12 @@ describe('AChip', () => {
     await wrapper.get('[aria-label="Remove Games"]').trigger('click')
     expect(wrapper.emitted('remove')).toHaveLength(1)
   })
+
+  it('marks only chips with buttons as touch targets (44 px on touch screens)', () => {
+    const chip = (props: Record<string, unknown>) =>
+      mount(AChip, { props, slots: { default: 'Games' } }).classes()
+    expect(chip({ type: 'games' })).not.toContain('a-chip--interactive')
+    expect(chip({ pressed: false })).toContain('a-chip--interactive')
+    expect(chip({ removeLabel: 'Remove Games' })).toContain('a-chip--interactive')
+  })
 })
