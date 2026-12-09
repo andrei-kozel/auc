@@ -214,4 +214,16 @@ describe('AppShell /mod navigation link', () => {
     expect(useModerationStore().status).toBe('ready')
     expect(modLink(wrapper).exists()).toBe(true)
   })
+
+  it('keeps /mod shown and marked active on /mod and /mod/:handle without double-fetching', async () => {
+    const { requests } = mockApi({ 'GET /api/v1/moderating': () => json(200, { items: [] }) })
+    const { wrapper, router } = await mountShell('/mod')
+    expect(modGets(requests)).toBe(0)
+    expect(modLink(wrapper).exists()).toBe(true)
+    expect(modLink(wrapper).attributes('aria-current')).toBe('page')
+
+    await router.push('/mod/alice')
+    await flushPromises()
+    expect(modLink(wrapper).attributes('aria-current')).toBe('page')
+  })
 })

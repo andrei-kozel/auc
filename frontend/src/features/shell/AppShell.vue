@@ -26,16 +26,21 @@ const name = computed(() => auth.me?.user.displayName ?? '')
 const route = useRoute()
 const integrations = useIntegrationsStore()
 const moderation = useModerationStore()
+const onModRoute = computed(() => {
+  const path = route?.path ?? ''
+  return path === '/mod' || path.startsWith('/mod/')
+})
 
 onMounted(() => {
-  void moderation.ensureLoaded().catch(() => {})
+  // /mod views load the list fresh on mount themselves.
+  if (!onModRoute.value) void moderation.ensureLoaded().catch(() => {})
 })
 
 watch(
   () => route?.path,
   () => {
     integrations.refreshOnNavigation()
-    moderation.refreshOnNavigation()
+    if (!onModRoute.value) moderation.refreshOnNavigation()
   },
   { immediate: true },
 )
@@ -47,11 +52,21 @@ const top = computed<{ to: string; icon: IconName; key: string; exact?: boolean 
     { to: '/history', icon: 'clock', key: 'nav.history' },
     { to: '/redemptions', icon: 'coins', key: 'nav.redemptions' },
   ]
-  if (moderation.moderatesAnyone) {
+  if (moderation.moderatesAnyone || onModRoute.value) {
     items.push({ to: '/mod', icon: 'shield', key: 'nav.moderating' })
   }
   return items
 })
+
+function isItemActive(
+  item: { to: string; exact?: boolean },
+  isActive: boolean,
+  isExactActive: boolean,
+): boolean {
+  if (item.exact) return isExactActive
+  const path = route?.path ?? ''
+  return isActive || path === item.to || path.startsWith(`${item.to}/`)
+}
 </script>
 
 <template>
@@ -66,8 +81,8 @@ const top = computed<{ to: string; icon: IconName; key: string; exact?: boolean 
             <a
               :href="href"
               class="shell__link"
-              :class="{ 'shell__link--active': item.exact ? isExactActive : isActive }"
-              :aria-current="(item.exact ? isExactActive : isActive) ? 'page' : undefined"
+              :class="{ 'shell__link--active': isItemActive(item, isActive, isExactActive) }"
+              :aria-current="isItemActive(item, isActive, isExactActive) ? 'page' : undefined"
               :aria-label="t(item.key)"
               :title="t(item.key)"
               @click="navigate"
