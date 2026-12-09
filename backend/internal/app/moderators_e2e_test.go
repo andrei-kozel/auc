@@ -37,7 +37,13 @@ func TestInviteEndToEnd(t *testing.T) {
 		t.Fatalf("moderators = %+v", list.Items)
 	}
 	wantStatus(t, bob.do("GET", "/api/v1/moderating", nil, false), http.StatusNotImplemented)
-	if strings.Contains(alice.logs.String(), token) {
+	// Positive control: the requests that carried the token were logged, so the check below
+	// looks at real request logs rather than an empty buffer.
+	logs := alice.logs.String()
+	if !strings.Contains(logs, "/api/v1/invites/accept") || !strings.Contains(logs, "/api/v1/invites/preview") {
+		t.Fatalf("the invite requests are not in the captured logs:\n%s", logs)
+	}
+	if strings.Contains(logs, token) {
 		t.Fatal("the invite token is in the logs")
 	}
 }

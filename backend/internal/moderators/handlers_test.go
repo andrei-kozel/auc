@@ -353,15 +353,19 @@ func TestPreviewMalformedTokenLooksInvalid(t *testing.T) {
 	f := newHFixture(t)
 	s := f.user("S", "1", "streamer_s")
 	b := f.user("B", "2", "")
-	revoked, revokedToken := f.invite(s, auction.PresetHelper)
-	wantStatus(t, f.do(s, "DELETE", "/api/v1/moderators/invites/"+revoked.ID, ""), 204, "")
 	_, expiredToken := f.invite(s, auction.PresetHelper)
 	f.advance(40 * 24 * time.Hour)
+	// Made after the clock moved, so only their own state can make them invalid.
+	revoked, revokedToken := f.invite(s, auction.PresetHelper)
+	wantStatus(t, f.do(s, "DELETE", "/api/v1/moderators/invites/"+revoked.ID, ""), 204, "")
+	_, usedToken := f.invite(s, auction.PresetHelper)
+	wantStatus(t, f.do(f.user("C", "3", ""), "POST", "/api/v1/invites/accept", tokenBody(usedToken)), 200, "")
 
 	var first []byte
 	for name, tok := range map[string]string{
 		"empty": "", "short": "abcdefghij", "bang": strings.Repeat("!", 43),
-		"unknown": strings.Repeat("A", 43), "revoked": revokedToken, "expired": expiredToken,
+		"unknown": strings.Repeat("A", 43), "revoked": revokedToken, "used": usedToken,
+		"expired": expiredToken,
 	} {
 		rec := f.do(b, "POST", "/api/v1/invites/preview", tokenBody(tok))
 		wantStatus(t, rec, 404, dto.CodeInviteInvalid)
