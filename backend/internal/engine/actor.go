@@ -169,11 +169,10 @@ func (a *actor) grantsStale() bool {
 	return a.e.opts.Grants != nil && a.e.opts.Now().Sub(a.grantsLoadedAt) >= grantsTTL
 }
 
-// reloadGrants reloads the grants in the actor goroutine (ctl, or the batch, subscribe and
-// the idle check when they are stale). The
-// flag is cleared first, so a GrantsChanged arriving during the load is not lost; a failed
-// load sets it again and the old grants are not used: the next batch retries and fails until
-// a load succeeds.
+// reloadGrants reloads the grants in the actor goroutine (ctl, or the batch, subscribe, a
+// read (withState) and the idle check when they are stale). The flag is cleared first, so a
+// GrantsChanged arriving during the load is not lost; a failed load sets it again and the old
+// grants are not used: the next batch retries and fails until a load succeeds.
 func (a *actor) reloadGrants() bool {
 	a.grantsDirty.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), grantsLoadTimeout)
@@ -201,24 +200,30 @@ func (a *actor) onGrantsReloaded() {
 	// socket stays open and forgets the subscription (Ended; m4-design §6.2).
 	var frame []byte
 	for sub := range a.subs {
-		if a.mayRead(sub.userID) {
-			continue
+		if !a.mayRead(sub.userID) {
+			a.dropReader(sub, &frame)
 		}
-		if frame == nil {
-			frame = errorFrame(a.id, realtime.ErrCodeForbidden, "not allowed")
-		}
-		if !sub.cancelled.Swap(true) {
-			sub.s.Enqueue(frame)
-			sub.s.Ended(a.id)
-			a.e.m.forbidden.WithLabelValues(forbiddenRead).Inc()
-		}
-		delete(a.subs, sub)
 	}
 	// Those who remain hear of a change of the team: who is on it, not what they may do.
 	if team := a.team(); !slices.Equal(team, a.lastTeam) {
 		a.lastTeam = team
 		a.publish(teamFrame(a.id, team))
 	}
+}
+
+// dropReader tells a subscriber who may not read (once), counts the refusal and drops them;
+// the socket stays open and forgets the subscription (Ended). frame is the forbidden frame,
+// encoded on first use and shared across the caller's loop.
+func (a *actor) dropReader(sub *subscription, frame *[]byte) {
+	if *frame == nil {
+		*frame = errorFrame(a.id, realtime.ErrCodeForbidden, "not allowed")
+	}
+	if !sub.cancelled.Swap(true) {
+		sub.s.Enqueue(*frame)
+		sub.s.Ended(a.id)
+		a.e.m.forbidden.WithLabelValues(forbiddenRead).Inc()
+	}
+	delete(a.subs, sub)
 }
 
 // team is the team of the actor's streamer by its grants (teamOf).
@@ -1033,12 +1038,20 @@ func (a *actor) resyncSubscribers() {
 		perms auction.Permission
 	}
 	frames := map[viewerKey][]byte{}
+	var forbidden []byte
 	for sub := range a.subs {
 		if sub.cancelled.Load() {
 			delete(a.subs, sub)
 			continue
 		}
-		who, _ := a.actorFor(sub.userID) // every subscriber is admitted (subscribe, onGrantsReloaded)
+		// Every subscriber is admitted (subscribe, onGrantsReloaded). Should that break, one
+		// the grants do not admit is dropped, never sent a snapshot: a zero viewer is left
+		// out of the frame, and the client reads an absent viewer as the streamer.
+		who, ok := a.actorFor(sub.userID)
+		if !ok || !canRead(who) {
+			a.dropReader(sub, &forbidden)
+			continue
+		}
 		k := viewerKey{who.Kind, who.Permissions}
 		f, ok := frames[k]
 		if !ok {

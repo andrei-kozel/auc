@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"sync"
 	"testing"
@@ -1218,6 +1219,31 @@ func TestEndedStateCarriesViewerAndTeam(t *testing.T) {
 	assertViewerTeam(t, "final snapshot", f[0].State, streamerViewer(), team)
 }
 
+// A failed grants load does not fail the streamer's read of an ended auction: the team
+// falls back to the streamer alone (without a name: the grants name them).
+func TestEndedReadWithoutGrantsShowsTheStreamerAlone(t *testing.T) {
+	h, e, fg, id, _, _, _ := subscribeBoth(t)
+	h.submit(e, id, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{}))
+	fg.setErr(errors.New("grants down"))
+	e.GrantsChanged(h.user) // evicts the cached grants: the next load fails
+	team := []dto.TeamMember{{UserID: h.user, Role: dto.RoleStreamer}}
+	ctx := context.Background()
+	st, err := e.State(ctx, h.user, id)
+	if err != nil {
+		t.Fatalf("ended State: %v", err)
+	}
+	if st.Auction.Status != string(auction.StatusEnded) {
+		t.Fatalf("status = %s, want ended", st.Auction.Status)
+	}
+	assertViewerTeam(t, "ended State", &st, streamerViewer(), team)
+	s := newSink()
+	if _, err := e.Subscribe(ctx, realtime.Principal{UserID: h.user}, id, 0, s); err != nil {
+		t.Fatalf("ended Subscribe: %v", err)
+	}
+	f := s.waitFor(t, "final snapshot", func(f []realtime.ServerMessage) bool { return len(f) > 0 })
+	assertViewerTeam(t, "final snapshot", f[0].State, streamerViewer(), team)
+}
+
 func TestTeamMessageOnGrantChange(t *testing.T) {
 	h, e, fg, id, mod, modSink, streamerSink := subscribeBoth(t)
 	helper := h.newStreamer("")
@@ -1292,6 +1318,40 @@ func TestResyncIsPerSubscriber(t *testing.T) {
 		}
 		assertViewerTeam(t, name+" resync", f[1].State, c.viewer, team)
 	}
+}
+
+// A subscriber the actor's grants do not know (a broken invariant: a reload drops them
+// first) gets no snapshot on a resync: a zero viewer is left out of the frame, and the client
+// reads an absent viewer as the streamer. They are dropped like a revoked reader instead.
+func TestResyncDropsASubscriberTheGrantsDoNotKnow(t *testing.T) {
+	h, e, _, id, mod, modSink, streamerSink := subscribeBoth(t)
+	a, _, _, err := e.get(context.Background(), id, h.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.query(context.Background(), func(a *actor) {
+		grants := maps.Clone(a.grants)
+		delete(grants, mod)
+		a.grants = grants // without onGrantsReloaded, which would drop the subscriber
+		a.resyncSubscribers()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := modSink.all()
+	if len(f) != 2 || f[1].Type != realtime.MsgError || f[1].Code != realtime.ErrCodeForbidden || f[1].AuctionID != id {
+		t.Fatalf("moderator frames = %+v, want snapshot then forbidden", f)
+	}
+	if ids := modSink.endedIDs(); len(ids) != 1 || ids[0] != id {
+		t.Fatalf("Ended calls = %v, want one for %s", ids, id)
+	}
+	if n := counterValue(t, e.m.forbidden.WithLabelValues("read")); n != 1 {
+		t.Fatalf("forbidden read count = %v, want 1", n)
+	}
+	f = streamerSink.all()
+	if len(f) != 2 || f[1].Type != realtime.MsgSnapshot {
+		t.Fatalf("streamer frames = %+v, want two snapshots", f)
+	}
+	assertViewerTeam(t, "streamer resync", f[1].State, streamerViewer(), bothTeam(h, mod))
 }
 
 // A resumed subscription (afterSeq) gets the events it missed, then the current team: it may

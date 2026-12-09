@@ -234,7 +234,10 @@ func (e *Engine) RedemptionGroups(ctx context.Context, userID, auctionID string)
 			winner = &w
 		}
 	})
-	return groups, winner, err
+	if err != nil {
+		return nil, nil, err // f may still run after a timed-out query: groups is not read
+	}
+	return groups, winner, nil
 }
 
 // send puts env into a's mailbox and waits for its answer. retry means the actor stopped

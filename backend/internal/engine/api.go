@@ -2,7 +2,6 @@ package engine
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -340,7 +339,7 @@ func (e *Engine) prepare(ctx context.Context, a *actor, who auction.Actor, userI
 // goroutine that calls f.
 type reader struct {
 	who  auction.Actor
-	team func(context.Context) ([]dto.TeamMember, error)
+	team func(context.Context) []dto.TeamMember
 }
 
 // withState runs f on the auction's state: in its actor when live (retrying if the actor
@@ -361,7 +360,7 @@ func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow 
 			if err != nil {
 				return err
 			}
-			f(&s, v, reader{who: who, team: func(ctx context.Context) ([]dto.TeamMember, error) {
+			f(&s, v, reader{who: who, team: func(ctx context.Context) []dto.TeamMember {
 				return e.team(ctx, row.StreamerID)
 			}})
 			return nil
@@ -384,8 +383,8 @@ func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow 
 				refused = true
 				return
 			}
-			r := reader{who: w, team: func(context.Context) ([]dto.TeamMember, error) {
-				return slices.Clone(a.lastTeam), nil // f runs in the actor; its result leaves it
+			r := reader{who: w, team: func(context.Context) []dto.TeamMember {
+				return slices.Clone(a.lastTeam) // f runs in the actor; its result leaves it
 			}}
 			f(&a.state, a.view, r)
 		})
@@ -405,29 +404,33 @@ func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow 
 // State returns the auction's privileged state: from the actor when live, from the final
 // snapshot when ended. The streamer and moderators who may see amounts (canRead).
 func (e *Engine) State(ctx context.Context, userID, auctionID string) (dto.AuctionState, error) {
-	var (
-		out     dto.AuctionState
-		teamErr error
-	)
+	var out dto.AuctionState
 	err := e.withState(ctx, userID, auctionID, canRead, func(s *auction.Auction, v *view, r reader) {
 		out = v.state(s)
 		out.Viewer = viewerOf(r.who)
-		out.Team, teamErr = r.team(ctx)
+		out.Team = r.team(ctx)
 	})
-	return out, cmp.Or(err, teamErr)
+	if err != nil {
+		// A timed-out query may still run f later: out is not read (final review finding 2).
+		return dto.AuctionState{}, err
+	}
+	return out, nil
 }
 
 // team is the team of streamerID's auctions by the engine's grants cache (teamOf), for an
-// ended auction, which has no actor.
-func (e *Engine) team(ctx context.Context, streamerID string) ([]dto.TeamMember, error) {
+// ended auction, which has no actor. A failed load does not fail the read: only the streamer
+// reads an ended auction (PD-16), and they see a team of themselves alone, with a warning
+// logged.
+func (e *Engine) team(ctx context.Context, streamerID string) []dto.TeamMember {
 	if e.opts.Grants == nil {
-		return teamOf(streamerID, nil), nil
+		return teamOf(streamerID, nil)
 	}
 	grants, err := e.grantsOf(ctx, streamerID)
 	if err != nil {
-		return nil, err
+		e.logger.Warn("engine: grants for an ended auction's team failed; the streamer alone", "streamer", streamerID, "err", err)
+		return teamOf(streamerID, nil)
 	}
-	return teamOf(streamerID, grants), nil
+	return teamOf(streamerID, grants)
 }
 
 // Table returns the auction's summary and lot table as a save (for POST /saves
@@ -440,7 +443,10 @@ func (e *Engine) Table(ctx context.Context, userID, auctionID string) (auction.S
 	err := e.withState(ctx, userID, auctionID, isStreamer, func(s *auction.Auction, _ *view, _ reader) {
 		sum, table = auction.SummaryOf(*s), auction.TableOf(*s)
 	})
-	return sum, table, err
+	if err != nil {
+		return auction.Summary{}, nil, err // as State: f may still run after a timeout
+	}
+	return sum, table, nil
 }
 
 // Verify proves the "Done when" totals rule on the live state: invariants hold, every lot
@@ -505,12 +511,8 @@ func (e *Engine) Subscribe(ctx context.Context, p realtime.Principal, auctionID 
 			if err != nil {
 				return nil, err
 			}
-			team, err := e.team(ctx, row.StreamerID)
-			if err != nil {
-				return nil, err
-			}
 			state := v.state(&st)
-			state.Viewer, state.Team = viewerOf(who), team
+			state.Viewer, state.Team = viewerOf(who), e.team(ctx, row.StreamerID)
 			s.Enqueue(snapshotFrame(auctionID, &state))
 			return func() {}, nil
 		case errors.Is(err, ErrNotFound):
