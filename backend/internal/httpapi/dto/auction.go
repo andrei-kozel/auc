@@ -35,6 +35,9 @@ type AuctionSummary struct {
 	LotCount  *int       `json:"lotCount,omitempty"`
 	BidCount  *int       `json:"bidCount,omitempty"`
 	Total     *int64     `json:"total,omitempty"`
+	// Hidden: the streamer hid the auction from the public page (PUT …/visibility,
+	// m5-design §3.2). Omitted when false.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // AuctionList answers GET /api/v1/auctions?status=ended, newest first. Pass NextCursor as
@@ -81,4 +84,7 @@ type PublicLot struct {
 	Total *int64 `json:"total,omitempty"`
 	// Contributors lists nicknames only when the streamer opted in (off by default).
 	Contributors []string `json:"contributors,omitempty"`
+	// ChanceBp is the lot's winning chance in basis points (effective / Σ effective), present
+	// only with totals and chances shown (m5-design §3.2, §3.6).
+	ChanceBp *int `json:"chanceBp,omitempty"`
 }

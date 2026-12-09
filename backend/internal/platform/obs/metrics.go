@@ -130,6 +130,8 @@ func RouteGroup(path string) string {
 		return "public"
 	case strings.HasPrefix(path, "/api/v1/"):
 		return "api"
+	case strings.HasPrefix(path, "/admin/api/"):
+		return "admin"
 	case path == "/ws":
 		return "ws"
 	case strings.HasPrefix(path, "/webhooks/"):

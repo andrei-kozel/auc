@@ -46,12 +46,322 @@ export interface HandleAvailability {
 export interface ClaimHandleRequest {
   handle: string;
 }
+
+//////////
+// source: admin.go
+
 /**
- * PublicStreamer is the public profile behind /@handle (GET /api/public/s/{handle}).
+ * Plan override kinds and plans (PlanOverrideCreate).
  */
-export interface PublicStreamer {
-  handle: string;
+export const OverrideGrant = "grant";
+/**
+ * Plan override kinds and plans (PlanOverrideCreate).
+ */
+export const OverrideTrial = "trial";
+/**
+ * Plan override kinds and plans (PlanOverrideCreate).
+ */
+export const PlanFree = "free";
+/**
+ * Plan override kinds and plans (PlanOverrideCreate).
+ */
+export const PlanPro = "pro";
+/**
+ * Report resolutions (ReportResolve.Action).
+ */
+export const ResolveDismiss = "dismiss";
+/**
+ * Report resolutions (ReportResolve.Action).
+ */
+export const ResolveHideLotName = "hide_lot_name";
+/**
+ * Report resolutions (ReportResolve.Action).
+ */
+export const ResolveHideNickname = "hide_nickname";
+/**
+ * Report resolutions (ReportResolve.Action).
+ */
+export const ResolveBlockStreamer = "block_streamer";
+/**
+ * AdminMe answers GET /admin/api/me.
+ */
+export interface AdminMe {
+  userId: string;
+  name: string;
+  sessionAgeS: number /* int64 */; // destructive actions need ≤ 600 (re-login)
+}
+/**
+ * AdminPlan is a user's current entitlements.
+ */
+export interface AdminPlan {
+  plan: string; // free | pro
+  source: string; // default | grant | trial
+  until?: string /* RFC 3339 */;
+}
+/**
+ * AdminUserRow is one result of the user lookup.
+ */
+export interface AdminUserRow {
+  id: string;
+  handle?: string;
   displayName: string;
+  twitchId?: string;
+  role: string; // user | admin
+  createdAt: string /* RFC 3339 */;
+  blockedAt?: string /* RFC 3339 */;
+  plan: AdminPlan;
+}
+/**
+ * AdminUserList answers GET /admin/api/users?q= (≤ 20).
+ */
+export interface AdminUserList {
+  items: AdminUserRow[];
+}
+/**
+ * AdminLogin is one external login of a user.
+ */
+export interface AdminLogin {
+  provider: string;
+  providerUserId: string;
+  displayName: string;
+  linkedAt: string /* RFC 3339 */;
+  lastLoginAt: string /* RFC 3339 */;
+}
+/**
+ * AdminSessionCounts counts a user's live sessions per kind.
+ */
+export interface AdminSessionCounts {
+  app: number /* int */;
+  admin: number /* int */;
+}
+/**
+ * AdminUserRef names another account (moderator relations).
+ */
+export interface AdminUserRef {
+  id: string;
+  handle?: string;
+  displayName: string;
+}
+/**
+ * AdminIntegration is the state of one integration connection.
+ */
+export interface AdminIntegration {
+  provider: string;
+  status: string;
+}
+/**
+ * AdminReportCounts counts the reports about a streamer.
+ */
+export interface AdminReportCounts {
+  open: number /* int */;
+  total: number /* int */;
+}
+/**
+ * PlanOverride is an admin grant or trial (plan_overrides).
+ */
+export interface PlanOverride {
+  id: string;
+  userId: string;
+  kind: string; // grant | trial
+  plan: string; // free | pro
+  startsAt: string /* RFC 3339 */;
+  expiresAt?: string /* RFC 3339 */;
+  reason: string;
+  createdBy?: string;
+  createdAt: string /* RFC 3339 */;
+  revokedAt?: string /* RFC 3339 */;
+  revokedBy?: string;
+}
+/**
+ * AdminUser answers GET /admin/api/users/{id} (audited as user.view).
+ */
+export interface AdminUser extends AdminUserRow {
+  blockedReason?: string;
+  logins: AdminLogin[];
+  sessions: AdminSessionCounts;
+  liveAuctionId?: string;
+  endedAuctions: number /* int */;
+  moderatorOf: AdminUserRef[];
+  moderators: AdminUserRef[];
+  integrations: AdminIntegration[];
+  overrides: PlanOverride[];
+  reports: AdminReportCounts;
+}
+/**
+ * PlanOverrideCreate is the body of POST /admin/api/users/{id}/plan.
+ */
+export interface PlanOverrideCreate {
+  kind: string; // grant | trial
+  plan: string; // pro | free
+  expiresAt?: string /* RFC 3339 */;
+  reason: string; // 1–500 runes
+}
+/**
+ * AdminReason is the body of the admin actions that only take a reason: revoke an override,
+ * block, unblock, reject a privacy request.
+ */
+export interface AdminReason {
+  reason: string;
+}
+/**
+ * AdminReportGroup is the open (or closed) reports about one target, grouped by streamer,
+ * target kind, auction, lot number and lower-cased target text.
+ */
+export interface AdminReportGroup {
+  key: string;
+  handle?: string;
+  targetKind: string;
+  auctionId?: string;
+  lotNumber?: number /* int */;
+  targetText?: string;
+  count: number /* int */;
+  categories: { [key: string]: number /* int */}; // category → count
+  firstAt: string /* RFC 3339 */;
+  lastAt: string /* RFC 3339 */;
+  reportIds: string[];
+}
+/**
+ * AdminReportGroups answers GET /admin/api/reports?status=open|closed&cursor=.
+ */
+export interface AdminReportGroups {
+  groups: AdminReportGroup[];
+  nextCursor?: string;
+}
+/**
+ * AdminReport answers GET /admin/api/reports/{id}. Message is set only with ?reveal=1
+ * (audited as report.reveal); HasMessage says whether there is one to reveal.
+ */
+export interface AdminReport {
+  id: string;
+  handle?: string;
+  targetKind: string;
+  auctionId?: string;
+  lotNumber?: number /* int */;
+  targetText?: string;
+  category: string;
+  hasMessage: boolean;
+  message?: string;
+  locale: string;
+  status: string; // open | actioned | dismissed
+  resolution?: string;
+  resolvedBy?: string;
+  resolvedAt?: string /* RFC 3339 */;
+  createdAt: string /* RFC 3339 */;
+}
+/**
+ * ReportResolve is the body of POST /admin/api/reports/resolve. ParticipantID is required
+ * for hide_nickname (chosen from the participant lookup).
+ */
+export interface ReportResolve {
+  ids: string[];
+  action: string; // dismiss | hide_lot_name | hide_nickname | block_streamer
+  participantId?: string;
+  reason: string;
+}
+/**
+ * AdminParticipant is a participant candidate (participant lookup, privacy candidates).
+ */
+export interface AdminParticipant {
+  participantId: string;
+  handle: string; // the streamer's
+  source: string;
+  nickname: string;
+  erased: boolean;
+  bids: number /* int */;
+  firstAt?: string /* RFC 3339 */;
+  lastAt?: string /* RFC 3339 */;
+}
+/**
+ * AdminParticipants answers GET /admin/api/participants?handle=&nickname= or ?twitchId=.
+ */
+export interface AdminParticipants {
+  items: AdminParticipant[];
+}
+/**
+ * AdminPrivacyRequest is a privacy request as the admin sees it. Personal fields are empty
+ * after the 30-day redaction (RedactedAt set). Candidates are filled on the detail only.
+ */
+export interface AdminPrivacyRequest {
+  id: string;
+  kind: string; // erasure | access
+  status: string; // open | running | done | rejected | failed
+  handles: string[];
+  nicknames: string[];
+  details?: string;
+  twitchUserId?: string; // proven by login (PD5-15)
+  requesterUserId?: string;
+  scope?: string[]; // participant ids chosen at execute
+  decidedBy?: string;
+  decisionReason?: string;
+  createdAt: string /* RFC 3339 */;
+  closedAt?: string /* RFC 3339 */;
+  redactedAt?: string /* RFC 3339 */;
+  candidates?: AdminParticipant[];
+}
+/**
+ * AdminPrivacyRequests answers GET /admin/api/privacy-requests?status=.
+ */
+export interface AdminPrivacyRequests {
+  items: AdminPrivacyRequest[];
+  nextCursor?: string;
+}
+/**
+ * PrivacyExecute is the body of POST /admin/api/privacy-requests/{id}/execute (202).
+ */
+export interface PrivacyExecute {
+  participantIds: string[]; // ≤ 200
+  reason: string;
+}
+/**
+ * AuditRow is one admin_audit row. Summary is a before/after summary; never messages or
+ * nicknames.
+ */
+export interface AuditRow {
+  id: number /* int64 */;
+  adminId?: string; // empty for CLI actions
+  action: string;
+  targetKind: string;
+  targetId: string;
+  reason: string;
+  summary: unknown;
+  at: string /* RFC 3339 */;
+}
+/**
+ * AuditList answers GET /admin/api/audit?admin=&targetKind=&targetId=&cursor= (≤ 100).
+ */
+export interface AuditList {
+  items: AuditRow[];
+  nextCursor?: string;
+}
+/**
+ * AccessExport is the file GET /admin/api/privacy-requests/{id}/export answers for an access
+ * request (§8.3); the admin hands it over out of band.
+ */
+export interface AccessExport {
+  generatedAt: string /* RFC 3339 */;
+  participants: AccessExportParticipant[];
+}
+/**
+ * AccessExportParticipant is one identity of the requester at one streamer.
+ */
+export interface AccessExportParticipant {
+  handle: string;
+  source: string;
+  nickname: string;
+  bids: AccessExportBid[];
+}
+/**
+ * AccessExportBid is one bid record. EndedAt is null for the live auction; Message is null
+ * when no text is kept.
+ */
+export interface AccessExportBid {
+  auctionId: string;
+  auctionName: string;
+  endedAt: string | null;
+  lotName: string;
+  amount: number /* int64 */;
+  createdAt: string /* RFC 3339 */;
+  message: string | null;
 }
 
 //////////
@@ -90,6 +400,11 @@ export interface AuctionSummary {
   lotCount?: number /* int */;
   bidCount?: number /* int */;
   total?: number /* int64 */;
+  /**
+   * Hidden: the streamer hid the auction from the public page (PUT …/visibility,
+   * m5-design §3.2). Omitted when false.
+   */
+  hidden?: boolean;
 }
 /**
  * AuctionList answers GET /api/v1/auctions?status=ended, newest first. Pass NextCursor as
@@ -143,6 +458,239 @@ export interface PublicLot {
    * Contributors lists nicknames only when the streamer opted in (off by default).
    */
   contributors?: string[];
+  /**
+   * ChanceBp is the lot's winning chance in basis points (effective / Σ effective), present
+   * only with totals and chances shown (m5-design §3.2, §3.6).
+   */
+  chanceBp?: number /* int */;
+}
+
+//////////
+// source: dashboard.go
+
+/**
+ * Bucket sizes of DashboardSummary (query `bucket`).
+ */
+export const DashboardBucketWeek = "week"; // ISO weeks, starting Monday
+/**
+ * Bucket sizes of DashboardSummary (query `bucket`).
+ */
+export const DashboardBucketMonth = "month";
+/**
+ * Sort orders of DashboardViewers (query `sort`).
+ */
+export const ViewerSortAmount = "amount";
+/**
+ * Sort orders of DashboardViewers (query `sort`).
+ */
+export const ViewerSortBids = "bids";
+/**
+ * Sort orders of DashboardViewers (query `sort`).
+ */
+export const ViewerSortAuctions = "auctions";
+/**
+ * Sort orders of DashboardViewers (query `sort`).
+ */
+export const ViewerSortWins = "wins";
+/**
+ * Sort orders of DashboardLots (query `sort`).
+ */
+export const LotSortAuctions = "auctions";
+/**
+ * Sort orders of DashboardLots (query `sort`).
+ */
+export const LotSortBidders = "bidders";
+/**
+ * Sort orders of DashboardLots (query `sort`).
+ */
+export const LotSortAmount = "amount";
+/**
+ * Sort orders of DashboardLots (query `sort`).
+ */
+export const LotSortWins = "wins";
+/**
+ * DashboardRange echoes the filter a response was computed for.
+ */
+export interface DashboardRange {
+  from: string /* RFC 3339 */; // inclusive, by auctions.ended_at
+  to: string /* RFC 3339 */; // exclusive
+  tz: string; // IANA zone used for bucketing
+  type?: string;
+  bucket?: string; // week | month
+}
+/**
+ * TypeCount is a count per auction type.
+ */
+export interface TypeCount {
+  type: string;
+  count: number /* int */;
+}
+/**
+ * DashboardBucket is one point of the auction-count series.
+ */
+export interface DashboardBucket {
+  start: string; // local date YYYY-MM-DD of the bucket's first day
+  count: number /* int */;
+  byType: TypeCount[];
+}
+/**
+ * DashboardAuctions counts the auctions of the filter.
+ */
+export interface DashboardAuctions {
+  total: number /* int */;
+  byType: TypeCount[];
+  series: DashboardBucket[];
+}
+/**
+ * MoneyTotal is Σ original_amount of the bids in one currency (minor units as received).
+ */
+export interface MoneyTotal {
+  currency: string;
+  amount: number /* int64 */;
+}
+/**
+ * DashboardTotals: ChannelPoints + Donations + Manual = Points (negative manual
+ * corrections included).
+ */
+export interface DashboardTotals {
+  points: number /* int64 */;
+  channelPoints: number /* int64 */;
+  donations: number /* int64 */;
+  manual: number /* int64 */;
+  money: MoneyTotal[];
+}
+/**
+ * DayCount is the number of original bids on one local date.
+ */
+export interface DayCount {
+  date: string; // YYYY-MM-DD in the requested zone
+  bids: number /* int */;
+}
+/**
+ * DashboardActivity: Days lists only days with bids; Weekdays has 7 entries, Monday first.
+ */
+export interface DashboardActivity {
+  days: DayCount[];
+  weekdays: number /* int */[];
+}
+/**
+ * DashboardSummary answers GET /api/v1/dashboard/summary.
+ */
+export interface DashboardSummary {
+  range: DashboardRange;
+  auctions: DashboardAuctions;
+  totals: DashboardTotals;
+  activeViewers: number /* int */;
+  activity: DashboardActivity;
+}
+/**
+ * ViewerStat is one viewer (non-staff participant) over the filter. ParticipantID is
+ * omitted for moderators, who cannot open viewer profiles (PD5-6).
+ */
+export interface ViewerStat {
+  participantId?: string;
+  nickname: string;
+  source: string;
+  amount: number /* int64 */;
+  bids: number /* int */; // original bids (a split bid counts once)
+  auctions: number /* int */;
+  wins: number /* int */;
+  longestStreak: number /* int */;
+  currentStreak: number /* int */;
+}
+/**
+ * DashboardViewers answers GET /api/v1/dashboard/viewers (≤ 100).
+ */
+export interface DashboardViewers {
+  items: ViewerStat[];
+}
+/**
+ * LotStat is one "same lot" group of a lot type over the filter.
+ */
+export interface LotStat {
+  key: string; // history lot key (m5-design §2.3)
+  name: string;
+  type: string;
+  links: Link[];
+  auctions: number /* int */;
+  bidders: number /* int */;
+  amount: number /* int64 */;
+  wins: number /* int */;
+}
+/**
+ * DashboardLots answers GET /api/v1/dashboard/lots?lotType= (≤ 50).
+ */
+export interface DashboardLots {
+  items: LotStat[];
+}
+/**
+ * WinnerRow is one auction of the filter that has a winner.
+ */
+export interface WinnerRow {
+  auctionId: string;
+  auctionName: string;
+  type: string;
+  lotName: string;
+  method: string; // topBid | wheel
+  chanceBp?: number /* int */; // absent when the pool is unknown or 0
+  total: number /* int64 */;
+  endedAt: string /* RFC 3339 */;
+}
+/**
+ * DashboardWinners answers GET /api/v1/dashboard/winners (≤ 50, newest first).
+ */
+export interface DashboardWinners {
+  items: WinnerRow[];
+  nextCursor?: string;
+}
+/**
+ * ViewerMatch is one result of the viewer search.
+ */
+export interface ViewerMatch {
+  participantId: string;
+  nickname: string;
+  source: string;
+}
+/**
+ * ViewerSearch answers GET /api/v1/dashboard/viewers/search?q= (prefix, ≤ 20).
+ */
+export interface ViewerSearch {
+  items: ViewerMatch[];
+}
+/**
+ * ViewerBid is one bid record of a viewer in an ended auction. Message is the viewer's text
+ * while it is kept; MessageExpired says it was deleted after 12 months.
+ */
+export interface ViewerBid {
+  auctionId: string;
+  auctionName: string;
+  auctionHidden: boolean;
+  endedAt: string /* RFC 3339 */;
+  lotNumber: number /* int */;
+  lotName: string;
+  amount: number /* int64 */;
+  source: string;
+  createdAt: string /* RFC 3339 */;
+  message?: string;
+  messageExpired: boolean;
+}
+/**
+ * ViewerProfile answers GET /api/v1/dashboard/viewers/{participantId} (all time, ended
+ * auctions only; ≤ 50 bids per page, newest first).
+ */
+export interface ViewerProfile {
+  participantId: string;
+  nickname: string;
+  source: string;
+  erased: boolean;
+  firstBidAt?: string /* RFC 3339 */;
+  lastBidAt?: string /* RFC 3339 */;
+  amount: number /* int64 */;
+  bids: number /* int */;
+  auctions: number /* int */;
+  wins: number /* int */;
+  items: ViewerBid[];
+  nextCursor?: string;
 }
 
 //////////
@@ -359,6 +907,34 @@ export const CodeRolledBack = "rolled_back"; // 409, with Seq: undo of an event 
  * Error codes shared by REST and WebSocket.
  */
 export const CodeTooManyDependents = "too_many_dependents"; // 409, with Seq: the undo would take too many events; roll back to before Seq instead
+/**
+ * Public pages, dashboard, reports, privacy requests and admin (docs/architecture/m5-design.md).
+ */
+export const CodePrivate = "private"; // 404: the streamer made the public page private (the profile answers 200 private: true)
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeNicknamesHidden = "nicknames_hidden"; // 404: a nickname filter while the streamer hides nicknames
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeStreamerUnavailable = "streamer_unavailable"; // 404: the streamer is blocked (public pages and the live board)
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodePlanRequired = "plan_required"; // 403: the dashboard needs Pro (entitlements, m5-design §5.4)
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeTurnstileFailed = "turnstile_failed"; // 400: the Turnstile token of a report or privacy request did not verify
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeReauthRequired = "reauth_required"; // 401: admin action that needs a login within the last 10 minutes
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeBlocked = "blocked"; // 403: the streamer is blocked (moderators acting on their auction)
 /**
  * CodeNotImplemented answers routes registered ahead of their handlers (M4 stubs).
  */
@@ -973,6 +1549,347 @@ export interface TeamMember {
   userId: string;
   name: string;
   role: string; // streamer | moderator
+}
+
+//////////
+// source: privacy.go
+
+/**
+ * Report targets (ReportCreate.TargetKind).
+ */
+export const ReportTargetPage = "page";
+/**
+ * Report targets (ReportCreate.TargetKind).
+ */
+export const ReportTargetLive = "live";
+/**
+ * Report targets (ReportCreate.TargetKind).
+ */
+export const ReportTargetAuction = "auction";
+/**
+ * Report targets (ReportCreate.TargetKind).
+ */
+export const ReportTargetLot = "lot";
+/**
+ * Report targets (ReportCreate.TargetKind).
+ */
+export const ReportTargetNickname = "nickname";
+/**
+ * Report categories (ReportCreate.Category). Personal data is not one: the form routes it to
+ * the privacy request form (PD5-29).
+ */
+export const ReportOffensive = "offensive";
+/**
+ * Report categories (ReportCreate.Category). Personal data is not one: the form routes it to
+ * the privacy request form (PD5-29).
+ */
+export const ReportImpersonation = "impersonation";
+/**
+ * Report categories (ReportCreate.Category). Personal data is not one: the form routes it to
+ * the privacy request form (PD5-29).
+ */
+export const ReportOther = "other";
+/**
+ * ReportCreate is the body of POST /api/v1/reports (202 ReportCreated).
+ */
+export interface ReportCreate {
+  handle: string;
+  targetKind: string;
+  auctionId?: string;
+  lotNumber?: number /* int */;
+  targetText?: string; // ≤ 200 runes: the lot name or nickname as shown
+  category: string;
+  message: string; // ≤ 1,000 runes
+  locale: string; // en | ru
+  turnstileToken: string;
+}
+/**
+ * ReportCreated answers POST /api/v1/reports.
+ */
+export interface ReportCreated {
+  id: string;
+}
+/**
+ * Privacy request kinds.
+ */
+export const PrivacyErasure = "erasure";
+/**
+ * Privacy request kinds.
+ */
+export const PrivacyAccess = "access";
+/**
+ * Privacy request statuses.
+ */
+export const PrivacyOpen = "open";
+/**
+ * Privacy request statuses.
+ */
+export const PrivacyRunning = "running";
+/**
+ * Privacy request statuses.
+ */
+export const PrivacyDone = "done";
+/**
+ * Privacy request statuses.
+ */
+export const PrivacyRejected = "rejected";
+/**
+ * Privacy request statuses.
+ */
+export const PrivacyFailed = "failed";
+/**
+ * PrivacyRequestCreate is the body of POST /api/v1/privacy-requests (201
+ * PrivacyRequestCreated). VerifyTwitch needs a session (401 without one): the server stores
+ * the session's Twitch user id as proof (PD5-15).
+ */
+export interface PrivacyRequestCreate {
+  kind: string; // erasure | access
+  handles: string[]; // 1–10 streamer handles
+  nicknames: string[]; // 0–10, ≤ 64 runes each
+  details: string; // ≤ 1,000 runes
+  verifyTwitch: boolean;
+  turnstileToken: string;
+}
+/**
+ * PrivacyRequestCreated answers POST /api/v1/privacy-requests. StatusToken (32 bytes,
+ * base64url) is shown once; only its SHA-256 is stored.
+ */
+export interface PrivacyRequestCreated {
+  id: string;
+  statusToken: string;
+}
+/**
+ * PrivacyStatusRequest is the body of POST /api/v1/privacy-requests/status. An unknown id
+ * and a wrong token get the same 404.
+ */
+export interface PrivacyStatusRequest {
+  id: string;
+  token: string;
+}
+/**
+ * PrivacyStatus answers POST /api/v1/privacy-requests/status.
+ */
+export interface PrivacyStatus {
+  kind: string;
+  status: string; // open | running | done | rejected | failed
+  createdAt: string /* RFC 3339 */;
+  closedAt?: string /* RFC 3339 */;
+}
+
+//////////
+// source: public.go
+
+/**
+ * Values of PublicLive.State.
+ */
+export const PublicLiveRunning = "live"; // a visible live auction
+/**
+ * Values of PublicLive.State.
+ */
+export const PublicLiveNone = "none"; // no live auction, or the streamer hid it
+/**
+ * PublicStreamer is the public profile behind /@handle (GET /api/public/s/{handle}). A
+ * private page answers 200 with Private set (the other public endpoints answer 404 private).
+ */
+export interface PublicStreamer {
+  handle: string;
+  displayName: string;
+  private: boolean;
+  /**
+   * ShowNicknames: the page shows the participants tab and the nickname filter.
+   */
+  showNicknames: boolean;
+  /**
+   * ShowTotals: history lot totals and chances are shown (the live board says per response).
+   */
+  showTotals: boolean;
+}
+/**
+ * PublicWinner is the winning lot of an ended auction on the public page.
+ */
+export interface PublicWinner {
+  lotNumber: number /* int */;
+  name: string; // profanity-filtered; "" when NameHidden
+  nameHidden?: boolean;
+  method: string; // topBid | wheel
+  /**
+   * ChanceBp is Winner.Effective / Winner.PoolTotal in basis points, rounded half up; only
+   * with history totals and a known pool.
+   */
+  chanceBp?: number /* int */;
+}
+/**
+ * PublicAuctionSummary is one ended auction in the public list.
+ */
+export interface PublicAuctionSummary {
+  id: string;
+  name: string;
+  type: string;
+  typeLabel: string;
+  endedAt: string /* RFC 3339 */;
+  durationMs: number /* int64 */; // ended_at − created_at (PD5-25)
+  lotCount: number /* int */;
+  participantCount: number /* int */; // non-staff participants
+  winner?: PublicWinner; // absent for end method none
+}
+/**
+ * PublicAuctionList answers GET /api/public/s/{handle}/auctions (≤ 20, newest first). Pass
+ * NextCursor as `cursor` for the next page; it is absent on the last page.
+ */
+export interface PublicAuctionList {
+  items: PublicAuctionSummary[];
+  nextCursor?: string;
+}
+/**
+ * PublicHistoryLot is a lot of an ended auction on the public detail page.
+ */
+export interface PublicHistoryLot extends PublicLot {
+  nameHidden?: boolean; // an admin hid the name (report); Name is ""
+  place: number /* int */; // 1-based rank by effective amount
+  won: boolean;
+  bidderCount: number /* int */; // non-staff participants who bid on it
+}
+/**
+ * PublicAuctionDetail answers GET /api/public/s/{handle}/auctions/{id}.
+ */
+export interface PublicAuctionDetail extends PublicAuctionSummary {
+  lots: PublicHistoryLot[]; // every lot (≤ 2,000), by place
+  totalsHidden: boolean;
+  nicknamesHidden: boolean;
+}
+/**
+ * PublicParticipant is one row of the most active participants (last 366 days).
+ */
+export interface PublicParticipant {
+  nickname: string;
+  bids: number /* int */; // one original bid each (a split bid counts once)
+  auctions: number /* int */;
+  wins: number /* int */;
+}
+/**
+ * PublicParticipantList answers GET /api/public/s/{handle}/participants (top 50). Hidden
+ * is true, with no items, while the streamer hides nicknames.
+ */
+export interface PublicParticipantList {
+  hidden: boolean;
+  items: PublicParticipant[];
+}
+/**
+ * PublicPopularLot is one "same lot" group (matched by link, else by name; m5-design §2.3).
+ */
+export interface PublicPopularLot {
+  name: string; // of the latest auction it was in
+  type: string;
+  links: Link[];
+  auctions: number /* int */;
+  bidders: number /* int */;
+  wins: number /* int */;
+}
+/**
+ * PublicPopularLots answers GET /api/public/s/{handle}/lots?type= (top 50, last 366 days).
+ */
+export interface PublicPopularLots {
+  type: string;
+  items: PublicPopularLot[];
+}
+/**
+ * PublicLiveAuction is the running auction's header on the public live board.
+ */
+export interface PublicLiveAuction {
+  id: string;
+  name: string;
+  type: string;
+  typeLabel: string;
+  createdAt: string /* RFC 3339 */;
+}
+/**
+ * PublicLive answers GET /api/public/s/{handle}/live (polled; cached 1 s at the edge). With
+ * State "none" only ServerTimeMs is set besides the flags. The client computes the timer as
+ * endsAtMs − (serverTimeMs + Age × 1000) from the Age response header.
+ */
+export interface PublicLive {
+  state: string; // live | none
+  serverTimeMs: number /* int64 */;
+  seq?: number /* int64 */;
+  auction?: PublicLiveAuction;
+  timer?: Timer;
+  lots: PublicLot[]; // top 100 by effective amount (PD5-22)
+  moreLots: number /* int */; // lots beyond the first 100
+  /**
+   * TotalsHidden and ChancesHidden say why Total and ChanceBp are absent (the streamer's
+   * Live totals switch, the board's Hide amounts or Show chances).
+   */
+  totalsHidden: boolean;
+  chancesHidden: boolean;
+}
+/**
+ * PublicClientConfig answers GET /api/public/config: the values the public report and
+ * privacy forms need before they can submit (m5-design §6.1, As built M5 PR 1).
+ */
+export interface PublicClientConfig {
+  /**
+   * TurnstileSiteKey is empty when reports and privacy requests are switched off.
+   */
+  turnstileSiteKey: string;
+}
+
+//////////
+// source: publicpage.go
+
+/**
+ * PublicSettings is GET and PUT /api/v1/public-settings. Without a stored row GET answers
+ * the defaults with Version 0; PUT sends the version it read, and a stale one is a 409
+ * conflict with the current version in ErrorBody.Seq.
+ */
+export interface PublicSettings {
+  version: number /* int */;
+  private: boolean;
+  showNicknames: boolean; // default off (ADR-0013 §6, PD5-1)
+  showLiveTotals: boolean; // default on (PD5-2)
+  showHistoryTotals: boolean; // default off (PD5-2)
+  profanityFilter: boolean; // default on (PD5-13)
+}
+/**
+ * AuctionVisibility is the body of PUT /api/v1/auctions/{id}/visibility (live or ended).
+ */
+export interface AuctionVisibility {
+  hidden: boolean;
+}
+/**
+ * Kinds of PublicRedaction.
+ */
+export const RedactionParticipant = "participant"; // a nickname hidden from every public page
+/**
+ * Kinds of PublicRedaction.
+ */
+export const RedactionLot = "lot"; // a lot name hidden by an admin (report action)
+/**
+ * PublicRedaction is a nickname or lot name hidden from the public page. The streamer can
+ * lift their own (DELETE) but not one an admin made (ByAdmin: 403 forbidden).
+ */
+export interface PublicRedaction {
+  id: string;
+  kind: string; // participant | lot
+  participantId?: string;
+  nickname?: string;
+  auctionId?: string;
+  auctionName?: string;
+  lotName?: string;
+  byAdmin: boolean;
+  createdAt: string /* RFC 3339 */;
+}
+/**
+ * PublicRedactionList answers GET /api/v1/public-redactions.
+ */
+export interface PublicRedactionList {
+  items: PublicRedaction[];
+}
+/**
+ * PublicRedactionCreate is the body of POST /api/v1/public-redactions (201 PublicRedaction;
+ * 404 for a participant of another streamer; 409 conflict when it exists).
+ */
+export interface PublicRedactionCreate {
+  participantId: string;
 }
 
 //////////

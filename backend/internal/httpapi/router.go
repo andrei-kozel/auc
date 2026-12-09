@@ -8,8 +8,8 @@
 //	/webhooks/...          provider-signed, no cookies (Twitch in M3, Paddle in M9); Twitch has
 //	                       its own chain, the rest keep the public limiter
 //	/internal/...          owner forwarding; separate private listener + shared secret
-//
-// The admin API (/admin/api, own hostname) arrives with M5-08.
+//	/admin/api/...         admin session, own hostname (ADMIN_BASE_URL) only, no-store
+//	                       (docs/architecture/m5-design.md §7.2)
 package httpapi
 
 import (
@@ -68,6 +68,20 @@ type Deps struct {
 	// answer 501 until their handlers land.
 	Moderators ModeratorHandlers
 	AuctionLog AuctionLogHandlers
+	// Public, PublicLive, PublicPage, Dashboard, Reports, Privacy and Admin serve the M5
+	// routes (docs/architecture/m5-design.md §3, §5, §6, §7, §8); nil mounts stubs that
+	// answer 501 behind the same authentication until their handlers land.
+	Public     PublicHandlers     // public history (B, M5 PR 7)
+	PublicLive http.Handler       // GET /api/public/s/{handle}/live (A, M5 PR 14)
+	PublicPage PublicPageHandlers // public-page settings, visibility, redactions (B, M5 PR 6)
+	Dashboard  DashboardHandlers  // dashboard and viewer profile (A, M5 PR 9)
+	Reports    ReportHandlers     // report form (D, M5 PR 10)
+	Privacy    PrivacyHandlers    // privacy request intake (D, M5 PR 10)
+	Admin      AdminHandlers      // admin API (D, M5 PRs 11, 16, 17)
+	// AdminAuth attaches the user of a valid admin session on the admin host (D, M5 PR 11:
+	// the admin cookie, sessions.kind = 'admin', the Cloudflare Access JWT when configured).
+	// nil attaches nobody: every admin route behind the admin check answers 401.
+	AdminAuth httpx.Middleware
 }
 
 // NewRouter returns the public HTTP handler.
@@ -102,6 +116,8 @@ func NewRouter(d Deps) http.Handler {
 	public := http.NewServeMux()
 	public.HandleFunc("GET /api/public/s/{handle}", d.Auth.PublicStreamer)
 	public.HandleFunc("/api/public/", notFound)
+	v1 := http.NewServeMux()
+	mountPublic(public, v1, d)
 	root.Handle("/api/public/", httpx.Chain(httpx.InnerRoute(public),
 		rateLimit(d.PublicLimiter),
 		httpx.MaxBytes(1<<10),
@@ -123,7 +139,6 @@ func NewRouter(d Deps) http.Handler {
 	v1Chain := func(h http.Handler, attach httpx.Middleware) http.Handler {
 		return chainWithBody(h, attach, cfg.MaxBodyBytes)
 	}
-	v1 := http.NewServeMux()
 	user := auth.RequireUser
 	v1.Handle("GET /api/v1/me", user(http.HandlerFunc(d.Auth.Me)))
 	v1.Handle("POST /api/v1/me/handle", user(http.HandlerFunc(d.Auth.ClaimHandle)))
@@ -183,6 +198,12 @@ func NewRouter(d Deps) http.Handler {
 
 	mountIntegrations(root, v1, d)
 	mountModerators(v1, d)
+	limits := d.RouteLimits
+	if limits == nil {
+		limits = NewRouteLimits() // tests of a single group; nobody evicts, which is fine there
+	}
+	mountDashboard(v1, d, limits)
+	mountPrivacy(v1, d)
 
 	if d.WS != nil {
 		root.Handle("GET /ws", httpx.Chain(d.WS, rateLimit(d.APILimiter)))
@@ -200,6 +221,7 @@ func NewRouter(d Deps) http.Handler {
 	fallback := httpx.Chain(http.HandlerFunc(notFound), rateLimit(d.PublicLimiter))
 	root.Handle("/api/", fallback)
 	root.Handle("/", fallback)
+	mountAdmin(root, d, limits, fallback)
 
 	accessOpts := httpx.AccessLogOptions{}
 	if d.Metrics != nil {

@@ -152,7 +152,7 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"OwnSpinRequest": {OwnSpinRequest{}, "version clientSpinId"},
 		"WheelSettings":  {WheelSettings{}, "duration dividing centerImage"},
 		"CenterImage":    {CenterImage{}, "kind builtin url"},
-		"PublicLot":      {PublicLot{}, "number name type links total contributors"},
+		"PublicLot":      {PublicLot{}, "number name type links total contributors chanceBp"},
 		"SaveSummary":    {SaveSummary{}, "id kind name auctionType typeLabel lotCount total createdAt updatedAt"},
 		// M3, account audience (the streamer only).
 		"BidsSettings":       {BidsSettings{}, "autoAdd nameFrom"},

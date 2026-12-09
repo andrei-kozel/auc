@@ -32,9 +32,3 @@ type HandleAvailability struct {
 type ClaimHandleRequest struct {
 	Handle string `json:"handle"`
 }
-
-// PublicStreamer is the public profile behind /@handle (GET /api/public/s/{handle}).
-type PublicStreamer struct {
-	Handle      string `json:"handle"`
-	DisplayName string `json:"displayName"`
-}

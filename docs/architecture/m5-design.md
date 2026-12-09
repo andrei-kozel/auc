@@ -1216,6 +1216,43 @@ owns; D's admin-entry PR touches only `rollupOptions.input`, the dev middleware 
 **Interfaces first:** PRs 1 and 2 on day 1–2 (B and A); 3 by day 3 (D). C works from fixtures
 generated from the DTOs of PR 1 until the real endpoints land.
 
+**As built (M5 PR 1).** Migration `00013_public_admin.sql` is §2.4 verbatim (13 was free).
+Where this document was open, PR 1 chose:
+
+- *Handler interfaces* (`internal/httpapi`): `PublicHandlers` (history: `Auctions`, `Auction`,
+  `Participants`, `Lots`; B, PR 7), `Deps.PublicLive http.Handler` (A's `/live`, PR 14, so B and
+  A do not share one interface), `PublicPageHandlers` (settings, visibility, redactions; B, PR 6),
+  `DashboardHandlers` (A, PR 9), `ReportHandlers` and `PrivacyHandlers` (D, PR 10),
+  `AdminHandlers` (D, PRs 11/16/17). A nil handler mounts `notImplementedM5` (501
+  `not_implemented`) behind the real route's authentication. The profile
+  `GET /api/public/s/{handle}` stays on `auth.Handler` until PR 6.
+- *Admin authentication seam:* `Deps.AdminAuth` (an `httpx.Middleware`, D's PR 11) attaches the
+  admin session's user; the router adds `requireAdmin` (user with role admin, else 401) on every
+  admin route except `auth/login`, `auth/callback` and **`POST /admin/api/auth/logout`** (added:
+  the SPA needs a logout; not in §7.3). Without `AdminAuth` every guarded route answers 401. The
+  host check compares the host name case-insensitively, ignoring the port; `ADMIN_BASE_URL` must
+  have another host name than `PUBLIC_BASE_URL`. App sessions are never attached on `/admin/api`.
+- *Limits* in `RouteLimits`: `Dashboard` 4/s burst 8 per user, `Admin` 10/s burst 10 per admin
+  user (§7.3 says "per admin session"; keyed by user id). Metrics group `admin` for `/admin/api`.
+- *DTO files:* the streamer's page settings (`PublicSettings`, `PublicRedaction`,
+  `AuctionVisibility`, …) are in `dto/publicpage.go`, not `dto/public.go`, because
+  `PublicRedaction` carries `participantId` and V1's reflection test covers every type in
+  `public.go`. List responses are objects with `items` (`AdminUserList`, `ViewerSearch`), never
+  bare arrays. `GET /api/v1/auctions?status=ended` items gain `hidden` (omitted when false).
+  `AdminReport.message` is set only with `?reveal=1`; `hasMessage` says one exists.
+  `DashboardActivity.weekdays` is a 7-entry array, Monday first.
+- *Turnstile site key:* the forms read it from **`GET /api/public/config`** →
+  `{turnstileSiteKey}` (public group, `max-age=300`, edge 1 h, tag `html` so a deploy purges it).
+  Dev defaults both Turnstile values to Cloudflare's always-pass test keys; prod has no default
+  (empty = forms off, the handlers answer 503) and refuses the test keys. Both values, both
+  `CF_ACCESS_*` and both `CLOUDFLARE_*` are set together or not at all; `CF_ACCESS_*` needs
+  `ADMIN_BASE_URL`. The prod warning for a missing Access config is logged only when the admin
+  area is on.
+- *Staging:* `PLAN_DEFAULT` is required with `ENV=prod`, and staging runs `ENV=prod`, so
+  `deploy/staging/setup.sh` sets `PLAN_DEFAULT=pro` and the deploy job sets it too (an app
+  created by an older `setup.sh` would otherwise stop starting). A QA run with `free` on
+  staging must change the deploy step as well.
+
 ### 11.3 Starting before M4 PR 11
 
 M4 PR 11 changes `internal/engine` (rollback preparation, preview, `state?atSeq`, `/verify`) and

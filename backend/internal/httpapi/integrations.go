@@ -50,6 +50,9 @@ type RouteLimits struct {
 	Actions *httpx.KeyLimiter // 2 per second, burst 10
 	Settle  *httpx.KeyLimiter // 1 per 5 s per user and auction
 	Preview *httpx.KeyLimiter // 2 per second, burst 5, per user (it reads every open row)
+	// Dashboard and Admin are the M5 per-user limits (m5-design §5.1, §7.3).
+	Dashboard *httpx.KeyLimiter // 4 per second, burst 8 (the page loads four at once)
+	Admin     *httpx.KeyLimiter // 10 per second, burst 10, per admin
 }
 
 // NewRouteLimits returns the limits of m3-design §7.1.
@@ -58,12 +61,15 @@ func NewRouteLimits() *RouteLimits {
 		Actions: httpx.NewKeyLimiter(500*time.Millisecond, 10),
 		Settle:  httpx.NewKeyLimiter(5*time.Second, 1),
 		Preview: httpx.NewKeyLimiter(500*time.Millisecond, 5),
+
+		Dashboard: httpx.NewKeyLimiter(250*time.Millisecond, 8),
+		Admin:     httpx.NewKeyLimiter(100*time.Millisecond, 10),
 	}
 }
 
 // Run evicts idle buckets until ctx is done.
 func (l *RouteLimits) Run(ctx context.Context) {
-	for _, k := range []*httpx.KeyLimiter{l.Actions, l.Settle, l.Preview} {
+	for _, k := range []*httpx.KeyLimiter{l.Actions, l.Settle, l.Preview, l.Dashboard, l.Admin} {
 		go k.Run(ctx)
 	}
 }

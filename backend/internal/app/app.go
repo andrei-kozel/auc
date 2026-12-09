@@ -193,6 +193,11 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	} else {
 		a.logger.Warn("TWITCH_CLIENT_ID/TWITCH_CLIENT_SECRET not set: login is unavailable")
 	}
+	// m5-design §7.2: Cloudflare Access in front of the admin host is required before launch
+	// (M8); until then the admin login alone protects it.
+	if cfg.IsProd() && cfg.AdminEnabled() && !cfg.CFAccessEnabled() {
+		a.logger.Warn("ADMIN_BASE_URL is set without CF_ACCESS_TEAM_DOMAIN/CF_ACCESS_AUD: the admin host is not behind Cloudflare Access")
+	}
 
 	newID := func() string { return uuid.Must(uuid.NewV7()).String() }
 	eng := engine.New(a.pool, a.logger, a.metrics, engine.Options{

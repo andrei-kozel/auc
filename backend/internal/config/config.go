@@ -136,6 +136,70 @@ type Config struct {
 	// port 443 with path /webhooks/twitch.
 	TwitchEventSubCallbackURL string
 	TwitchAPIURL              string
+
+	// PlanDefault is every user's plan when no admin override applies, until billing (M9)
+	// arrives: pro or free (docs/architecture/m5-design.md §5.4, PD5-5). Prod must set it.
+	PlanDefault string
+
+	// Admin area (m5-design §7.2). AdminBaseURL is the admin host's origin; nil switches the
+	// admin area off. CFAccessTeamDomain and CFAccessAUD, set together, make every /admin
+	// request carry a valid Cloudflare Access JWT.
+	AdminBaseURL       *url.URL
+	CFAccessTeamDomain string
+	CFAccessAUD        string
+
+	// Cloudflare cache purge by tag (m5-design §4.3), set together; empty = the purge job only
+	// deletes the queued tags (dev, staging without Cloudflare).
+	CloudflareAPIToken string
+	CloudflareZoneID   string
+
+	// Turnstile for the public report and privacy request forms (m5-design §6.1), set
+	// together. Dev defaults to Cloudflare's always-pass test keys; prod has no default (both
+	// empty = the forms answer 503) and refuses the test keys.
+	TurnstileSiteKey string
+	TurnstileSecret  string
+}
+
+// Plans (PLAN_DEFAULT).
+const (
+	PlanFree = "free"
+	PlanPro  = "pro"
+)
+
+// Cloudflare's documented Turnstile test keys that always pass
+// (https://developers.cloudflare.com/turnstile/troubleshooting/testing/), the dev defaults.
+const (
+	TurnstileTestSiteKey = "1x00000000000000000000AA"
+	TurnstileTestSecret  = "1x0000000000000000000000000000000AA"
+)
+
+// AdminEnabled reports whether the admin area is configured.
+func (c Config) AdminEnabled() bool { return c.AdminBaseURL != nil }
+
+// AdminOrigin is the admin host's origin (scheme://host[:port]), or "" when the admin area
+// is off. It is the only origin allowed for state-changing admin requests.
+func (c Config) AdminOrigin() string {
+	if c.AdminBaseURL == nil {
+		return ""
+	}
+	return c.AdminBaseURL.Scheme + "://" + c.AdminBaseURL.Host
+}
+
+// CFAccessEnabled reports whether admin requests must carry a Cloudflare Access JWT.
+func (c Config) CFAccessEnabled() bool { return c.CFAccessTeamDomain != "" }
+
+// CloudflarePurgeEnabled reports whether the purge job calls Cloudflare.
+func (c Config) CloudflarePurgeEnabled() bool { return c.CloudflareAPIToken != "" }
+
+// TurnstileEnabled reports whether reports and privacy requests can be verified.
+func (c Config) TurnstileEnabled() bool { return c.TurnstileSecret != "" }
+
+// isTurnstileTestKey matches Cloudflare's test site keys and secrets ([123]x00…[A-F]{2}).
+func isTurnstileTestKey(k string) bool {
+	if len(k) < 4 || (k[0] != '1' && k[0] != '2' && k[0] != '3') || k[1] != 'x' {
+		return false
+	}
+	return strings.Trim(k[2:len(k)-2], "0") == ""
 }
 
 // Has reports whether the process runs the given role.
@@ -230,6 +294,8 @@ func load(lookup lookupFunc) (Config, error) {
 		e.fail("TWITCH_API_URL", errors.New("must be an http(s) URL without credentials, query or fragment"))
 	}
 
+	cfg.loadM5(&e)
+
 	if cfg.WSMaxConns <= 0 {
 		e.fail("WS_MAX_CONNS", errors.New("must be positive"))
 	}
@@ -277,6 +343,109 @@ func load(lookup lookupFunc) (Config, error) {
 	return cfg, e.err()
 }
 
+// loadM5 reads the plan, admin area, Cloudflare and Turnstile settings (m5-design §4.3, §5.4,
+// §6.1, §7.2). PublicBaseURL must be set already.
+func (c *Config) loadM5(e *envReader) {
+	plan := e.str("PLAN_DEFAULT", "")
+	switch plan {
+	case PlanFree, PlanPro:
+		c.PlanDefault = plan
+	case "":
+		c.PlanDefault = PlanPro
+		if c.Env == EnvProd {
+			e.fail("PLAN_DEFAULT", errors.New("must be set explicitly in prod (pro until billing arrives, m5-design PD5-5)"))
+		}
+	default:
+		c.PlanDefault = PlanPro
+		e.fail("PLAN_DEFAULT", fmt.Errorf("must be pro or free, got %q", plan))
+	}
+
+	if raw := e.str("ADMIN_BASE_URL", ""); raw != "" {
+		u, err := url.Parse(strings.TrimSuffix(raw, "/"))
+		switch {
+		case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" ||
+			u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "":
+			e.fail("ADMIN_BASE_URL", errors.New("must be an origin such as https://admin.example.com, without path, credentials, query or fragment"))
+		case strings.EqualFold(u.Hostname(), c.PublicBaseURL.Hostname()):
+			// Host routing and the separate admin cookie both rely on a different host name.
+			e.fail("ADMIN_BASE_URL", errors.New("must use a different host name than PUBLIC_BASE_URL"))
+		default:
+			u.Host = strings.ToLower(u.Host)
+			c.AdminBaseURL = u
+		}
+	}
+
+	c.CFAccessTeamDomain = strings.ToLower(e.str("CF_ACCESS_TEAM_DOMAIN", ""))
+	c.CFAccessAUD = e.str("CF_ACCESS_AUD", "")
+	if (c.CFAccessTeamDomain == "") != (c.CFAccessAUD == "") {
+		e.fail("CF_ACCESS_TEAM_DOMAIN", errors.New("CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD are set together"))
+	}
+	if c.CFAccessTeamDomain != "" {
+		if u, err := url.Parse("https://" + c.CFAccessTeamDomain); err != nil || u.Host != c.CFAccessTeamDomain ||
+			u.Port() != "" || u.Path != "" || u.User != nil || !strings.Contains(u.Host, ".") {
+			e.fail("CF_ACCESS_TEAM_DOMAIN", errors.New("must be a host name such as myteam.cloudflareaccess.com, without scheme or path"))
+		}
+		if c.AdminBaseURL == nil {
+			e.fail("CF_ACCESS_TEAM_DOMAIN", errors.New("needs ADMIN_BASE_URL (Access protects the admin host)"))
+		}
+	}
+	if c.CFAccessAUD != "" && !printableToken(c.CFAccessAUD, 256) {
+		e.fail("CF_ACCESS_AUD", errors.New("must be the application's audience tag (printable, no spaces, ≤ 256 characters)"))
+	}
+
+	c.CloudflareAPIToken = e.str("CLOUDFLARE_API_TOKEN", "")
+	c.CloudflareZoneID = strings.ToLower(e.str("CLOUDFLARE_ZONE_ID", ""))
+	if (c.CloudflareAPIToken == "") != (c.CloudflareZoneID == "") {
+		e.fail("CLOUDFLARE_API_TOKEN", errors.New("CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID are set together"))
+	}
+	if c.CloudflareAPIToken != "" && !printableToken(c.CloudflareAPIToken, 256) {
+		e.fail("CLOUDFLARE_API_TOKEN", errors.New("must be printable ASCII without spaces, at most 256 characters"))
+	}
+	if c.CloudflareZoneID != "" && !isHex(c.CloudflareZoneID, 32) {
+		e.fail("CLOUDFLARE_ZONE_ID", errors.New("must be the 32-character hex zone id"))
+	}
+
+	c.TurnstileSiteKey = e.str("TURNSTILE_SITE_KEY", "")
+	c.TurnstileSecret = e.str("TURNSTILE_SECRET", "")
+	if c.TurnstileSiteKey == "" && c.TurnstileSecret == "" && c.Env != EnvProd {
+		c.TurnstileSiteKey, c.TurnstileSecret = TurnstileTestSiteKey, TurnstileTestSecret
+	}
+	if (c.TurnstileSiteKey == "") != (c.TurnstileSecret == "") {
+		e.fail("TURNSTILE_SECRET", errors.New("TURNSTILE_SITE_KEY and TURNSTILE_SECRET are set together"))
+	}
+	if c.TurnstileSiteKey != "" && !printableToken(c.TurnstileSiteKey, 256) {
+		e.fail("TURNSTILE_SITE_KEY", errors.New("must be printable ASCII without spaces, at most 256 characters"))
+	}
+	if c.TurnstileSecret != "" && !printableToken(c.TurnstileSecret, 256) {
+		e.fail("TURNSTILE_SECRET", errors.New("must be printable ASCII without spaces, at most 256 characters"))
+	}
+}
+
+// printableToken reports whether s is 1..maxLen printable ASCII characters without spaces.
+func printableToken(s string, maxLen int) bool {
+	if s == "" || len(s) > maxLen {
+		return false
+	}
+	for _, c := range []byte(s) {
+		if c < 0x21 || c > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func isHex(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for _, c := range []byte(s) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // validateProd refuses development defaults and missing secrets in production.
 func (c Config) validateProd(e *envReader) {
 	if c.DatabaseURL == DefaultDatabaseURL {
@@ -314,6 +483,13 @@ func (c Config) validateProd(e *envReader) {
 	// The api role verifies with it; the worker role signs new subscriptions with it.
 	if (c.Has(RoleAPI) || c.Has(RoleWorker)) && slices.Contains(c.TwitchEventSubSecrets, DevEventSubSecret) {
 		e.fail("TWITCH_EVENTSUB_SECRET", errors.New("required for the api and worker roles in prod; the development default is not allowed"))
+	}
+	if c.AdminBaseURL != nil && c.AdminBaseURL.Scheme != "https" {
+		e.fail("ADMIN_BASE_URL", errors.New("must be https in prod"))
+	}
+	// The always-pass test keys would accept any bot (m5-design §6.1).
+	if isTurnstileTestKey(c.TurnstileSiteKey) || isTurnstileTestKey(c.TurnstileSecret) {
+		e.fail("TURNSTILE_SECRET", errors.New("Cloudflare's Turnstile test keys are not allowed in prod"))
 	}
 	// Twitch calls back only on https port 443 (m3-design §5).
 	if u, err := url.Parse(c.TwitchEventSubCallbackURL); err == nil &&
