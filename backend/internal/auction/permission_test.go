@@ -117,7 +117,7 @@ func permissionTable() map[string][]permVariant {
 		}, need: PermPlaceBids}},
 		CmdQueueSplit: {{cmd: func(h *harness) Command {
 			return SplitBid{BidID: queued(h), Parts: []SplitPart{{LotID: id(h, "A"), Amount: 30}, {LotID: id(h, "B"), Amount: 10}}}
-		}, need: PermSplit}},
+		}, need: PermSplit | PermViewAmounts}},
 		CmdQueueDelete: append([]permVariant{
 			{name: "manual", cmd: func(h *harness) Command { return DeletePendingBid{BidID: queued(h)} }, need: PermDelete},
 		}, paidVariants("", PermDelete, func(_ *harness, c PaidChoice) Command { return DeletePendingBid{BidID: "r3", PaidBids: c} })...),
@@ -295,10 +295,10 @@ func TestClientCommandPermissionsMatchDecide(t *testing.T) {
 }
 
 func TestPresets(t *testing.T) {
-	// m4-design §3.2.
+	// m4-design §3.2; every preset sees amounts (PD-25).
 	want := map[Preset][]PermissionName{
-		PresetHelper: {PermissionNamePlaceBids, PermissionNameEditLots, PermissionNameGroupLots},
-		PresetModerator: {PermissionNamePlaceBids, PermissionNameEditLots, PermissionNameGroupLots,
+		PresetHelper: {PermissionNamePlaceBids, PermissionNameEditLots, PermissionNameGroupLots, PermissionNameViewAmounts},
+		PresetModerator: {PermissionNamePlaceBids, PermissionNameEditLots, PermissionNameGroupLots, PermissionNameViewAmounts,
 			PermissionNameSplit, PermissionNameDelete, PermissionNameReviewAI, PermissionNameTimer, PermissionNameUndoOthers},
 		PresetCohost: {PermissionNamePlaceBids, PermissionNameEditLots, PermissionNameGroupLots,
 			PermissionNameSplit, PermissionNameDelete, PermissionNameReviewAI, PermissionNameTimer, PermissionNameUndoOthers,

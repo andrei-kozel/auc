@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AIconButton, AModal, ASourceBadge, useFocusRecovery } from '@/shared/ui'
 import type { Bid, Lot } from '@/shared/api/contract'
-import { useFormat } from '@/shared/i18n/format'
+import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import { useCommand } from '../useCommand'
 import { usePaidRemoval } from '../usePaidRemoval'
 import { CodeConflict } from '@/shared/api/generated/dto'
@@ -43,7 +43,13 @@ useFocusRecovery(
 )
 
 const bids = computed<Bid[]>(() => props.lot?.bids ?? [])
-const sum = computed(() => bids.value.reduce((s, b) => s + (b.amount ?? 0), 0))
+/**
+ * The footer: the lot's total (always Σ of its bids, and present for every viewer), not a sum of
+ * the rows, whose amounts a viewer without View amounts does not get (m4-design §6.3).
+ */
+const sum = computed(() => props.lot?.total ?? 0)
+/** Per-bid cells masked: Hide amounts, or no View amounts. The total follows `hideAmounts`. */
+const hideBidAmounts = computed(() => caps.hideBidAmounts(props.hideAmounts))
 
 async function removeBid(bid: Bid) {
   if (busy.value) return
@@ -95,8 +101,14 @@ async function removeBid(bid: Bid) {
                 <span v-if="bid.message">{{ bid.message }}</span>
                 <em v-else class="lot-bids__muted">{{ t('lotBids.noMessage') }}</em>
               </td>
-              <td class="lot-bids__num a-num" :class="{ 'a-hidden-amount': hideAmounts }">
-                {{ bid.amount === undefined ? '' : fmt.amount(bid.amount, hideAmounts) }}
+              <td
+                class="lot-bids__num a-num"
+                :class="{ 'a-hidden-amount': hideBidAmounts || bid.amount === undefined }"
+                data-test="lot-bid-amount"
+              >
+                {{
+                  bid.amount === undefined ? maskedAmount : fmt.amount(bid.amount, hideBidAmounts)
+                }}
               </td>
               <td class="lot-bids__muted a-num">{{ fmt.time(bid.createdAt) }}</td>
               <td v-if="canRemoveAny" class="lot-bids__actions">
@@ -116,7 +128,11 @@ async function removeBid(bid: Bid) {
           <tfoot>
             <tr>
               <th scope="row" colspan="2">{{ t('lotBids.sum') }}</th>
-              <td class="lot-bids__num a-num" :class="{ 'a-hidden-amount': hideAmounts }">
+              <td
+                class="lot-bids__num a-num"
+                :class="{ 'a-hidden-amount': hideAmounts }"
+                data-test="lot-bids-sum"
+              >
                 {{ fmt.amount(sum, hideAmounts) }}
               </td>
               <td :colspan="canRemoveAny ? 2 : 1" />

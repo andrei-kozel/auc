@@ -157,6 +157,7 @@ func lotByName(st dto.AuctionState, name string) dto.Lot {
 type sink struct {
 	mu     sync.Mutex
 	frames []realtime.ServerMessage
+	raws   [][]byte // the frames as sent, aligned with frames
 	ended  []string // auction ids passed to Ended
 	signal chan struct{}
 }
@@ -182,11 +183,19 @@ func (s *sink) Enqueue(msg []byte) {
 	}
 	s.mu.Lock()
 	s.frames = append(s.frames, m)
+	s.raws = append(s.raws, append([]byte(nil), msg...))
 	s.mu.Unlock()
 	select {
 	case s.signal <- struct{}{}:
 	default:
 	}
+}
+
+// raw returns the frames as sent, for checks on the exact JSON.
+func (s *sink) raw() [][]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([][]byte(nil), s.raws...)
 }
 
 func (s *sink) all() []realtime.ServerMessage {

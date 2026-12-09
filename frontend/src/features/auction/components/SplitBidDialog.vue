@@ -22,16 +22,21 @@ import {
   largestRemainder,
   parsePercent,
   parseSplit,
+  splitModes,
   splitProblem,
   toPercents,
+  type SplitMode,
   type SplitRow,
 } from '../split'
+import { useCapabilities } from '../useCapabilities'
 
 /**
  * Split bid (design 2, M1-06): suggestions parsed from the message, rows in points or percent,
  * Apply only when every row has a distinct lot, there are ≥ 2 rows and Σ = the bid amount.
  * With "Hide amounts" on the dialog works in percent only and never shows anything from which the
  * bid amount can be worked out (raw points, a share of the total, the progress maximum).
+ * A viewer without View amounts gets the bid without its amount (m4-design §6.3); the command
+ * needs points per part, so the dialog only says why it cannot split (`splitModes`).
  */
 const props = defineProps<{ bid: Bid | undefined; lots: Lot[] }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -40,7 +45,18 @@ const { t } = useI18n()
 const fmt = useFormat()
 const { run, busy } = useCommand()
 const toast = useToast()
-const hideAmounts = computed(() => useSettingsStore().effectiveHideAmounts)
+const caps = useCapabilities()
+const settings = useSettingsStore()
+/**
+ * Per-bid amounts masked: Hide amounts, no View amounts, or a bid that came without its amount.
+ * The last covers the moment between an `access` granting View amounts and the full snapshot,
+ * which arrive separately: the permission is there, the amount is not yet.
+ */
+const hideAmounts = computed(
+  () =>
+    caps.hideBidAmounts(settings.effectiveHideAmounts) ||
+    (props.bid !== undefined && props.bid.amount === undefined),
+)
 const uid = useId()
 const whyId = `split-why-${uid}`
 
@@ -50,11 +66,14 @@ interface Row {
   value: string
 }
 
-const mode = ref<'points' | 'percent'>('points')
+const mode = ref<SplitMode>('points')
 const rows = ref<Row[]>([])
 let nextKey = 1
 
 const total = computed(() => props.bid?.amount ?? 0)
+/** What this viewer can split by; none when the bid came without its amount. */
+const modes = computed(() => splitModes(props.bid?.amount, hideAmounts.value))
+const unavailable = computed(() => props.bid !== undefined && modes.value.length === 0)
 const suggestion = computed<SplitRow[]>(() =>
   props.bid ? parseSplit(props.bid.message ?? '', total.value, props.lots) : [],
 )
@@ -89,7 +108,7 @@ function hiddenValues(rows: SplitRow[]): string[] {
 }
 
 function useSuggestion() {
-  mode.value = hideAmounts.value ? 'percent' : 'points'
+  mode.value = modes.value[0] ?? 'percent'
   const values = hideAmounts.value
     ? hiddenValues(suggestion.value)
     : suggestion.value.map((r) => String(r.amount))
@@ -100,6 +119,12 @@ function useSuggestion() {
 
 watch(open, (isOpen) => {
   if (isOpen) useSuggestion()
+})
+
+// The amount arrived while the dialog is open (View amounts granted): build the form now, in
+// the modes the viewer has gained, from the message's suggestion.
+watch(unavailable, (now, was) => {
+  if (open.value && was && !now) useSuggestion()
 })
 
 // Amounts hidden from another tab while the dialog is open: leave points mode at once.
@@ -176,7 +201,7 @@ const assignedPercent = computed(() => Math.min(100, Math.max(0, typedPercent.va
 
 function setMode(next: 'points' | 'percent') {
   if (next === mode.value) return
-  if (next === 'points' && hideAmounts.value) return
+  if (!modes.value.includes(next)) return
   // Carry the current values over so switching does not lose work. A complete split stays
   // complete: percentages are distributed so they add up to exactly 100.
   const values = next === 'percent' ? toPercents(points.value, total.value) : points.value
@@ -204,14 +229,22 @@ function setValue(key: number, value: string | number) {
 }
 
 async function apply() {
-  if (!props.bid || problem.value) return
+  if (!props.bid || unavailable.value || problem.value) return
   const parts = rows.value.map((r, i) => ({ lotId: r.lotId, amount: points.value[i] ?? 0 }))
   if (await run('queue.split', { bidId: props.bid.id, parts })) open.value = false
 }
 
 const modeOptions = computed(() => [
-  { value: 'points' as const, label: t('split.modePoints'), disabled: hideAmounts.value },
-  { value: 'percent' as const, label: t('split.modePercent') },
+  {
+    value: 'points' as const,
+    label: t('split.modePoints'),
+    disabled: !modes.value.includes('points'),
+  },
+  {
+    value: 'percent' as const,
+    label: t('split.modePercent'),
+    disabled: !modes.value.includes('percent'),
+  },
 ])
 
 const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
@@ -250,111 +283,117 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
         </div>
       </div>
 
-      <div v-if="suggestion.length" class="split__suggestion" data-test="split-suggestion">
-        <span class="split__suggestion-label">{{ t('split.parsed') }}</span>
-        <span v-for="(s, i) in suggestion" :key="i" class="split__chip a-num">
-          {{
-            s.lotId
-              ? (lots.find((l) => l.id === s.lotId)?.name ?? s.target)
-              : t('split.unknownLot', { name: s.target })
-          }}
-          ·
-          <span :class="{ 'a-hidden-amount': hideAmounts }">{{
-            fmt.amount(s.amount, hideAmounts)
-          }}</span>
-        </span>
-        <AButton variant="ghost" size="sm" @click="useSuggestion">{{
-          t('split.useSuggestion')
-        }}</AButton>
-      </div>
+      <p v-if="unavailable" class="split__unavailable" data-test="split-unavailable">
+        {{ t('split.unavailable') }}
+      </p>
+      <template v-else>
+        <div v-if="suggestion.length" class="split__suggestion" data-test="split-suggestion">
+          <span class="split__suggestion-label">{{ t('split.parsed') }}</span>
+          <span v-for="(s, i) in suggestion" :key="i" class="split__chip a-num">
+            {{
+              s.lotId
+                ? (lots.find((l) => l.id === s.lotId)?.name ?? s.target)
+                : t('split.unknownLot', { name: s.target })
+            }}
+            ·
+            <span :class="{ 'a-hidden-amount': hideAmounts }">{{
+              fmt.amount(s.amount, hideAmounts)
+            }}</span>
+          </span>
+          <AButton variant="ghost" size="sm" @click="useSuggestion">{{
+            t('split.useSuggestion')
+          }}</AButton>
+        </div>
 
-      <div class="split__mode">
-        <p class="split__label">{{ t('split.splitInto') }}</p>
-        <ASegmented
-          :model-value="mode"
-          :options="modeOptions"
-          :label="t('split.mode')"
-          size="sm"
-          @update:model-value="(v) => v && setMode(v)"
-        />
-      </div>
-
-      <ol class="split__rows" :aria-label="t('split.rowsLabel')">
-        <li v-for="(r, i) in rows" :key="r.key" class="split__row" data-test="split-row">
-          <div class="split__row-lot">
-            <ASelect
-              :model-value="r.lotId || undefined"
-              :options="lotOptions"
-              :error="r.lotId && !liveLot(r.lotId) ? t('split.lotGone') : undefined"
-              :label="`${t('split.row', { n: i + 1 })}: ${t('split.lot')}`"
-              hide-label
-              :placeholder="t('split.chooseLot')"
-              size="sm"
-              @update:model-value="(v) => setLot(r.key, v)"
-            />
-          </div>
-          <div class="split__row-value">
-            <AInput
-              :model-value="r.value"
-              :label="`${t('split.row', { n: i + 1 })}: ${mode === 'points' ? t('split.points') : t('split.percent')}`"
-              hide-label
-              inputmode="decimal"
-              numeric
-              size="sm"
-              @update:model-value="(v) => setValue(r.key, v)"
-            />
-          </div>
-          <span class="split__share a-num">{{ share(i) }}</span>
-          <AIconButton
-            icon="x"
-            variant="ghost"
+        <div class="split__mode">
+          <p class="split__label">{{ t('split.splitInto') }}</p>
+          <ASegmented
+            :model-value="mode"
+            :options="modeOptions"
+            :label="t('split.mode')"
             size="sm"
-            :label="t('split.removeRow', { n: i + 1 })"
-            @click="removeRow(r.key)"
+            @update:model-value="(v) => v && setMode(v)"
           />
-        </li>
-      </ol>
-      <AButton
-        variant="ghost"
-        size="sm"
-        icon-start="plus"
-        :disabled="rows.length >= MaxSplitParts"
-        data-test="split-add-row"
-        @click="addRow"
-      >
-        {{ t('split.addRow') }}
-      </AButton>
+        </div>
 
-      <div class="split__remaining">
-        <span>{{ t('split.remaining') }}</span>
-        <span
-          class="split__remaining-value a-num"
-          :class="{ 'a-hidden-amount': hideAmounts }"
-          data-test="split-remaining"
+        <ol class="split__rows" :aria-label="t('split.rowsLabel')">
+          <li v-for="(r, i) in rows" :key="r.key" class="split__row" data-test="split-row">
+            <div class="split__row-lot">
+              <ASelect
+                :model-value="r.lotId || undefined"
+                :options="lotOptions"
+                :error="r.lotId && !liveLot(r.lotId) ? t('split.lotGone') : undefined"
+                :label="`${t('split.row', { n: i + 1 })}: ${t('split.lot')}`"
+                hide-label
+                :placeholder="t('split.chooseLot')"
+                size="sm"
+                @update:model-value="(v) => setLot(r.key, v)"
+              />
+            </div>
+            <div class="split__row-value">
+              <AInput
+                :model-value="r.value"
+                :label="`${t('split.row', { n: i + 1 })}: ${mode === 'points' ? t('split.points') : t('split.percent')}`"
+                hide-label
+                inputmode="decimal"
+                numeric
+                size="sm"
+                @update:model-value="(v) => setValue(r.key, v)"
+              />
+            </div>
+            <span class="split__share a-num">{{ share(i) }}</span>
+            <AIconButton
+              icon="x"
+              variant="ghost"
+              size="sm"
+              :label="t('split.removeRow', { n: i + 1 })"
+              @click="removeRow(r.key)"
+            />
+          </li>
+        </ol>
+        <AButton
+          variant="ghost"
+          size="sm"
+          icon-start="plus"
+          :disabled="rows.length >= MaxSplitParts"
+          data-test="split-add-row"
+          @click="addRow"
         >
-          {{
-            left >= 0
-              ? t('split.remainingValue', {
-                  left: fmt.amount(left, hideAmounts),
-                  total: fmt.amount(total, hideAmounts),
-                })
-              : t('split.over', { over: fmt.amount(-left, hideAmounts) })
-          }}
-        </span>
-      </div>
-      <AProgress
-        :value="hideAmounts ? assignedPercent : Math.max(0, Math.min(total, assigned))"
-        :max="hideAmounts ? 100 : Math.max(1, total)"
-        :value-text="
-          hideAmounts ? t('split.share', { percent: fmt.pct(assignedPercent) }) : undefined
-        "
-        :label="t('split.remaining')"
-        :tone="(hideAmounts ? typedPercent > 100 : left < 0) ? 'danger' : 'accent'"
-        size="sm"
-      />
+          {{ t('split.addRow') }}
+        </AButton>
+
+        <div class="split__remaining">
+          <span>{{ t('split.remaining') }}</span>
+          <span
+            class="split__remaining-value a-num"
+            :class="{ 'a-hidden-amount': hideAmounts }"
+            data-test="split-remaining"
+          >
+            {{
+              left >= 0
+                ? t('split.remainingValue', {
+                    left: fmt.amount(left, hideAmounts),
+                    total: fmt.amount(total, hideAmounts),
+                  })
+                : t('split.over', { over: fmt.amount(-left, hideAmounts) })
+            }}
+          </span>
+        </div>
+        <AProgress
+          :value="hideAmounts ? assignedPercent : Math.max(0, Math.min(total, assigned))"
+          :max="hideAmounts ? 100 : Math.max(1, total)"
+          :value-text="
+            hideAmounts ? t('split.share', { percent: fmt.pct(assignedPercent) }) : undefined
+          "
+          :label="t('split.remaining')"
+          :tone="(hideAmounts ? typedPercent > 100 : left < 0) ? 'danger' : 'accent'"
+          size="sm"
+        />
+      </template>
 
       <div class="split__footer">
         <p
+          v-if="!unavailable"
           :id="whyId"
           class="split__why"
           :class="{ 'split__why--ok': !problem }"
@@ -367,6 +406,7 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
           t('split.cancel')
         }}</AButton>
         <AButton
+          v-if="!unavailable"
           :disabled="Boolean(problem)"
           :loading="busy"
           :aria-describedby="whyId"
@@ -404,6 +444,11 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
 .split__message {
   margin-top: var(--space-1);
   overflow-wrap: anywhere;
+}
+
+.split__unavailable {
+  color: var(--color-text-2);
+  font-size: var(--font-size-md);
 }
 
 .split__muted {

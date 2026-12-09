@@ -5,7 +5,10 @@ import { AAvatar, APopover } from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
 import type { Contributor } from '../derive'
 
-/** "by {top} +N" with a popover of per-person sums (design 1, M1-05). */
+/**
+ * "by {top} +N" with a popover of per-person sums (design 1, M1-05). `hideAmounts` masks the sums
+ * (per-bid amounts hidden); a viewer without View amounts gets no sums, only nicknames.
+ */
 const props = defineProps<{ lotName: string; contributors: Contributor[]; hideAmounts?: boolean }>()
 
 const { t } = useI18n()
@@ -61,9 +64,13 @@ const triggerLabel = computed(() =>
         <li v-for="c in contributors" :key="c.participantId" class="contrib__item">
           <AAvatar :name="c.nickname" size="xs" tone="soft" decorative />
           <span class="contrib__nick">{{ c.nickname }}</span>
-          <span class="contrib__amount a-num" :class="{ 'a-hidden-amount': hideAmounts }">{{
-            fmt.amount(c.amount, hideAmounts)
-          }}</span>
+          <!-- No sum without View amounts (m4-design §6.3): the nickname alone. -->
+          <span
+            v-if="c.amount !== undefined"
+            class="contrib__amount a-num"
+            :class="{ 'a-hidden-amount': hideAmounts }"
+            >{{ fmt.amount(c.amount, hideAmounts) }}</span
+          >
         </li>
       </ul>
     </div>

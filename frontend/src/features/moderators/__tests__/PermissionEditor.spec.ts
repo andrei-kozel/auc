@@ -35,7 +35,7 @@ const moderator: Moderator = {
   status: 'active',
   source: 'invite',
   preset: 'helper',
-  permissions: ['placeBids', 'editLots', 'groupLots'],
+  permissions: ['placeBids', 'editLots', 'viewAmounts', 'groupLots'],
   version: 3,
 }
 
@@ -71,7 +71,7 @@ describe('PermissionEditor', () => {
         (name) => en.moderators.permissions[name as keyof typeof en.moderators.permissions],
       ),
     )
-    expect(checked()).toEqual(['placeBids', 'editLots', 'groupLots'])
+    expect(checked()).toEqual(['placeBids', 'editLots', 'viewAmounts', 'groupLots'])
     expect(wrapper.text()).not.toContain('(changed)')
   })
 
@@ -110,7 +110,7 @@ describe('PermissionEditor', () => {
     expect(api.updateModerator).toHaveBeenCalledWith('g1', {
       version: 3,
       preset: 'custom',
-      permissions: ['placeBids', 'editLots', 'refunds', 'groupLots'],
+      permissions: ['placeBids', 'editLots', 'refunds', 'viewAmounts', 'groupLots'],
     })
     expect(wrapper.emitted('saved')![0]).toEqual([saved])
   })
@@ -210,7 +210,7 @@ describe('PermissionEditor', () => {
   it('with every permission off Save is off and the hint points to Remove', async () => {
     await mountEditor()
     expect(wrapper.text()).not.toContain(noneHint)
-    for (const i of [0, 1, 11]) await toggles()[i]!.trigger('click')
+    for (const i of [0, 1, 9, 11]) await toggles()[i]!.trigger('click')
     expect(checked()).toEqual([])
     expect(wrapper.text()).toContain('(changed)')
     const hint = wrapper.get('[data-test="editor-none"]')

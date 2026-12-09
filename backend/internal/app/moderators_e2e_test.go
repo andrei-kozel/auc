@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,7 +76,8 @@ func TestModeratorPermissionsEndToEnd(t *testing.T) {
 	}
 	lotID := st.Lots[0].ID
 
-	resp = alice.do("POST", "/api/v1/moderators/invites", dto.InviteCreate{Preset: "helper"}, true)
+	// Helper without View amounts (every preset has it, PD-25).
+	resp = alice.do("POST", "/api/v1/moderators/invites", dto.InviteCreate{Preset: "custom", Permissions: []string{"placeBids", "editLots", "groupLots"}}, true)
 	wantStatus(t, resp, http.StatusCreated)
 	_, token, ok := strings.Cut(decode[dto.InviteCreated](t, resp).URL, "#t=")
 	if !ok {
@@ -88,8 +90,17 @@ func TestModeratorPermissionsEndToEnd(t *testing.T) {
 
 	wantStatus(t, bob.do("POST", cmds, command(auction.CmdLotAdd, 1, auction.AddLot{Name: "Hades"}), true), http.StatusOK)
 	wantForbidden(t, bob.do("POST", cmds, command(auction.CmdLotDelete, 2, auction.DeleteLot{LotID: lotID}), true))
-	// Until step 7 a moderator without view-amounts is refused reads.
-	wantForbidden(t, bob.do("GET", path, nil, false))
+	// A moderator without View amounts reads the auction with every bid amount masked; lot
+	// totals stay (m4-design §6.3).
+	resp = bob.do("GET", path, nil, false)
+	wantStatus(t, resp, http.StatusOK)
+	masked := decode[dto.AuctionState](t, resp)
+	if len(masked.Lots) != 2 || masked.Lots[0].Total != 100 || len(masked.Lots[0].Bids) != 1 {
+		t.Fatalf("helper state = %+v", masked)
+	}
+	if b := masked.Lots[0].Bids[0]; b.Amount != nil || b.OriginalAmount != nil || b.Currency != "" {
+		t.Fatalf("helper sees a bid amount: %+v", b)
+	}
 	wantStatus(t, alice.do("POST", cmds, command(auction.CmdLotAdd, 2, auction.AddLot{Name: "Celeste", Amount: 10}), true), http.StatusOK)
 
 	list := decode[dto.ModeratorList](t, alice.do("GET", "/api/v1/moderators", nil, false))
@@ -123,8 +134,8 @@ func inviteModerator(t *testing.T, alice *e2e, preset string) (*e2e, dto.Moderat
 }
 
 // TestTeamManagementEndToEnd: a cohost reads the auction over the socket; turned into a
-// helper (no View amounts until step 7) he is told his new access and loses the
-// subscription; removed, he is told he has none and moderates nobody.
+// helper without View amounts he is told his new access and gets a masked snapshot; removed, he
+// loses the subscription, is told he has none and moderates nobody.
 func TestTeamManagementEndToEnd(t *testing.T) {
 	alice := startApp(t)
 	alice.streamer(t, "alice_streams")
@@ -141,31 +152,47 @@ func TestTeamManagementEndToEnd(t *testing.T) {
 		t.Fatalf("snapshot = %+v", snap)
 	}
 
-	// To helper: the access message and the subscription's end come from different
-	// goroutines (the handler, the auction's actor), so either may arrive first.
-	resp = alice.do("PUT", "/api/v1/moderators/"+grant.ID, dto.ModeratorUpdate{Version: grant.Version, Preset: "helper"}, true)
+	// To a helper without View amounts: the access message and the masked snapshot come from different goroutines
+	// (the handler, the auction's actor), so either may arrive first.
+	resp = alice.do("PUT", "/api/v1/moderators/"+grant.ID, dto.ModeratorUpdate{Version: grant.Version, Preset: "custom", Permissions: []string{"placeBids", "editLots", "groupLots"}}, true)
 	wantStatus(t, resp, http.StatusOK)
-	var access, ended *realtime.ServerMessage
-	for access == nil || ended == nil {
-		m := readUntil(t, ws, "access or forbidden", func(m realtime.ServerMessage) bool {
-			return m.Type == realtime.MsgAccess || m.Type == realtime.MsgError
+	var access, resnap *realtime.ServerMessage
+	for access == nil || resnap == nil {
+		m := readUntil(t, ws, "access or snapshot", func(m realtime.ServerMessage) bool {
+			return m.Type == realtime.MsgAccess || m.Type == realtime.MsgSnapshot || m.Type == realtime.MsgError
 		})
 		switch m.Type {
 		case realtime.MsgAccess:
 			access = &m
+		case realtime.MsgSnapshot:
+			resnap = &m
 		default:
-			ended = &m
+			t.Fatalf("unexpected %+v: losing View amounts keeps the subscription", m)
 		}
 	}
-	if access.StreamerID != aliceID || access.Role != realtime.AccessRoleModerator || access.Preset != "helper" || len(access.Permissions) == 0 {
+	if access.StreamerID != aliceID || access.Role != realtime.AccessRoleModerator || access.Preset != "custom" || len(access.Permissions) == 0 {
 		t.Fatalf("access = %+v", access)
+	}
+	if resnap.AuctionID != auctionID || resnap.State == nil || slices.Contains(resnap.State.Viewer.Permissions, string(auction.PermissionNameViewAmounts)) {
+		t.Fatalf("snapshot after losing View amounts = %+v", resnap)
+	}
+
+	wantStatus(t, alice.do("DELETE", "/api/v1/moderators/"+grant.ID, nil, true), http.StatusNoContent)
+	// Again from two goroutines: the access message and the subscription's end, either first.
+	var m, ended *realtime.ServerMessage
+	for m == nil || ended == nil {
+		got := readUntil(t, ws, "access or forbidden", func(m realtime.ServerMessage) bool {
+			return m.Type == realtime.MsgAccess || m.Type == realtime.MsgError
+		})
+		if got.Type == realtime.MsgAccess {
+			m = &got
+		} else {
+			ended = &got
+		}
 	}
 	if ended.AuctionID != auctionID || ended.Code != realtime.ErrCodeForbidden {
 		t.Fatalf("error = %+v, want forbidden for %s", ended, auctionID)
 	}
-
-	wantStatus(t, alice.do("DELETE", "/api/v1/moderators/"+grant.ID, nil, true), http.StatusNoContent)
-	m := readUntil(t, ws, "access", func(m realtime.ServerMessage) bool { return m.Type == realtime.MsgAccess })
 	if m.StreamerID != aliceID || m.Role != realtime.AccessRoleNone || m.Preset != "" || len(m.Permissions) != 0 {
 		t.Fatalf("access after removal = %+v", m)
 	}

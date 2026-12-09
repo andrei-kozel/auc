@@ -9,7 +9,7 @@ export const invitePresets = ['helper', 'moderator', 'cohost'] as const
 export type InvitePreset = (typeof invitePresets)[number]
 
 export const presetPermissions: Record<InvitePreset, PermissionName[]> = {
-  helper: ['placeBids', 'editLots', 'groupLots'],
+  helper: ['placeBids', 'editLots', 'viewAmounts', 'groupLots'],
   moderator: [
     'placeBids',
     'editLots',
@@ -17,6 +17,7 @@ export const presetPermissions: Record<InvitePreset, PermissionName[]> = {
     'delete',
     'reviewAI',
     'timer',
+    'viewAmounts',
     'undoOthers',
     'groupLots',
   ],

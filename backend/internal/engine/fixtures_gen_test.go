@@ -329,28 +329,55 @@ func TestOpsFixtures(t *testing.T) {
 			events := sc.act(m)
 			after := m.v.state(&m.state)
 			m.sync(events, sc.file)
-			fx := opsFixture{Name: sc.name, Before: before, Events: events, After: after}
-			data, err := json.MarshalIndent(fx, "", "  ")
-			if len(data) > 64<<10 {
-				data, err = json.Marshal(fx) // keep the big reset fixture small
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			data = append(data, '\n')
-			path := filepath.Join("testdata", "ops", sc.file+".json")
-			if *update {
-				if err := os.WriteFile(path, data, 0o644); err != nil {
-					t.Fatal(err)
+			writeFixture(t, sc.file, opsFixture{Name: sc.name, Before: before, Events: events, After: after})
+			if maskedFixtures[sc.file] {
+				// The same scenario as a moderator without View amounts sees it (m4-design
+				// §6.3): TestOpsFixturesApply then proves masked ops keep a masked copy exact.
+				masked := make([]dto.LiveEvent, len(events))
+				for i, ev := range events {
+					masked[i] = dto.MaskAmounts(ev)
 				}
-				return
-			}
-			old, err := os.ReadFile(path)
-			if err != nil || !bytes.Equal(old, data) {
-				t.Fatalf("%s is stale or missing; run: go test ./internal/engine -run TestOpsFixtures -update", path)
+				fx := opsFixture{Name: sc.name + " (masked audience)", Before: dto.MaskState(before), Events: masked, After: dto.MaskState(after)}
+				data := writeFixture(t, "masked_"+sc.file, fx)
+				assertNoAmounts(t, "masked fixture", data)
 			}
 		})
 	}
+}
+
+// maskedFixtures are the scenarios also written for the masked audience: those whose ops
+// carry bids (bid.add, lot.add with bids, reset).
+var maskedFixtures = map[string]bool{
+	"queue_add_place_delete":     true,
+	"delete_lot_with_queue_bids": true,
+	"split_bid":                  true,
+	"undo_clear":                 true,
+	"receive_queue":              true,
+}
+
+// writeFixture writes (with -update) or checks testdata/ops/<file>.json and returns its bytes.
+func writeFixture(t *testing.T, file string, fx opsFixture) []byte {
+	t.Helper()
+	data, err := json.MarshalIndent(fx, "", "  ")
+	if len(data) > 64<<10 {
+		data, err = json.Marshal(fx) // keep the big reset fixture small
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, '\n')
+	path := filepath.Join("testdata", "ops", file+".json")
+	if *update {
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	old, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(old, data) {
+		t.Fatalf("%s is stale or missing; run: go test ./internal/engine -run TestOpsFixtures -update", path)
+	}
+	return data
 }
 
 // notImplemented reports whether a domain command is still a stub of a later story.

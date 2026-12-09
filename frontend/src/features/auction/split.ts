@@ -221,3 +221,19 @@ export function splitProblem(
   if (rows.reduce((s, row) => s + (row.amount ?? 0), 0) !== bidAmount) return 'sum'
   return undefined
 }
+
+export type SplitMode = 'points' | 'percent'
+
+/**
+ * The modes the split dialog offers, in order (the first is the default).
+ *
+ * - The bid's amount known, amounts shown: points and percent.
+ * - Hide amounts on: percent only (points would show the amount).
+ * - The amount unknown (a viewer without View amounts, m4-design §6.3): none. `queue.split`
+ *   carries points per part (`SplitPart.amount`), and every mode, percent and even included,
+ *   turns into points through the bid's amount; without it no part can be built.
+ */
+export function splitModes(amount: number | undefined, hideAmounts: boolean): SplitMode[] {
+  if (amount === undefined) return []
+  return hideAmounts ? ['percent'] : ['points', 'percent']
+}

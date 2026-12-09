@@ -422,6 +422,8 @@ const en = {
   split: {
     lotGone: 'This lot was deleted. Pick another one.',
     vanished: 'This bid was placed or deleted elsewhere.',
+    unavailable:
+      'You can’t see this bid’s amount, and a split is made of points, so you can’t split it. Someone with the See hidden amounts permission can.',
     title: 'Split bid',
     close: 'Close',
     toSplit: 'pts to split',
@@ -1308,9 +1310,8 @@ const en = {
       rollback: 'Roll back the auction',
     },
     presetDescriptions: {
-      helper: 'Moves bids into lots, edits and groups lots. Never sees amounts.',
-      moderator:
-        'Runs the board and timer. Never sees or changes amounts, can’t pick a winner or refund.',
+      helper: 'Moves bids into lots, edits and groups lots. Can’t change amounts or delete.',
+      moderator: 'Runs the board and timer. Can’t change amounts, pick a winner or refund.',
       cohost: 'Everything except settings. For a trusted second streamer.',
     },
     presets: {

@@ -143,9 +143,10 @@ async function dropBid(lotId: string, bidId: string) {
   const result = await place.run('queue.place', { bidId, lotId })
   if (result && lot && bid)
     toast.show({
-      message: hideAmounts.value
-        ? t('queue.placedToastHidden', { name: lot.name })
-        : t('queue.placedToast', { amount: fmt.num(bid.amount ?? 0), name: lot.name }),
+      message:
+        caps.hideBidAmounts(hideAmounts.value) || bid.amount === undefined
+          ? t('queue.placedToastHidden', { name: lot.name })
+          : t('queue.placedToast', { amount: fmt.num(bid.amount), name: lot.name }),
       tone: 'success',
     })
 }

@@ -63,7 +63,11 @@ export function bidCount(live: LiveAuction): number {
 export interface Contributor {
   participantId: string
   nickname: string
-  amount: number
+  /**
+   * Σ of the person's bids; undefined when any of them came without an amount (a viewer without
+   * View amounts, m4-design §6.3), so a masked sum is never shown as a partial one or 0.
+   */
+  amount: number | undefined
   bids: number
 }
 
@@ -107,19 +111,25 @@ function computeContributors(lot: Lot): Contributor[] {
     const key = b.participantId || `nick:${b.nickname}`
     const entry = byId.get(key)
     if (entry) {
-      entry.amount += b.amount ?? 0
+      entry.amount =
+        entry.amount === undefined || b.amount === undefined ? undefined : entry.amount + b.amount
       entry.bids += 1
       entry.nickname = b.nickname
     } else {
       byId.set(key, {
         participantId: key,
         nickname: b.nickname,
-        amount: b.amount ?? 0,
+        amount: b.amount,
         bids: 1,
       })
     }
   }
-  return [...byId.values()].sort((a, b) => b.amount - a.amount)
+  // Largest sum first when every sum is known; otherwise (masked) most bids first. One key for
+  // the whole list keeps the comparator a strict weak order. The sort is stable, so ties keep
+  // the order of the first bid.
+  const list = [...byId.values()]
+  const allKnown = list.every((c) => c.amount !== undefined)
+  return list.sort((a, b) => (allKnown ? b.amount! - a.amount! : b.bids - a.bids))
 }
 
 export interface VisibleLotsOptions {

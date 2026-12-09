@@ -2,10 +2,12 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -245,27 +247,69 @@ func TestModeratorSubmitsAndReads(t *testing.T) {
 	}
 }
 
-func TestModeratorWithoutViewAmountsCannotRead(t *testing.T) {
+// A moderator without View amounts reads the live auction in the masked audience
+// (m4-design §6.3): state, snapshot, live events and a resume carry no bid amount, while lot
+// totals stay. Verify, which replays the whole log, stays with View amounts.
+func TestModeratorWithoutViewAmountsReadsMasked(t *testing.T) {
 	h := newHarness(t)
 	fg := &fakeGrants{}
 	e := h.engine("inst-1", func(o *Options) { o.Grants = fg })
 	id := h.create(e, "Helpers", "games")
 	helper := h.newStreamer("")
-	fg.set(h.user, helper, auction.Presets[auction.PresetHelper])
+	fg.set(h.user, helper, auction.Presets[auction.PresetHelper]&^auction.PermViewAmounts)
 	ctx := context.Background()
+	first := h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "before", Amount: 300}))
 
-	if _, err := e.State(ctx, helper, id); !errors.Is(err, ErrForbidden) {
+	st, err := e.State(ctx, helper, id)
+	if err != nil {
 		t.Fatalf("state: %v", err)
+	}
+	assertNoAmounts(t, "helper state", mustJSON(t, st))
+	if l := lotByName(st, "before"); l.Total != 300 || len(l.Bids) != 1 {
+		t.Fatalf("helper lot = %+v, want total 300 and its bid", l)
+	}
+	if full := lotByName(h.state(e, id), "before"); full.Bids[0].Amount == nil {
+		t.Fatal("the streamer's state lost its amounts")
 	}
 	if _, err := e.Verify(ctx, helper, id); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("verify: %v", err)
 	}
-	if _, err := e.Subscribe(ctx, realtime.Principal{UserID: helper}, id, 0, newSink()); !errors.Is(err, realtime.ErrForbidden) {
-		t.Fatalf("subscribe: %v", err)
+	if n := counterValue(t, e.m.forbidden.WithLabelValues("read")); n != 1 {
+		t.Fatalf("auc_forbidden_total{kind=read} = %v, want 1 (verify)", n)
 	}
-	if n := counterValue(t, e.m.forbidden.WithLabelValues("read")); n != 3 {
-		t.Fatalf("auc_forbidden_total{kind=read} = %v, want 3", n)
+
+	helperSink, streamerSink, resumeSink := newSink(), newSink(), newSink()
+	for who, s := range map[string]*sink{helper: helperSink, h.user: streamerSink} {
+		cancel, err := e.Subscribe(ctx, realtime.Principal{UserID: who}, id, 0, s)
+		if err != nil {
+			t.Fatalf("subscribe: %v", err)
+		}
+		t.Cleanup(cancel)
+		s.waitFor(t, "snapshot", func(f []realtime.ServerMessage) bool { return len(f) > 0 })
 	}
+	h.submit(e, id, cmdReq(auction.CmdQueueAdd, auction.AddPendingBid{Nickname: "v", Amount: 70}))
+	for _, s := range []*sink{helperSink, streamerSink} {
+		s.waitFor(t, "events", func(f []realtime.ServerMessage) bool { return len(f) >= 2 })
+	}
+	for i, raw := range helperSink.raw() {
+		assertNoAmounts(t, fmt.Sprintf("helper frame %d", i), raw)
+	}
+	if raws := streamerSink.raw(); !hasAmount(t, raws[0]) || !hasAmount(t, raws[1]) {
+		t.Fatalf("the streamer's frames lost their amounts: %s", raws)
+	}
+
+	// A moderator's resume gets a snapshot (their grant may have changed while away), masked.
+	cancel, err := e.Subscribe(ctx, realtime.Principal{UserID: helper}, id, first.Seq-1, resumeSink)
+	if err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	t.Cleanup(cancel)
+	frames := resumeSink.waitFor(t, "resume", func(f []realtime.ServerMessage) bool { return len(f) > 0 })
+	if frames[0].Type != realtime.MsgSnapshot {
+		t.Fatalf("resume frame = %+v, want a snapshot", frames[0])
+	}
+	assertNoAmounts(t, "helper resume", resumeSink.raw()[0])
+
 	if _, err := e.Submit(ctx, helper, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "by helper"})); err != nil {
 		t.Fatalf("helper lot.add: %v", err)
 	}
@@ -273,6 +317,52 @@ func TestModeratorWithoutViewAmountsCannotRead(t *testing.T) {
 		t.Fatal("the helper's lot is missing")
 	}
 }
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// amountPaths returns where the JSON document data carries a bid amount field.
+func amountPaths(t *testing.T, data []byte) []string {
+	t.Helper()
+	var doc any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	var walk func(v any, path string)
+	walk = func(v any, path string) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, c := range x {
+				if k == "amount" || k == "originalAmount" || k == "currency" {
+					out = append(out, path+"."+k)
+				}
+				walk(c, path+"."+k)
+			}
+		case []any:
+			for _, c := range x {
+				walk(c, path+"[]")
+			}
+		}
+	}
+	walk(doc, "$")
+	return out
+}
+
+func assertNoAmounts(t *testing.T, what string, data []byte) {
+	t.Helper()
+	if p := amountPaths(t, data); len(p) > 0 {
+		t.Errorf("%s carries amounts at %v: %s", what, p, data)
+	}
+}
+
+func hasAmount(t *testing.T, data []byte) bool { return len(amountPaths(t, data)) > 0 }
 
 func TestStrangerStillForbiddenWithGrants(t *testing.T) {
 	h := newHarness(t)
@@ -827,12 +917,58 @@ func TestRevokeDropsTheModeratorsSubscription(t *testing.T) {
 	}
 }
 
-func TestLosingViewAmountsDropsTheSubscription(t *testing.T) {
+// Losing View amounts keeps the subscription and re-snapshots it in the masked audience;
+// regaining it re-snapshots in the full one (m4-design §6.2, §6.3).
+func TestToggledViewAmountsReSnapshots(t *testing.T) {
 	h, e, fg, id, mod, modSink, streamerSink := subscribeBoth(t)
-	fg.set(h.user, mod, auction.Presets[auction.PresetModerator])
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "paid", Amount: 40}))
+	modSink.waitFor(t, "events", func(f []realtime.ServerMessage) bool { return len(f) >= 2 })
+	if !hasAmount(t, modSink.raw()[1]) {
+		t.Fatal("the co-host's events lack amounts")
+	}
+
+	fg.set(h.user, mod, auction.Presets[auction.PresetModerator]&^auction.PermViewAmounts)
 	e.GrantsChanged(h.user)
 	grantsApplied(t, e, id, h.user)
-	assertDropped(t, h, e, id, modSink, streamerSink)
+	frames := modSink.waitFor(t, "masked snapshot", func(f []realtime.ServerMessage) bool { return len(f) >= 3 })
+	if frames[2].Type != realtime.MsgSnapshot {
+		t.Fatalf("frame after losing View amounts = %+v, want a snapshot", frames[2])
+	}
+	assertNoAmounts(t, "masked snapshot", modSink.raw()[2])
+	if frames[2].State.Viewer.Role != dto.RoleModerator || slices.Contains(frames[2].State.Viewer.Permissions, string(auction.PermissionNameViewAmounts)) {
+		t.Fatalf("masked snapshot viewer = %+v", frames[2].State.Viewer)
+	}
+	if ids := modSink.endedIDs(); len(ids) != 0 {
+		t.Fatalf("the subscription was ended: %v", ids)
+	}
+
+	before := len(streamerSink.all())
+	h.submit(e, id, cmdReq(auction.CmdQueueAdd, auction.AddPendingBid{Nickname: "v", Amount: 9}))
+	streamerSink.waitFor(t, "streamer events", func(f []realtime.ServerMessage) bool { return len(f) > before })
+	frames = modSink.waitFor(t, "masked events", func(f []realtime.ServerMessage) bool { return len(f) >= 4 })
+	if frames[3].Type != realtime.MsgEvents {
+		t.Fatalf("frame = %+v, want events", frames[3])
+	}
+	assertNoAmounts(t, "masked events", modSink.raw()[3])
+	if !hasAmount(t, streamerSink.raw()[len(streamerSink.raw())-1]) {
+		t.Fatal("the streamer's events lost their amounts")
+	}
+
+	// A change that keeps the audience sends no snapshot.
+	fg.set(h.user, mod, auction.Presets[auction.PresetHelper]&^auction.PermViewAmounts)
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	if n := len(modSink.all()); n != 4 {
+		t.Fatalf("frames after a same-audience change = %d, want 4", n)
+	}
+
+	fg.set(h.user, mod, auction.Presets[auction.PresetCohost])
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	frames = modSink.waitFor(t, "full snapshot", func(f []realtime.ServerMessage) bool { return len(f) >= 5 })
+	if frames[4].Type != realtime.MsgSnapshot || !hasAmount(t, modSink.raw()[4]) {
+		t.Fatalf("frame after regaining View amounts = %+v, want a snapshot with amounts", frames[4])
+	}
 }
 
 // A subscription admitted from the engine's stale cache and added after the reload is
@@ -1383,6 +1519,47 @@ func TestResumeSendsTeam(t *testing.T) {
 	}
 	if f := frames[1]; f.Type != realtime.MsgTeam || f.AuctionID != id || !reflect.DeepEqual(f.Team, want) {
 		t.Fatalf("second frame = %+v, want team %+v", f, want)
+	}
+}
+
+// A moderator's resume always gets a snapshot: their grant may have changed while away (no
+// access message reaches a closed socket), so their bids may be in the other audience and
+// their viewer stale. Losing View amounts while away resumes masked, regaining it full.
+func TestModeratorResumeGetsSnapshotInCurrentAudience(t *testing.T) {
+	h, e, fg, id, mod, modSink, _ := subscribeBoth(t)
+	ctx := context.Background()
+	afterSeq := modSink.all()[0].Seq
+	resume := func(name string) (realtime.ServerMessage, json.RawMessage) {
+		t.Helper()
+		h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: name, Amount: 25}))
+		s := newSink()
+		cancel, err := e.Subscribe(ctx, realtime.Principal{UserID: mod}, id, afterSeq, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(cancel)
+		f := s.waitFor(t, "resume", func(f []realtime.ServerMessage) bool { return len(f) > 0 })
+		if f[0].Type != realtime.MsgSnapshot {
+			t.Fatalf("%s: moderator resume = %+v, want a snapshot", name, f[0])
+		}
+		return f[0], s.raw()[0]
+	}
+
+	fg.set(h.user, mod, auction.Presets[auction.PresetModerator]&^auction.PermViewAmounts)
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	f, raw := resume("revoked while away")
+	assertNoAmounts(t, "resume after losing View amounts", raw)
+	if slices.Contains(f.State.Viewer.Permissions, string(auction.PermissionNameViewAmounts)) {
+		t.Fatalf("resumed viewer = %+v, want no View amounts", f.State.Viewer)
+	}
+
+	fg.set(h.user, mod, auction.Presets[auction.PresetCohost])
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	f, raw = resume("granted while away")
+	if !hasAmount(t, raw) || !slices.Contains(f.State.Viewer.Permissions, string(auction.PermissionNameViewAmounts)) {
+		t.Fatalf("resume after regaining View amounts = %+v, want amounts and the permission", f.State.Viewer)
 	}
 }
 

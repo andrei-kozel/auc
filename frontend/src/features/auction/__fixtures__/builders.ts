@@ -45,6 +45,30 @@ export function bid(id: string, amount: number, overrides: Partial<Bid> = {}): B
   }
 }
 
+/**
+ * A bid as a viewer without View amounts receives it (m4-design §6.3): no `amount`,
+ * `originalAmount` or `currency`.
+ */
+export function masked(b: Bid): Bid {
+  const { amount: _a, originalAmount: _o, currency: _c, ...rest } = b
+  void _a
+  void _o
+  void _c
+  return rest
+}
+
+/**
+ * `s` as a viewer without View amounts receives it: every bid (lots and queue) masked; lot totals
+ * and effective stay.
+ */
+export function maskedState(s: AuctionState): AuctionState {
+  return {
+    ...s,
+    lots: s.lots.map((l) => ({ ...l, bids: l.bids.map(masked) })),
+    pending: s.pending.map(masked),
+  }
+}
+
 /** A lot whose total is the sum of its bids and effective = total unless given. */
 export function lot(
   id: string,

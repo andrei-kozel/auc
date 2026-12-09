@@ -40,6 +40,11 @@ const anyAction = computed(
   () => canPlace.value || canCreateLot.value || canSplit.value || canDelete.value,
 )
 
+// Masked by the streamer's Hide amounts, or because this viewer gets bids without amounts (no
+// View amounts, m4-design §6.3): never shown as 0.
+const hidden = computed(
+  () => caps.hideBidAmounts(props.hideAmounts) || props.bid.amount === undefined,
+)
 const amount = computed(() => fmt.num(props.bid.amount ?? 0))
 const store = useAuctionStore()
 // O(1): the store keeps one name → lot map; this card re-renders only if its match changes.
@@ -51,7 +56,7 @@ const match = computed(() => {
 const lotCount = computed(() => store.lotCount)
 // With amounts hidden the amount stays out of the accessible name and the drag data too.
 const label = computed(() =>
-  props.hideAmounts
+  hidden.value
     ? t('queue.cardLabelHidden', { nickname: props.bid.nickname })
     : t('queue.cardLabel', { amount: amount.value, nickname: props.bid.nickname }),
 )
@@ -62,7 +67,7 @@ async function place(lotId: string) {
   const result = await run('queue.place', { bidId: props.bid.id, lotId })
   if (result && lot)
     toast.show({
-      message: props.hideAmounts
+      message: hidden.value
         ? t('queue.placedToastHidden', { name: lot.name })
         : t('queue.placedToast', { amount: amount.value, name: lot.name }),
       tone: 'success',
@@ -92,7 +97,7 @@ function onDragStart(event: DragEvent) {
   event.dataTransfer.setData(BidDragType, props.bid.id)
   event.dataTransfer.setData(
     'text/plain',
-    props.hideAmounts ? props.bid.nickname : `${props.bid.nickname}: ${amount.value}`,
+    hidden.value ? props.bid.nickname : `${props.bid.nickname}: ${amount.value}`,
   )
   event.dataTransfer.effectAllowed = 'move'
   draggingBid.value = props.bid
@@ -123,8 +128,8 @@ function onDragEnd() {
       >
         <AIcon name="grip" :size="16" />
       </span>
-      <span class="bid-card__amount a-num" :class="{ 'a-hidden-amount': hideAmounts }">{{
-        hideAmounts ? maskedAmount : amount
+      <span class="bid-card__amount a-num" :class="{ 'a-hidden-amount': hidden }">{{
+        hidden ? maskedAmount : amount
       }}</span>
       <span class="bid-card__unit">{{ t('queue.pts') }}</span>
       <span class="bid-card__spacer" />
@@ -152,7 +157,7 @@ function onDragEnd() {
         v-if="canPlace"
         :bid="bid"
         :busy="busy"
-        :hide-amounts="hideAmounts"
+        :hide-amounts="hidden"
         @place="place"
       />
       <AButton

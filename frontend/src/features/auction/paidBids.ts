@@ -42,8 +42,11 @@ export type RemovalKind = RemovalTarget['kind']
 export interface PaidRedemption {
   key: string
   nickname: string
-  /** Σ of its records: what the viewer paid. */
-  points: number
+  /**
+   * Σ of its records: what the viewer paid. Undefined when a record came without an amount (a
+   * board viewer without View amounts, m4-design §6.3).
+   */
+  points: number | undefined
   /** Records: 1, or the number of parts of a split bid. */
   parts: number
   refundable: boolean
@@ -53,7 +56,8 @@ export interface PaidSummary {
   redemptions: PaidRedemption[]
   /** Redemptions affected (what the server's `count` counts). */
   count: number
-  points: number
+  /** Σ of the redemptions' points; undefined when any of them is unknown. */
+  points: number | undefined
   /**
    * The command does more than remove these paid bids (it deletes a lot or replaces the table,
    * with any manual bids in it), and none of it can be undone (dialog copy; review L3).
@@ -61,6 +65,16 @@ export interface PaidSummary {
   wholeAction: boolean
   /** At least one redemption can be refunded (else only "Remove" is offered). */
   anyRefundable: boolean
+}
+
+/** Σ of `values`, or undefined when any is unknown (never a partial sum or 0). */
+function sumKnown(values: readonly (number | undefined)[]): number | undefined {
+  let sum = 0
+  for (const value of values) {
+    if (value === undefined) return undefined
+    sum += value
+  }
+  return sum
 }
 
 const noSummary: PaidSummary = {
@@ -143,7 +157,7 @@ export function affectedPaid(
     redemptions.push({
       key,
       nickname: seed.nickname,
-      points: records.reduce((sum, b) => sum + (b.amount ?? 0), 0),
+      points: sumKnown(records.map((b) => b.amount)),
       parts: records.length,
       refundable: isRefundable(seed.source),
     })
@@ -151,7 +165,7 @@ export function affectedPaid(
   return {
     redemptions,
     count: redemptions.length,
-    points: redemptions.reduce((sum, r) => sum + r.points, 0),
+    points: sumKnown(redemptions.map((r) => r.points)),
     wholeAction,
     anyRefundable: redemptions.some((r) => r.refundable),
   }

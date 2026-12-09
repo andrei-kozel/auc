@@ -17,6 +17,7 @@
   "helper": [
     "placeBids",
     "editLots",
+    "viewAmounts",
     "groupLots"
   ],
   "moderator": [
@@ -26,6 +27,7 @@
     "delete",
     "reviewAI",
     "timer",
+    "viewAmounts",
     "undoOthers",
     "groupLots"
   ]

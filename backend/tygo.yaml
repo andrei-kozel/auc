@@ -3,7 +3,7 @@
 packages:
   - path: "auc/backend/internal/httpapi/dto"
     output_path: "../frontend/src/shared/api/generated/dto.ts"
-    exclude_files: ["build.go"]
+    exclude_files: ["build.go", "mask.go"]
     frontmatter: |
       import type * as commands from "./commands"
     type_mappings:

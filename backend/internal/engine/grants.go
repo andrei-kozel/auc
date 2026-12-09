@@ -156,9 +156,15 @@ func (c *grantsCache) sweep(now time.Time) {
 	}
 }
 
-// canRead reports whether a may read amounts: the streamer, or a moderator with View
-// amounts. Until masked reads exist (m4-design §6.3, step 7), everyone else is refused reads.
+// canRead reports whether a may read the live auction: the streamer or any of their
+// moderators. What they see follows their audience (audienceOf, m4-design §6.3).
 func canRead(a auction.Actor) bool {
+	return a.Kind == auction.ActorStreamer || a.Kind == auction.ActorModerator
+}
+
+// canViewAmounts reports whether a sees per-bid amounts: the streamer, or a moderator with
+// View amounts.
+func canViewAmounts(a auction.Actor) bool {
 	return a.Kind == auction.ActorStreamer ||
 		(a.Kind == auction.ActorModerator && a.Permissions.Has(auction.PermViewAmounts))
 }

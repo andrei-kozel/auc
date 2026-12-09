@@ -7,6 +7,7 @@ import { useSettingsStore } from '@/features/settings/store'
 import { affectedPaid } from '../paidBids'
 import { useAuctionStore } from '../store'
 import { usePaidPromptStore } from '../usePaidRemoval'
+import { useCapabilities } from '../useCapabilities'
 
 /**
  * The one dialog for every removal that takes channel-point bids out of the auction (M3-05,
@@ -22,7 +23,9 @@ const settings = useSettingsStore()
 const uid = useId()
 
 const prompt = computed(() => prompts.prompt)
-const hideAmounts = computed(() => settings.effectiveHideAmounts)
+// Points are per-bid amounts: masked by Hide amounts or without View amounts (m4-design §6.3).
+const caps = useCapabilities()
+const hideAmounts = computed(() => caps.hideBidAmounts(settings.effectiveHideAmounts))
 const summary = computed(() =>
   prompt.value ? affectedPaid(store.live, prompt.value.target) : undefined,
 )
@@ -82,7 +85,7 @@ const lines = computed(() => {
   const only = paid.count === 1 ? paid.redemptions[0] : undefined
   if (only) {
     out.push(
-      hideAmounts.value
+      hideAmounts.value || only.points === undefined
         ? t('paidBids.oneHidden', { nickname: only.nickname })
         : t('paidBids.one', { nickname: only.nickname, points: points(only.points) }),
     )
@@ -90,7 +93,7 @@ const lines = computed(() => {
   } else if (paid.count > 1) {
     const count = fmt.num(paid.count)
     out.push(
-      hideAmounts.value
+      hideAmounts.value || paid.points === undefined
         ? t('paidBids.manyHidden', { count }, paid.count)
         : t('paidBids.many', { count, points: points(paid.points) }, paid.count),
     )
