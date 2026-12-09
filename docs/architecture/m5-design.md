@@ -1611,6 +1611,30 @@ Choices:
   Sent with `Content-Disposition: attachment`. One `privacy.export` row per download with
   counts only.
 
+**As built (M5 PR 18, admin SPA).** Choices:
+
+- `frontend/admin.html` + `src/admin/` (own router, one Pinia store `admin` with `/me`, own
+  `fetch` wrapper `src/admin/api.ts`). It imports `@/shared/ui` and the generated DTOs only; a
+  unit test fails on any other `@/` import. English only (internal tool; no `admin.*`
+  messages in the app's i18n, so the app bundle does not carry them).
+- `vite.config.ts`: `build.rollupOptions.input` (`main`, `admin`), a dev-only middleware that
+  rewrites HTML page loads on `admin.*` hosts to `/admin.html`, `server.allowedHosts:
+  ['admin.localhost']`, and one more dev proxy entry, `/admin/api` → the backend with
+  `changeOrigin: false` (the backend matches `Host` against `ADMIN_BASE_URL`; without it the
+  SPA cannot reach the API in dev). Dev: `ADMIN_BASE_URL=http://admin.localhost:5173`, open
+  `http://admin.localhost:5173/`.
+- Re-login: before block, unblock, erasure execute, access export and `block_streamer` the
+  SPA compares the login's age (from `/me` plus time since) with 540 s and, when older, sends
+  the admin through `/admin/api/auth/login?returnTo=<current page>` before asking for the
+  reason; any `reauth_required` answer does the same. The action is not replayed: the admin
+  repeats it on the same page.
+- Every write asks for a reason in a dialog (1–500 characters). Report messages stay
+  collapsed until "Reveal (audited)". Privacy candidates: a verified Twitch identity starts
+  checked, free-text matches unchecked (PD5-15); more participants can be added from the
+  lookup. The access export downloads as `privacy-export-<id>.json`.
+- `deploy/staging/Caddyfile` has the admin host as a commented block (and the note to refuse
+  `/admin.html` on the app host once it is enabled).
+
 **As built (M5 PR 19).** M5-11 automation (§10.1):
 
 - `scripts/cf-cache-check.sh <base-url> <handle> [auctionId]`: the HTML of `/@handle` (and the

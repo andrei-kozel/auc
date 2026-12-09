@@ -56,3 +56,39 @@
 		file_server
 	}
 }
+
+# Admin host (m5-design §7.2, §9.4), not enabled on staging yet. The api needs
+# ADMIN_BASE_URL=https://admin.<domain> (and CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD behind
+# Cloudflare Access); the router mounts /admin/api only for that Host. The SPA is admin.html
+# from the same build; the app site above should then refuse it with
+# `respond /admin.html 404` (it is never linked from the app). Same headers as above.
+#
+# http://admin.{$AUC_DOMAIN}:8000 {
+# 	encode zstd gzip
+#
+# 	header {
+# 		Strict-Transport-Security "max-age=31536000"
+# 		X-Content-Type-Options "nosniff"
+# 		Referrer-Policy "no-referrer"
+# 		Content-Security-Policy "frame-ancestors 'none'"
+# 		X-Frame-Options "DENY"
+# 		X-Robots-Tag "noindex, nofollow"
+# 		-Server
+# 	}
+#
+# 	handle /admin/api/* {
+# 		reverse_proxy 127.0.0.1:8080 {
+# 			header_up X-Client-IP {client_ip}
+# 		}
+# 	}
+#
+# 	handle {
+# 		root * /srv
+# 		@hashed path /assets/*
+# 		header @hashed Cache-Control "public, max-age=31536000, immutable"
+# 		@html not path /assets/*
+# 		header @html Cache-Control "no-store"
+# 		try_files {path} /admin.html
+# 		file_server
+# 	}
+# }
