@@ -14,8 +14,8 @@ import (
 // also takes a token from it, so the moderators together get at most ceilingScale times one
 // user's burst and rate. The streamer's commands never touch it.
 type buckets struct {
-	heavy, undo, spin *rate.Limiter
-	undoCredits       int // one per successful heavy command, for when undo is empty
+	heavy, undo, spin, rollback *rate.Limiter
+	undoCredits                 int // one per successful heavy command, for when undo is empty
 }
 
 // ceilingScale: the ceiling's burst and rate, in multiples of one user's.
@@ -27,9 +27,10 @@ func newBuckets(o *Options, scale int) buckets {
 		return rate.NewLimiter(rate.Every(every)*rate.Limit(scale), burst*scale)
 	}
 	return buckets{
-		heavy: lim(o.HeavyEvery, o.HeavyBurst),
-		undo:  lim(o.UndoEvery, o.UndoBurst),
-		spin:  lim(o.SpinEvery, o.SpinBurst),
+		heavy:    lim(o.HeavyEvery, o.HeavyBurst),
+		undo:     lim(o.UndoEvery, o.UndoBurst),
+		spin:     lim(o.SpinEvery, o.SpinBurst),
+		rollback: lim(o.RollbackEvery, o.RollbackBurst),
 	}
 }
 
@@ -39,6 +40,7 @@ const (
 	heavyBucket bucketKind = iota
 	undoBucket
 	spinBucket
+	rollbackBucket
 )
 
 func (b *buckets) of(k bucketKind) *rate.Limiter {
@@ -50,6 +52,8 @@ func (b *buckets) of(k bucketKind) *rate.Limiter {
 		return b.heavy
 	case undoBucket:
 		return b.undo
+	case rollbackBucket:
+		return b.rollback
 	default:
 		return b.spin
 	}

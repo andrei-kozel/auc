@@ -762,6 +762,43 @@ per 10 s per user; preview and `state?atSeq` 1 per 2 s per user; log reads 5/s p
 - `GET /auctions/{id}/state?atSeq=N` returns `state(N)` as `AuctionState` in the caller's audience
   (rollback permission; for the log's "view as it was" and for QA).
 
+As built (PR 11, `engine/rollback.go`), choices §6.4–§6.6 leave open:
+
+- **Who:** the preview needs what the command needs (*Roll back* and *Undo others*, PD-1) on a
+  live auction (ended → 409 `ended` for the streamer, 403 for moderators, PD-16); `state?atSeq`
+  needs *Roll back* only and also serves the streamer an ended auction.
+- **Preparation:** one per auction at a time; a second request for the *same* `(auction, N)`
+  waits for the running one instead of answering `busy`, another `N` is `busy`. It runs on a
+  context detached from the request (bounded by the 10 s timeout), so a cancelled preview still
+  fills the cache. The cache holds at most 16 inputs (oldest evicted) and is only used when its
+  `UpToSeq` is not older than the actor's tail start, so the gap is always in the tail; the
+  preview prepares once more if the tail moved past it in between. `state?atSeq` reads through
+  the same preparation and cache (a preview of the same `N` after it reads nothing).
+- **Submit:** before preparing, a sender the access cache does not admit to roll back is sent
+  on unbound (the batch refuses it), and one whose rollback bucket is empty gets 429 at once, so
+  refused rollbacks cost no log read. `toSeq ≥ seq` is not prepared (the domain refuses it).
+- **Rate limits:** rollback burst 2, then 1 per 10 s per user, ceiling 3× for moderators; a
+  rollback takes no extra heavy token for its size and earns an undo credit (so it can always
+  be undone). Preview and `state?atSeq` share one per-user bucket, 1 per 2 s with burst 3, so a
+  conflict can preview again at once. Log reads stay unlimited (not part of PR 11).
+- **People:** the humans of the events read during preparation plus those of the tail, in order
+  of first appearance; names from `user_logins` now (P4); a deleted user is `""` and the client
+  shows "Deleted user".
+- **`/verify`:** each `RolledBack` not undone (per the `UndoApplied` targets) is decided again
+  against the replayed state before it, with an input prepared from the log up to `FromSeq` and
+  `seenSeq = FromSeq`, by the streamer, at the event's time; the result must equal the replayed
+  state after it.
+- **Log:** `rolledBackBy` is the earliest rollback not undone whose range `(toSeq, fromSeq]`
+  holds the entry (the one the `rolled_back` refusal names).
+- **Metrics:** also `auc_rollback_prepare_cache_total{result="hit"|"miss"}`.
+- **Benchmark** (`rollback_bench_test.go`; fixture of 200 lots, 10,000 bids, then renames to
+  50,000 events, ~300 B each, snapshot at the end): one rollback to seq 1, prepare + decide +
+  commit, p50 0.56 s, p99 0.84 s over 20 runs (each followed by its undo); peak heap 21 MB for
+  the first run. Repeated rollback/undo pairs grow the heap (to ~200 MB after 20 pairs) because
+  `TailMinKeep` keeps the newest 100 events whatever their size; with the rollback rate limit this
+  needs minutes of deliberate alternation and is left as is. The actor answered commands in
+  under 15 ms while a preparation ran, also under -race (CI asserts < 100 ms).
+
 ### 6.7 Metrics (no per-user or per-auction labels)
 
 `auc_grants_reloads_total`, `auc_forbidden_total{kind="command"|"read"}`,
@@ -931,6 +968,18 @@ shows as "Someone". The badge is "Changed by {name}" for screen readers, and a p
 region announces a teammate's change ("Bob changed lot #3 Silksong"); Twitch changes are badged
 but not announced. The team list sits in the top bar (avatars, a popover with name, role and
 "(you)") and appears once the streamer has at least one moderator.
+
+As built (PR 11, M4-06): "Roll back to here" sits next to Undo on each log action except the
+newest and rolls back to the action's last event (`toSeq` = the group's highest seq), shown with
+*Roll back* and *Undo others* on a live auction, on the board and in the moderator view (both use
+`EventLogPanel`). The preview dialog (`RollbackDialog`) lists only the counts that are not zero,
+the people, the two paid notes, "Timer and wheel are not changed" and a `blocked` reason (confirm
+disabled); a preview with nothing to change disables confirm too. A `conflict` on confirm loads
+a new preview with a "someone changed the auction meanwhile" notice and no toast. The undo
+dialog's hints get buttons for the same viewers: `too_many_dependents` and the third-round
+suggestion open the preview for `seq − 1` ("before #seq"); `rolled_back` sends `undo{[rollback
+seq]}` through the undo flow. `rollback` joined `CommandPayloads`, and the log filter gained the
+*Rollback* category.
 
 **Phone layout at 360 px (M4-08, high level).** One column, no drag and drop. Top: auction name,
 timer (controls only with `timer`), connection pill. Tabs: **Queue** (cards: Place in lot… picker,

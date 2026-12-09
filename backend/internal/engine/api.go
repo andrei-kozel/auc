@@ -153,6 +153,14 @@ func decodeCursor(s string) (cursor, error) {
 // Submit runs one command through the auction's actor and returns after it is committed
 // (m1-design §4.3). A cancelled request may still commit; retry with the same clientCmdId.
 func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.CommandRequest) (dto.CommandResult, error) {
+	res, err := e.submit(ctx, userID, auctionID, req)
+	if isRollback(req.Type) {
+		e.m.rollbacks.WithLabelValues(ErrorCode(err)).Inc()
+	}
+	return res, err
+}
+
+func (e *Engine) submit(ctx context.Context, userID, auctionID string, req dto.CommandRequest) (dto.CommandResult, error) {
 	if !clientCmdIDPattern.MatchString(req.ClientCmdID) {
 		return dto.CommandResult{}, badRequest("clientCmdId must match [A-Za-z0-9_-]{1,64}")
 	}
@@ -164,7 +172,7 @@ func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.C
 		e.m.command(err)
 		return dto.CommandResult{}, err
 	}
-	prechecked := false
+	prechecked, bound := false, false
 	for range attempts {
 		if e.drainFlag.Load() {
 			return dto.CommandResult{}, ErrUnavailable
@@ -188,6 +196,18 @@ func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.C
 				return dto.CommandResult{}, e.m.refused(forbiddenCommand, err) // answered here, never in the batch
 			}
 			prechecked = true
+		}
+		// A rollback gets the history it needs, read outside the actor (m4-design §6.4).
+		if toSeq, ok := auction.HistoryNeeded(cmd); ok && !bound {
+			bc, err := e.bindHistory(ctx, a, who, userID, cmd, toSeq)
+			if errors.Is(err, errActorGone) {
+				continue
+			}
+			if err != nil {
+				e.m.command(err)
+				return dto.CommandResult{}, err
+			}
+			cmd, bound = bc, true
 		}
 		env, err := e.prepare(ctx, a, who, userID, req, cmd)
 		if err != nil {
@@ -368,33 +388,63 @@ func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow 
 		if err != nil {
 			return e.m.refused(forbiddenRead, err)
 		}
-		refused, stale := false, false
-		err = a.query(ctx, func(a *actor) {
-			// The caller was admitted by the engine's cache; the actor's grants may be newer
-			// (a reload dropped the reader's subscription already) or older (a change is
-			// pending): they decide, after the pending change, as in subscribe. The streamer
-			// is admitted without grants, so a failed reload does not refuse their read.
-			if a.grantsStale() && !a.reloadGrants() && userID != a.streamerID {
-				stale = true
-				return
-			}
-			w, ok := a.actorFor(userID)
-			if !ok || !allow(w) {
-				refused = true
-				return
-			}
+		err = e.queryAs(ctx, a, userID, allow, func(a *actor, w auction.Actor) {
 			r := reader{who: w, team: func(context.Context) []dto.TeamMember {
 				return slices.Clone(a.lastTeam) // f runs in the actor; its result leaves it
 			}}
 			f(&a.state, a.view, r)
 		})
-		if err == nil && stale {
-			return ErrUnavailable
-		}
-		if err == nil && refused {
-			return e.m.refused(forbiddenRead, ErrForbidden)
-		}
 		if !errors.Is(err, errActorGone) {
+			return err
+		}
+	}
+	return ErrUnavailable
+}
+
+// queryAs runs f in a's goroutine for userID as the actor's grants resolve them, when allow
+// admits them (withState). The caller was admitted by the engine's cache; the actor's grants
+// may be newer (a reload dropped the reader's subscription already) or older (a change is
+// pending): they decide, after the pending change, as in subscribe. The streamer is admitted
+// without grants, so a failed reload does not refuse their read. errActorGone: f never ran.
+func (e *Engine) queryAs(ctx context.Context, a *actor, userID string, allow func(auction.Actor) bool, f func(a *actor, who auction.Actor)) error {
+	refused, stale := false, false
+	err := a.query(ctx, func(a *actor) {
+		if a.grantsStale() && !a.reloadGrants() && userID != a.streamerID {
+			stale = true
+			return
+		}
+		w, ok := a.actorFor(userID)
+		if !ok || !allow(w) {
+			refused = true
+			return
+		}
+		f(a, w)
+	})
+	switch {
+	case err == nil && stale:
+		return ErrUnavailable
+	case err == nil && refused:
+		return e.m.refused(forbiddenRead, ErrForbidden)
+	}
+	return err
+}
+
+// onLive runs f in the live auction's actor for userID when allow admits them, as withState
+// does for a live auction. An ended auction is endedError for the streamer and ErrForbidden
+// for anyone else (PD-16).
+func (e *Engine) onLive(ctx context.Context, userID, auctionID string, allow func(auction.Actor) bool, f func(a *actor, who auction.Actor)) error {
+	for range attempts {
+		a, _, who, err := e.getRetry(ctx, auctionID, userID)
+		if readRefused(who, err, allow) {
+			err = ErrForbidden
+		}
+		if errors.Is(err, errEnded) {
+			return endedError()
+		}
+		if err != nil {
+			return e.m.refused(forbiddenRead, err)
+		}
+		if err := e.queryAs(ctx, a, userID, allow, f); !errors.Is(err, errActorGone) {
 			return err
 		}
 	}
@@ -450,7 +500,8 @@ func (e *Engine) Table(ctx context.Context, userID, auctionID string) (auction.S
 }
 
 // Verify proves the "Done when" totals rule on the live state: invariants hold, every lot
-// total equals its bid sum, and a replay of the whole log equals the live state. The log is
+// total equals its bid sum, a replay of the whole log equals the live state, and every
+// rollback not undone reproduces when decided again from the log (m4-design §6.6). The log is
 // streamed from the database, never held in memory at once. Who may: the streamer and
 // moderators with View amounts (it replays the whole log, so it is not every reader's).
 func (e *Engine) Verify(ctx context.Context, userID, auctionID string) (dto.VerifyResult, error) {
@@ -471,13 +522,32 @@ func (e *Engine) Verify(ctx context.Context, userID, auctionID string) (dto.Veri
 		replay   auction.Auction
 		replayed int
 	)
+	// Every rollback that is not undone is decided again from the log (m4-design §6.6).
+	undone, _, err := e.st.undoneSince(ctx, auctionID, 0, s.Seq)
+	if err != nil {
+		return dto.VerifyResult{}, err
+	}
 	errStop := errors.New("stop")
-	err := e.st.eachEvent(ctx, auctionID, 0, s.Seq, func(se storedEvent) error {
+	err = e.st.eachEvent(ctx, auctionID, 0, s.Seq, func(se storedEvent) error {
+		var before auction.Auction
+		check := se.Event.Type == auction.EventRolledBack && undone[se.Event.Seq] == 0
+		if check {
+			before = replay.Clone()
+		}
 		if err := replay.ApplyInPlace(se.Event); err != nil {
 			out.Problems = append(out.Problems, fmt.Sprintf("replay stops at seq %d: %v", se.Event.Seq, err))
 			return errStop
 		}
 		replayed++
+		if check {
+			problem, err := e.verifyRollback(ctx, auctionID, se.Event, &before, &replay)
+			if err != nil {
+				return err
+			}
+			if problem != "" {
+				out.Problems = append(out.Problems, problem)
+			}
+		}
 		return nil
 	})
 	if err != nil && !errors.Is(err, errStop) {

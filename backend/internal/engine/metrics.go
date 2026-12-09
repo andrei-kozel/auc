@@ -26,6 +26,10 @@ type engineMetrics struct {
 	inboxConflicts prometheus.Counter     // auc_inbox_conflicts_total
 	grantsReloads  prometheus.Counter     // auc_grants_reloads_total
 	forbidden      *prometheus.CounterVec // auc_forbidden_total{kind="command"|"read"}
+	// Rollback (m4-design §6.7): preparation time, the cache, and rollback commands by result.
+	rollbackPrepare prometheus.Histogram   // auc_rollback_prepare_seconds
+	rollbackCache   *prometheus.CounterVec // auc_rollback_prepare_cache_total{result="hit"|"miss"}
+	rollbacks       *prometheus.CounterVec // auc_rollbacks_total{result}
 }
 
 func newEngineMetrics(m *obs.Metrics) *engineMetrics {
@@ -76,10 +80,21 @@ func newEngineMetrics(m *obs.Metrics) *engineMetrics {
 		forbidden: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "auc_forbidden_total", Help: "Requests refused as forbidden, by kind (command or read).",
 		}, []string{"kind"}),
+		rollbackPrepare: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name: "auc_rollback_prepare_seconds", Help: "Duration of a rollback preparation (reading state(N) from the log).",
+			Buckets: []float64{.01, .05, .1, .25, .5, 1, 2, 3, 5, 10},
+		}),
+		rollbackCache: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "auc_rollback_prepare_cache_total", Help: "Rollback inputs taken from the cache (hit) or prepared (miss).",
+		}, []string{"result"}),
+		rollbacks: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "auc_rollbacks_total", Help: "Rollback commands by result code (ok or an error code).",
+		}, []string{"result"}),
 	}
 	em.spins = m.WheelSpin(obs.WheelAuction) // m nil: a private counter
 	reg.MustRegister(em.actorsLive, em.mailboxDepth, em.batchSize, em.commitSeconds, em.commands,
-		em.leaseLost, em.snapshots, em.reloads, em.brokenLoads, em.deliveries, em.inboxConflicts, em.grantsReloads, em.forbidden)
+		em.leaseLost, em.snapshots, em.reloads, em.brokenLoads, em.deliveries, em.inboxConflicts, em.grantsReloads, em.forbidden,
+		em.rollbackPrepare, em.rollbackCache, em.rollbacks)
 	return em
 }
 

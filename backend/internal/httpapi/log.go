@@ -11,8 +11,8 @@ import (
 	"auc/backend/internal/platform/httpx"
 )
 
-// auctionLog serves the event log from the engine (M4-04, m4-design §7.1). The rollback
-// preview and the state at a seq answer 501 until M4-06.
+// auctionLog serves the event log (M4-04), the rollback preview and the state at a seq
+// (M4-06) from the engine (m4-design §7.1).
 type auctionLog struct {
 	h *auctionHandlers
 }
@@ -57,5 +57,53 @@ func (l auctionLog) Events(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (auctionLog) RollbackPreview(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
-func (auctionLog) StateAt(w http.ResponseWriter, r *http.Request)         { notImplemented(w, r) }
+// seqParam reads the required positive integer query parameter name, or answers 400.
+func seqParam(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
+	v, err := strconv.ParseInt(r.URL.Query().Get(name), 10, 64)
+	if err != nil || v <= 0 {
+		httpx.WriteError(w, http.StatusBadRequest, dto.CodeBadRequest, name+" must be a positive integer")
+		return 0, false
+	}
+	return v, true
+}
+
+// RollbackPreview is GET /api/v1/auctions/{id}/rollback-preview?toSeq= (m4-design §6.4,
+// §7.1): what rollback{toSeq} would do now, with the names of the people it reverts. The
+// engine decides who may (Roll back with Undo others) and answers 409 ended, 429 and 503 busy.
+func (l auctionLog) RollbackPreview(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFrom(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, dto.CodeUnauthorized, "log in first")
+		return
+	}
+	toSeq, ok := seqParam(w, r, "toSeq")
+	if !ok {
+		return
+	}
+	out, err := l.h.engine.RollbackPreview(r.Context(), u.ID, r.PathValue("id"), toSeq)
+	if err != nil {
+		l.h.writeEngineError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+// StateAt is GET /api/v1/auctions/{id}/state?atSeq= (m4-design §6.6): the auction as it was
+// right after event atSeq, in the caller's audience. The engine decides who may (Roll back).
+func (l auctionLog) StateAt(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFrom(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, dto.CodeUnauthorized, "log in first")
+		return
+	}
+	atSeq, ok := seqParam(w, r, "atSeq")
+	if !ok {
+		return
+	}
+	out, err := l.h.engine.StateAt(r.Context(), u.ID, r.PathValue("id"), atSeq)
+	if err != nil {
+		l.h.writeEngineError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
