@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"auc/backend/internal/admin"
 	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
 	"auc/backend/internal/billing/plan"
@@ -400,6 +401,8 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	})
 	intake.Run(bgCtx)
 
+	adminHandlers, adminAuth := a.buildAdmin(bgCtx, store, keyring)
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Logger: a.logger, Config: cfg, Pool: a.pool, Auth: authHandler, Sessions: sessions,
 		WS: hub, Metrics: a.metrics, Draining: a.draining.Load,
@@ -413,6 +416,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		Dashboard:  dashboard.NewHandler(dashboard.Options{Pool: a.pool, Plans: dashboard.DefaultPlan(cfg.PlanDefault), Logger: a.logger}),
 		PublicLive: httpapi.NewPublicLive(a.logger, pages, eng),
 		Reports:    intake, Privacy: intake,
+		Admin: adminHandlers, AdminAuth: adminAuth,
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {
@@ -420,6 +424,31 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		a.servers = append(a.servers, &namedServer{name: "internal", srv: newServer(cfg.InternalAddr, internal)})
 	}
 	return nil
+}
+
+// buildAdmin builds the admin API and its session middleware (m5-design §7.2) when
+// ADMIN_BASE_URL is set; otherwise both are nil (the router mounts nothing). The admin login
+// uses the same Twitch app with the admin host's redirect URL.
+func (a *App) buildAdmin(bgCtx context.Context, store *auth.Store, keyring *crypto.Keyring) (httpapi.AdminHandlers, httpx.Middleware) {
+	cfg := a.cfg
+	if !cfg.AdminEnabled() {
+		return nil, nil
+	}
+	sessions := auth.NewAdminSessions(store, cfg.SecureCookies(), nil, a.logger)
+	var provider auth.IdentityProvider
+	if cfg.TwitchClientID != "" && cfg.TwitchClientSecret != "" {
+		redirect := cfg.AdminOrigin() + "/admin/api/auth/callback"
+		provider = auth.NewOIDCProvider(auth.TwitchConfig(cfg.TwitchIssuer, cfg.TwitchClientID, cfg.TwitchClientSecret, redirect, cfg.TwitchPKCE))
+	}
+	login := &auth.AdminLogin{Logger: a.logger, Store: store, Sessions: sessions, Provider: provider,
+		Keyring: keyring, Secure: cfg.SecureCookies()}
+	h := admin.New(admin.Options{Pool: a.pool, Logger: a.logger, Plans: a.plans, Login: login, Sessions: sessions})
+	attach := httpx.Middleware(sessions.Attach)
+	if cfg.CFAccessEnabled() {
+		access := auth.NewAccessVerifier(bgCtx, cfg.CFAccessTeamDomain, cfg.CFAccessAUD, nil, a.logger)
+		attach = func(next http.Handler) http.Handler { return access.Middleware(sessions.Attach(next)) }
+	}
+	return h, attach
 }
 
 // publishUser sends a user message once the hub exists; before that (and without the api

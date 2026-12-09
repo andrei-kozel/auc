@@ -3,6 +3,7 @@
 //	api                          serve the roles in ROLES (default api,worker,ingest)
 //	api migrate up|status        apply or list database migrations
 //	api admin grant <id|@handle> give a user the admin role (the only way to make an admin)
+//	api admin revoke <id|@handle> take the admin role away (ends the user's admin sessions)
 //	api keygen [kid]             print a new ENCRYPTION_KEY entry
 //	api version                  print the build version
 package main
@@ -71,8 +72,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return errors.New("usage: api migrate [up|status]")
 		}
 	case "admin":
-		if len(args) != 2 || args[0] != "grant" {
-			return errors.New("usage: api admin grant <user-id|@handle>")
+		if len(args) != 2 || (args[0] != "grant" && args[0] != "revoke") {
+			return errors.New("usage: api admin grant|revoke <user-id|@handle>")
 		}
 	default:
 		// Checked before config.Load, so a typo does not print configuration errors.
@@ -134,7 +135,8 @@ func migrate(ctx context.Context, cfg config.Config, logger *slog.Logger, args [
 	return nil
 }
 
-// admin runs `api admin grant`; audit is a logger that always writes info records.
+// admin runs `api admin grant|revoke`; audit is a logger that always writes info records.
+// Both also write an admin_audit row (admin_id NULL) in the same transaction as the change.
 func admin(ctx context.Context, cfg config.Config, audit *slog.Logger, args []string, stdout io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -143,13 +145,20 @@ func admin(ctx context.Context, cfg config.Config, audit *slog.Logger, args []st
 		return err
 	}
 	defer pool.Close()
-	id, err := auth.NewStore(pool).GrantAdmin(ctx, args[1])
+	grant := args[0] == "grant"
+	id, err := auth.NewStore(pool).SetAdmin(ctx, args[1], grant)
 	if err != nil {
 		return err
 	}
-	// Audit trail: granting admin is the most privileged change in the system.
-	audit.InfoContext(ctx, "audit: admin role granted",
-		"audit", true, "action", "admin.grant", "actor", "cli", "target", args[1], "user_id", id)
-	fmt.Fprintf(stdout, "user %s is now an admin\n", id)
+	// Audit trail: the admin role is the most privileged setting in the system.
+	if grant {
+		audit.InfoContext(ctx, "audit: admin role granted",
+			"audit", true, "action", "admin.grant", "actor", "cli", "target", args[1], "user_id", id)
+		fmt.Fprintf(stdout, "user %s is now an admin\n", id)
+		return nil
+	}
+	audit.InfoContext(ctx, "audit: admin role revoked",
+		"audit", true, "action", "admin.revoke", "actor", "cli", "target", args[1], "user_id", id)
+	fmt.Fprintf(stdout, "user %s is no longer an admin\n", id)
 	return nil
 }

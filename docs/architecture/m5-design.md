@@ -1504,6 +1504,40 @@ Choices:
   `status_token_hash` is the SHA-256 of those bytes. An unknown id and a wrong token answer
   the same body after the same work.
 
+**As built (M5 PR 11, admin core).** `internal/admin` (handlers), `internal/admin/audit`
+(the audit writer, importable by `auth` for the CLI), `auth/admin.go` (admin sessions, login,
+`SetAdmin`), `auth/cfaccess.go`. Choices:
+
+- *Admin sessions* are not cached (every admin request reads its row), so a role revoke, a
+  block or a logout applies at once; the lookup requires `kind = 'admin'`, `role = 'admin'`
+  and `blocked_at IS NULL`. The app lookup now requires `kind = 'app'`. The admin cookie is
+  `SameSite=Strict` (the login state cookie stays `Lax` for the redirect back from Twitch);
+  a consequence is that the callback cannot see (and end) a previous admin session in the
+  same browser, which then expires within its 8 hours.
+- *Login errors* land on the admin SPA as `/?error=` with `not_admin` (unknown account, not
+  an admin, blocked), `login_failed`, `login_cancelled`, `login_expired`, `login_unavailable`.
+- *Cloudflare Access* (`Cf-Access-Jwt-Assertion`, RS256, issuer `https://{team}`, `aud`) wraps
+  the admin session middleware, so it covers every `/admin/api` route including login; a
+  missing or invalid token → 403 `forbidden`. Keys come from go-oidc's remote key set, which
+  caches them and refetches when a token names an unknown key (rotation) rather than every
+  hour.
+- *`api admin grant|revoke`* write their `admin_audit` row (summary `{before, after, actor:
+  "cli"}`) in the same transaction as the role change; revoke also deletes the user's admin
+  sessions (app sessions stay).
+- *User lookup* (`q`, 1–100 runes): user uuid; handle exact or prefix (≥ 3 handle
+  characters, `_` literal); Twitch user id; Twitch display name (case-insensitive exact).
+  ≤ 20 rows, exact handle first. Audited as `user.search` with the matched ids in `target_id`
+  (comma-separated) and `{results: n}`; the query itself is not stored (it may be a name).
+- *Reads of personal data* (`user.search`, `user.view`) run in a transaction that writes the
+  audit row; if the audit write fails the response is 500 and nothing is shown.
+- *Plan overrides:* 201 with the `PlanOverride`; summary `{overrideId, kind, plan,
+  expiresAt, before, after}` (`before`/`after` = `{plan, source, until}`); revoking a revoked
+  override → 409 `conflict`. Later handlers (blocking, reports, audit, privacy) answer 501
+  until steps 16 and 17.
+- *`auth.Handler.PublicStreamer`* (unrouted since PR 6) is deleted with `Store.PublicStreamer`
+  and `publicCache`; its canonical-spelling and reserved-handle tests moved to `httpapi`
+  (`TestPublicProfileRefusesWithoutQuery`, against `PublicResolve.Profile`).
+
 **As built (M5 PR 19).** M5-11 automation (§10.1):
 
 - `scripts/cf-cache-check.sh <base-url> <handle> [auctionId]`: the HTML of `/@handle` (and the

@@ -146,22 +146,6 @@ func (s *Store) ClaimHandle(ctx context.Context, userID, handle string) error {
 	return nil
 }
 
-// PublicStreamer loads the public profile behind a handle.
-func (s *Store) PublicStreamer(ctx context.Context, handle string) (Account, error) {
-	var a Account
-	err := s.pool.QueryRow(ctx, `
-		SELECT st.user_id::text, st.handle,
-		       COALESCE((SELECT display_name FROM user_logins l WHERE l.user_id = st.user_id ORDER BY last_login_at DESC LIMIT 1), st.handle)
-		FROM streamers st WHERE st.handle = $1`, handle).Scan(&a.UserID, &a.Handle, &a.DisplayName)
-	if db.IsNoRows(err) {
-		return Account{}, ErrNotFound
-	}
-	if err != nil {
-		return Account{}, fmt.Errorf("auth: load streamer: %w", err)
-	}
-	return a, nil
-}
-
 // session is a stored session row.
 type session struct {
 	UserID     string
@@ -185,7 +169,7 @@ func (s *Store) session(ctx context.Context, hash []byte) (session, error) {
 	err := s.pool.QueryRow(ctx, `
 		SELECT s.user_id::text, u.role, s.expires_at, s.last_seen_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.expires_at > now()`, hash).
+		WHERE s.token_hash = $1 AND s.kind = 'app' AND s.expires_at > now()`, hash).
 		Scan(&ss.UserID, &ss.Role, &ss.ExpiresAt, &ss.LastSeenAt)
 	if db.IsNoRows(err) {
 		return session{}, ErrNotFound
@@ -230,25 +214,30 @@ func (s *Store) DeleteExpiredSessions(ctx context.Context) (int64, error) {
 	return tag.RowsAffected(), nil
 }
 
-// GrantAdmin makes a user an admin, found by user id or @handle. Only the server CLI calls
-// this; no API can (ADR-0011).
+// GrantAdmin makes a user an admin, found by user id or @handle, with an admin_audit row.
+// Only the server CLI calls this; no API can (ADR-0011).
 func (s *Store) GrantAdmin(ctx context.Context, who string) (string, error) {
+	return s.SetAdmin(ctx, who, true)
+}
+
+// resolveUser finds a user by user id or @handle.
+func (s *Store) resolveUser(ctx context.Context, who string) (string, error) {
 	who = strings.TrimSpace(who)
 	var userID string
 	var err error
 	if h := NormalizeHandle(who); strings.HasPrefix(who, "@") {
-		err = s.pool.QueryRow(ctx, `UPDATE users SET role = 'admin' WHERE id = (SELECT user_id FROM streamers WHERE handle = $1) RETURNING id::text`, h).Scan(&userID)
+		err = s.pool.QueryRow(ctx, `SELECT user_id::text FROM streamers WHERE handle = $1`, h).Scan(&userID)
 	} else {
 		if _, perr := uuid.Parse(who); perr != nil {
 			return "", fmt.Errorf("auth: %q is neither a user id nor an @handle", who)
 		}
-		err = s.pool.QueryRow(ctx, `UPDATE users SET role = 'admin' WHERE id = $1 RETURNING id::text`, who).Scan(&userID)
+		err = s.pool.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1`, who).Scan(&userID)
 	}
 	if db.IsNoRows(err) {
 		return "", ErrNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("auth: grant admin: %w", err)
+		return "", fmt.Errorf("auth: find user: %w", err)
 	}
 	return userID, nil
 }

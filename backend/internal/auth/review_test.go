@@ -102,20 +102,6 @@ func TestCallbackRefusesExpiredOrTamperedLoginState(t *testing.T) {
 	}
 }
 
-// M1 review L2: reserved handles are answered without a query (the store is nil here).
-func TestPublicStreamerAnswersReservedHandlesWithoutQuery(t *testing.T) {
-	h := &Handler{}
-	for _, handle := range []string{"admin", "webhooks", "settings"} {
-		r := httptest.NewRequest("GET", "/api/public/s/x", nil)
-		r.SetPathValue("handle", handle)
-		rec := httptest.NewRecorder()
-		h.PublicStreamer(rec, r)
-		if rec.Code != http.StatusNotFound || rec.Header().Get("Cache-Control") == "" {
-			t.Errorf("reserved %q → %d %v", handle, rec.Code, rec.Header())
-		}
-	}
-}
-
 // Auth nit: an invalid handle is echoed back bounded, not as sent.
 func TestHandleAvailabilityBoundsTheEcho(t *testing.T) {
 	h := &Handler{}
