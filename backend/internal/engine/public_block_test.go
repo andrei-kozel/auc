@@ -177,5 +177,63 @@ func TestParticipantsErased(t *testing.T) {
 	if n := len(sub.all()); n != 2 {
 		t.Fatalf("%d frames after no-op erasures", n)
 	}
+
+	// Reconnecting with afterSeq at or before the erasure seq must receive a sanitized snapshot
+	// instead of replaying or retaining pre-erasure data.
+	seqAfterErase := h.state(e, id).Seq
+	subAtSeq := newSink()
+	cancel2, err := e.Subscribe(ctx, realtime.Principal{UserID: h.user}, id, seqAfterErase, subAtSeq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel2()
+	resumed := subAtSeq.waitFor(t, "snapshot after erasure resume", func(f []realtime.ServerMessage) bool { return len(f) == 1 })
+	if resumed[0].Type != realtime.MsgSnapshot || resumed[0].State == nil || resumed[0].State.Pending[0].Nickname != dto.Anonymous {
+		t.Fatalf("resume at erasure seq got %+v, want sanitized snapshot", resumed[0])
+	}
 	h.verify(e, id)
+}
+
+func TestCrossInstanceBlockAndErasure(t *testing.T) {
+	h := newHarness(t)
+	e1 := h.engine("i1")
+	e2 := h.engine("i2")
+	id := h.create(e1, "Cross", "games")
+	in := h.inboxRow(500, "Cross_Secret", "hello cross")
+	h.deliver(e1, in)
+	ctx := context.Background()
+
+	// Wait briefly for e1's LISTEN connection to subscribe.
+	sub := newSink()
+	cancel, err := e1.Subscribe(ctx, realtime.Principal{UserID: h.user}, id, 0, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	sub.waitFor(t, "initial snapshot", func(f []realtime.ServerMessage) bool { return len(f) == 1 })
+
+	// Erasure triggered on peer instance e2 reaches e1 (which owns the actor).
+	if _, err := h.pool.Exec(ctx, `UPDATE participants SET nickname = 'Anonymous', erased_at = now() WHERE id = $1`, in.ParticipantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.pool.Exec(ctx, `DELETE FROM bid_texts WHERE participant_id = $1`, in.ParticipantID); err != nil {
+		t.Fatal(err)
+	}
+	e2.ParticipantsErased(ctx, h.user, []string{in.ParticipantID})
+	frames := sub.waitFor(t, "cross-instance erasure snapshot", func(f []realtime.ServerMessage) bool { return len(f) >= 2 })
+	last := frames[len(frames)-1]
+	if last.Type != realtime.MsgSnapshot || last.State == nil || last.State.Pending[0].Nickname != dto.Anonymous || last.State.Pending[0].Message != "" {
+		t.Fatalf("cross-instance erasure frame = %+v", last)
+	}
+
+	// Block triggered on peer instance e2 refuses warm reads on e1 immediately and stops e1's actor.
+	if _, err := h.pool.Exec(ctx, `UPDATE users SET blocked_at = now() WHERE id = $1`, h.user); err != nil {
+		t.Fatal(err)
+	}
+	if err := e2.Block(ctx, h.user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e1.State(ctx, h.user, id); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("warm State on owning instance after remote block = %v, want ErrBlocked", err)
+	}
 }

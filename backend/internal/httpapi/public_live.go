@@ -91,16 +91,36 @@ func (h *PublicLive) none(w http.ResponseWriter, handle string) {
 }
 
 // etagMatch is the weak comparison of If-None-Match (RFC 9110 §13.1.2) against etag.
+// Entity-tags may contain commas inside the opaque quoted string, so splitting happens only
+// at commas outside double quotes.
 func etagMatch(header, etag string) bool {
 	if header == "" {
 		return false
 	}
 	want := strings.TrimPrefix(etag, "W/")
-	for t := range strings.SplitSeq(header, ",") {
-		t = strings.TrimSpace(t)
+	start := 0
+	inQuotes := false
+	for i := 0; i <= len(header); i++ {
+		if i < len(header) {
+			switch header[i] {
+			case '"':
+				inQuotes = !inQuotes
+			case ',':
+				if inQuotes {
+					continue
+				}
+			default:
+				continue
+			}
+		}
+		if i < len(header) && header[i] != ',' {
+			continue
+		}
+		t := strings.TrimSpace(header[start:i])
 		if t == "*" || strings.TrimPrefix(t, "W/") == want {
 			return true
 		}
+		start = i + 1
 	}
 	return false
 }

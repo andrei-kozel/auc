@@ -346,3 +346,16 @@ func TestSearchViewers(t *testing.T) {
 		t.Errorf("typed_ → %v", got)
 	}
 }
+
+func TestDecodeCursorCanonicalizesUUID(t *testing.T) {
+	const canonical = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	raw := "2026-12-01T10:00:00Z|urn:uuid:" + canonical
+	enc := encodeCursor(Cursor{At: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), ID: "urn:uuid:" + canonical})
+	c, err := decodeCursor(enc)
+	if err != nil {
+		t.Fatalf("decodeCursor(%q): %v", raw, err)
+	}
+	if c.ID != canonical {
+		t.Fatalf("cursor ID = %q, want canonical %q", c.ID, canonical)
+	}
+}

@@ -479,15 +479,15 @@ func TestRenewalDoesNotReviveReleasedLease(t *testing.T) {
 	if err := e.st.releaseLease(ctx, id, "inst-x", epoch); err != nil {
 		t.Fatal(err)
 	}
-	held, err := e.st.renewLeases(ctx, "inst-x", []string{id}, []int64{epoch}, 10*time.Second)
+	held, _, err := e.st.renewLeases(ctx, "inst-x", []string{id}, []int64{epoch}, 10*time.Second)
 	if err != nil || len(held) != 0 || !leaseReleased(t, h, id) {
 		t.Fatalf("renewal of a released lease: held %v, err %v", held, err)
 	}
 	epoch, _ = e.st.acquireLease(ctx, id, "inst-x", "", 10*time.Second)
-	if held, _ := e.st.renewLeases(ctx, "inst-x", []string{id}, []int64{epoch - 1}, 10*time.Second); len(held) != 0 {
+	if held, _, _ := e.st.renewLeases(ctx, "inst-x", []string{id}, []int64{epoch - 1}, 10*time.Second); len(held) != 0 {
 		t.Fatal("renewal with a stale epoch succeeded")
 	}
-	if held, _ := e.st.renewLeases(ctx, "inst-x", []string{id}, []int64{epoch}, 10*time.Second); held[id] != epoch {
+	if held, _, _ := e.st.renewLeases(ctx, "inst-x", []string{id}, []int64{epoch}, 10*time.Second); held[id] != epoch {
 		t.Fatal("renewal of a held lease failed")
 	}
 }

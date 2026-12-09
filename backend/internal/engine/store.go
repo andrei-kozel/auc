@@ -84,28 +84,105 @@ func (s *store) acquireLease(ctx context.Context, id, instance, addr string, ttl
 }
 
 // renewLeases extends the leases this instance holds at exactly the given epochs and
-// returns the ones it still holds. A released or expired lease is never revived: once
-// expires_at has passed, another owner may already be acquiring it (review finding 11).
-func (s *store) renewLeases(ctx context.Context, instance string, ids []string, epochs []int64, ttl time.Duration) (map[string]int64, error) {
+// returns the ones it still holds plus any whose streamer is now blocked in the database.
+// A released or expired lease is never revived: once expires_at has passed, another owner
+// may already be acquiring it (review finding 11).
+func (s *store) renewLeases(ctx context.Context, instance string, ids []string, epochs []int64, ttl time.Duration) (held map[string]int64, blocked map[string]bool, err error) {
 	rows, err := s.pool.Query(ctx, `
-		UPDATE auction_leases l SET expires_at = now() + $4::interval
+		UPDATE auction_leases l
+		   SET expires_at = CASE WHEN u.blocked_at IS NULL THEN now() + $4::interval ELSE now() END
 		  FROM unnest($2::uuid[], $3::bigint[]) AS held (auction_id, epoch)
+		  JOIN auctions a ON a.id = held.auction_id
+		  JOIN users u ON u.id = a.streamer_id
 		 WHERE l.auction_id = held.auction_id AND l.epoch = held.epoch
 		   AND l.owner_instance = $1 AND l.expires_at > now()
-		RETURNING l.auction_id::text, l.epoch`, instance, ids, epochs, ttl)
+		RETURNING l.auction_id::text, l.epoch, u.blocked_at IS NOT NULL`, instance, ids, epochs, ttl)
 	if err != nil {
-		return nil, fmt.Errorf("engine: renew leases: %w", err)
+		return nil, nil, fmt.Errorf("engine: renew leases: %w", err)
 	}
-	out := map[string]int64{}
+	held = map[string]int64{}
+	blocked = map[string]bool{}
 	var (
-		id    string
-		epoch int64
+		id        string
+		epoch     int64
+		isBlocked bool
 	)
-	_, err = pgx.ForEachRow(rows, []any{&id, &epoch}, func() error { out[id] = epoch; return nil })
+	_, err = pgx.ForEachRow(rows, []any{&id, &epoch, &isBlocked}, func() error {
+		if isBlocked {
+			blocked[id] = true
+			return nil
+		}
+		held[id] = epoch
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("engine: renew leases: %w", err)
+		return nil, nil, fmt.Errorf("engine: renew leases: %w", err)
 	}
-	return out, nil
+	return held, blocked, nil
+}
+
+// isUserBlocked reports whether streamerID is blocked in users.blocked_at.
+func (s *store) isUserBlocked(ctx context.Context, streamerID string) (bool, error) {
+	var blocked bool
+	err := s.pool.QueryRow(ctx, `SELECT blocked_at IS NOT NULL FROM users WHERE id = $1`, streamerID).Scan(&blocked)
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("engine: check blocked: %w", err)
+	}
+	return blocked, nil
+}
+
+// fenceStreamerLeases expires and bumps the epoch of any active remote leases belonging to
+// streamerID so another instance owning a live auction cannot commit further batches.
+func (s *store) fenceStreamerLeases(ctx context.Context, streamerID, excludeInstance string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE auction_leases l SET expires_at = now(), epoch = l.epoch + 1
+		  FROM auctions a
+		 WHERE l.auction_id = a.id AND a.streamer_id = $1 AND a.status = 'live'
+		   AND l.owner_instance <> $2 AND l.expires_at > now()`, streamerID, excludeInstance)
+	if err != nil {
+		return fmt.Errorf("engine: fence streamer leases: %w", err)
+	}
+	return nil
+}
+
+// notifyEngine sends an out-of-band notification on the engine PostgreSQL LISTEN/NOTIFY channel.
+func (s *store) notifyEngine(ctx context.Context, payload string) error {
+	_, err := s.pool.Exec(ctx, `SELECT pg_notify($1, $2)`, engineNotifyChannel, payload)
+	return err
+}
+
+// recentErasures loads participant IDs erased for streamerIDs at or after since from
+// erasure_log, as a fallback if a LISTEN/NOTIFY message was missed during a reconnect.
+func (s *store) recentErasures(ctx context.Context, streamerIDs []string, since time.Time) (map[string][]string, time.Time, error) {
+	if len(streamerIDs) == 0 {
+		return nil, since, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT streamer_id::text, participant_id::text, executed_at
+		  FROM erasure_log
+		 WHERE streamer_id = ANY($1::uuid[]) AND executed_at > $2
+		 ORDER BY executed_at`, streamerIDs, since)
+	if err != nil {
+		return nil, since, fmt.Errorf("engine: load recent erasures: %w", err)
+	}
+	out := map[string][]string{}
+	latest := since
+	var sid, pid string
+	var at time.Time
+	_, err = pgx.ForEachRow(rows, []any{&sid, &pid, &at}, func() error {
+		out[sid] = append(out[sid], pid)
+		if at.After(latest) {
+			latest = at
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, since, fmt.Errorf("engine: load recent erasures: %w", err)
+	}
+	return out, latest, nil
 }
 
 // releaseLease lets the next owner acquire at once; the epoch is kept (ADR-0010).

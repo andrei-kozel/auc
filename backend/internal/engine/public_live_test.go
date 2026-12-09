@@ -310,3 +310,42 @@ func TestPublicLiveConcurrentBuild(t *testing.T) {
 		t.Fatalf("blocked: %v", err)
 	}
 }
+
+func TestPublicLiveOverflowSafeChanceAndContributorOrder(t *testing.T) {
+	h := newHarness(t)
+	clk := newFrozenClock()
+	e := h.engine("i1", func(o *Options) { o.Now = clk.Now })
+	id := h.create(e, "OrderAndBig", "games")
+
+	// Alice enters the queue first, Bob enters later, but Bob is placed into the lot first:
+	// contributors must still list Alice before Bob (earliest CreatedAt).
+	alice := h.inboxRow(100, "alice", "")
+	h.deliver(e, alice)
+	clk.add(time.Minute)
+	bob := h.inboxRow(100, "bob", "")
+	h.deliver(e, bob)
+	h.submit(e, id, cmdReq(auction.CmdQueueCreateLot, auction.CreateLotFromBid{BidID: h.pendingID(e, id, "bob"), Name: "Main"}))
+	mainLot := lotByName(h.state(e, id), "Main")
+	h.submit(e, id, cmdReq(auction.CmdQueuePlace, auction.PlacePendingBid{BidID: h.pendingID(e, id, "alice"), LotID: mainLot.ID}))
+
+	// Add a large unlocked lot and a 9999 bp locked lot whose effective amount overflows eff*20000 in int64.
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "Huge", Amount: 1_000_000_000}))
+	huge := lotByName(h.state(e, id), "Huge")
+	for range 49 {
+		h.submit(e, id, cmdReq(auction.CmdLotAddCost, auction.AddCost{LotID: huge.ID, Amount: 1_000_000_000}))
+	}
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "Locked", Amount: 100}))
+	locked := lotByName(h.state(e, id), "Locked")
+	bp := 9999
+	h.submit(e, id, cmdReq(auction.CmdLotLock, auction.LockLot{LotID: locked.ID, LockedBP: &bp}))
+
+	_, b := h.public(e, id, allRules)
+	lMain := boardLot(t, b, mainLot.Number)
+	if len(lMain.Contributors) != 2 || lMain.Contributors[0] != "alice" || lMain.Contributors[1] != "bob" {
+		t.Fatalf("contributors = %v, want [alice bob]", lMain.Contributors)
+	}
+	lLocked := boardLot(t, b, locked.Number)
+	if lLocked.ChanceBp == nil || *lLocked.ChanceBp != 9999 {
+		t.Fatalf("locked chanceBp = %v, want 9999", lLocked.ChanceBp)
+	}
+}

@@ -5,9 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"auc/backend/internal/httpapi/dto"
 )
+
+// engineNotifyChannel is the PostgreSQL LISTEN/NOTIFY channel used to propagate blocks,
+// unblocks and erasures to remote instances owning a streamer's live actor (blue/green).
+const engineNotifyChannel = "auc_engine"
+
+// eraseNotifyBatch keeps NOTIFY payloads well under PostgreSQL's 8,000-byte limit.
+const eraseNotifyBatch = 100
 
 // The engine's M5 surface (m5-design §3.3, §7.5, §8.2): the public live snapshot (PR 14),
 // erasure and blocking (PR 15).
@@ -36,15 +46,43 @@ type PublicSnapshot struct {
 	Seq  int64
 }
 
-// ParticipantsErased tells the running actors of the streamer that these participants were
-// erased (m5-design §8.2 step 3, called after each erasure transaction commits): each actor
-// replaces their names with "Anonymous", forgets the messages the erasure deleted, and sends
-// its privileged subscribers a new snapshot. Actors that are not running read the erased
-// names when they activate. Failures are logged: the next activation is correct anyway.
+// erasureGen returns the streamer's current erasure generation (for in-flight activation checks).
+func (e *Engine) erasureGen(streamerID string) int64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.erasedGen[streamerID]
+}
+
+// ParticipantsErased tells the running actors of the streamer (on this instance and across
+// instances via PostgreSQL NOTIFY) that these participants were erased (m5-design §8.2 step 3,
+// called after each erasure transaction commits): each actor replaces their names with
+// "Anonymous", forgets the messages the erasure deleted, invalidates privileged resume through
+// the erasure seq, and sends its privileged subscribers a new snapshot. Actors activating in
+// e.loading observe the bumped erasure generation and refresh before registering.
 func (e *Engine) ParticipantsErased(ctx context.Context, streamerID string, participantIDs []string) {
 	if len(participantIDs) == 0 {
 		return
 	}
+	e.applyErased(ctx, streamerID, participantIDs)
+	// Broadcast to any peer instance owning the streamer's actor (blue/green deploy).
+	for start := 0; start < len(participantIDs); start += eraseNotifyBatch {
+		chunk := participantIDs[start:min(start+eraseNotifyBatch, len(participantIDs))]
+		payload := "erase:" + streamerID + ":" + strings.Join(chunk, ",")
+		if err := e.st.notifyEngine(ctx, payload); err != nil {
+			e.logger.Warn("engine: notify erasure failed", "streamer", streamerID, "err", err)
+		}
+	}
+}
+
+// applyErased bumps the local erasure generation and applies participantIDs to running actors
+// of streamerID on this instance.
+func (e *Engine) applyErased(ctx context.Context, streamerID string, participantIDs []string) {
+	if len(participantIDs) == 0 {
+		return
+	}
+	e.mu.Lock()
+	e.erasedGen[streamerID]++
+	e.mu.Unlock()
 	erased := make(map[string]bool, len(participantIDs))
 	for _, id := range participantIDs {
 		erased[strings.ToLower(id)] = true
@@ -97,20 +135,34 @@ func (e *Engine) eraseIn(ctx context.Context, a *actor, erased map[string]bool) 
 }
 
 // erased runs in the actor after an erasure: the public board is rebuilt on its next read
-// (it reads erased_at), and when the view changed subscribers get a new snapshot (their
-// bids show "Anonymous" and no message).
+// (it reads erased_at), and when the view changed resume eligibility through state.Seq is
+// invalidated (preserving the domain tail for undo) and subscribers get a new snapshot.
 func (a *actor) erased(changed bool) {
 	a.dropPublic()
 	if changed {
+		a.tail.invalidateLive(a.state.Seq)
 		a.resyncSubscribers()
 	}
 }
 
+// refreshViewAfterErasure reloads names and messages for an actor that was still activating
+// when an erasure occurred, before it is registered in e.actors.
+func (a *actor) refreshViewAfterErasure(ctx context.Context) error {
+	v, err := a.e.newView(ctx, &a.state, tailBids(a.tail.events()))
+	if err != nil {
+		return err
+	}
+	a.view = v
+	a.diff = newDiffer(v, &a.state)
+	a.tail.invalidateLive(a.state.Seq)
+	a.dropPublic()
+	return nil
+}
+
 // Block stops the streamer's running actors after their snapshot, releases their leases
 // (stopBlocked) and refuses later reads, commands and activations of the streamer's
-// auctions with ErrBlocked (m5-design §7.5). It is called after the blocking transaction
-// commits; get also reads users.blocked_at, so activations on other instances and after a
-// restart are refused too. It waits until the actors stopped or ctx ends.
+// auctions with ErrBlocked (m5-design §7.5). It also fences any remote leases and notifies
+// peer instances so warm actors running elsewhere stop immediately and refuse further use.
 func (e *Engine) Block(ctx context.Context, streamerID string) error {
 	e.mu.Lock()
 	e.blocked[streamerID] = true
@@ -122,6 +174,13 @@ func (e *Engine) Block(ctx context.Context, streamerID string) error {
 			stopping = append(stopping, a)
 		}
 	}
+	// Fence remote leases and broadcast block to peer instances (blue/green deployment).
+	if err := e.st.fenceStreamerLeases(ctx, streamerID, e.opts.InstanceID); err != nil {
+		e.logger.Warn("engine: fence remote leases on block", "streamer", streamerID, "err", err)
+	}
+	if err := e.st.notifyEngine(ctx, "block:"+streamerID); err != nil {
+		e.logger.Warn("engine: notify block failed", "streamer", streamerID, "err", err)
+	}
 	for _, a := range stopping {
 		select {
 		case <-a.done:
@@ -132,12 +191,17 @@ func (e *Engine) Block(ctx context.Context, streamerID string) error {
 	return nil
 }
 
-// Unblock lifts Block on this instance (after the unblocking transaction cleared
-// users.blocked_at); the live auction activates again on its next use.
+// Unblock lifts Block on this instance and notifies peers (after the unblocking transaction
+// cleared users.blocked_at); the live auction activates again on its next use.
 func (e *Engine) Unblock(streamerID string) {
 	e.mu.Lock()
 	delete(e.blocked, streamerID)
 	e.mu.Unlock()
+	ctx, cancel := context.WithTimeout(e.quitCtx, 2*time.Second)
+	defer cancel()
+	if err := e.st.notifyEngine(ctx, "unblock:"+streamerID); err != nil && e.quitCtx.Err() == nil {
+		e.logger.Warn("engine: notify unblock failed", "streamer", streamerID, "err", err)
+	}
 }
 
 // isBlocked reports whether Block was called for the streamer on this instance.
@@ -145,4 +209,83 @@ func (e *Engine) isBlocked(streamerID string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.blocked[streamerID]
+}
+
+// listenLoop subscribes to engineNotifyChannel on a standalone PostgreSQL connection (outside
+// the pool) so blocks, unblocks and erasures reach whichever instance owns the live actor.
+func (e *Engine) listenLoop(ctx context.Context) {
+	lctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-e.quit:
+			cancel()
+		case <-lctx.Done():
+		}
+	}()
+	for lctx.Err() == nil {
+		if err := e.listenOnce(lctx); err != nil && lctx.Err() == nil {
+			e.logger.Warn("engine: notify listener reconnecting", "err", err)
+			select {
+			case <-time.After(time.Second):
+			case <-lctx.Done():
+				return
+			}
+		}
+	}
+}
+
+func (e *Engine) listenOnce(ctx context.Context) error {
+	cfg := e.st.pool.Config().ConnConfig.Copy()
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = conn.Close(cctx)
+	}()
+	if _, err := conn.Exec(ctx, "LISTEN "+engineNotifyChannel); err != nil {
+		return err
+	}
+	for {
+		n, err := conn.WaitForNotification(ctx)
+		if err != nil {
+			return err
+		}
+		e.handleNotification(ctx, n.Payload)
+	}
+}
+
+func (e *Engine) handleNotification(ctx context.Context, payload string) {
+	kind, rest, ok := strings.Cut(payload, ":")
+	if !ok {
+		return
+	}
+	switch kind {
+	case "block":
+		streamerID := rest
+		e.mu.Lock()
+		e.blocked[streamerID] = true
+		e.mu.Unlock()
+		for _, a := range e.liveActors() {
+			if a.streamerID == streamerID {
+				a.requestStop(stopBlocked)
+			}
+		}
+	case "unblock":
+		e.mu.Lock()
+		delete(e.blocked, rest)
+		e.mu.Unlock()
+	case "erase":
+		streamerID, rawIDs, ok := strings.Cut(rest, ":")
+		if !ok || rawIDs == "" {
+			return
+		}
+		ids := strings.Split(rawIDs, ",")
+		ectx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		e.applyErased(ectx, streamerID, ids)
+		cancel()
+	}
 }

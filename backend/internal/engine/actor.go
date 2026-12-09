@@ -152,13 +152,18 @@ type actor struct {
 	// The public live board (m5-design §3.3, public.go): pubSeq is state.Seq as of the last
 	// loop iteration, pub the latest built snapshot, pubRead the engine-clock time (Unix ns)
 	// of the last public read, which keeps the actor from idling out while the board is
-	// watched. pubMu guards pubCall, the build in flight that concurrent misses share.
-	pubSeq  atomic.Int64
-	pub     atomic.Pointer[publicCache]
-	pubRead atomic.Int64
-	pubMu   sync.Mutex
-	pubCall *publicCall
-	pubGen  int64 // bumped by dropPublic; a build stores only if unchanged (guarded by pubMu)
+	// watched. pubMu guards pubCalls (in-flight builds keyed by rules version) and pubGen.
+	pubSeq   atomic.Int64
+	pub      atomic.Pointer[publicCache]
+	pubRead  atomic.Int64
+	pubMu    sync.Mutex
+	pubCalls map[int64]*publicCall
+	pubGen   int64 // bumped by dropPublic; a build stores/joins only if unchanged (guarded by pubMu)
+
+	// erasedGen is the engine's erasure generation captured before load(): if an erasure ran
+	// while the actor was activating in e.loading, registration refreshes the view before
+	// serving any reads or subscribers.
+	erasedGen int64
 
 	// lastTeam is the team the subscribers know: set at activation, and published as a `team`
 	// message by a reload that changes it (m4-design §7.3).
@@ -336,16 +341,18 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 	defer e.renewWhileLoading(ctx, id, epoch)()
 	a := &actor{
 		e: e, id: id, streamerID: row.StreamerID, epoch: epoch,
-		subs:    map[*subscription]struct{}{},
-		mailbox: make(chan *envelope, e.opts.Mailbox),
-		ctl:     make(chan func(*actor), e.opts.Control),
-		stopc:   make(chan stopReason, 1),
-		done:    make(chan struct{}),
-		timer:   time.NewTimer(time.Hour),
-		users:   map[string]*buckets{},
-		ceiling: newBuckets(&e.opts, ceilingScale),
+		subs:     map[*subscription]struct{}{},
+		mailbox:  make(chan *envelope, e.opts.Mailbox),
+		ctl:      make(chan func(*actor), e.opts.Control),
+		stopc:    make(chan stopReason, 1),
+		done:     make(chan struct{}),
+		timer:    time.NewTimer(time.Hour),
+		users:    map[string]*buckets{},
+		ceiling:  newBuckets(&e.opts, ceilingScale),
+		pubCalls: map[int64]*publicCall{},
 	}
 	a.timer.Stop()
+	a.erasedGen = e.erasureGen(row.StreamerID)
 	if err := a.load(ctx); err != nil {
 		a.releaseLease()
 		return nil, err
@@ -362,11 +369,15 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		return nil, err
 	}
 	// The load may have taken longer than the lease (it is not renewed before the actor
-	// registers): renew it now, and give up if it is gone (M1 review H5.2).
-	held, err := e.st.renewLeases(ctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL)
+	// registers): renew it now, and give up if it is gone or the streamer was blocked (M1 review H5.2).
+	held, blocked, err := e.st.renewLeases(ctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL)
 	if err != nil {
 		a.releaseLease()
 		return nil, err
+	}
+	if blocked[id] {
+		a.releaseLease()
+		return nil, ErrBlocked
 	}
 	if held[id] != epoch {
 		e.logger.Warn("engine: lease expired while loading", "auction", id, "epoch", epoch)
@@ -402,7 +413,7 @@ func (e *Engine) renewWhileLoading(ctx context.Context, id string, epoch int64) 
 					err = e.hooks.renewLoading(rctx)
 				}
 				if err == nil {
-					_, err = e.st.renewLeases(rctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL)
+					_, _, err = e.st.renewLeases(rctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL)
 				}
 				if err != nil {
 					if loopCtx.Err() == nil {

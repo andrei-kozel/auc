@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"auc/backend/internal/auction"
+	"auc/backend/internal/history"
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/profanity"
 )
@@ -51,9 +52,10 @@ type publicCache struct {
 	etag       string
 }
 
-// publicCall is a build in flight; concurrent misses with the same rules wait for it.
+// publicCall is a build in flight; concurrent misses with the same rules and pubGen wait for it.
 type publicCall struct {
 	rules int64
+	gen   int64
 	done  chan struct{}
 	c     *publicCache
 	err   error
@@ -98,34 +100,50 @@ func (e *Engine) PublicLive(ctx context.Context, auctionID string, r PublicRules
 	return PublicSnapshot{}, ErrUnavailable
 }
 
+// publicCached returns an eligible cached snapshot (fresh hit or stale under publicStale).
+func (e *Engine) publicCached(a *actor, r PublicRules, now time.Time) (PublicSnapshot, bool) {
+	c := a.pub.Load()
+	if c == nil {
+		return PublicSnapshot{}, false
+	}
+	age := now.Sub(c.builtAt)
+	if c.seq == a.pubSeq.Load() && c.rules == r.Version && age < publicMaxAge {
+		e.m.publicRequests.WithLabelValues("hit").Inc()
+		return c.serve(now), true
+	}
+	if age < publicStale {
+		e.m.publicRequests.WithLabelValues("stale").Inc()
+		return c.serve(now), true
+	}
+	return PublicSnapshot{}, false
+}
+
 // publicFrom serves a's board from its cache (hit, or stale under publicStale) or builds
-// it, sharing a build in flight with the same rules.
+// it, sharing a build in flight with the same rules and erasure generation.
 func (e *Engine) publicFrom(ctx context.Context, a *actor, r PublicRules, now time.Time) (PublicSnapshot, error) {
-	if c := a.pub.Load(); c != nil {
-		age := now.Sub(c.builtAt)
-		if c.seq == a.pubSeq.Load() && c.rules == r.Version && age < publicMaxAge {
-			e.m.publicRequests.WithLabelValues("hit").Inc()
-			return c.serve(now), nil
-		}
-		if age < publicStale {
-			e.m.publicRequests.WithLabelValues("stale").Inc()
-			return c.serve(now), nil
-		}
+	if snap, ok := e.publicCached(a, r, now); ok {
+		return snap, nil
 	}
 	a.pubMu.Lock()
-	call := a.pubCall
-	if call == nil || call.rules != r.Version {
-		call = &publicCall{rules: r.Version, done: make(chan struct{})}
-		if a.pubCall == nil {
-			a.pubCall = call
+	// Recheck cache under pubMu: a preceding build may have just published and cleared pubCalls.
+	if snap, ok := e.publicCached(a, r, now); ok {
+		a.pubMu.Unlock()
+		return snap, nil
+	}
+	call := a.pubCalls[r.Version]
+	if call == nil || call.gen != a.pubGen {
+		call = &publicCall{rules: r.Version, gen: a.pubGen, done: make(chan struct{})}
+		if a.pubCalls == nil {
+			a.pubCalls = map[int64]*publicCall{}
 		}
+		a.pubCalls[r.Version] = call
 		a.pubMu.Unlock()
 		bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publicBuildTimeout)
 		call.c, call.err = e.buildPublic(bctx, a, r)
 		cancel()
 		a.pubMu.Lock()
-		if a.pubCall == call {
-			a.pubCall = nil
+		if a.pubCalls[r.Version] == call {
+			delete(a.pubCalls, r.Version)
 		}
 		a.pubMu.Unlock()
 		close(call.done)
@@ -144,13 +162,14 @@ func (e *Engine) publicFrom(ctx context.Context, a *actor, r PublicRules, now ti
 	return call.c.serve(e.opts.Now()), nil
 }
 
-// dropPublic forgets the cached board; a build that read the state before stores nothing.
-// Called in the actor goroutine whenever the board's inputs change outside a seq (reload,
-// erasure).
+// dropPublic forgets the cached board and detaches in-flight builds so any read starting
+// after dropPublic builds fresh against the updated state. Called in the actor goroutine
+// whenever the board's inputs change outside a seq (reload, erasure).
 func (a *actor) dropPublic() {
 	a.pubMu.Lock()
 	a.pubGen++
 	a.pub.Store(nil)
+	clear(a.pubCalls)
 	a.pubMu.Unlock()
 }
 
@@ -204,14 +223,30 @@ func (a *actor) publicInput(nicknames bool) publicInput {
 		l := s.Lots[i]
 		p := publicLotIn{lot: dto.NewPublicLot(l, dto.PublicView{ShowTotals: true}), id: l.ID, eff: eff[i]}
 		if nicknames {
-			seen := map[string]bool{}
-			for _, b := range l.Bids {
-				if id := b.ParticipantID; id != "" && !seen[id] {
-					seen[id] = true
-					p.bidders = append(p.bidders, id)
-					in.names[id] = a.view.names[id]
+			type firstBid struct {
+				at  time.Time
+				idx int
+			}
+			first := map[string]firstBid{}
+			for bi, b := range l.Bids {
+				id := b.ParticipantID
+				if id == "" {
+					continue
+				}
+				if prev, ok := first[id]; !ok || b.CreatedAt.Before(prev.at) {
+					if !ok {
+						p.bidders = append(p.bidders, id)
+						in.names[id] = a.view.names[id]
+						first[id] = firstBid{at: b.CreatedAt, idx: bi}
+					} else {
+						first[id] = firstBid{at: b.CreatedAt, idx: prev.idx}
+					}
 				}
 			}
+			slices.SortFunc(p.bidders, func(x, y string) int {
+				fx, fy := first[x], first[y]
+				return cmp.Or(fx.at.Compare(fy.at), cmp.Compare(fx.idx, fy.idx))
+			})
 		}
 		in.lots[k] = p
 	}
@@ -260,8 +295,7 @@ func (e *Engine) buildPublic(ctx context.Context, a *actor, r PublicRules) (*pub
 			l.Total = nil
 		}
 		if r.ShowChances && in.pool > 0 {
-			bp := int((max(0, p.eff)*20_000 + in.pool) / (2 * in.pool)) // half up; Σ ≤ ~1e13
-			l.ChanceBp = &bp
+			l.ChanceBp = history.ChanceBp(max(0, p.eff), in.pool)
 		}
 		if r.ShowNicknames {
 			for _, id := range p.bidders {

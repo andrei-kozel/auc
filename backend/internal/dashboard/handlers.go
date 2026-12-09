@@ -81,8 +81,9 @@ SELECT st.user_id::text, u.blocked_at IS NOT NULL,
 
 // access runs the checks of §5.1 in order: session (401), handle (404), role (403
 // forbidden), plan (403 plan_required). streamerOnly routes (viewer search and profile,
-// M5-06) refuse moderators. It writes the error and returns false when access is refused.
-func (h *Handler) access(w http.ResponseWriter, r *http.Request, streamerOnly bool) (grant, bool) {
+// M5-06) refuse moderators. It uses ctx (which already carries the single request budget)
+// and writes the error and returns false when access is refused.
+func (h *Handler) access(ctx context.Context, w http.ResponseWriter, r *http.Request, streamerOnly bool) (grant, bool) {
 	u, ok := auth.UserFrom(r.Context())
 	if !ok {
 		httpx.WriteError(w, http.StatusUnauthorized, dto.CodeUnauthorized, "log in first")
@@ -94,7 +95,7 @@ func (h *Handler) access(w http.ResponseWriter, r *http.Request, streamerOnly bo
 		blocked    bool
 		perms      *int64
 	)
-	err := h.o.Pool.QueryRow(r.Context(), qAccess, handle, u.ID).Scan(&streamerID, &blocked, &perms)
+	err := h.o.Pool.QueryRow(ctx, qAccess, handle, u.ID).Scan(&streamerID, &blocked, &perms)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows) && handle == "":
 		httpx.WriteError(w, http.StatusForbidden, dto.CodeHandleRequired, "pick a handle first")
@@ -117,7 +118,7 @@ func (h *Handler) access(w http.ResponseWriter, r *http.Request, streamerOnly bo
 			return grant{}, false
 		}
 	}
-	allowed, err := h.o.Plans.Dashboard(r.Context(), streamerID)
+	allowed, err := h.o.Plans.Dashboard(ctx, streamerID)
 	if err != nil {
 		h.fail(w, r, err)
 		return grant{}, false
@@ -196,9 +197,7 @@ func validType(t string) bool {
 	return slices.Contains(auction.BuiltinTypes, t) || auction.ValidateType(t, "label") == nil
 }
 
-func (h *Handler) run(w http.ResponseWriter, r *http.Request, f func(ctx context.Context) (any, error)) {
-	ctx, cancel := context.WithTimeout(r.Context(), Timeout)
-	defer cancel()
+func (h *Handler) run(ctx context.Context, w http.ResponseWriter, r *http.Request, f func(ctx context.Context) (any, error)) {
 	out, err := f(ctx)
 	if err != nil {
 		h.fail(w, r, err)
@@ -209,7 +208,9 @@ func (h *Handler) run(w http.ResponseWriter, r *http.Request, f func(ctx context
 
 // Summary serves GET /api/v1/dashboard/summary.
 func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
-	g, ok := h.access(w, r, false)
+	ctx, cancel := context.WithTimeout(r.Context(), Timeout)
+	defer cancel()
+	g, ok := h.access(ctx, w, r, false)
 	if !ok {
 		return
 	}
@@ -228,12 +229,14 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "bucket must be week or month")
 		return
 	}
-	h.run(w, r, func(ctx context.Context) (any, error) { return h.store.Summary(ctx, q) })
+	h.run(ctx, w, r, func(ctx context.Context) (any, error) { return h.store.Summary(ctx, q) })
 }
 
 // Viewers serves GET /api/v1/dashboard/viewers.
 func (h *Handler) Viewers(w http.ResponseWriter, r *http.Request) {
-	g, ok := h.access(w, r, false)
+	ctx, cancel := context.WithTimeout(r.Context(), Timeout)
+	defer cancel()
+	g, ok := h.access(ctx, w, r, false)
 	if !ok {
 		return
 	}
@@ -248,12 +251,14 @@ func (h *Handler) Viewers(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "sort must be amount, bids, auctions or wins")
 		return
 	}
-	h.run(w, r, func(ctx context.Context) (any, error) { return h.store.Viewers(ctx, q, g.Streamer) })
+	h.run(ctx, w, r, func(ctx context.Context) (any, error) { return h.store.Viewers(ctx, q, g.Streamer) })
 }
 
 // Lots serves GET /api/v1/dashboard/lots.
 func (h *Handler) Lots(w http.ResponseWriter, r *http.Request) {
-	g, ok := h.access(w, r, false)
+	ctx, cancel := context.WithTimeout(r.Context(), Timeout)
+	defer cancel()
+	g, ok := h.access(ctx, w, r, false)
 	if !ok {
 		return
 	}
@@ -274,12 +279,14 @@ func (h *Handler) Lots(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "sort must be auctions, bidders, amount or wins")
 		return
 	}
-	h.run(w, r, func(ctx context.Context) (any, error) { return h.store.Lots(ctx, q) })
+	h.run(ctx, w, r, func(ctx context.Context) (any, error) { return h.store.Lots(ctx, q) })
 }
 
 // Winners serves GET /api/v1/dashboard/winners.
 func (h *Handler) Winners(w http.ResponseWriter, r *http.Request) {
-	g, ok := h.access(w, r, false)
+	ctx, cancel := context.WithTimeout(r.Context(), Timeout)
+	defer cancel()
+	g, ok := h.access(ctx, w, r, false)
 	if !ok {
 		return
 	}
@@ -297,7 +304,7 @@ func (h *Handler) Winners(w http.ResponseWriter, r *http.Request) {
 		}
 		q.Cursor = &c
 	}
-	h.run(w, r, func(ctx context.Context) (any, error) { return h.store.Winners(ctx, q) })
+	h.run(ctx, w, r, func(ctx context.Context) (any, error) { return h.store.Winners(ctx, q) })
 }
 
 // --- viewer profile (M5-06, streamer only) -----------------------------------------------
@@ -307,7 +314,9 @@ const MaxSearch = 64
 
 // SearchViewers serves GET /api/v1/dashboard/viewers/search?q=.
 func (h *Handler) SearchViewers(w http.ResponseWriter, r *http.Request) {
-	g, ok := h.access(w, r, true)
+	ctx, cancel := context.WithTimeout(r.Context(), Timeout)
+	defer cancel()
+	g, ok := h.access(ctx, w, r, true)
 	if !ok {
 		return
 	}
@@ -316,21 +325,23 @@ func (h *Handler) SearchViewers(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "q must be 1 to 64 characters")
 		return
 	}
-	h.run(w, r, func(ctx context.Context) (any, error) { return h.store.SearchViewers(ctx, g.StreamerID, prefix) })
+	h.run(ctx, w, r, func(ctx context.Context) (any, error) { return h.store.SearchViewers(ctx, g.StreamerID, prefix) })
 }
 
 // Viewer serves GET /api/v1/dashboard/viewers/{participantId}.
 func (h *Handler) Viewer(w http.ResponseWriter, r *http.Request) {
-	g, ok := h.access(w, r, true)
+	ctx, cancel := context.WithTimeout(r.Context(), Timeout)
+	defer cancel()
+	g, ok := h.access(ctx, w, r, true)
 	if !ok {
 		return
 	}
-	pid := r.PathValue("participantId")
-	if uuid.Validate(pid) != nil {
+	parsedPID, err := uuid.Parse(r.PathValue("participantId"))
+	if err != nil {
 		httpx.WriteError(w, http.StatusNotFound, dto.CodeNotFound, "no such viewer")
 		return
 	}
-	pid = strings.ToLower(pid)
+	pid := parsedPID.String()
 	var after *Cursor
 	if s := r.URL.Query().Get("cursor"); s != "" {
 		c, err := decodeCursor(s)
@@ -340,8 +351,6 @@ func (h *Handler) Viewer(w http.ResponseWriter, r *http.Request) {
 		}
 		after = &c
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), Timeout)
-	defer cancel()
 	out, err := h.store.Viewer(ctx, g.StreamerID, pid, after, h.o.Now())
 	if errors.Is(err, ErrNotFound) {
 		httpx.WriteError(w, http.StatusNotFound, dto.CodeNotFound, "no such viewer")
@@ -372,14 +381,18 @@ func decodeCursor(s string) (Cursor, error) {
 		return Cursor{}, err
 	}
 	at, id, ok := strings.Cut(string(raw), "|")
-	if !ok || uuid.Validate(id) != nil {
+	if !ok {
+		return Cursor{}, errors.New("bad cursor")
+	}
+	parsedID, err := uuid.Parse(id)
+	if err != nil {
 		return Cursor{}, errors.New("bad cursor")
 	}
 	t, err := time.Parse(time.RFC3339Nano, at)
 	if err != nil {
 		return Cursor{}, err
 	}
-	return Cursor{At: t, ID: id}, nil
+	return Cursor{At: t, ID: parsedID.String()}, nil
 }
 
 // escapeLike escapes the LIKE wildcards of s (escape character '\').

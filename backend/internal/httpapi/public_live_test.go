@@ -152,3 +152,18 @@ func TestPublicLiveHandler(t *testing.T) {
 		t.Fatal("engine asked for a private or blocked page")
 	}
 }
+
+func TestEtagMatchQuotedCommas(t *testing.T) {
+	if etagMatch(`"a,*,b"`, `W/"other"`) {
+		t.Fatal("comma-wrapped wildcard inside quoted tag must not match")
+	}
+	if !etagMatch(`"a,*,b", W/"target"`, `W/"target"`) {
+		t.Fatal("second tag after quoted comma tag should match")
+	}
+	if !etagMatch(`*`, `W/"target"`) {
+		t.Fatal("standalone wildcard should match")
+	}
+	if !etagMatch(`"a,b"`, `W/"a,b"`) {
+		t.Fatal("weak comparison of tag containing comma should match")
+	}
+}
