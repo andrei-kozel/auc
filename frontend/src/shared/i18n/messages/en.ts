@@ -1220,7 +1220,7 @@ const en = {
     listLabel: 'Moderators',
     empty: 'No moderators yet.',
     waitingForLogin: 'Waiting for login',
-    waitingUntil: 'Waiting for login, until {when}',
+    waitingUntil: 'Waiting for login, expires {when}',
     planLimit: 'Plan limit',
     statusActive: 'Active',
     invitesTitle: 'Open invites',

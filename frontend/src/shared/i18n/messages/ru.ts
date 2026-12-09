@@ -1231,7 +1231,7 @@ const ru: MessageSchema = {
     listLabel: 'Модераторы',
     empty: 'Модераторов пока нет.',
     waitingForLogin: 'Ждём входа',
-    waitingUntil: 'Ждём входа, до {when}',
+    waitingUntil: 'Ждём входа, истекает {when}',
     planLimit: 'Лимит тарифа',
     statusActive: 'Активен',
     invitesTitle: 'Открытые приглашения',

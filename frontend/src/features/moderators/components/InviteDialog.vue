@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AInput, AModal, ASegmented, useToast } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
@@ -56,6 +56,9 @@ async function create() {
   error.value = ''
   try {
     url.value = (await store.create(preset.value)).url
+    // The Create button just unmounted with focus on it: bring focus to the link.
+    await nextTick()
+    field.value?.focus()
   } catch (err) {
     error.value = errorText(err)
   } finally {
@@ -63,10 +66,9 @@ async function create() {
   }
 }
 
-function selectLink() {
-  const input = document.querySelector<HTMLInputElement>('[data-test="invite-url"]')
-  input?.focus()
-  input?.select()
+/** Focusing the link selects all of it (so Ctrl+C copies it). */
+function selectOnFocus(event: FocusEvent) {
+  ;(event.target as HTMLInputElement).select()
 }
 
 async function copy() {
@@ -74,7 +76,7 @@ async function copy() {
     await navigator.clipboard.writeText(url.value)
     toast.show({ message: t('moderators.dialog.copied'), tone: 'success' })
   } catch {
-    selectLink()
+    field.value?.focus()
     toast.show({ message: t('moderators.dialog.copyManually'), tone: 'danger' })
   }
 }
@@ -122,7 +124,7 @@ async function copy() {
             :label="t('moderators.dialog.linkLabel')"
             readonly
             data-test="invite-url"
-            @focus="selectLink"
+            @focus="selectOnFocus"
           />
           <AButton variant="secondary" data-test="invite-copy" @click="copy">{{
             t('moderators.dialog.copy')

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
+import { useToast } from '@/shared/ui'
 import { ApiError } from '@/shared/api/http'
 import type { Invite, ModeratorList } from '@/shared/api/contract'
 import { mountView } from '@/__tests__/mountView'
@@ -88,6 +89,7 @@ async function create() {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  useToast().clearAll()
   Object.defineProperty(navigator, 'clipboard', {
     value: { writeText: vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined) },
     configurable: true,
@@ -134,6 +136,33 @@ describe('ModeratorsSection', () => {
     q<HTMLButtonElement>('[data-test="invite-copy"]')!.click()
     await flushPromises()
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(url)
+  })
+
+  it('moves focus to the link field after Create', async () => {
+    await open()
+    api.createInvite.mockResolvedValue({ invite: invite('i9', 'open'), url })
+    await openDialog()
+    await create()
+    await flushPromises()
+    expect(document.activeElement).toBe(q('[data-test="invite-url"]'))
+  })
+
+  it('selects the link and asks for a manual copy when the clipboard refuses', async () => {
+    await open()
+    api.createInvite.mockResolvedValue({ invite: invite('i9', 'open'), url })
+    await openDialog()
+    await create()
+    q<HTMLInputElement>('[data-test="invite-url"]')!.blur()
+    vi.mocked(navigator.clipboard.writeText).mockRejectedValue(new Error('denied'))
+    q<HTMLButtonElement>('[data-test="invite-copy"]')!.click()
+    await flushPromises()
+    const input = q<HTMLInputElement>('[data-test="invite-url"]')!
+    expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe(url.length)
+    const toast = useToast().toasts[0]
+    expect(toast?.tone).toBe('danger')
+    expect(toast?.message).toContain('Could not copy automatically')
   })
 
   it('lists the chosen preset permissions read-only', async () => {
