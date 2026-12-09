@@ -3,12 +3,14 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
+
+	"auc/backend/internal/httpapi/dto"
 )
 
-// The engine's M5 surface (m5-design §3.3, §7.5, §8.2). This file holds the signatures only
-// (M5 PR 2), so the platform and admin code can be written against them; the actor work
-// lands in PR 14 (PublicLive) and PR 15 (ParticipantsErased, Block, Unblock), after M4 PR 11.
-// Until then PublicLive answers ErrUnavailable and the others do nothing.
+// The engine's M5 surface (m5-design §3.3, §7.5, §8.2): the public live snapshot (PR 14),
+// erasure and blocking (PR 15).
 
 // ErrBlocked: the auction's streamer is blocked by an admin (m5-design §7.5). Moderators
 // get 403 blocked; the public live board 404 streamer_unavailable.
@@ -40,20 +42,110 @@ func (e *Engine) PublicLive(ctx context.Context, auctionID string, r PublicRules
 }
 
 // ParticipantsErased tells the running actors of the streamer that these participants were
-// erased: they replace the names in memory, re-snapshot their privileged subscribers and
-// drop their public snapshot cache. Called after the erasure transaction commits. A no-op
-// until M5 PR 15.
+// erased (m5-design §8.2 step 3, called after each erasure transaction commits): each actor
+// replaces their names with "Anonymous", forgets the messages the erasure deleted, and sends
+// its privileged subscribers a new snapshot. Actors that are not running read the erased
+// names when they activate. Failures are logged: the next activation is correct anyway.
 func (e *Engine) ParticipantsErased(ctx context.Context, streamerID string, participantIDs []string) {
+	if len(participantIDs) == 0 {
+		return
+	}
+	erased := make(map[string]bool, len(participantIDs))
+	for _, id := range participantIDs {
+		erased[strings.ToLower(id)] = true
+	}
+	for _, a := range e.liveActors() {
+		if a.streamerID != streamerID {
+			continue
+		}
+		if err := e.eraseIn(ctx, a, erased); err != nil && !errors.Is(err, errActorGone) {
+			e.logger.Warn("engine: erased names not applied to a running auction", "auction", a.id, "err", err)
+		}
+	}
 }
 
-// Block stops the streamer's actors after their snapshot, releases their leases and makes
-// later reads and commands of the streamer's auctions fail with ErrBlocked. Called after the
-// blocking transaction commits. A no-op until M5 PR 15.
+// eraseIn applies an erasure to one actor. The message keys the actor holds are checked
+// against bid_texts outside its goroutine (the erasure deleted the participants' messages);
+// then names and messages change in one step between batches.
+func (e *Engine) eraseIn(ctx context.Context, a *actor, erased map[string]bool) error {
+	var keys []string
+	if err := a.query(ctx, func(a *actor) {
+		for k := range a.view.texts {
+			keys = append(keys, k)
+		}
+	}); err != nil {
+		return err
+	}
+	kept, err := e.st.texts(ctx, keys)
+	if err != nil {
+		return err
+	}
+	return a.query(ctx, func(a *actor) {
+		changed := false
+		for id, nick := range a.view.names {
+			if erased[id] && nick != dto.Anonymous {
+				a.view.names[id] = dto.Anonymous
+				changed = true
+			}
+		}
+		for _, k := range keys {
+			if _, ok := kept[k]; ok {
+				continue
+			}
+			if _, held := a.view.texts[k]; held {
+				delete(a.view.texts, k)
+				changed = true
+			}
+		}
+		a.erased(changed)
+	})
+}
+
+// erased runs in the actor after an erasure changed its view: subscribers get a new
+// snapshot (their bids show "Anonymous" and no message).
+func (a *actor) erased(changed bool) {
+	if changed {
+		a.resyncSubscribers()
+	}
+}
+
+// Block stops the streamer's running actors after their snapshot, releases their leases
+// (stopBlocked) and refuses later reads, commands and activations of the streamer's
+// auctions with ErrBlocked (m5-design §7.5). It is called after the blocking transaction
+// commits; get also reads users.blocked_at, so activations on other instances and after a
+// restart are refused too. It waits until the actors stopped or ctx ends.
 func (e *Engine) Block(ctx context.Context, streamerID string) error {
+	e.mu.Lock()
+	e.blocked[streamerID] = true
+	e.mu.Unlock()
+	var stopping []*actor
+	for _, a := range e.liveActors() {
+		if a.streamerID == streamerID {
+			a.requestStop(stopBlocked)
+			stopping = append(stopping, a)
+		}
+	}
+	for _, a := range stopping {
+		select {
+		case <-a.done:
+		case <-ctx.Done():
+			return fmt.Errorf("engine: block: %w", ctx.Err())
+		}
+	}
 	return nil
 }
 
-// Unblock lifts Block for the streamer; the live auction activates again on its next use.
-// A no-op until M5 PR 15.
+// Unblock lifts Block on this instance (after the unblocking transaction cleared
+// users.blocked_at); the live auction activates again on its next use.
 func (e *Engine) Unblock(streamerID string) {
+	e.mu.Lock()
+	delete(e.blocked, streamerID)
+	e.mu.Unlock()
+}
+
+// isBlocked reports whether Block was called for the streamer on this instance.
+func (e *Engine) isBlocked(streamerID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.blocked[streamerID]
 }

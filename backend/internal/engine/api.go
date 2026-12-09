@@ -588,7 +588,7 @@ func (e *Engine) Subscribe(ctx context.Context, p realtime.Principal, auctionID 
 			return func() {}, nil
 		case errors.Is(err, ErrNotFound):
 			return nil, realtime.ErrNotFound
-		case errors.Is(err, ErrForbidden):
+		case errors.Is(err, ErrForbidden), errors.Is(err, ErrBlocked):
 			return nil, realtime.ErrForbidden
 		case errors.Is(err, ErrBusy):
 			return nil, realtime.ErrBusy

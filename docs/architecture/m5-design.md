@@ -1637,6 +1637,30 @@ Where §2.2, §2.3, §5.2, §6.2 and §3.3 left a choice open:
   `projectForTest` (no River client needed), which writes the same rows except
   `history_lots.bidder_ids` (PR 7's column, not read by the dashboard).
 
+### 11.7 As built (M5 PR 15: erasure and blocking in the engine)
+
+- **`Block(ctx, streamerID)`** marks the streamer blocked on this instance, asks each of its
+  running actors to stop with the new reason `blocked` (as a drain: final snapshot when the
+  state moved, lease released; it also closes the reward binding like an end) and waits for
+  them until `ctx` ends. **`get()` refuses with `ErrBlocked`** when the streamer is blocked
+  on this instance *or* `users.blocked_at` is set (the auction-row query joins `users`), after
+  the access check and before the ended check, so other instances and restarts refuse too and
+  a refused request never activates an actor; an activation that finishes after `Block` is
+  dropped. `Unblock` clears the in-memory mark only: the row decides once the admin's
+  transaction cleared `blocked_at`. The live auction stays live and unchanged.
+- **Mapping.** `ErrBlocked` → 403 `blocked` (`engine.ErrorResponse`); a WebSocket subscribe
+  gets the existing `forbidden` error (no new realtime code); `Deliver` and
+  `SubmitIntegration` return `ErrBlocked` as an error, so an inbox row delivered while the
+  streamer is blocked stays pending and is retried by ingest until unblock (listening is off
+  meanwhile, so few rows reach this; D decides in PR 16 whether to drop and refund them).
+- **`ParticipantsErased(ctx, streamerID, ids)`**, for each running actor of the streamer:
+  reads the message keys the actor holds, checks them against `bid_texts` outside the actor
+  goroutine, then in one step between batches sets the erased participants' names to
+  `Anonymous`, forgets the messages that are gone, and, when anything changed, sends every
+  subscriber a fresh snapshot (`resyncSubscribers`, not the `names` op, which no client
+  handles yet). Failures are logged; actors that are not running read the erased rows when
+  they activate. The public snapshot cache is dropped here once PR 14 adds it.
+
 ---
 
 ## 12. Tests and QA

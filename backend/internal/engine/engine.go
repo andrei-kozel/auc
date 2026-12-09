@@ -169,8 +169,9 @@ type Engine struct {
 	mu          sync.Mutex
 	actors      map[string]*actor
 	loading     map[string]*activation
-	draining    bool           // guarded by mu, so no activation starts after Drain begins
-	activations sync.WaitGroup // in-flight activations; Drain waits for them
+	draining    bool            // guarded by mu, so no activation starts after Drain begins
+	blocked     map[string]bool // streamers blocked on this instance (Block), guarded by mu
+	activations sync.WaitGroup  // in-flight activations; Drain waits for them
 
 	drainFlag    atomic.Bool // lock-free copy of draining for hot paths
 	quit         chan struct{}
@@ -253,7 +254,7 @@ func New(pool *pgxpool.Pool, logger *slog.Logger, metrics *obs.Metrics, opts Opt
 	e := &Engine{
 		st: &store{pool: pool}, settings: settings.NewStore(pool), logger: logger,
 		m: newEngineMetrics(metrics), opts: opts.withDefaults(),
-		actors: map[string]*actor{}, loading: map[string]*activation{}, quit: make(chan struct{}),
+		actors: map[string]*actor{}, loading: map[string]*activation{}, blocked: map[string]bool{}, quit: make(chan struct{}),
 		rules: map[string]versionedRules{}, prep: newRollbackPrep(), readLimits: map[string]*readLimiter{},
 	}
 	e.quitCtx, e.quitCancel = context.WithCancel(context.Background())
@@ -505,6 +506,9 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 			if err != nil {
 				return nil, row, auction.Actor{}, err
 			}
+			if e.isBlocked(a.streamerID) {
+				return nil, row, who, ErrBlocked
+			}
 			if !e.leaseHealthy.Load() {
 				// The leases may have passed to another instance: no stale reads either
 				// (M1 review H5; commands are refused in the batch as before).
@@ -520,6 +524,11 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 		who, err := check(row.StreamerID)
 		if err != nil {
 			return nil, row, auction.Actor{}, err
+		}
+		// Blocked in the database (any instance) or on this one since Block: no reads, no
+		// commands, no activation (m5-design §7.5).
+		if row.Blocked || e.isBlocked(row.StreamerID) {
+			return nil, row, who, ErrBlocked
 		}
 		if row.Status == auction.StatusEnded {
 			return nil, row, who, errEnded
@@ -568,6 +577,8 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 		if l.err == nil {
 			if e.draining {
 				l.err = ErrUnavailable
+			} else if e.blocked[l.a.streamerID] {
+				l.err = ErrBlocked // Block ran while this activation loaded
 			} else {
 				e.actors[id] = l.a
 				// A grant change committed after the activation load found no actor to tell:

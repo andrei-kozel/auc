@@ -86,16 +86,17 @@ func audienceOf(who auction.Actor) audience {
 type stopReason int
 
 const (
-	stopNone   stopReason = iota
-	stopDrain             // snapshot, release, exit
-	stopIdle              // same as drain
-	stopEnded             // final snapshot and release happened in the commit
-	stopFenced            // lost the lease: exit without writing
-	stopBroken            // invariant violated or reload failed: exit without a snapshot
+	stopNone    stopReason = iota
+	stopDrain              // snapshot, release, exit
+	stopIdle               // same as drain
+	stopEnded              // final snapshot and release happened in the commit
+	stopFenced             // lost the lease: exit without writing
+	stopBroken             // invariant violated or reload failed: exit without a snapshot
+	stopBlocked            // the streamer was blocked (m5-design §7.5): as drain, and closes the reward binding
 )
 
 func (r stopReason) String() string {
-	return [...]string{"none", "drain", "idle", "ended", "fenced", "broken"}[r]
+	return [...]string{"none", "drain", "idle", "ended", "fenced", "broken", "blocked"}[r]
 }
 
 // actor owns one live auction: its state, log tail, subscribers and timer (m1-design §4.4).
@@ -587,14 +588,14 @@ func (a *actor) pruneSubs() {
 func (a *actor) exit() {
 	a.exiting.Store(true)
 	a.timer.Stop()
-	if (a.stop == stopEnded || a.stop == stopBroken) && a.open {
+	if (a.stop == stopEnded || a.stop == stopBroken || a.stop == stopBlocked) && a.open {
 		// Nobody serves the auction any more (or it ended): close the reward binding. A
 		// drained or fenced actor leaves it as is; the next owner tells it on activation.
 		a.open = false
 		a.e.notify.open(a.streamerID, a.id, false)
 	}
 	switch a.stop {
-	case stopDrain, stopIdle:
+	case stopDrain, stopIdle, stopBlocked:
 		if !a.dirty && a.state.Seq > a.lastSnapshotSeq.Load() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			if err := a.e.st.writeSnapshot(ctx, a.id, a.e.opts.InstanceID, a.epoch, a.state); err != nil {

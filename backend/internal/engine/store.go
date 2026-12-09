@@ -25,6 +25,7 @@ type auctionRow struct {
 	ID, StreamerID string
 	Status         auction.Status
 	FinalSeq       int64
+	Blocked        bool // the streamer is blocked (users.blocked_at, m5-design §7.5)
 }
 
 // storedEvent is an event with the columns that are not part of the domain event.
@@ -42,8 +43,9 @@ func (s *store) auction(ctx context.Context, id string) (auctionRow, error) {
 		r        auctionRow
 		finalSeq *int64
 	)
-	err := s.pool.QueryRow(ctx, `SELECT id::text, streamer_id::text, status, final_seq FROM auctions WHERE id = $1`, id).
-		Scan(&r.ID, &r.StreamerID, &r.Status, &finalSeq)
+	err := s.pool.QueryRow(ctx, `SELECT a.id::text, a.streamer_id::text, a.status, a.final_seq, u.blocked_at IS NOT NULL
+		FROM auctions a JOIN users u ON u.id = a.streamer_id WHERE a.id = $1`, id).
+		Scan(&r.ID, &r.StreamerID, &r.Status, &finalSeq, &r.Blocked)
 	if db.IsNoRows(err) {
 		return auctionRow{}, ErrNotFound
 	}
