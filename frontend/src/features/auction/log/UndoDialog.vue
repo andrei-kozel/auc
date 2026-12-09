@@ -118,7 +118,7 @@ function onOpen(value: boolean) {
           <AButton variant="ghost" :disabled="busy" @click="onOpen(false)">
             {{ t('log.undo.cancel') }}
           </AButton>
-          <AButton :loading="busy" data-test="undo-confirm" @click="emit('confirm')">
+          <AButton :loading="busy" :disabled="loading" data-test="undo-confirm" @click="emit('confirm')">
             {{ t('log.undo.confirm', { n: fmt.num(total) }, total) }}
           </AButton>
         </div>

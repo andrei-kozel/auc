@@ -16,8 +16,9 @@ import {
   type LogEntry,
   type LogLot,
 } from '@/shared/api/generated/dto'
+import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useCommand } from '../useCommand'
-import { fetchEntries } from './api'
+import { fetchCommandGroup, fetchEntries } from './api'
 import { unionSeqs } from './undo'
 
 /** What the dialog shows. */
@@ -42,10 +43,12 @@ export const suggestRollbackFrom = 3
 export function useLogUndo(auctionId: Ref<string | undefined>, known: () => readonly LogEntry[]) {
   const { t } = useI18n()
   const toast = useToast()
-  const { run, busy } = useCommand()
+  const { run, busy: commandBusy } = useCommand()
 
   const open = ref(false)
   const ask = shallowRef<UndoAsk | null>(null)
+  const resolving = ref(false)
+  const busy = computed(() => commandBusy.value || resolving.value)
   /** Entries fetched for dependents the loaded list does not hold, and their names. */
   const fetched = shallowRef<Map<number, LogEntry>>(new Map())
   const people = shallowRef<Record<string, string>>({})
@@ -133,10 +136,42 @@ export function useLogUndo(auctionId: Ref<string | undefined>, known: () => read
     void send(action, action)
   }
 
+  /**
+   * "Undo" on a group that may be incomplete (filtered log or split across a page boundary):
+   * loads the complete `cmdSeq` group from the unfiltered log before computing targets and
+   * checking permissions.
+   */
+  async function startGroup(
+    cmdSeq: number,
+    maxSeq: number,
+    select: (entries: LogEntry[]) => number[],
+  ) {
+    const id = auctionId.value
+    if (!id || busy.value) return
+    resolving.value = true
+    let targets: number[]
+    try {
+      const full = await fetchCommandGroup(id, cmdSeq, maxSeq)
+      if (auctionId.value !== id) return
+      targets = select(full)
+    } catch (error) {
+      toast.show({
+        message: `${t('log.failed')} ${apiErrorMessage(error, t)}`,
+        tone: 'danger',
+      })
+      return
+    } finally {
+      resolving.value = false
+    }
+    if (targets.length === 0) return
+    ask.value = null
+    void send(targets, targets)
+  }
+
   /** Confirms the dialog: the action and every dependent shown. */
   function confirm() {
     const a = ask.value
-    if (a?.kind !== 'dependents' || busy.value) return
+    if (a?.kind !== 'dependents' || busy.value || loadingEntries.value) return
     void send(a.action, unionSeqs(a.action, a.dependents))
   }
 
@@ -156,6 +191,7 @@ export function useLogUndo(auctionId: Ref<string | undefined>, known: () => read
     lots,
     loadingEntries,
     start,
+    startGroup,
     confirm,
     close,
   }

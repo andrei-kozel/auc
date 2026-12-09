@@ -57,3 +57,28 @@ export async function fetchEntries(auctionId: string, seqs: number[]): Promise<F
   }
   return out
 }
+
+/**
+ * Finds every entry of command `cmdSeq` in the unfiltered log (M4-05: a category/actor filter
+ * or page boundary can split a multi-event command such as `lot.add` with amount or
+ * `queue.createLot`). Every command's events are consecutive starting at `cmdSeq`.
+ */
+export async function fetchCommandGroup(
+  auctionId: string,
+  cmdSeq: number,
+  maxSeq: number,
+): Promise<LogEntry[]> {
+  const found = new Map<number, LogEntry>()
+  // Start above maxSeq so later siblings hidden by a filter are included too.
+  let before: number | undefined = Math.max(maxSeq, cmdSeq) + 25
+  for (let i = 0; i < maxSearchPages && before !== undefined; i++) {
+    const page = await fetchLog(auctionId, { before, limit: 50 })
+    for (const it of page.items) {
+      if (it.cmdSeq === cmdSeq) found.set(it.seq, it)
+    }
+    const last = page.items[page.items.length - 1]?.seq
+    if (last === undefined || last <= cmdSeq) break
+    before = page.nextBefore
+  }
+  return [...found.values()]
+}

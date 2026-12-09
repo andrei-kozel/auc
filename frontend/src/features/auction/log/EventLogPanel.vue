@@ -88,11 +88,21 @@ function undoableSeqs(entries: LogEntry[]): number[] {
   return allowed ? targets : []
 }
 
-const groups = computed(() =>
-  groupEntries(log.items.value).map((g) => {
+const filtered = computed(() => log.actor.value !== '' || log.categories.value.length > 0)
+
+const groups = computed(() => {
+  const raw = groupEntries(log.items.value)
+  return raw.map((g, index) => {
     const first = g.entries[g.entries.length - 1]! // the command's first event (oldest)
+    const maxSeq = g.entries[0]!.seq // entries are newest first
+    const incomplete =
+      filtered.value ||
+      (Boolean(log.nextBefore.value) &&
+        (index === raw.length - 1 || !g.entries.some((e) => e.seq === g.cmdSeq)))
     return {
       key: g.cmdSeq,
+      maxSeq,
+      incomplete,
       undo: undoableSeqs(g.entries),
       actor: actorName(first.actor, ctx.value),
       at: first.at,
@@ -102,8 +112,16 @@ const groups = computed(() =>
         .reverse()
         .map((e) => ({ entry: e, lines: describeEntry(e, ctx.value) })),
     }
-  }),
-)
+  })
+})
+
+function onUndo(group: { key: number; maxSeq: number; incomplete: boolean; undo: number[] }) {
+  if (group.incomplete) {
+    void undo.startGroup(group.key, group.maxSeq, undoableSeqs)
+    return
+  }
+  undo.start(group.undo)
+}
 
 /** The log's context with the names of dependents fetched for the undo dialog. */
 const undoCtx = computed<DescribeContext>(() => ({
@@ -111,8 +129,6 @@ const undoCtx = computed<DescribeContext>(() => ({
   people: { ...undo.people.value, ...ctx.value.people },
   lots: { ...undo.lots.value, ...ctx.value.lots },
 }))
-
-const filtered = computed(() => log.actor.value !== '' || log.categories.value.length > 0)
 
 // Open, or a filter changed: start from the newest page.
 watch(
@@ -208,7 +224,7 @@ onBeforeUnmount(() => {
               :aria-label="t('log.undo.actionLabel', { seq: g.seq })"
               :disabled="undo.busy.value"
               :data-test="`log-undo-${g.key}`"
-              @click="undo.start(g.undo)"
+              @click="onUndo(g)"
             >
               {{ t('log.undo.action') }}
             </AButton>

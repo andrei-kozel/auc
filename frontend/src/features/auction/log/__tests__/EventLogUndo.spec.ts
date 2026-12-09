@@ -207,6 +207,43 @@ describe('undo from the event log (M4-05)', () => {
     expect(page().find('[data-test="log-undo-16"]').exists()).toBe(true)
     expect(page().find('[data-test="log-undo-15"]').exists()).toBe(false)
   })
+
+  it('resolves the full command group before undoing from a filtered log', async () => {
+    // Adding a lot with an initial bid emitted LotAdded #10, BidPlaced #11, and auto-extend #12.
+    // Under the Bids filter only #11 is shown; Undo must fetch the full group and send [10, 11].
+    const fullGroup = [
+      extend(12, 10),
+      entry(11, { cmdSeq: 10, type: 'BidPlaced', category: 'bids' }),
+      entry(10, { cmdSeq: 10, type: 'LotAdded', category: 'lots' }),
+    ]
+    const { api } = await openLog({
+      [`GET ${base}`]: () => json(200, logPage(fullGroup)),
+      [`GET ${base}?categories=bids`]: () => json(200, logPage([fullGroup[1]!])),
+      [`GET ${base}?before=36&limit=50`]: () => json(200, logPage(fullGroup)),
+      [commandsUrl]: answering(),
+    })
+    await page().get('[data-test="log-category-bids"]').trigger('click')
+    await flushPromises()
+
+    await page().get('[data-test="log-undo-10"]').trigger('click')
+    await flushPromises()
+    expect(undoCommands(api.requests)).toEqual([[10, 11]])
+    expect(lastOf(useToast().toasts)?.message).toBe('Undone.')
+  })
+
+  it('resolves a command group split across a page boundary before undoing', async () => {
+    const bidEvent = entry(51, { cmdSeq: 50, type: 'BidMoved', category: 'bids' })
+    const lotEvent = entry(50, { cmdSeq: 50, type: 'LotAdded', category: 'lots' })
+    const { api } = await openLog({
+      [`GET ${base}`]: () => json(200, logPage([entry(55), bidEvent], 51)),
+      [`GET ${base}?before=76&limit=50`]: () => json(200, logPage([entry(55), bidEvent, lotEvent])),
+      [commandsUrl]: answering(),
+    })
+    await page().get('[data-test="log-undo-50"]').trigger('click')
+    await flushPromises()
+    expect(undoCommands(api.requests)).toEqual([[50, 51]])
+    expect(lastOf(useToast().toasts)?.message).toBe('Undone.')
+  })
 })
 
 describe('undo helpers', () => {
