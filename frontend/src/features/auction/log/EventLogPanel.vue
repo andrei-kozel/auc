@@ -66,6 +66,7 @@ const ctx = computed<DescribeContext>(() => ({
   people: log.people.value,
   lots: log.lots.value,
   amountsHidden: caps.hideBidAmounts(settings.effectiveHideAmounts),
+  displayHidden: settings.effectiveHideAmounts,
 }))
 
 const groups = computed(() =>
@@ -115,7 +116,7 @@ watch(sentinel, (el) => {
   observer = undefined
   if (!el || typeof IntersectionObserver === 'undefined') return
   observer = new IntersectionObserver((entries) => {
-    if (entries.some((e) => e.isIntersecting)) void log.loadMore()
+    if (!log.failed.value && entries.some((e) => e.isIntersecting)) void log.loadMore()
   })
   observer.observe(el)
 })

@@ -187,6 +187,29 @@ func TestLogForbiddenForStrangers(t *testing.T) {
 	}
 }
 
+// A filtered log page (e.g. bids only) still resolves labels of deleted lots whose
+// LotAdded/LotDeleted events are outside the page.
+func TestLogResolvesDeletedLotLabelsWhenFiltered(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("inst-1")
+	id := h.create(e, "deleted lot labels", "games")
+	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "Temp Lot", Amount: 50}))
+	lotID := lotByName(h.state(e, id), "Temp Lot").ID
+	h.submit(e, id, cmdReq(auction.CmdLotDelete, auction.DeleteLot{LotID: lotID}))
+
+	log, err := e.Log(context.Background(), h.user, id, LogQuery{Categories: []string{"bids"}})
+	if err != nil {
+		t.Fatalf("log: %v", err)
+	}
+	if len(log.Items) != 1 || log.Items[0].Type != string(auction.EventBidPlaced) {
+		t.Fatalf("items = %+v, want 1 BidPlaced", log.Items)
+	}
+	got, ok := log.Lots[lotID]
+	if !ok || got.Name != "Temp Lot" || got.Number != 1 {
+		t.Fatalf("deleted lot label = %+v (ok=%v), want #1 Temp Lot", got, ok)
+	}
+}
+
 // Events written before cmd_seq group by submitter and clientCmdId on the page.
 func TestLogLegacyCmdSeq(t *testing.T) {
 	rows := []logRow{

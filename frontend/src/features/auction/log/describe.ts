@@ -17,13 +17,15 @@ export interface DescribeContext {
   /** With `plural`, the message's plural form for that count. */
   t: (key: string, values?: Record<string, unknown>, plural?: number) => string
   num: (n: number) => string
-  /** A percentage without its sign (formatPercent). */
-  pct: (fraction: number) => string
+  /** A percentage (0..100) without its sign (formatPercent). */
+  pct: (percent: number) => string
   /** User ids and participant ids → names. */
   people: Record<string, string>
   lots: Record<string, LogLot>
   /** Per-bid amounts hidden (Hide amounts, or no View amounts). */
   amountsHidden: boolean
+  /** Streamer's Hide amounts display toggle (also hides locked winning chances). */
+  displayHidden?: boolean
 }
 
 /** Who did it: a person's name, "Twitch" for the integration, "System" otherwise. */
@@ -108,10 +110,12 @@ export function describeEntry(entry: LogEntry, ctx: DescribeContext): string[] {
         lines.push(
           c.to === null || c.to === undefined
             ? t('log.unlocked', { lot: lotLabel(c.id, ctx) })
-            : t('log.locked', {
-                lot: lotLabel(c.id, ctx),
-                pct: ctx.pct((c.to as number) / 10_000),
-              }),
+            : ctx.displayHidden
+              ? t('log.lockedHidden', { lot: lotLabel(c.id, ctx) })
+              : t('log.locked', {
+                  lot: lotLabel(c.id, ctx),
+                  pct: ctx.pct((c.to as number) / 100),
+                }),
         )
         break
       case 'lot.merged':

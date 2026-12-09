@@ -182,6 +182,38 @@ func CommandTargets(events []Event) []int64 {
 	return out
 }
 
+// LotLabelEventTypes are the event types from which LotsIn can resolve a lot's number and name.
+var LotLabelEventTypes = []string{
+	string(EventLotAdded),
+	string(EventLotDeleted),
+	string(EventLotRestored),
+	string(EventLotsMerged),
+	string(EventMergeReverted),
+	string(EventLotsReplaced),
+}
+
+// LotIDsIn returns the lot ids referenced by e (for resolving historical lot labels when a
+// filtered log page excludes the event that created or deleted a lot).
+func LotIDsIn(e Event) []string {
+	var out []string
+	for _, ref := range e.Touches() {
+		if ref.Kind == "lot" && ref.ID != "" {
+			out = append(out, ref.ID)
+		}
+	}
+	switch p := e.Payload.(type) {
+	case WheelSpun:
+		if i := p.Spin.WinnerIndex; i >= 0 && i < len(p.Spin.Slots) && p.Spin.Slots[i].Key != "" {
+			out = append(out, p.Spin.Slots[i].Key)
+		}
+	case AuctionEnded:
+		if p.Winner.LotID != "" {
+			out = append(out, p.Winner.LotID)
+		}
+	}
+	return out
+}
+
 // LotsIn returns the lots an event carries in full (added, deleted, restored, merged or
 // replaced lots), for the log's lot names when a lot is no longer in the state.
 func LotsIn(e Event) []Lot {

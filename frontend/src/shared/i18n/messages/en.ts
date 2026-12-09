@@ -1393,6 +1393,7 @@ const en = {
     pinned: 'Pinned {lot}',
     unpinned: 'Unpinned {lot}',
     locked: 'Locked {lot} at {pct}%',
+    lockedHidden: 'Locked {lot}',
     unlocked: 'Unlocked {lot}',
     merged: 'Merged {n} lot into {lot} | Merged {n} lots into {lot}',
     unmerged: 'Took {n} lot back out of {lot} | Took {n} lots back out of {lot}',

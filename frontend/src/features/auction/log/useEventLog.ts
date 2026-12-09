@@ -18,6 +18,9 @@ export function useEventLog(auctionId: Ref<string | undefined>) {
   const actor = ref('')
   const categories = ref<string[]>([])
   let gen = 0
+  let refreshing = false
+  let pendingRefresh = false
+  let refreshToken = 0
 
   function query(extra: LogQuery = {}): LogQuery {
     return { actor: actor.value || undefined, categories: categories.value, ...extra }
@@ -28,10 +31,18 @@ export function useEventLog(auctionId: Ref<string | undefined>) {
     lots.value = { ...lots.value, ...page.lots }
   }
 
+  function flushPendingRefresh() {
+    if (!pendingRefresh || loading.value || refreshing) return
+    pendingRefresh = false
+    void refreshNewest()
+  }
+
   /** Loads the newest page, replacing everything (open, filter change, retry). */
   async function reload() {
     const id = auctionId.value
     const mine = ++gen
+    pendingRefresh = false
+    refreshing = false
     if (!id) return
     loading.value = true
     failed.value = null
@@ -45,7 +56,10 @@ export function useEventLog(auctionId: Ref<string | undefined>) {
     } catch (error) {
       if (mine === gen) failed.value = error
     } finally {
-      if (mine === gen) loading.value = false
+      if (mine === gen) {
+        loading.value = false
+        flushPendingRefresh()
+      }
     }
   }
 
@@ -55,6 +69,13 @@ export function useEventLog(auctionId: Ref<string | undefined>) {
     const before = nextBefore.value
     if (!id || !before || loading.value) return
     const mine = gen
+    if (refreshing) {
+      // Discard any overlapping refresh so it cannot overwrite the updated pagination cursor;
+      // run a fresh refresh once this older page settles.
+      refreshToken++
+      refreshing = false
+      pendingRefresh = true
+    }
     loading.value = true
     failed.value = null
     try {
@@ -67,7 +88,10 @@ export function useEventLog(auctionId: Ref<string | undefined>) {
     } catch (error) {
       if (mine === gen) failed.value = error
     } finally {
-      if (mine === gen) loading.value = false
+      if (mine === gen) {
+        loading.value = false
+        flushPendingRefresh()
+      }
     }
   }
 
@@ -78,11 +102,17 @@ export function useEventLog(auctionId: Ref<string | undefined>) {
    */
   async function refreshNewest() {
     const id = auctionId.value
-    if (!id || loading.value) return
+    if (!id) return
+    if (loading.value || refreshing) {
+      pendingRefresh = true
+      return
+    }
     const mine = gen
+    const token = ++refreshToken
+    refreshing = true
     try {
       const page = await fetchLog(id, query())
-      if (mine !== gen || page.items.length === 0) return
+      if (mine !== gen || token !== refreshToken || page.items.length === 0) return
       absorb(page)
       const oldest = page.items[page.items.length - 1]!.seq
       const newestKnown = items.value[0]?.seq ?? 0
@@ -96,6 +126,11 @@ export function useEventLog(auctionId: Ref<string | undefined>) {
       items.value = [...page.items, ...items.value.filter((it) => it.seq < oldest)]
     } catch {
       // A missed refresh is caught up by the next one, or by reopening the log.
+    } finally {
+      if (mine === gen && token === refreshToken) {
+        refreshing = false
+        flushPendingRefresh()
+      }
     }
   }
 

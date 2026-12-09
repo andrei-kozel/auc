@@ -1408,6 +1408,7 @@ const ru: MessageSchema = {
     pinned: 'Закрепил(а) {lot}',
     unpinned: 'Открепил(а) {lot}',
     locked: 'Зафиксировал(а) {lot} на {pct}%',
+    lockedHidden: 'Зафиксировал(а) {lot}',
     unlocked: 'Снял(а) фиксацию с {lot}',
     merged:
       'Объединил(а) {n} лот в {lot} | Объединил(а) {n} лота в {lot} | Объединил(а) {n} лотов в {lot}',

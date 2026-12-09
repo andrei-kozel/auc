@@ -9,10 +9,11 @@ function ctx(overrides: Partial<DescribeContext> = {}): DescribeContext {
     t: (key, values, plural) =>
       plural === undefined ? t(key, values ?? {}) : t(key, values ?? {}, plural),
     num: (n) => String(n),
-    pct: (f) => (f * 100).toFixed(2),
+    pct: (p) => p.toFixed(2),
     people: { 'u-1': 'Alice', 'p-1': 'viewer_one' },
     lots: { 'lot-1': { number: 1, name: 'Hades' } },
     amountsHidden: false,
+    displayHidden: false,
     ...overrides,
   }
 }
@@ -52,6 +53,16 @@ describe('event log text (M4-04)', () => {
     ])
     const masked = entry([queued.changes[0]!])
     expect(describeEntry(masked, ctx())).toEqual(['viewer_one: bid → the queue'])
+  })
+
+  it('hides locked percentages only when Hide amounts is on, not for masked moderators', () => {
+    const locked = entry([{ entity: 'lot', id: 'lot-1', field: 'lock', from: null, to: 2550 }])
+    expect(describeEntry(locked, ctx({ amountsHidden: true, displayHidden: false }))).toEqual([
+      'Locked lot #1 Hades at 25.50%',
+    ])
+    expect(describeEntry(locked, ctx({ amountsHidden: true, displayHidden: true }))).toEqual([
+      'Locked lot #1 Hades',
+    ])
   })
 
   it('describes lots, moves, the timer and undo', () => {

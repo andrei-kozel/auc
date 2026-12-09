@@ -107,11 +107,13 @@ func (e *Engine) Log(ctx context.Context, userID, auctionID string, q LogQuery) 
 		return dto.EventLog{}, err
 	}
 	var (
-		aud  audience
-		lots map[string]dto.LogLot
+		aud     audience
+		lots    map[string]dto.LogLot
+		upToSeq int64
 	)
 	err = e.withState(ctx, userID, auctionID, canRead, func(s *auction.Auction, _ *view, r reader) {
 		aud = audienceOf(r.who)
+		upToSeq = s.Seq
 		lots = make(map[string]dto.LogLot, len(s.Lots))
 		for _, l := range s.Lots {
 			lots[l.ID] = dto.LogLot{Number: l.Number, Name: l.Name}
@@ -124,6 +126,11 @@ func (e *Engine) Log(ctx context.Context, userID, auctionID string, q LogQuery) 
 	if empty {
 		return out, nil
 	}
+	// Bound the log page and undo lookups to the sequence visible at authorization so events
+	// committed after a concurrent grant downgrade or auction end cannot leak into this read.
+	if upToSeq < 1<<63-1 && f.before > upToSeq+1 {
+		f.before = upToSeq + 1
+	}
 	rows, err := e.st.logPage(ctx, auctionID, f)
 	if err != nil {
 		return dto.EventLog{}, err
@@ -135,12 +142,13 @@ func (e *Engine) Log(ctx context.Context, userID, auctionID string, q LogQuery) 
 	if len(rows) == 0 {
 		return out, nil
 	}
-	undone, err := e.st.undoneSince(ctx, auctionID, rows[len(rows)-1].event.Seq)
+	undone, err := e.st.undoneSince(ctx, auctionID, rows[len(rows)-1].event.Seq, upToSeq)
 	if err != nil {
 		return dto.EventLog{}, err
 	}
 	events := make([]auction.Event, len(rows))
 	userIDs := map[string]bool{}
+	refLotIDs := map[string]bool{}
 	for i, r := range rows {
 		ev := r.event
 		events[i] = ev
@@ -162,6 +170,22 @@ func (e *Engine) Log(ctx context.Context, userID, auctionID string, q LogQuery) 
 			if _, ok := out.Lots[l.ID]; !ok {
 				out.Lots[l.ID] = dto.LogLot{Number: l.Number, Name: l.Name}
 			}
+		}
+		for _, id := range auction.LotIDsIn(ev) {
+			refLotIDs[id] = true
+		}
+	}
+	// Resolve historical lot labels for deleted/merged lots referenced on a filtered page
+	// (e.g., bids category excluding LotAdded/LotDeleted). Current-state labels stay intact.
+	missingLots := map[string]bool{}
+	for id := range refLotIDs {
+		if _, ok := out.Lots[id]; !ok {
+			missingLots[id] = true
+		}
+	}
+	if len(missingLots) > 0 {
+		if err := e.st.lotLabels(ctx, auctionID, upToSeq, missingLots, out.Lots); err != nil {
+			return dto.EventLog{}, err
 		}
 	}
 	ids := make([]string, 0, len(userIDs))
@@ -244,12 +268,14 @@ func (s *store) logPage(ctx context.Context, auctionID string, f logFilter) ([]l
 	return out, nil
 }
 
-// undoneSince maps each event with seq ≥ from that an undo marked to the seq of that
-// UndoApplied. An undo always comes after its targets, so only undos after from matter.
-func (s *store) undoneSince(ctx context.Context, auctionID string, from int64) (map[int64]int64, error) {
+// undoneSince maps each event with from ≤ seq ≤ upTo that an undo marked to the seq of
+// that UndoApplied. An undo always comes after its targets, so only undos in (from, upTo]
+// matter.
+func (s *store) undoneSince(ctx context.Context, auctionID string, from, upTo int64) (map[int64]int64, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT data FROM auction_events
-		 WHERE auction_id = $1 AND seq > $2 AND type = $3`, auctionID, from, string(auction.EventUndoApplied))
+		 WHERE auction_id = $1 AND seq > $2 AND seq <= $3 AND type = $4`,
+		auctionID, from, upTo, string(auction.EventUndoApplied))
 	if err != nil {
 		return nil, fmt.Errorf("engine: load undos: %w", err)
 	}
@@ -273,6 +299,42 @@ func (s *store) undoneSince(ctx context.Context, auctionID string, from int64) (
 		return nil, fmt.Errorf("engine: load undos: %w", err)
 	}
 	return out, nil
+}
+
+// lotLabels resolves missing lot IDs from lot-carrying events up to upTo (newest first),
+// stopping as soon as every missing ID is found. Existing entries in out are preserved.
+func (s *store) lotLabels(ctx context.Context, auctionID string, upTo int64, missing map[string]bool, out map[string]dto.LogLot) error {
+	rows, err := s.pool.Query(ctx, `
+		SELECT data FROM auction_events
+		 WHERE auction_id = $1 AND seq <= $2 AND type = ANY($3::text[])
+		 ORDER BY seq DESC`, auctionID, upTo, auction.LotLabelEventTypes)
+	if err != nil {
+		return fmt.Errorf("engine: load lot labels: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return fmt.Errorf("engine: load lot labels: %w", err)
+		}
+		var ev auction.Event
+		if err := json.Unmarshal(raw, &ev); err != nil {
+			return fmt.Errorf("engine: load lot labels: decode event: %w", err)
+		}
+		for _, l := range auction.LotsIn(ev) {
+			if missing[l.ID] {
+				out[l.ID] = dto.LogLot{Number: l.Number, Name: l.Name}
+				delete(missing, l.ID)
+			}
+		}
+		if len(missing) == 0 {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("engine: load lot labels: %w", err)
+	}
+	return nil
 }
 
 // userNames adds each user's latest login display name to out. A deleted user has none and
