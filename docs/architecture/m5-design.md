@@ -1155,6 +1155,36 @@ ticking locally across 304 responses without re-anchoring on 304 `Age`); back-of
   Hide/Show again per nickname. The privileged `Bid` has no staff flag, so staff
   (`user:` participants) are listed too; hiding them is harmless.
 
+**As built (M5 PR 12: dashboard UI, step 12).** Built against fixtures typed from
+`dto/dashboard.go`:
+
+- **Period.** Chips "Last 30 days", "Last 90 days" (default), "This year" and "Custom" (two dates,
+  applied with Show). The design's "All time" is left out because the server caps a range at 366
+  days. Chips are used instead of a segmented control because four periods do not fit 360 px.
+  The page works in whole local days: `from` is local midnight of the first day, `to` is local
+  midnight after the last (exclusive), `tz` is the browser's zone. A custom range is checked in
+  the form (both dates, order, at most 366 days counting both ends), so a refused range is never
+  sent.
+- **Type filter** offers the built-in types only. `TypeCount` and `WinnerRow` carry no
+  `typeLabel`, so a custom type would show its raw id: the chart counts custom types under
+  "Other" and a winner row shows no type chip for them.
+- **Loading.** The summary and the three lists load in parallel, each with its own Retry. A
+  `plan_required`, `forbidden` or `not_found` answer to the summary replaces the whole page
+  with an explanation. The plan message has no upgrade link until billing exists (M9).
+  Week/month is a switch on the chart (default week) and reloads the summary only.
+- **Not built from the design:** "vs previous period" deltas on the totals, which would need a
+  second summary request that §5 does not define.
+- **Amounts** are shown even when the streamer's Hide amounts is on. That setting governs the
+  board on stream; masking would leave the dashboard empty.
+- **Sorts** for viewers and lots are selects. The viewers table scrolls sideways on a phone.
+- **Moderators.** `/mod/:handle/dashboard` uses the moderator frame. `ModTabs` (Board ·
+  Dashboard) shows on both pages, but on `/mod/:handle` only when the grant has View amounts.
+  No viewer search, no profile links (the rows carry no `participantId`) and no History links.
+- **Viewer profile.** Each bid links its auction to `/history/:id`, marks auctions hidden from
+  the public page, and shows an erased-on-request banner when `erased`. Older bids load with the
+  cursor.
+- **Navigation.** "Dashboard" joins the rail after History (icon `chart`).
+
 ### 9.4 Admin SPA (D)
 
 `frontend/admin.html` + `frontend/src/admin/main.ts`, own router (`/`, `/users`, `/users/:id`,

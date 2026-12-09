@@ -1,0 +1,123 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { AButton, AChip, AInput } from '@/shared/ui'
+import { BuiltinAuctionTypes } from '@/shared/api/contract'
+import { presetDays, rangeProblem, type DayRange, type RangePreset } from '../range'
+
+/**
+ * Period (presets or two dates) and auction type of the dashboard. A preset or a type applies
+ * at once; custom dates apply with Show, after the same checks the server makes (≤ 366 days).
+ */
+const range = defineModel<DayRange>('range', { required: true })
+const type = defineModel<string>('type', { required: true })
+const preset = defineModel<RangePreset>('preset', { required: true })
+
+const { t } = useI18n()
+const from = ref(range.value.from)
+const to = ref(range.value.to)
+const tried = ref(false)
+
+const presets = computed(() =>
+  (['30d', '90d', 'year', 'custom'] as const).map((value) => ({
+    value,
+    label: t(`dashboard.filters.presets.${value}`),
+  })),
+)
+
+watch(preset, (next) => {
+  tried.value = false
+  if (next === 'custom') {
+    from.value = range.value.from
+    to.value = range.value.to
+  } else {
+    range.value = presetDays(next)
+  }
+})
+
+const problem = computed(() => rangeProblem({ from: from.value, to: to.value }))
+const problemText = computed(() =>
+  tried.value && problem.value ? t(`dashboard.filters.${problem.value}`) : undefined,
+)
+
+function apply() {
+  tried.value = true
+  if (problem.value) return
+  range.value = { from: from.value, to: to.value }
+}
+</script>
+
+<template>
+  <section class="filters" :aria-label="t('dashboard.filters.label')">
+    <!-- Chips rather than a segmented control: four periods do not fit 360 px in one row. -->
+    <div
+      class="filters__chips"
+      role="group"
+      :aria-label="t('dashboard.filters.period')"
+      data-test="dashboard-preset"
+    >
+      <AChip
+        v-for="option in presets"
+        :key="option.value"
+        :pressed="preset === option.value"
+        @toggle="preset = option.value"
+        >{{ option.label }}</AChip
+      >
+    </div>
+    <form v-if="preset === 'custom'" class="filters__dates" novalidate @submit.prevent="apply">
+      <div class="filters__date" data-test="dashboard-from">
+        <AInput v-model="from" type="date" :label="t('dashboard.filters.from')" />
+      </div>
+      <div class="filters__date" data-test="dashboard-to">
+        <AInput v-model="to" type="date" :label="t('dashboard.filters.to')" :error="problemText" />
+      </div>
+      <AButton type="submit" variant="secondary" data-test="dashboard-apply">
+        {{ t('dashboard.filters.apply') }}
+      </AButton>
+    </form>
+    <div class="filters__chips" role="group" :aria-label="t('dashboard.filters.types')">
+      <AChip :pressed="type === ''" data-test="dashboard-type-all" @toggle="type = ''">{{
+        t('dashboard.filters.allTypes')
+      }}</AChip>
+      <AChip
+        v-for="value in BuiltinAuctionTypes"
+        :key="value"
+        :type="value"
+        :pressed="type === value"
+        :data-test="`dashboard-type-${value}`"
+        @toggle="type = type === value ? '' : value"
+        >{{ t(`auctionTypes.${value}`) }}</AChip
+      >
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.filters__dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.filters__date {
+  flex: 1 1 150px;
+  max-width: 220px;
+}
+
+.filters__dates > :last-child {
+  margin-top: calc(var(--font-size-md) * 1.5 + var(--space-1));
+}
+
+.filters__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+</style>

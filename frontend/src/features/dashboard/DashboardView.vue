@@ -1,0 +1,234 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ABanner, AButton, AEmptyState, ASkeleton } from '@/shared/ui'
+import { isApiError } from '@/shared/api/http'
+import { CodeForbidden, CodeNotFound, CodePlanRequired } from '@/shared/api/generated/dto'
+import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
+import AppShell from '@/features/shell/AppShell.vue'
+import ModerationFrame from '@/features/moderation/components/ModerationFrame.vue'
+import ModTabs from '@/features/moderation/components/ModTabs.vue'
+import { useModerationStore } from '@/features/moderation/store'
+import { useAuthStore } from '@/features/auth/store'
+import { dashboardApi } from './api'
+import { presetDays, toFilter, type Bucket, type DayRange, type RangePreset } from './range'
+import { useRequest } from './useRequest'
+import DashboardFilters from './components/DashboardFilters.vue'
+import KpiCards from './components/KpiCards.vue'
+import AuctionsChart from './components/AuctionsChart.vue'
+import ActivityPanel from './components/ActivityPanel.vue'
+import ViewersWidget from './components/ViewersWidget.vue'
+import LotsWidget from './components/LotsWidget.vue'
+import WinnersWidget from './components/WinnersWidget.vue'
+import ViewerSearch from './components/ViewerSearch.vue'
+
+/**
+ * `/dashboard` (M5-05): the streamer's figures over ended auctions (m5-design §5). With
+ * `handle` it is `/mod/:handle/dashboard`: the same figures of a streamer the user moderates
+ * with View amounts (`?streamer=`), without viewer profiles, search or links to History.
+ */
+const props = defineProps<{ handle?: string }>()
+
+const { t } = useI18n()
+const auth = useAuthStore()
+const moderation = useModerationStore()
+
+const moderator = computed(() => props.handle !== undefined)
+const handleKey = computed(() => props.handle?.toLowerCase())
+const streamerName = computed(() => {
+  if (!handleKey.value) return auth.me?.user.displayName ?? ''
+  return moderation.byHandle(handleKey.value)?.streamerName ?? `@${handleKey.value}`
+})
+
+const preset = ref<RangePreset>('90d')
+const range = ref<DayRange>(presetDays('90d'))
+const type = ref('')
+const bucket = ref<Bucket>('week')
+const filter = computed(() => toFilter(range.value, type.value, handleKey.value))
+
+const summary = useRequest(
+  (signal) => dashboardApi.summary(filter.value, bucket.value, signal),
+  () => [filter.value, bucket.value],
+)
+
+/** Failures that end the page (no widget can load either). */
+const gate = computed(() => {
+  const error = summary.error.value
+  if (isApiError(error, CodePlanRequired)) return 'plan'
+  if (isApiError(error, CodeForbidden)) return 'forbidden'
+  if (isApiError(error, CodeNotFound)) return 'notFound'
+  return undefined
+})
+
+onMounted(() => {
+  if (moderator.value) void moderation.ensureLoaded().catch(() => {})
+})
+</script>
+
+<template>
+  <component :is="moderator ? ModerationFrame : AppShell">
+    <div class="dash">
+      <ModTabs v-if="handleKey" :handle="handleKey" current="dashboard" />
+      <header class="dash__head">
+        <div class="dash__intro">
+          <h1 class="dash__title">
+            {{ moderator ? t('dashboard.title') : t('dashboard.greeting', { name: streamerName }) }}
+          </h1>
+          <p class="dash__lead">
+            {{
+              moderator ? t('dashboard.leadModerator', { name: streamerName }) : t('dashboard.lead')
+            }}
+          </p>
+        </div>
+        <ViewerSearch v-if="!moderator && !gate" class="dash__search" />
+      </header>
+
+      <AEmptyState
+        v-if="gate === 'plan'"
+        icon="lock"
+        tone="accent"
+        :title="t('dashboard.plan.title')"
+        :description="
+          moderator
+            ? t('dashboard.plan.bodyModerator', { name: streamerName })
+            : t('dashboard.plan.body')
+        "
+        :heading-level="2"
+        data-test="dashboard-plan"
+      />
+      <AEmptyState
+        v-else-if="gate === 'forbidden'"
+        icon="shield"
+        :title="t('dashboard.forbidden.title')"
+        :description="t('dashboard.forbidden.body', { name: streamerName })"
+        :heading-level="2"
+        data-test="dashboard-forbidden"
+      />
+      <AEmptyState
+        v-else-if="gate === 'notFound'"
+        icon="search"
+        :title="t('dashboard.notFound.title')"
+        :description="t('dashboard.notFound.body')"
+        :heading-level="2"
+        data-test="dashboard-not-found"
+      />
+      <template v-else>
+        <DashboardFilters v-model:range="range" v-model:type="type" v-model:preset="preset" />
+        <p class="dash__help">{{ t('dashboard.help') }}</p>
+
+        <ABanner v-if="summary.error.value" tone="danger" data-test="dashboard-error">
+          {{ t('dashboard.loadFailed') }} {{ apiErrorMessage(summary.error.value, t) }}
+          <template #actions>
+            <AButton variant="secondary" size="sm" @click="summary.reload">{{
+              t('common.retry')
+            }}</AButton>
+          </template>
+        </ABanner>
+        <div
+          v-else-if="!summary.data.value"
+          class="dash__loading"
+          :aria-label="t('dashboard.loading')"
+          aria-busy="true"
+          data-test="dashboard-loading"
+        >
+          <ASkeleton v-for="n in 4" :key="n" shape="block" height="96px" />
+        </div>
+        <template v-else>
+          <KpiCards :summary="summary.data.value" :aria-busy="summary.loading.value" />
+          <div class="dash__row">
+            <AuctionsChart v-model:bucket="bucket" :series="summary.data.value.auctions.series" />
+            <ActivityPanel :activity="summary.data.value.activity" :range="range" />
+          </div>
+        </template>
+
+        <div class="dash__row">
+          <ViewersWidget :filter="filter" />
+          <div class="dash__column">
+            <LotsWidget :filter="filter" />
+            <WinnersWidget :filter="filter" :link-results="!moderator" />
+          </div>
+        </div>
+      </template>
+    </div>
+  </component>
+</template>
+
+<style scoped>
+.dash {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.dash__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.dash__intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.dash__title {
+  font-family: var(--font-display);
+  font-size: var(--font-size-5xl);
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.dash__lead,
+.dash__help {
+  color: var(--color-text-2);
+}
+
+.dash__help {
+  font-size: var(--font-size-sm);
+}
+
+.dash__search {
+  flex: 0 1 320px;
+}
+
+.dash__loading {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: var(--space-4);
+}
+
+.dash__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+.dash__column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+@media (min-width: 1100px) {
+  .dash__row {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+  }
+}
+
+@media (max-width: 640px) {
+  .dash__title {
+    font-size: var(--font-size-3xl);
+  }
+
+  .dash__search {
+    flex-basis: 100%;
+  }
+}
+</style>

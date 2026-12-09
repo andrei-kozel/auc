@@ -36,6 +36,27 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true },
   },
   {
+    // M5-05: a moderator with View amounts sees the streamer's dashboard (`?streamer=`).
+    path: '/mod/:handle/dashboard',
+    name: 'moderator-dashboard',
+    component: () => import('@/features/dashboard/DashboardView.vue'),
+    props: true,
+    meta: { requiresAuth: true },
+  },
+  {
+    path: '/dashboard',
+    name: 'dashboard',
+    component: () => import('@/features/dashboard/DashboardView.vue'),
+    meta: { requiresStreamer: true },
+  },
+  {
+    path: '/dashboard/viewers/:participantId',
+    name: 'dashboard-viewer',
+    component: () => import('@/features/dashboard/ViewerProfileView.vue'),
+    props: true,
+    meta: { requiresStreamer: true },
+  },
+  {
     path: '/wheel',
     name: 'wheel',
     component: () => import('@/features/wheel/views/WheelView.vue'),

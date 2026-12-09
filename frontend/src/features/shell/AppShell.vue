@@ -50,6 +50,7 @@ const top = computed<{ to: string; icon: IconName; key: string; exact?: boolean 
     { to: '/', icon: 'gavel', key: 'nav.board', exact: true },
     { to: '/wheel', icon: 'target', key: 'nav.wheel' },
     { to: '/history', icon: 'clock', key: 'nav.history' },
+    { to: '/dashboard', icon: 'chart', key: 'nav.dashboard' },
     { to: '/redemptions', icon: 'coins', key: 'nav.redemptions' },
   ]
   if (moderation.moderatesAnyone || onModRoute.value) {
