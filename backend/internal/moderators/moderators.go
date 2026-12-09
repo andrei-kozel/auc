@@ -192,6 +192,9 @@ type Options struct {
 type Store struct {
 	pool *pgxpool.Pool
 	opts Options
+	// beforeImportCommit, when set (tests only), runs inside Import's transaction after the
+	// grants are written and before the commit.
+	beforeImportCommit func()
 }
 
 // NewStore returns a Store on pool.

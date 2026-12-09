@@ -312,19 +312,31 @@ func (s *Store) ActivatePending(ctx context.Context, userID, provider, providerU
 	}
 	var activated []string
 	for _, streamerID := range streamers {
-		ok, err := s.activate(ctx, streamerID, userID, providerUserID, limit)
+		got, err := s.activate(ctx, streamerID, userID, providerUserID, limit)
 		if err != nil {
 			return activated, err
 		}
-		if ok {
+		if got == activationDone {
 			activated = append(activated, streamerID)
 		}
 	}
 	return activated, nil
 }
 
-func (s *Store) activate(ctx context.Context, streamerID, userID, twitchID string, limit int) (bool, error) {
-	var done bool
+// activation is the outcome of activate.
+type activation int
+
+const (
+	activationGone    activation = iota // no pending row (removed, expired, activated), or dropped
+	activationDone                      // the grant became active
+	activationBlocked                   // the limit keeps the row pending
+)
+
+// activate activates the streamer's pending row of twitchID for userID, in one transaction
+// under the streamer row lock; a pending row of a streamer the user already moderates is
+// dropped.
+func (s *Store) activate(ctx context.Context, streamerID, userID, twitchID string, limit int) (activation, error) {
+	got := activationGone
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		now := s.now()
 		if err := lockStreamer(ctx, tx, streamerID); err != nil {
@@ -361,7 +373,8 @@ func (s *Store) activate(ctx context.Context, streamerID, userID, twitchID strin
 				return err
 			}
 			if n >= limit {
-				return nil // stays pending, shown as blocked by the limit
+				got = activationBlocked // stays pending, shown as blocked by the limit
+				return nil
 			}
 		}
 		if _, err := tx.Exec(ctx, `
@@ -370,13 +383,13 @@ func (s *Store) activate(ctx context.Context, streamerID, userID, twitchID strin
 			 WHERE id = $1`, grantID, userID, now); err != nil {
 			return fmt.Errorf("moderators: activate grant: %w", err)
 		}
-		done = true
+		got = activationDone
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return activationGone, err
 	}
-	return done, nil
+	return got, nil
 }
 
 // TwitchModerator is one entry of Twitch's Get Moderators (user_id, user_login, user_name).
@@ -391,7 +404,8 @@ type ImportResult struct {
 	// Active are grants that became active: the person already uses auc and the limit allowed
 	// it (new, or their pending row the limit blocked earlier).
 	Active int
-	// Pending are new pending grants of people who never logged in to auc.
+	// Pending are new pending grants of people who had not logged in to auc by the end of
+	// the import (those who logged in while it ran count as Active, Limited or Skipped).
 	Pending int
 	// Limited are people who already use auc whom the limit blocked: a new pending grant, or
 	// their pending row from an earlier import, still blocked.
@@ -415,8 +429,10 @@ var twitchIDPattern = regexp.MustCompile(`^[0-9]{1,32}$`)
 // pending row of an earlier import, which keeps what the streamer set on it; everyone else
 // gets a pending grant that expires after PendingTTL, named by their Twitch display name
 // (Limited when the limit blocked someone who uses auc). Expired pending rows are dropped
-// first, and a pending row the import keeps gets its expiry restarted (PD-9). At most
-// MaxImport entries. Errors: ErrBadRequest, ErrNotStreamer.
+// first, and a pending row the import keeps gets its expiry restarted (PD-9). After the
+// commit it reconciles the new pending rows with logins that committed while it ran
+// (reconcileImport), so nobody who logged in meanwhile is left pending. At most MaxImport
+// entries. Errors: ErrBadRequest, ErrNotStreamer.
 func (s *Store) Import(ctx context.Context, streamerID string, mods []TwitchModerator, limit int) (ImportResult, error) {
 	if len(mods) > MaxImport {
 		return ImportResult{}, fmt.Errorf("%w: at most %d moderators per import", ErrBadRequest, MaxImport)
@@ -429,8 +445,9 @@ func (s *Store) Import(ctx context.Context, streamerID string, mods []TwitchMode
 	}
 	perms := auction.Presets[ImportPreset]
 	var res ImportResult
+	var newPending []string // Twitch ids of the pending rows this import added for people with no login
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		res = ImportResult{}
+		res, newPending = ImportResult{}, nil
 		now := s.now()
 		if err := lockStreamer(ctx, tx, streamerID); err != nil {
 			return err
@@ -549,6 +566,7 @@ func (s *Store) Import(ctx context.Context, streamerID string, mods []TwitchMode
 				res.Limited++ // shown as blocked by the limit; activates at a login or re-import
 			} else {
 				res.Pending++
+				newPending = append(newPending, m.UserID)
 			}
 			batch.Queue(`
 				INSERT INTO moderator_grants (id, streamer_id, twitch_user_id, pending_name, source, preset, permissions, status, expires_at, created_at, updated_at)
@@ -572,12 +590,68 @@ func (s *Store) Import(ctx context.Context, streamerID string, mods []TwitchMode
 		if res.NotModerators, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return fmt.Errorf("moderators: find former moderators: %w", err)
 		}
+		if s.beforeImportCommit != nil {
+			s.beforeImportCommit()
+		}
 		return nil
 	})
 	if err != nil {
 		return ImportResult{}, err
 	}
+	// The grants are committed: a failed reconcile does not fail the import. The people it
+	// missed activate at their next login (ActivatePending), as before the reconcile existed.
+	_ = s.reconcileImport(ctx, streamerID, newPending, limit, &res)
 	return res, nil
+}
+
+// reconcileImport activates the pending rows Import added for people whose first login
+// committed while the import ran: their ActivatePending did not see the uncommitted rows.
+// A login that commits after the reconcile reads user_logins also commits after the import,
+// so its ActivatePending sees the rows; activate re-checks each row under the streamer lock,
+// so the two never both activate one. A person it activates moves from Pending to Active
+// (and Activated); one the limit blocks moves to Limited; one whose row is gone meanwhile
+// (activated by their login, or dropped because they moderate already) moves to Skipped.
+func (s *Store) reconcileImport(ctx context.Context, streamerID string, twitchIDs []string, limit int, res *ImportResult) error {
+	if len(twitchIDs) == 0 {
+		return nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT provider_user_id, user_id::text FROM user_logins WHERE provider = 'twitch' AND provider_user_id = ANY($1)`, twitchIDs)
+	if err != nil {
+		return fmt.Errorf("moderators: find users: %w", err)
+	}
+	userOf := map[string]string{}
+	for rows.Next() {
+		var tw, u string
+		if err := rows.Scan(&tw, &u); err != nil {
+			rows.Close()
+			return fmt.Errorf("moderators: find users: %w", err)
+		}
+		userOf[tw] = u
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("moderators: find users: %w", err)
+	}
+	for _, tw := range twitchIDs { // Twitch's order
+		u := userOf[tw]
+		if u == "" || u == streamerID {
+			continue
+		}
+		got, err := s.activate(ctx, streamerID, u, tw, limit)
+		if err != nil {
+			return err
+		}
+		res.Pending--
+		switch got {
+		case activationDone:
+			res.Active++
+			res.Activated = append(res.Activated, u)
+		case activationBlocked:
+			res.Limited++
+		default:
+			res.Skipped++
+		}
+	}
+	return nil
 }
 
 // Cleanup deletes invites that expired, were used or were revoked more than

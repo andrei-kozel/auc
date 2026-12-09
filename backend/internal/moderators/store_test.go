@@ -658,6 +658,53 @@ func TestActivatePending(t *testing.T) {
 	}
 }
 
+// A person whose first login (and its ActivatePending) runs while an import is still open
+// does not see the import's uncommitted pending row; the import activates them after its
+// commit instead, or counts them Limited when the limit blocks them.
+func TestImportActivatesWhoLoggedInMeanwhile(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	s := f.user("S", "1", "streamer_s")
+	var bob string
+	firstLogin := func() {
+		bob = f.user("Bob", "200", "") // own connection, committed at once
+		if got, err := f.store.ActivatePending(ctx, bob, ProviderTwitch, "200", 0); err != nil || len(got) != 0 {
+			t.Errorf("activation during the import: %v, %v", got, err)
+		}
+	}
+	f.store.beforeImportCommit = firstLogin
+	mods := []TwitchModerator{{UserID: "200", Login: "bob", Name: "Bob"}, {UserID: "300", Login: "carol", Name: "Carol"}}
+	res, err := f.store.Import(ctx, s, mods, 0)
+	if err != nil || res.Active != 1 || res.Pending != 1 || res.Limited != 0 || !slices.Equal(res.Activated, []string{bob}) {
+		t.Fatalf("import = %+v, %v", res, err)
+	}
+	if n := f.count(`SELECT count(*) FROM moderator_grants WHERE streamer_id = $1 AND user_id = $2 AND status = 'active'`, s, bob); n != 1 {
+		t.Fatalf("%d active grants of Bob", n)
+	}
+
+	// At the limit: the reconcile leaves the row pending and counts it Limited.
+	s2 := f.user("S2", "2", "streamer_two")
+	first := f.user("First", "3", "")
+	_, token := f.invite(s2, auction.PresetHelper)
+	if _, err := f.store.AcceptInvite(ctx, token, first, 1); err != nil {
+		t.Fatal(err)
+	}
+	var dan string
+	f.store.beforeImportCommit = func() {
+		dan = f.user("Dan", "400", "")
+		if got, err := f.store.ActivatePending(ctx, dan, ProviderTwitch, "400", 1); err != nil || len(got) != 0 {
+			t.Errorf("activation during the import: %v, %v", got, err)
+		}
+	}
+	res, err = f.store.Import(ctx, s2, []TwitchModerator{{UserID: "400", Login: "dan", Name: "Dan"}}, 1)
+	if err != nil || res.Active != 0 || res.Pending != 0 || res.Limited != 1 || len(res.Activated) != 0 {
+		t.Fatalf("import at the limit = %+v, %v", res, err)
+	}
+	if n := f.count(`SELECT count(*) FROM moderator_grants WHERE streamer_id = $1 AND twitch_user_id = '400' AND status = 'pending'`, s2); n != 1 {
+		t.Fatalf("%d pending rows of Dan", n)
+	}
+}
+
 func TestUpdateRemoveLeave(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
