@@ -80,8 +80,10 @@ type Options struct {
 	// OnRedemptions is told after a commit that asked for redemption statuses
 	// (Decision.Redemptions), so the redemptions job can run. It must not block.
 	OnRedemptions func(streamerID string)
-	NewID         func() string
-	Now           func() time.Time
+	// Grants loads the streamer's moderators (m4-design §6.1). nil admits only the streamer.
+	Grants Grants
+	NewID  func() string
+	Now    func() time.Time
 	// Random draws wheel tickets and durations: uniform in [0, n). Default
 	// auction.RandomFrom(crypto/rand.Reader); tests inject a seeded one (m2-design W1).
 	Random func(n int64) (int64, error)
@@ -179,6 +181,8 @@ type Engine struct {
 	// selfParticipants caches each user's own manual participant: "streamerID/userID" → id.
 	selfParticipants sync.Map
 
+	grants grantsCache // per-streamer grants for access
+
 	hooks  hooks     // test seams; zero in production
 	notify *notifier // OnAuctionOpen and OnRedemptions, off the actors' goroutines
 }
@@ -212,6 +216,7 @@ func (e *Engine) sweepCaches(now time.Time) {
 		}
 	}
 	e.rulesMu.Unlock()
+	e.grants.sweep(e.opts.Now()) // on the engine clock, like the entries' loadedAt
 }
 
 // hooks let tests inject failures into the database paths.
@@ -447,18 +452,25 @@ func (e *Engine) latestRules(streamerID string) (versionedRules, bool) {
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-// get returns the auction's actor for userID, activating it if needed. The auction row is
-// checked first, so another user's request never activates an actor or takes a lease
-// (review finding 6); it gets ErrForbidden. An ended auction returns errEnded with its row;
-// a lease held elsewhere returns errNotOwner. userID "" skips the access check (internal).
-func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow, error) {
+// get returns the auction's actor and who userID is on it (access), activating the actor if
+// needed. Access is checked on the auction row first, so a request from someone without a
+// grant never activates an actor or takes a lease (review finding 6); it gets ErrForbidden.
+// An ended auction returns errEnded with its row and the user's actor; a lease held
+// elsewhere returns errNotOwner. userID "" skips the access check and returns a zero actor
+// (internal callers).
+func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow, auction.Actor, error) {
 	if !uuidPattern.MatchString(id) {
-		return nil, auctionRow{}, ErrNotFound
+		return nil, auctionRow{}, auction.Actor{}, ErrNotFound
 	}
-	allowed := func(streamerID string) bool { return userID == "" || streamerID == userID }
+	check := func(streamerID string) (auction.Actor, error) {
+		if userID == "" {
+			return auction.Actor{}, nil
+		}
+		return e.access(ctx, streamerID, userID)
+	}
 	for {
 		if e.drainFlag.Load() {
-			return nil, auctionRow{}, ErrUnavailable
+			return nil, auctionRow{}, auction.Actor{}, ErrUnavailable
 		}
 		e.mu.Lock()
 		a, l := e.actors[id], e.loading[id]
@@ -470,50 +482,52 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 			case <-a.done:
 				continue
 			case <-ctx.Done():
-				return nil, auctionRow{}, ctx.Err()
+				return nil, auctionRow{}, auction.Actor{}, ctx.Err()
 			}
 		case a != nil:
 			row := auctionRow{ID: id, StreamerID: a.streamerID, Status: auction.StatusLive}
-			if !allowed(a.streamerID) {
-				return nil, row, ErrForbidden
+			who, err := check(a.streamerID)
+			if err != nil {
+				return nil, row, auction.Actor{}, err
 			}
 			if !e.leaseHealthy.Load() {
 				// The leases may have passed to another instance: no stale reads either
 				// (M1 review H5; commands are refused in the batch as before).
-				return nil, row, ErrUnavailable
+				return nil, row, auction.Actor{}, ErrUnavailable
 			}
-			return a, row, nil
+			return a, row, who, nil
 		}
 
 		row, err := e.st.auction(ctx, id)
 		if err != nil {
-			return nil, row, err
+			return nil, row, auction.Actor{}, err
 		}
-		if !allowed(row.StreamerID) {
-			return nil, row, ErrForbidden
+		who, err := check(row.StreamerID)
+		if err != nil {
+			return nil, row, auction.Actor{}, err
 		}
 		if row.Status == auction.StatusEnded {
-			return nil, row, errEnded
+			return nil, row, who, errEnded
 		}
 		if l != nil {
 			select {
 			case <-l.done:
 				if l.err != nil {
-					return nil, row, l.err
+					return nil, row, auction.Actor{}, l.err
 				}
 				continue // registered (or already stopped again): look it up
 			case <-ctx.Done():
-				return nil, row, ctx.Err()
+				return nil, row, auction.Actor{}, ctx.Err()
 			}
 		}
 
 		if !e.leaseHealthy.Load() {
-			return nil, row, ErrUnavailable
+			return nil, row, auction.Actor{}, ErrUnavailable
 		}
 		e.mu.Lock()
 		if e.draining {
 			e.mu.Unlock()
-			return nil, row, ErrUnavailable
+			return nil, row, auction.Actor{}, ErrUnavailable
 		}
 		if e.actors[id] != nil || e.loading[id] != nil {
 			e.mu.Unlock()
@@ -553,9 +567,9 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 		close(l.done)
 		e.activations.Done()
 		if l.err != nil {
-			return nil, row, l.err
+			return nil, row, auction.Actor{}, l.err
 		}
-		return l.a, row, nil
+		return l.a, row, who, nil
 	}
 }
 
@@ -564,20 +578,20 @@ const activateTimeout = 15 * time.Second
 
 // getRetry is get with the M1 blue/green rule: a lease held elsewhere is retried every
 // 250 ms for up to AcquireRetry, then ErrUnavailable (m1-design §4.3 step 3).
-func (e *Engine) getRetry(ctx context.Context, id, userID string) (*actor, auctionRow, error) {
+func (e *Engine) getRetry(ctx context.Context, id, userID string) (*actor, auctionRow, auction.Actor, error) {
 	deadline := time.Now().Add(e.opts.AcquireRetry)
 	for {
-		a, row, err := e.get(ctx, id, userID)
+		a, row, who, err := e.get(ctx, id, userID)
 		if !errors.Is(err, errNotOwner) {
-			return a, row, err
+			return a, row, who, err
 		}
 		if time.Now().After(deadline) {
-			return nil, row, ErrUnavailable
+			return nil, row, auction.Actor{}, ErrUnavailable
 		}
 		select {
 		case <-time.After(250 * time.Millisecond):
 		case <-ctx.Done():
-			return nil, row, ctx.Err()
+			return nil, row, auction.Actor{}, ctx.Err()
 		}
 	}
 }

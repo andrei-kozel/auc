@@ -1,0 +1,122 @@
+package engine
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"auc/backend/internal/auction"
+	"auc/backend/internal/moderators"
+)
+
+// Grants loads a streamer's active moderator grants keyed by user id (m4-design §6.1).
+// *moderators.Store satisfies it. The map may hold the streamer's own row; access ignores it.
+type Grants interface {
+	Active(ctx context.Context, streamerID string) (map[string]moderators.Grant, error)
+}
+
+// grantsTTL bounds how long a cached grant set is used for admission (m4-design §6.2). On
+// this instance GrantsChanged evicts at once; the TTL bounds the lag of a change made
+// elsewhere.
+const grantsTTL = 30 * time.Second
+
+// grantsCache holds each streamer's grants for access. GrantsChanged evicts the entry and
+// bumps gens, the streamer's generation: a load stores its result only if the generation is
+// the one it started with, so a revoke is never undone by a slow load that read the grants
+// before it.
+type grantsCache struct {
+	mu      sync.Mutex
+	entries map[string]*grantsEntry
+	gens    map[string]int64
+}
+
+type grantsEntry struct {
+	loadedAt time.Time
+	grants   map[string]moderators.Grant
+}
+
+// access resolves who userID is on streamerID's auctions: the streamer with every
+// permission, a moderator with their grant's permissions, or ErrForbidden. A failed load is
+// returned as is: it is never an admission and never cached.
+func (e *Engine) access(ctx context.Context, streamerID, userID string) (auction.Actor, error) {
+	if userID == streamerID {
+		return streamerActor(userID), nil
+	}
+	if e.opts.Grants == nil {
+		return auction.Actor{}, ErrForbidden
+	}
+	grants, err := e.grantsOf(ctx, streamerID)
+	if err != nil {
+		return auction.Actor{}, err
+	}
+	g, ok := grants[userID]
+	if !ok {
+		return auction.Actor{}, ErrForbidden
+	}
+	return auction.Actor{Kind: auction.ActorModerator, ID: userID, Permissions: g.Permissions}, nil
+}
+
+// grantsOf returns the streamer's grants from the cache, loading them when missing or older
+// than grantsTTL. The returned map is shared: callers must not change it.
+func (e *Engine) grantsOf(ctx context.Context, streamerID string) (map[string]moderators.Grant, error) {
+	c := &e.grants
+	now := e.opts.Now()
+	c.mu.Lock()
+	ent := c.entries[streamerID]
+	gen := c.gens[streamerID]
+	c.mu.Unlock()
+	if ent != nil && now.Sub(ent.loadedAt) < grantsTTL {
+		return ent.grants, nil
+	}
+	grants, err := e.opts.Grants.Active(ctx, streamerID)
+	if err != nil {
+		return nil, err
+	}
+	e.m.grantsReloads.Inc()
+	c.mu.Lock()
+	if c.gens[streamerID] == gen {
+		if c.entries == nil {
+			c.entries = map[string]*grantsEntry{}
+		}
+		c.entries[streamerID] = &grantsEntry{loadedAt: now, grants: grants}
+	}
+	c.mu.Unlock()
+	return grants, nil
+}
+
+// GrantsChanged is called after every committed change to a streamer's grants: the next
+// access loads them again. It never blocks.
+func (e *Engine) GrantsChanged(streamerID string) {
+	c := &e.grants
+	c.mu.Lock()
+	if c.gens == nil {
+		c.gens = map[string]int64{}
+	}
+	c.gens[streamerID]++
+	delete(c.entries, streamerID)
+	c.mu.Unlock()
+}
+
+// sweep drops entries past grantsTTL (they would be reloaded anyway), so the cache is
+// bounded by the streamers accessed recently. gens stay: dropping one could let a load that
+// started before the change store its stale result.
+func (c *grantsCache) sweep(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id, ent := range c.entries {
+		if now.Sub(ent.loadedAt) >= grantsTTL {
+			delete(c.entries, id)
+		}
+	}
+}
+
+// canRead reports whether a may read amounts: the streamer, or a moderator with View
+// amounts. Until masked reads exist (m4-design §6.3, step 7), everyone else is refused reads.
+func canRead(a auction.Actor) bool {
+	return a.Kind == auction.ActorStreamer ||
+		(a.Kind == auction.ActorModerator && a.Permissions.Has(auction.PermViewAmounts))
+}
+
+// isStreamer reports whether a is the streamer: saves, redemptions and creating auctions are
+// theirs alone (m4-design §3.3).
+func isStreamer(a auction.Actor) bool { return a.Kind == auction.ActorStreamer }

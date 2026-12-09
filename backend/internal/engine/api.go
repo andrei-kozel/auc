@@ -18,7 +18,8 @@ import (
 	"auc/backend/internal/settings"
 )
 
-// The engine's public API (m1-design §4.2). Access in M1: the auction's streamer only.
+// The engine's public API (m1-design §4.2). Access (m4-design §6.1): the auction's streamer,
+// and their moderators within their grants (access, grants.go).
 
 var clientCmdIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
@@ -167,17 +168,17 @@ func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.C
 		if e.drainFlag.Load() {
 			return dto.CommandResult{}, ErrUnavailable
 		}
-		a, _, err := e.getRetry(ctx, auctionID, userID)
+		a, _, who, err := e.getRetry(ctx, auctionID, userID)
 		if errors.Is(err, errEnded) {
 			return dto.CommandResult{}, endedError()
 		}
 		if err != nil {
-			return dto.CommandResult{}, err
+			return dto.CommandResult{}, e.m.refused(forbiddenCommand, err)
 		}
 		// Commands that create participants are validated against the current state first,
 		// so a rejected command leaves no participant row behind (review finding 9).
 		if refs := auction.ParticipantRefs(cmd); len(refs) > 0 && !prechecked {
-			err := e.precheck(ctx, a, userID, req.ClientCmdID, req.ExpectSeq, cmd, len(refs))
+			err := e.precheck(ctx, a, who, userID, req.ClientCmdID, req.ExpectSeq, cmd, len(refs))
 			if errors.Is(err, errActorGone) {
 				continue
 			}
@@ -187,7 +188,7 @@ func (e *Engine) Submit(ctx context.Context, userID, auctionID string, req dto.C
 			}
 			prechecked = true
 		}
-		env, err := e.prepare(ctx, a, userID, req, cmd)
+		env, err := e.prepare(ctx, a, who, userID, req, cmd)
 		if err != nil {
 			return dto.CommandResult{}, err
 		}
@@ -236,8 +237,9 @@ const placeholderParticipant = "00000000-0000-7000-8000-000000000000"
 // command the actor already answered (idempotency hit) is not prechecked: the actor returns
 // the original answer, even when the state has moved on, e.g. to MaxBids (M1 review M5).
 // It checks expectSeq and decides with the actor's intake rules like the actor does, so a
-// command the actor would refuse creates no participant (M3 review L4).
-func (e *Engine) precheck(ctx context.Context, a *actor, userID, clientCmdID string, expectSeq int64, cmd auction.Command, refs int) error {
+// command the actor would refuse creates no participant (M3 review L4). who is the user as
+// access resolved them; the batch decides with the actor it is given (advisory here).
+func (e *Engine) precheck(ctx context.Context, a *actor, who auction.Actor, userID, clientCmdID string, expectSeq int64, cmd auction.Command, refs int) error {
 	ids := make([]string, refs)
 	for i := range ids {
 		ids[i] = placeholderParticipant
@@ -257,7 +259,7 @@ func (e *Engine) precheck(ctx context.Context, a *actor, userID, clientCmdID str
 			return
 		}
 		_, derr = auction.DecideCommand(a.state, probe, auction.DecideContext{
-			Now: e.now(), Actor: streamerActor(userID), Entitlements: e.opts.Entitlements, Rules: a.rules,
+			Now: e.now(), Actor: who, Entitlements: e.opts.Entitlements, Rules: a.rules,
 			ActorParticipantID: placeholderParticipant, NewID: e.opts.NewID,
 			Random: e.opts.Random, Wheel: a.wheel, Intake: a.intake,
 		})
@@ -277,11 +279,12 @@ func (e *Engine) precheck(ctx context.Context, a *actor, userID, clientCmdID str
 // errStaleSeq marks a precheck refused for its expectSeq.
 var errStaleSeq = errors.New("engine: stale expectSeq")
 
-// prepare resolves participants outside the actor (m1-design §4.3 step 5).
-func (e *Engine) prepare(ctx context.Context, a *actor, userID string, req dto.CommandRequest, cmd auction.Command) (*envelope, error) {
+// prepare resolves participants outside the actor (m1-design §4.3 step 5). who is the user
+// as access resolved them.
+func (e *Engine) prepare(ctx context.Context, a *actor, who auction.Actor, userID string, req dto.CommandRequest, cmd auction.Command) (*envelope, error) {
 	env := &envelope{
 		userID: userID, clientCmdID: req.ClientCmdID, expectSeq: req.ExpectSeq, typ: req.Type,
-		actor: streamerActor(userID), reply: make(chan reply, 1), names: map[string]string{},
+		actor: who, reply: make(chan reply, 1), names: map[string]string{},
 	}
 	if refs := auction.ParticipantRefs(cmd); len(refs) > 0 {
 		ids := make([]string, len(refs))
@@ -331,10 +334,14 @@ func (e *Engine) prepare(ctx context.Context, a *actor, userID string, req dto.C
 }
 
 // withState runs f on the auction's state: in its actor when live (retrying if the actor
-// stops in between), on the final snapshot when ended. f must not keep s.
-func (e *Engine) withState(ctx context.Context, userID, auctionID string, f func(s *auction.Auction, v *view)) error {
+// stops in between), on the final snapshot when ended. A user that allow refuses gets
+// ErrForbidden before anything is read. f must not keep s.
+func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow func(auction.Actor) bool, f func(s *auction.Auction, v *view)) error {
 	for range attempts {
-		a, row, err := e.getRetry(ctx, auctionID, userID)
+		a, row, who, err := e.getRetry(ctx, auctionID, userID)
+		if (err == nil || errors.Is(err, errEnded)) && !allow(who) {
+			err = ErrForbidden
+		}
 		if errors.Is(err, errEnded) {
 			s, v, err := e.ended(ctx, row)
 			if err != nil {
@@ -344,7 +351,7 @@ func (e *Engine) withState(ctx context.Context, userID, auctionID string, f func
 			return nil
 		}
 		if err != nil {
-			return err
+			return e.m.refused(forbiddenRead, err)
 		}
 		err = a.query(ctx, func(a *actor) { f(&a.state, a.view) })
 		if !errors.Is(err, errActorGone) {
@@ -355,21 +362,21 @@ func (e *Engine) withState(ctx context.Context, userID, auctionID string, f func
 }
 
 // State returns the auction's privileged state: from the actor when live, from the final
-// snapshot when ended.
+// snapshot when ended. The streamer and moderators who may see amounts (canRead).
 func (e *Engine) State(ctx context.Context, userID, auctionID string) (dto.AuctionState, error) {
 	var out dto.AuctionState
-	err := e.withState(ctx, userID, auctionID, func(s *auction.Auction, v *view) { out = v.state(s) })
+	err := e.withState(ctx, userID, auctionID, canRead, func(s *auction.Auction, v *view) { out = v.state(s) })
 	return out, err
 }
 
 // Table returns the auction's summary and lot table as a save (for POST /saves
-// {fromAuctionId}).
+// {fromAuctionId}). The streamer's only: saves are theirs.
 func (e *Engine) Table(ctx context.Context, userID, auctionID string) (auction.Summary, []auction.SavedLot, error) {
 	var (
 		sum   auction.Summary
 		table []auction.SavedLot
 	)
-	err := e.withState(ctx, userID, auctionID, func(s *auction.Auction, _ *view) {
+	err := e.withState(ctx, userID, auctionID, isStreamer, func(s *auction.Auction, _ *view) {
 		sum, table = auction.SummaryOf(*s), auction.TableOf(*s)
 	})
 	return sum, table, err
@@ -377,10 +384,10 @@ func (e *Engine) Table(ctx context.Context, userID, auctionID string) (auction.S
 
 // Verify proves the "Done when" totals rule on the live state: invariants hold, every lot
 // total equals its bid sum, and a replay of the whole log equals the live state. The log is
-// streamed from the database, never held in memory at once.
+// streamed from the database, never held in memory at once. Who may: as State.
 func (e *Engine) Verify(ctx context.Context, userID, auctionID string) (dto.VerifyResult, error) {
 	var s auction.Auction
-	if err := e.withState(ctx, userID, auctionID, func(st *auction.Auction, _ *view) { s = st.Clone() }); err != nil {
+	if err := e.withState(ctx, userID, auctionID, canRead, func(st *auction.Auction, _ *view) { s = st.Clone() }); err != nil {
 		return dto.VerifyResult{}, err
 	}
 	out := dto.VerifyResult{Seq: s.Seq, Problems: []string{}}
@@ -423,10 +430,14 @@ func sameState(a, b auction.Auction) bool {
 	return err1 == nil && err2 == nil && bytes.Equal(ja, jb)
 }
 
-// Subscribe implements realtime.Feed (m1-design §6.2).
+// Subscribe implements realtime.Feed (m1-design §6.2). Who may: as State.
 func (e *Engine) Subscribe(ctx context.Context, p realtime.Principal, auctionID string, afterSeq int64, s realtime.Subscriber) (func(), error) {
 	for range attempts {
-		a, row, err := e.getRetry(ctx, auctionID, p.UserID)
+		a, row, who, err := e.getRetry(ctx, auctionID, p.UserID)
+		if (err == nil || errors.Is(err, errEnded)) && !canRead(who) {
+			err = ErrForbidden
+		}
+		err = e.m.refused(forbiddenRead, err)
 		switch {
 		case errors.Is(err, errEnded):
 			st, v, err := e.ended(ctx, row)

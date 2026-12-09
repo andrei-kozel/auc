@@ -92,7 +92,7 @@ func TestSpinTailStaysSmall(t *testing.T) {
 	h.submit(e, id, cmdReq(auction.CmdLotsReplace, auction.ReplaceLots{Mode: auction.ReplaceModeReplace, Reason: auction.ReplaceReasonLoad,
 		Lots: bigTable(auction.DefaultMaxLots)}))
 	tailBytes := func() int {
-		a, _, err := e.get(context.Background(), id, h.user)
+		a, _, _, err := e.get(context.Background(), id, h.user)
 		if err != nil {
 			t.Fatal(err)
 		}

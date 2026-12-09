@@ -17,13 +17,14 @@ import (
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
-	"auc/backend/internal/httpapi"
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/realtime"
 )
 
-var _ httpapi.ModeratorHandlers = (*Handler)(nil)
+// *Handler implementing httpapi.ModeratorHandlers is checked where internal/app wires it: this
+// package cannot import httpapi in tests, since httpapi imports the engine, which imports
+// this package for Grant.
 
 const testBase = "https://auc.example"
 

@@ -72,7 +72,7 @@ func TestPruneViewKeepsTailBids(t *testing.T) {
 	id := h.create(e, "Prune", "games")
 	h.queueDeleted(e, id, "gone_soon", "bye")
 
-	a, _, err := e.get(context.Background(), id, "")
+	a, _, _, err := e.get(context.Background(), id, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestIdemHitDoesNotExtendTheTTL(t *testing.T) {
 	}
 	clock.add(6*time.Minute + time.Second) // +11 min: both entries are past the TTL
 	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "third"}))
-	a, _, err := e.get(context.Background(), id, "")
+	a, _, _, err := e.get(context.Background(), id, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +486,7 @@ func (h *harness) bigLot(e *Engine, id, name string, n int) string {
 
 func undoCredits(t *testing.T, e *Engine, id string) int {
 	t.Helper()
-	a, _, err := e.get(context.Background(), id, "")
+	a, _, _, err := e.get(context.Background(), id, "")
 	if err != nil {
 		t.Fatal(err)
 	}

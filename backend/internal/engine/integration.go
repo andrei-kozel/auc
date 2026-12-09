@@ -87,7 +87,7 @@ func (e *Engine) Deliver(ctx context.Context, streamerID, connectionID string, i
 		if live == nil {
 			return DeliverResult{Outcome: DeliverNoAuction}, nil
 		}
-		a, _, err := e.getRetry(ctx, live.ID, "")
+		a, _, _, err := e.getRetry(ctx, live.ID, "")
 		if errors.Is(err, errEnded) {
 			continue // ended meanwhile: look again
 		}
@@ -124,8 +124,8 @@ func (e *Engine) Deliver(ctx context.Context, streamerID, connectionID string, i
 	return DeliverResult{}, ErrUnavailable
 }
 
-// SubmitCommand runs an internal command (RefundCommand) as the user, with the permissions
-// Submit gives them, idempotent by clientCmdID like Submit. Ids the commit did not refund are
+// SubmitCommand runs an internal command (RefundCommand) as the streamer (anyone else gets
+// ErrForbidden), idempotent by clientCmdID like Submit. Ids the commit did not refund are
 // returned as a *RedemptionsSkippedError together with the committed result.
 func (e *Engine) SubmitCommand(ctx context.Context, userID, auctionID, clientCmdID string, cmd auction.Command) (dto.CommandResult, error) {
 	if !clientCmdIDPattern.MatchString(clientCmdID) {
@@ -138,16 +138,19 @@ func (e *Engine) SubmitCommand(ctx context.Context, userID, auctionID, clientCmd
 		if e.drainFlag.Load() {
 			return dto.CommandResult{}, ErrUnavailable
 		}
-		a, _, err := e.getRetry(ctx, auctionID, userID)
+		a, _, who, err := e.getRetry(ctx, auctionID, userID)
+		if (err == nil || errors.Is(err, errEnded)) && !isStreamer(who) {
+			err = ErrForbidden // redemptions are the streamer's own
+		}
 		if errors.Is(err, errEnded) {
 			return dto.CommandResult{}, endedError()
 		}
 		if err != nil {
-			return dto.CommandResult{}, err
+			return dto.CommandResult{}, e.m.refused(forbiddenCommand, err)
 		}
 		env := &envelope{
 			userID: userID, clientCmdID: clientCmdID, typ: auction.CommandName(cmd),
-			actor: streamerActor(userID), cmd: cmd, reply: make(chan reply, 1), names: map[string]string{},
+			actor: who, cmd: cmd, reply: make(chan reply, 1), names: map[string]string{},
 			reportSkipped: true,
 		}
 		r, retry, err := e.send(ctx, a, env)
@@ -185,7 +188,7 @@ func (e *Engine) SubmitIntegration(ctx context.Context, streamerID, connectionID
 		if live == nil {
 			return dto.CommandResult{}, endedError()
 		}
-		a, _, err := e.getRetry(ctx, live.ID, "")
+		a, _, _, err := e.getRetry(ctx, live.ID, "")
 		if errors.Is(err, errEnded) {
 			continue
 		}
@@ -218,13 +221,13 @@ func (e *Engine) SubmitIntegration(ctx context.Context, streamerID, connectionID
 }
 
 // RedemptionGroups returns auction.SettleGroups of the auction's state (live or final) and
-// its winner (nil while live).
+// its winner (nil while live). The streamer's only.
 func (e *Engine) RedemptionGroups(ctx context.Context, userID, auctionID string) (map[string]auction.SettleFlags, *auction.Winner, error) {
 	var (
 		groups map[string]auction.SettleFlags
 		winner *auction.Winner
 	)
-	err := e.withState(ctx, userID, auctionID, func(s *auction.Auction, _ *view) {
+	err := e.withState(ctx, userID, auctionID, isStreamer, func(s *auction.Auction, _ *view) {
 		groups = auction.SettleGroups(*s)
 		if s.Winner != nil {
 			w := *s.Winner
