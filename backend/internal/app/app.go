@@ -393,6 +393,13 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	pageStore := publicpage.NewStore(a.pool, newID)
 	pageHandler := &publicpage.Handler{Logger: a.logger, Store: pageStore, Resolver: pages}
 
+	// Report form and privacy request intake (m5-design §6.1, §8.1); without a Turnstile
+	// secret (prod not configured) both answer 503.
+	intake := privacy.NewIntake(privacy.IntakeOptions{
+		Pool: a.pool, Logger: a.logger, Turnstile: privacy.NewTurnstile(cfg.TurnstileSecret, "", nil),
+	})
+	intake.Run(bgCtx)
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Logger: a.logger, Config: cfg, Pool: a.pool, Auth: authHandler, Sessions: sessions,
 		WS: hub, Metrics: a.metrics, Draining: a.draining.Load,
@@ -405,6 +412,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		// Dashboard (m5-design §5): PLAN_DEFAULT until internal/billing/plan is wired here.
 		Dashboard:  dashboard.NewHandler(dashboard.Options{Pool: a.pool, Plans: dashboard.DefaultPlan(cfg.PlanDefault), Logger: a.logger}),
 		PublicLive: httpapi.NewPublicLive(a.logger, pages, eng),
+		Reports:    intake, Privacy: intake,
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {

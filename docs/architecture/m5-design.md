@@ -1478,6 +1478,32 @@ read-model rows, `PublicSettings` and the text filter), handlers in
   were tried on the full fixture (`count(DISTINCT)` 285 ms, `GROUP BY lot_key, pid` 116 ms,
   per-key arrays 132 ms, against 90 ms for the current `DISTINCT`); none is faster.
 
+**As built (M5 PR 10, intake).** `privacy.Intake` (`internal/privacy/intake.go`) serves
+`POST /api/v1/reports` and both privacy request routes; `privacy.Turnstile` verifies tokens.
+Choices:
+
+- *Order of checks:* body and fields (400) → `verifyTwitch` without a session (401) → per-IP
+  limit (429) → global ceiling (503 `busy`) → Turnstile (400 `turnstile_failed`, 503 when
+  Cloudflare or our secret fails) → handle (404, reports only) → insert. A limited request
+  never reaches Cloudflare; a failed Turnstile still spends the IP's token.
+- *Limits* are token buckets in memory keyed by the client's /32 or /64 (never stored or
+  logged): reports 5/h per IP and 300/h overall; privacy requests 3/day per IP and 50/h
+  overall; **status checks 30 per 10 min per IP** (not in §8.1; the token makes guessing
+  hopeless anyway). They are per instance until Stage 2 (ADR-0006).
+- *Turnstile:* `remoteip` is not sent. `invalid-input-secret`, `missing-input-secret`,
+  `internal-error`, a non-200 or an unreachable endpoint → 503 (our problem, not the
+  visitor's). Tokens longer than 2,048 bytes fail without a call. Tests use a fake siteverify
+  with the semantics of Cloudflare's test keys; the real service is never called.
+- *Reports:* `handle` is normalised like a claimed handle (`@`, case); `auctionId` is required
+  for `auction` and `lot`, `lotNumber` for `lot`, `targetText` (trimmed) for `nickname`; an
+  `auctionId` is stored as given, unchecked (a check would reveal hidden auctions). `locale`
+  empty → `en`. Text fields reject control characters (newlines and tabs allowed in `message`).
+- *Privacy requests:* handles are stored as typed minus a leading `@`, nicknames as typed;
+  both lists are trimmed and de-duplicated case-insensitively. `verifyTwitch` with a session
+  whose user has no Twitch login → 400 `invalid`. The status token is 32 random bytes;
+  `status_token_hash` is the SHA-256 of those bytes. An unknown id and a wrong token answer
+  the same body after the same work.
+
 **As built (M5 PR 19).** M5-11 automation (§10.1):
 
 - `scripts/cf-cache-check.sh <base-url> <handle> [auctionId]`: the HTML of `/@handle` (and the
