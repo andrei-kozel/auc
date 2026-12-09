@@ -23,7 +23,7 @@ import (
 // hold blocks the actor in a query until the returned release is called.
 func hold(t *testing.T, e *Engine, id string) (*actor, func()) {
 	t.Helper()
-	a, _, err := e.get(context.Background(), id, "")
+	a, _, _, err := e.get(context.Background(), id, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestIdleUnload(t *testing.T) {
 	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "kept", Amount: 10}))
 	want := h.state(e, id)
 
-	a, _, err := e.get(context.Background(), id, "")
+	a, _, _, err := e.get(context.Background(), id, "")
 	if err != nil {
 		t.Fatal(err)
 	}

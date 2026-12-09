@@ -2,8 +2,10 @@ package engine
 
 import (
 	"errors"
+
 	"github.com/prometheus/client_golang/prometheus"
 
+	"auc/backend/internal/auction"
 	"auc/backend/internal/platform/obs"
 )
 
@@ -22,6 +24,8 @@ type engineMetrics struct {
 	spins          prometheus.Counter     // auc_wheel_spins_total{wheel="auction"}
 	deliveries     *prometheus.CounterVec // auc_deliveries_total{outcome}
 	inboxConflicts prometheus.Counter     // auc_inbox_conflicts_total
+	grantsReloads  prometheus.Counter     // auc_grants_reloads_total
+	forbidden      *prometheus.CounterVec // auc_forbidden_total{kind="command"|"read"}
 }
 
 func newEngineMetrics(m *obs.Metrics) *engineMetrics {
@@ -66,11 +70,32 @@ func newEngineMetrics(m *obs.Metrics) *engineMetrics {
 		inboxConflicts: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "auc_inbox_conflicts_total", Help: "Batches rolled back because an inbox row they consumed was no longer pending.",
 		}),
+		grantsReloads: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "auc_grants_reloads_total", Help: "Loads of a streamer's moderator grants.",
+		}),
+		forbidden: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "auc_forbidden_total", Help: "Requests refused as forbidden, by kind (command or read).",
+		}, []string{"kind"}),
 	}
 	em.spins = m.WheelSpin(obs.WheelAuction) // m nil: a private counter
 	reg.MustRegister(em.actorsLive, em.mailboxDepth, em.batchSize, em.commitSeconds, em.commands,
-		em.leaseLost, em.snapshots, em.reloads, em.brokenLoads, em.deliveries, em.inboxConflicts)
+		em.leaseLost, em.snapshots, em.reloads, em.brokenLoads, em.deliveries, em.inboxConflicts, em.grantsReloads, em.forbidden)
 	return em
+}
+
+// Kinds of auc_forbidden_total.
+const (
+	forbiddenCommand = "command"
+	forbiddenRead    = "read"
+)
+
+// refused counts err in auc_forbidden_total{kind} when it is ErrForbidden or the domain's
+// forbidden (a permission the actor lacks), and returns it.
+func (m *engineMetrics) refused(kind string, err error) error {
+	if errors.Is(err, ErrForbidden) || auction.CodeOf(err) == auction.CodeForbidden {
+		m.forbidden.WithLabelValues(kind).Inc()
+	}
+	return err
 }
 
 func (m *engineMetrics) command(err error) {

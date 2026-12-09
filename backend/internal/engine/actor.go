@@ -9,10 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/moderators"
 	"auc/backend/internal/realtime"
 	"auc/backend/internal/settings"
 )
@@ -43,6 +42,7 @@ type envelope struct {
 	postErr  error // post's answer, given once the batch is committed
 	dup      *envelope
 	fromIdem bool // res came from the idempotency map: not stored again (M1 review H4.2)
+	refused  bool // the sender has no grant: answered forbidden, never stored (ledger R2)
 }
 
 // metered reports whether the envelope counts in auc_commands_total: client commands, not
@@ -60,7 +60,15 @@ type reply struct {
 type subscription struct {
 	s         realtime.Subscriber
 	cancelled atomic.Bool
+	userID    string   // who subscribed; a grants reload drops the subscription when they may no longer read
+	audience  audience // what the subscriber sees
 }
+
+// audience is what a subscriber is shown. Until masked reads (m4-design §6.3, step 7) every
+// reader sees everything.
+type audience string
+
+const audienceFull audience = "full"
 
 type stopReason int
 
@@ -95,12 +103,13 @@ type actor struct {
 	intake       auction.IntakeRules // what happens to incoming paid bids (M3)
 	rulesVersion int                 // settings version of the rules; older changes are ignored
 	subs         map[*subscription]struct{}
-	heavy        *rate.Limiter    // lots.clear / lots.replace per auction
-	undo         *rate.Limiter    // undo per auction
-	spin         *rate.Limiter    // wheel.spin per auction
-	undoCredits  int              // one per successful heavy command, for when undo is empty
-	inbox        map[string]int64 // inbox rows this auction consumed → seq of their BidQueued
-	open         bool             // live with a running timer, as last told to OnAuctionOpen
+	// users are the rate buckets of each user who sent a command, created at their first
+	// one; only admitted users get one, and a grants reload drops those of users no longer
+	// admitted. ceiling is shared by the moderators (m4-design §6.5).
+	users   map[string]*buckets
+	ceiling buckets
+	inbox   map[string]int64 // inbox rows this auction consumed → seq of their BidQueued
+	open    bool             // live with a running timer, as last told to OnAuctionOpen
 
 	mailbox chan *envelope
 	ctl     chan func(*actor)
@@ -114,6 +123,105 @@ type actor struct {
 	dirty           bool        // a commit failed: state may be ahead of the database
 	stop            stopReason  // set inside the goroutine to end the loop
 	exiting         atomic.Bool // set when the loop ends; lookups wait for done instead
+
+	// grants are the streamer's active moderator grants, the authority for every command the
+	// actor decides (m4-design §6.1); nil without Options.Grants. grantsGen is the engine's
+	// grants generation before the activation load: a change in between marks them dirty at
+	// registration. grantsDirty: reload before the next batch (set by every GrantsChanged and
+	// by a reload that failed). grantsLoadedAt (engine clock): grants older than grantsTTL are
+	// reloaded too, which bounds the lag of a change committed on another instance.
+	grants         map[string]moderators.Grant
+	grantsGen      int64
+	grantsDirty    atomic.Bool
+	grantsLoadedAt time.Time
+}
+
+// grantsLoadTimeout bounds a reload of the grants in the actor goroutine.
+const grantsLoadTimeout = 5 * time.Second
+
+// loadGrants reads the streamer's active grants into the actor. With no Options.Grants only
+// the streamer is admitted.
+func (a *actor) loadGrants(ctx context.Context) error {
+	if a.e.opts.Grants == nil {
+		a.grants = nil
+		return nil
+	}
+	at := a.e.opts.Now() // before the read: the grants are no newer than this
+	g, err := a.e.opts.Grants.Active(ctx, a.streamerID)
+	if err != nil {
+		return fmt.Errorf("engine: load grants of %s: %w", a.streamerID, err)
+	}
+	a.e.m.grantsReloads.Inc()
+	a.grants, a.grantsLoadedAt = g, at
+	return nil
+}
+
+// grantsStale reports whether the grants must be reloaded before they admit anyone: a change
+// is pending (grantsDirty) or they are older than grantsTTL. Never without Options.Grants.
+func (a *actor) grantsStale() bool {
+	if a.grantsDirty.Load() {
+		return true
+	}
+	return a.e.opts.Grants != nil && a.e.opts.Now().Sub(a.grantsLoadedAt) >= grantsTTL
+}
+
+// reloadGrants reloads the grants in the actor goroutine (ctl, or the batch, subscribe and
+// the idle check when they are stale). The
+// flag is cleared first, so a GrantsChanged arriving during the load is not lost; a failed
+// load sets it again and the old grants are not used: the next batch retries and fails until
+// a load succeeds.
+func (a *actor) reloadGrants() bool {
+	a.grantsDirty.Store(false)
+	ctx, cancel := context.WithTimeout(context.Background(), grantsLoadTimeout)
+	defer cancel()
+	if err := a.loadGrants(ctx); err != nil {
+		a.grantsDirty.Store(true)
+		a.e.logger.Warn("engine: reload grants failed", "auction", a.id, "err", err)
+		return false
+	}
+	a.onGrantsReloaded()
+	return true
+}
+
+// onGrantsReloaded runs after every successful reload (not after the activation load, when
+// there is nothing to prune yet). Per-user rate buckets and subscriptions hook in here.
+func (a *actor) onGrantsReloaded() {
+	// Buckets only for admitted users, so the map is bounded by the grants (a re-granted
+	// moderator starts with full buckets again, which only the streamer can cause).
+	for id := range a.users {
+		if _, ok := a.actorFor(id); !ok {
+			delete(a.users, id)
+		}
+	}
+	// A reader who lost access is told once, counted as a read refusal, and dropped; the
+	// socket stays open (m4-design §6.2).
+	var frame []byte
+	for sub := range a.subs {
+		if a.mayRead(sub.userID) {
+			continue
+		}
+		if frame == nil {
+			frame = errorFrame(a.id, realtime.ErrCodeForbidden, "not allowed")
+		}
+		if !sub.cancelled.Swap(true) {
+			sub.s.Enqueue(frame)
+			a.e.m.forbidden.WithLabelValues(forbiddenRead).Inc()
+		}
+		delete(a.subs, sub)
+	}
+}
+
+// mayRead reports whether userID may read this auction by the actor's grants. An empty user
+// never may (internal callers do not subscribe).
+func (a *actor) mayRead(userID string) bool {
+	who, ok := a.actorFor(userID)
+	return ok && canRead(who)
+}
+
+// actorFor is who userID is on this auction by the actor's grants: the streamer, a moderator
+// with their grant's permissions, or false.
+func (a *actor) actorFor(userID string) (auction.Actor, bool) {
+	return actorOf(a.streamerID, userID, a.grants)
 }
 
 // errActorGone: the actor stopped before running a query; the caller looks it up again.
@@ -175,12 +283,16 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		stopc:   make(chan stopReason, 1),
 		done:    make(chan struct{}),
 		timer:   time.NewTimer(time.Hour),
-		heavy:   rate.NewLimiter(rate.Every(e.opts.HeavyEvery), e.opts.HeavyBurst),
-		undo:    rate.NewLimiter(rate.Every(e.opts.UndoEvery), e.opts.UndoBurst),
-		spin:    rate.NewLimiter(rate.Every(e.opts.SpinEvery), e.opts.SpinBurst),
+		users:   map[string]*buckets{},
+		ceiling: newBuckets(&e.opts, ceilingScale),
 	}
 	a.timer.Stop()
 	if err := a.load(ctx); err != nil {
+		a.releaseLease()
+		return nil, err
+	}
+	a.grantsGen = e.grantsGen(row.StreamerID)
+	if err := a.loadGrants(ctx); err != nil {
 		a.releaseLease()
 		return nil, err
 	}
@@ -380,6 +492,11 @@ func (a *actor) run() {
 			f(a)
 			continue
 		case <-idle.C:
+			// A change ctl could not carry, or one made on another instance, reaches an idle
+			// actor here: a revoked reader is dropped, and does not keep the actor up.
+			if a.grantsStale() {
+				a.reloadGrants()
+			}
 			if a.idle() {
 				a.stop = stopIdle
 			}
@@ -505,11 +622,14 @@ fill:
 	e.m.batchSize.Observe(float64(len(envs)))
 
 	// Undo credits spent by this batch are refunded if it fails; credits earned are granted
-	// only after its commit (M1 review H6.3).
-	var spentCredits, earnedCredits int
+	// only after its commit (M1 review H6.3). Both per user: a credit is its earner's.
+	spentCredits, earnedCredits := map[*buckets]int{}, map[*buckets]int{}
 	fail := func(err error) {
-		a.undoCredits += spentCredits
-		spentCredits, earnedCredits = 0, 0
+		for b, n := range spentCredits {
+			b.undoCredits += n
+		}
+		clear(spentCredits)
+		clear(earnedCredits)
 		for _, env := range envs {
 			a.answer(env, reply{err: err})
 			if env.metered() {
@@ -521,6 +641,13 @@ fill:
 		}
 	}
 	if !e.leaseHealthy.Load() {
+		fail(ErrUnavailable)
+		return
+	}
+	// Grants the actor could not reload are never used to admit anyone. They are reloaded
+	// before the state: a reload that finds the auction ended sends the final snapshot, which
+	// a reader revoked meanwhile must not get.
+	if a.grantsStale() && !a.reloadGrants() {
 		fail(ErrUnavailable)
 		return
 	}
@@ -552,6 +679,19 @@ fill:
 	inBatch := map[idemKey]*envelope{}
 	inboxInBatch := map[string]int64{} // inbox rows delivered earlier in this batch
 	for _, env := range envs {
+		// A client command is decided as its sender is now, by the grants committed before
+		// the batch began (m4-design §6.1), whatever admitted it on its way to the mailbox.
+		// Without a grant it is refused before the idempotency map, so a revoked user replays
+		// nothing and a re-granted one retrying the same clientCmdId is decided afresh.
+		if !env.system && env.actor.Kind != auction.ActorIntegration {
+			who, ok := a.actorFor(env.userID)
+			if !ok {
+				env.res = reply{err: ErrForbidden}
+				env.refused = true
+				continue
+			}
+			env.actor = who
+		}
 		if env.clientCmdID != "" {
 			if hit, ok := a.idem.get(env.userID, env.clientCmdID, now); ok {
 				env.res = reply{res: hit.result, err: hit.err}
@@ -589,7 +729,7 @@ fill:
 			env.res = reply{err: &ConflictError{Seq: a.state.Seq}}
 			continue
 		}
-		wait, ok, needCredit := a.allow(env.typ)
+		wait, ok, needCredit := a.allow(env)
 		if !ok {
 			env.res = reply{err: &RateLimitedError{RetryAfter: wait}}
 			continue
@@ -619,7 +759,7 @@ fill:
 		// Deliveries are never rate limited (m3-design §4.2): a payment must not wait.
 		var tookHeavy bool
 		if env.inboxID == "" {
-			wait, ok, tookHeavy = a.allowDecision(env.typ, size, needCredit, &spentCredits)
+			wait, ok, tookHeavy = a.allowDecision(env, size, needCredit, spentCredits)
 			if !ok {
 				env.res = reply{err: &RateLimitedError{RetryAfter: wait}}
 				continue
@@ -669,10 +809,10 @@ fill:
 		env.res = reply{res: dto.CommandResult{Seq: a.state.Seq}}
 		if len(d.Events) > 0 {
 			env.res.res.FirstSeq = d.Events[0].Seq
-			if e.isHeavy(env.typ) || tookHeavy {
+			if env.metered() && (e.isHeavy(env.typ) || tookHeavy) {
 				// Only what took the heavy budget earns a credit (not an undo paid with
-				// one), granted once the batch is committed (H6.3).
-				earnedCredits++
+				// one), granted to its sender once the batch is committed (H6.3).
+				earnedCredits[a.limitsOf(env).user]++
 			}
 		}
 		texts = append(texts, d.Texts...)
@@ -733,7 +873,9 @@ fill:
 			}
 			return
 		}
-		a.undoCredits = min(a.undoCredits+earnedCredits, e.opts.HeavyBurst)
+		for b, n := range earnedCredits {
+			b.undoCredits = min(b.undoCredits+n, e.opts.HeavyBurst)
+		}
 		for _, c := range consumed {
 			a.inbox[c.ID] = c.Seq
 		}
@@ -766,10 +908,17 @@ fill:
 		}
 		if env.dup != nil {
 			env.res = env.dup.res
-		} else if env.clientCmdID != "" && !env.fromIdem {
-			// Errors are cached too, by design (m1-design §4.4): a retry with the same
-			// clientCmdId gets the same answer for IdemTTL; a new attempt needs a new id.
-			a.idem.put(env.userID, env.clientCmdID, idemEntry{result: env.res.res, err: env.res.err, at: now})
+		} else {
+			if env.clientCmdID != "" && !env.fromIdem && !env.refused {
+				// Errors are cached too, by design (m1-design §4.4): a retry with the same
+				// clientCmdId gets the same answer for IdemTTL; a new attempt needs a new id.
+				a.idem.put(env.userID, env.clientCmdID, idemEntry{result: env.res.res, err: env.res.err, at: now})
+			}
+			if !env.fromIdem {
+				// Refused here: no grant, or a permission the decision found missing. A
+				// replayed or duplicate answer was counted when it was decided.
+				e.m.refused(forbiddenCommand, env.res.err)
+			}
 		}
 		a.answer(env, env.res)
 		if env.metered() {
@@ -831,8 +980,10 @@ func (a *actor) reload() bool {
 	err := a.load(ctx)
 	if errors.Is(err, errEnded) {
 		a.e.logger.Warn("engine: the auction ended in a commit reported as failed", "auction", a.id)
-		a.resyncSubscribers()
+		// Announce before the final snapshot, as an ordinary end does: whoever sees the ended
+		// state can rely on the end having been announced.
 		a.e.auctionChanged(a.streamerID, a.id, auction.StatusEnded)
+		a.resyncSubscribers()
 		a.signalOpen(false) // closed: the reward binding must not stay open after the end
 		a.stop = stopEnded
 		return false
@@ -865,21 +1016,39 @@ func (a *actor) resyncSubscribers() {
 
 // subscribe sends the first frame (§6.2) and adds the subscriber; runs between batches.
 // A subscription cancelled before this runs (its Subscribe call timed out) is skipped.
-func (a *actor) subscribe(sub *subscription, afterSeq int64) {
+// The caller was admitted from the engine's cache, which may be older than the actor's
+// grants: they are checked again here, reloading first when they are stale (grantsStale). A
+// failed reload refuses the subscription (errGrantsStale); a reader who may not read gets
+// the forbidden frame, is counted in auc_forbidden_total{kind="read"} and is not added.
+func (a *actor) subscribe(sub *subscription, afterSeq int64) error {
 	if sub.cancelled.Load() {
-		return
+		return nil
+	}
+	if a.grantsStale() && !a.reloadGrants() {
+		return errGrantsStale
+	}
+	if !a.mayRead(sub.userID) {
+		if !sub.cancelled.Swap(true) {
+			sub.s.Enqueue(errorFrame(a.id, realtime.ErrCodeForbidden, "not allowed"))
+			a.e.m.forbidden.WithLabelValues(forbiddenRead).Inc()
+		}
+		return nil
 	}
 	if afterSeq > 0 {
 		if lives, ok := a.tail.liveFrom(afterSeq, a.state.Seq); ok {
 			sub.s.Enqueue(eventsFrame(a.id, lives))
 			a.subs[sub] = struct{}{}
-			return
+			return nil
 		}
 	}
 	st := a.view.state(&a.state)
 	sub.s.Enqueue(snapshotFrame(a.id, &st))
 	a.subs[sub] = struct{}{}
+	return nil
 }
+
+// errGrantsStale: the actor's grants could not be refreshed, so nobody is admitted.
+var errGrantsStale = errors.New("engine: grants could not be reloaded")
 
 // maybeSnapshot writes a snapshot in the background every SnapshotEvery events (§4.7).
 func (a *actor) maybeSnapshot() {
@@ -928,28 +1097,45 @@ func (a *actor) pruneView() {
 
 func isReset(ops []dto.Op) bool { return len(ops) == 1 && ops[0].Op == dto.OpReset }
 
-// allow applies the per-auction limits that can be checked before deciding: table-wide
-// commands, undo (review finding 4, QA BUG-02) and wheel spins (m2-design §4). When refused
-// it returns how long until the bucket has a token again. An undo while its bucket is empty
-// is not refused here: needCredit says it may still go through on an undo credit, which
-// allowDecision spends only if the undo is accepted (M1 review H6.2).
-func (a *actor) allow(typ string) (wait time.Duration, ok, needCredit bool) {
+// limitsOf are the buckets env's sender draws from (created at their first command): their
+// own, and for a moderator the ceiling too. Only for client commands, whose sender the batch
+// has admitted.
+func (a *actor) limitsOf(env *envelope) limits {
+	b := a.users[env.userID]
+	if b == nil {
+		nb := newBuckets(&a.e.opts, 1)
+		b = &nb
+		a.users[env.userID] = b
+	}
+	l := limits{user: b}
+	if env.actor.Kind == auction.ActorModerator {
+		l.ceiling = &a.ceiling
+	}
+	return l
+}
+
+// allow applies the per-user limits that can be checked before deciding: table-wide
+// commands, undo (review finding 4, QA BUG-02) and wheel spins (m2-design §4), each from the
+// sender's own bucket and, for a moderator, the ceiling's (m4-design §6.5). When refused it
+// returns how long until both have a token again. An undo while its bucket is empty is not
+// refused here: needCredit says it may still go through on an undo credit, which
+// allowDecision spends only if the undo is accepted (M1 review H6.2). The system's and the
+// integration's commands are never limited.
+func (a *actor) allow(env *envelope) (wait time.Duration, ok, needCredit bool) {
+	if !env.metered() {
+		return 0, true, false
+	}
+	e := a.e
 	switch {
-	case a.e.isHeavy(typ):
-		if a.heavy.Allow() {
-			return 0, true, false
-		}
-		return nextToken(a.heavy), false, false
-	case a.e.isUndo(typ):
-		if a.undo.Allow() {
-			return 0, true, false
-		}
-		return 0, true, true
-	case a.e.isSpin(typ):
-		if a.spin.Allow() {
-			return 0, true, false
-		}
-		return nextToken(a.spin), false, false
+	case e.isHeavy(env.typ):
+		wait, ok = a.limitsOf(env).take(heavyBucket)
+		return wait, ok, false
+	case e.isUndo(env.typ):
+		_, ok = a.limitsOf(env).take(undoBucket)
+		return 0, true, !ok
+	case e.isSpin(env.typ):
+		wait, ok = a.limitsOf(env).take(spinBucket)
+		return wait, ok, false
 	}
 	return 0, true, false
 }
@@ -957,38 +1143,38 @@ func (a *actor) allow(typ string) (wait time.Duration, ok, needCredit bool) {
 // allowDecision applies the limits that need the decision: a command (other than the
 // table-wide ones, which took a heavy token already) whose events encode to more than
 // LargeEventBytes takes a heavy token too, so lot.delete and lot.merge of big lots, and
-// undoing them, cannot write megabytes per second (M1 review H6.1). An undo may use an undo
-// credit instead (earned by every heavy command, so whatever went through can be undone);
-// an undo whose own bucket was empty always needs one. *spent counts the credits used;
-// tookHeavy says a heavy token was taken here.
-func (a *actor) allowDecision(typ string, size int, needCredit bool, spent *int) (wait time.Duration, ok, tookHeavy bool) {
+// undoing them, cannot write megabytes per second (M1 review H6.1). An undo may use one of
+// its sender's undo credits instead (earned by their heavy commands, so whatever went
+// through can be undone); an undo whose own bucket was empty always needs one. spent counts
+// the credits used, per user; tookHeavy says a heavy token was taken here.
+func (a *actor) allowDecision(env *envelope, size int, needCredit bool, spent map[*buckets]int) (wait time.Duration, ok, tookHeavy bool) {
+	if !env.metered() {
+		return 0, true, false
+	}
 	e := a.e
-	if size > e.opts.LargeEventBytes && !e.isHeavy(typ) && !needCredit {
-		if a.heavy.Allow() {
+	l := a.limitsOf(env)
+	if size > e.opts.LargeEventBytes && !e.isHeavy(env.typ) && !needCredit {
+		w, ok := l.take(heavyBucket)
+		if ok {
 			return 0, true, true
 		}
-		if !e.isUndo(typ) {
-			return nextToken(a.heavy), false, false
+		if !e.isUndo(env.typ) {
+			return w, false, false
 		}
 		needCredit = true
 	}
 	if !needCredit {
 		return 0, true, false
 	}
-	if a.undoCredits > 0 {
-		a.undoCredits--
-		*spent++
+	// A credit needs no ceiling token: a moderator earned it with a heavy command that took
+	// one already.
+	if l.user.undoCredits > 0 {
+		l.user.undoCredits--
+		spent[l.user]++
 		return 0, true, false
 	}
 	if size <= e.opts.LargeEventBytes {
-		return nextToken(a.undo), false, false
+		return l.wait(undoBucket), false, false
 	}
-	return min(nextToken(a.undo), nextToken(a.heavy)), false, false
-}
-
-// nextToken is the wait until l allows one event, without taking it.
-func nextToken(l *rate.Limiter) time.Duration {
-	r := l.Reserve()
-	defer r.Cancel()
-	return r.Delay()
+	return min(l.wait(undoBucket), l.wait(heavyBucket)), false, false
 }

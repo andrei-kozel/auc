@@ -17,7 +17,7 @@ import (
 // form one batch.
 func holdActor(t *testing.T, e *Engine, id string) (a *actor, release func()) {
 	t.Helper()
-	a, _, err := e.get(context.Background(), id, "")
+	a, _, _, err := e.get(context.Background(), id, "")
 	if err != nil {
 		t.Fatal(err)
 	}

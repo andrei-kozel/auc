@@ -419,7 +419,7 @@ func TestConcurrentSubmitsFormBatches(t *testing.T) {
 	defer cancel()
 
 	// Hold the actor so the commands queue up, then release it: they form one batch.
-	a, _, err := e.get(context.Background(), id, "")
+	a, _, _, err := e.get(context.Background(), id, "")
 	if err != nil {
 		t.Fatal(err)
 	}
