@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import type { IconName } from '../../icons/icons'
 import { focusableIn, lockScroll, trapTab, unlockScroll } from '../../composables/focus'
+import { setModalOpen } from '../../composables/openModals'
 import AIcon from '../AIcon/AIcon.vue'
 import AIconButton from '../AIconButton/AIconButton.vue'
 
@@ -115,8 +116,17 @@ watch(
   { immediate: true },
 )
 
+// Tell the toasts where this layer is while it is open (AToastRegion keeps clear of it).
+const layer = Symbol('a-modal')
+watch(
+  [open, () => props.placement],
+  ([isOpen, placement]) => setModalOpen(layer, isOpen ? placement : undefined),
+  { immediate: true },
+)
+
 onBeforeUnmount(() => {
   if (locked) unlockScroll()
+  setModalOpen(layer, undefined)
 })
 </script>
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { setModalOpen } from '../../../composables/openModals'
 import AToastRegion from '../AToastRegion.vue'
 import { useToast } from '../useToast'
 
@@ -76,6 +77,27 @@ describe('AToastRegion', () => {
     await wrapper.find('.a-toast').trigger('pointerenter', { pointerType: 'touch' })
     vi.advanceTimersByTime(5000)
     expect(toasts).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('moves clear of a side sheet that is open on its own (M4-08 QA)', async () => {
+    const wrapper = mount(AToastRegion)
+    const region = () => wrapper.get('[data-test="toast-region"]').classes()
+    const sheet = Symbol('sheet')
+    const dialog = Symbol('dialog')
+    expect(region()).not.toContain('a-toast-region--sheet-open')
+    // The log: a full-screen side sheet on phones, close button top right.
+    setModalOpen(sheet, 'end')
+    await wrapper.vm.$nextTick()
+    expect(region()).toContain('a-toast-region--sheet-open')
+    // A dialog over it is a bottom sheet on phones: toasts stay at the top, off its confirm button.
+    setModalOpen(dialog, 'center')
+    await wrapper.vm.$nextTick()
+    expect(region()).not.toContain('a-toast-region--sheet-open')
+    setModalOpen(dialog, undefined)
+    setModalOpen(sheet, undefined)
+    await wrapper.vm.$nextTick()
+    expect(region()).not.toContain('a-toast-region--sheet-open')
     wrapper.unmount()
   })
 })

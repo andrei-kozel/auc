@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
+import { onlySheetsOpen } from '../../../composables/openModals'
 import AModal from '../AModal.vue'
 
 const Host = defineComponent({
@@ -119,5 +120,29 @@ describe('AModal', () => {
     const tokens = readFileSync(resolve(__dirname, '../../../tokens/tokens.css'), 'utf8')
     expect(tokens).toMatch(/--touch-target-min: 44px;/)
     wrapper.unmount()
+  })
+
+  it('reports itself while open, so toasts on phones keep clear of side sheets', async () => {
+    const Sheets = defineComponent({
+      components: { AModal },
+      setup: () => ({ sheet: ref(true), dialog: ref(false) }),
+      template: `
+        <div>
+          <AModal v-model:open="sheet" title="Log" placement="end"><p>x</p></AModal>
+          <AModal v-model:open="dialog" title="Undo"><p>y</p></AModal>
+        </div>`,
+    })
+    const wrapper = mount(Sheets, { attachTo: document.body })
+    await flushPromises()
+    expect(onlySheetsOpen.value).toBe(true)
+    // A centred dialog (a bottom sheet on phones) on top: toasts go back to the top.
+    ;(wrapper.vm as unknown as { dialog: boolean }).dialog = true
+    await flushPromises()
+    expect(onlySheetsOpen.value).toBe(false)
+    ;(wrapper.vm as unknown as { dialog: boolean }).dialog = false
+    await flushPromises()
+    expect(onlySheetsOpen.value).toBe(true)
+    wrapper.unmount()
+    expect(onlySheetsOpen.value).toBe(false)
   })
 })
