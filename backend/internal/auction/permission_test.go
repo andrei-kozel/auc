@@ -195,6 +195,105 @@ func TestPermissionsTable(t *testing.T) {
 	}
 }
 
+// TestPermissionVectors keeps testdata/permissions.json, which the frontend gates board
+// controls with, in step with ClientCommandPermissions. Rewrite it with
+//
+//	go test ./internal/auction -run TestPermissionVectors -update
+func TestPermissionVectors(t *testing.T) {
+	const path = "testdata/permissions.json"
+	data, err := json.MarshalIndent(ClientCommandPermissions(), "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, '\n')
+	if *updateVectors {
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	have, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (generate it with -update)", err)
+	}
+	if !bytes.Equal(have, data) {
+		t.Errorf("%s is out of date; run go test ./internal/auction -run TestPermissionVectors -update", path)
+	}
+}
+
+// TestClientCommandPermissionsMatchDecide proves the exported table describes what Decide
+// enforces: for every sample command, the permissions the table derives are exactly the ones
+// whose absence is refused, and holding just those is enough.
+func TestClientCommandPermissionsMatchDecide(t *testing.T) {
+	entries := map[string]CommandPermissions{}
+	for _, e := range ClientCommandPermissions() {
+		if _, dup := entries[e.Type]; dup {
+			t.Fatalf("duplicate entry for %s", e.Type)
+		}
+		entries[e.Type] = e
+	}
+	for _, typ := range ClientCommandTypes {
+		if _, ok := entries[typ]; !ok {
+			t.Errorf("wire command %s has no entry in ClientCommandPermissions", typ)
+		}
+	}
+	for typ := range entries {
+		if !slices.Contains(ClientCommandTypes, typ) {
+			t.Errorf("entry for unknown wire command %s", typ)
+		}
+	}
+	parse := func(names []string) Permission {
+		p, err := ParsePermissions(names)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	table := permissionTable()
+	for _, typ := range ClientCommandTypes {
+		e := entries[typ]
+		for _, v := range table[typ] {
+			t.Run(typ+" "+v.name, func(t *testing.T) {
+				need := parse(e.Always)
+				if typ == CmdLotAdd && v.name == "amount" {
+					need |= parse(e.WithAmount)
+				}
+				if typ == CmdLotsReplace && v.name != "append" {
+					need |= parse(e.UnlessAppend)
+				}
+				if v.paid {
+					need |= parse(e.WithPaid)
+				}
+				if typ == CmdUndo { // per target (Notes): the sample's own need stands in
+					need = v.need
+				} else if need != v.need {
+					t.Fatalf("table says %s, Decide enforces %s", need, v.need)
+				}
+				run := func(perms Permission) error {
+					var h *harness
+					if v.paid {
+						h = paidBoard(t)
+					} else {
+						h = permBoard(t)
+					}
+					cmd := v.cmd(h)
+					_, err := h.try(Actor{Kind: ActorModerator, ID: "mod", Permissions: perms}, cmd)
+					return err
+				}
+				for bit := Permission(1); bit < permEnd; bit <<= 1 {
+					if need.Has(bit) {
+						if err := run(AllPermissions &^ bit); CodeOf(err) != CodeForbidden {
+							t.Errorf("without %s: err = %v, want forbidden", bit, err)
+						}
+					}
+				}
+				if err := run(need); CodeOf(err) == CodeForbidden {
+					t.Errorf("holding exactly %s: err = %v, want not forbidden", need, err)
+				}
+			})
+		}
+	}
+}
+
 func TestPresets(t *testing.T) {
 	// m4-design §3.2.
 	want := map[Preset][]PermissionName{

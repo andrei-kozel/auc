@@ -8,6 +8,8 @@ import { nameKey } from '../derive'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { usePaidRemoval } from '../usePaidRemoval'
+import { useCapabilities } from '../useCapabilities'
+import { isPaid } from '../paidBids'
 import { sourceLabel } from '../sources'
 import { BidDragType } from '../amountInput'
 import { draggingBid } from '../dragState'
@@ -24,6 +26,19 @@ const toast = useToast()
 const command = useCommand()
 const { run, busy } = command
 const removal = usePaidRemoval(command)
+const caps = useCapabilities()
+
+// What this viewer may do with the bid (M4-03); nothing on a read-only board. Placing covers the
+// buttons and dragging; a channel-point bid's delete also needs refunds.
+const canPlace = computed(() => !props.readonly && caps.canCommand('queue.place'))
+const canCreateLot = computed(() => !props.readonly && caps.canCommand('queue.createLot'))
+const canSplit = computed(() => !props.readonly && caps.canCommand('queue.split'))
+const canDelete = computed(
+  () => !props.readonly && caps.canCommand('queue.delete', { paid: isPaid(props.bid) }),
+)
+const anyAction = computed(
+  () => canPlace.value || canCreateLot.value || canSplit.value || canDelete.value,
+)
 
 const amount = computed(() => fmt.num(props.bid.amount ?? 0))
 const store = useAuctionStore()
@@ -73,7 +88,7 @@ function remove() {
 }
 
 function onDragStart(event: DragEvent) {
-  if (props.readonly || !event.dataTransfer) return
+  if (!canPlace.value || !event.dataTransfer) return
   event.dataTransfer.setData(BidDragType, props.bid.id)
   event.dataTransfer.setData(
     'text/plain',
@@ -94,14 +109,14 @@ function onDragEnd() {
     :class="{ 'bid-card--busy': busy }"
     :aria-label="label"
     :aria-busy="busy || undefined"
-    :draggable="!readonly"
+    :draggable="canPlace"
     data-test="bid-card"
     @dragstart="onDragStart"
     @dragend="onDragEnd"
   >
     <div class="bid-card__head">
       <span
-        v-if="!readonly"
+        v-if="canPlace"
         class="bid-card__grip"
         :title="t('queue.dragHandle')"
         aria-hidden="true"
@@ -121,9 +136,9 @@ function onDragEnd() {
     </p>
     <p v-if="bid.message" class="bid-card__message">{{ bid.message }}</p>
     <p v-else class="bid-card__message bid-card__message--empty">{{ t('queue.noMessage') }}</p>
-    <div v-if="!readonly" class="bid-card__actions">
+    <div v-if="anyAction" class="bid-card__actions">
       <AButton
-        v-if="match"
+        v-if="canPlace && match"
         size="sm"
         icon-start="arrow-right"
         :soft-disabled="busy"
@@ -132,9 +147,16 @@ function onDragEnd() {
       >
         {{ t('queue.toLot', { name: match.name }) }}
       </AButton>
-      <NewLotFromBidPopover :bid="bid" :busy="busy" @create="createLot" />
-      <PlaceInLotPopover :bid="bid" :busy="busy" :hide-amounts="hideAmounts" @place="place" />
+      <NewLotFromBidPopover v-if="canCreateLot" :bid="bid" :busy="busy" @create="createLot" />
+      <PlaceInLotPopover
+        v-if="canPlace"
+        :bid="bid"
+        :busy="busy"
+        :hide-amounts="hideAmounts"
+        @place="place"
+      />
       <AButton
+        v-if="canPlace"
         variant="secondary"
         size="sm"
         icon-start="shuffle"
@@ -146,6 +168,7 @@ function onDragEnd() {
         {{ t('queue.randomLot') }}
       </AButton>
       <AButton
+        v-if="canSplit"
         variant="secondary"
         size="sm"
         icon-start="split"
@@ -157,6 +180,7 @@ function onDragEnd() {
         {{ t('queue.split') }}
       </AButton>
       <AIconButton
+        v-if="canDelete"
         class="bid-card__delete"
         icon="trash"
         variant="ghost"

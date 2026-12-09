@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AModal, useToast } from '@/shared/ui'
 import { useAuctionStore } from '../store'
@@ -8,6 +8,7 @@ import { CodeRateLimited } from '@/shared/api/generated/dto'
 import { commandErrorMessage } from '../commandErrors'
 import { useFormat } from '@/shared/i18n/format'
 import { useCommand } from '../useCommand'
+import { useCapabilities } from '../useCapabilities'
 import { usePaidRemoval } from '../usePaidRemoval'
 import { affectedPaid } from '../paidBids'
 import { tableOf } from '../derive'
@@ -22,6 +23,40 @@ const fmt = useFormat()
 const store = useAuctionStore()
 const clear = useCommand()
 const removal = usePaidRemoval(clear)
+const caps = useCapabilities()
+
+// What this viewer may do (M4-03). Saves are the streamer's (§3.3); import offers what the viewer
+// may do of append, replace and save-as; export is a read and stays for everyone.
+const canSaves = computed(() => store.isLive && caps.streamer())
+const canImport = computed(
+  () =>
+    store.isLive &&
+    (caps.streamer() ||
+      caps.canCommand('lots.replace', { replaceMode: 'append' }) ||
+      mayRemove('lots.replace', 'replace', { replaceMode: 'replace' })),
+)
+const canClear = computed(() => store.isLive && mayRemove('lots.clear', 'clear'))
+
+// The viewer lost the permission (an `access` message, M4-03) or the auction ended: close.
+watch(canImport, (on) => {
+  if (!on) importOpen.value = false
+})
+watch(canClear, (on) => {
+  if (!on) clearOpen.value = false
+})
+
+/**
+ * May the viewer send this removal? With channel-point bids in the table it also needs refunds;
+ * the table is only scanned for them when that makes the difference.
+ */
+function mayRemove(
+  type: 'lots.clear' | 'lots.replace',
+  kind: 'clear' | 'replace',
+  options: { replaceMode?: string } = {},
+): boolean {
+  if (caps.canCommand(type, { ...options, paid: true })) return true
+  return caps.canCommand(type, options) && affectedPaid(store.live, { kind }).count === 0
+}
 
 const savesOpen = ref(false)
 const importOpen = ref(false)
@@ -181,7 +216,7 @@ function waitThenOfferUndo(auctionId: string, seqs: number[], seconds: number) {
   <div class="tools" role="group" :aria-label="t('tableTools.label')">
     <!-- An ended board is read-only: no saves (load) or import; export stays. -->
     <AButton
-      v-if="store.isLive"
+      v-if="canSaves"
       variant="ghost"
       size="sm"
       icon-start="book"
@@ -191,7 +226,7 @@ function waitThenOfferUndo(auctionId: string, seqs: number[], seconds: number) {
       {{ t('tableTools.saves') }}
     </AButton>
     <AButton
-      v-if="store.isLive"
+      v-if="canImport"
       variant="ghost"
       size="sm"
       icon-start="plus"
@@ -211,7 +246,7 @@ function waitThenOfferUndo(auctionId: string, seqs: number[], seconds: number) {
       {{ t('tableTools.export') }}
     </AButton>
     <AButton
-      v-if="store.isLive"
+      v-if="canClear"
       variant="ghost"
       size="sm"
       icon-start="trash"
@@ -222,7 +257,7 @@ function waitThenOfferUndo(auctionId: string, seqs: number[], seconds: number) {
       {{ t('tableTools.clearAll') }}
     </AButton>
 
-    <SavesDialog v-model:open="savesOpen" />
+    <SavesDialog v-if="caps.streamer()" v-model:open="savesOpen" />
     <ImportLotsDialog v-model:open="importOpen" />
     <AModal
       v-model:open="clearOpen"

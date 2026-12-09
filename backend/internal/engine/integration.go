@@ -227,14 +227,17 @@ func (e *Engine) RedemptionGroups(ctx context.Context, userID, auctionID string)
 		groups map[string]auction.SettleFlags
 		winner *auction.Winner
 	)
-	err := e.withState(ctx, userID, auctionID, isStreamer, func(s *auction.Auction, _ *view) {
+	err := e.withState(ctx, userID, auctionID, isStreamer, func(s *auction.Auction, _ *view, _ reader) {
 		groups = auction.SettleGroups(*s)
 		if s.Winner != nil {
 			w := *s.Winner
 			winner = &w
 		}
 	})
-	return groups, winner, err
+	if err != nil {
+		return nil, nil, err // f may still run after a timed-out query: groups is not read
+	}
+	return groups, winner, nil
 }
 
 // send puts env into a's mailbox and waits for its answer. retry means the actor stopped

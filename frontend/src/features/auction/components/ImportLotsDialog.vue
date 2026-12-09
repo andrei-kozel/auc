@@ -18,6 +18,8 @@ import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { usePaidRemoval, type RemovalOutcome } from '../usePaidRemoval'
+import { useCapabilities } from '../useCapabilities'
+import { affectedPaid } from '../paidBids'
 import { saveErrorMessage } from '../commandErrors'
 import { savesApi } from '../saves'
 import {
@@ -82,6 +84,21 @@ function truncate(text: string, max: number): string {
 }
 
 const canTouchTable = computed(() => store.phase === 'live')
+const caps = useCapabilities()
+/**
+ * The destinations this viewer may pick (M4-03): appending needs editLots and changeAmounts,
+ * replacing delete as well (and refunds with channel-point bids in the table); a save is the
+ * streamer's (m4-design §3.3).
+ */
+const allowed = computed<Record<Destination, boolean>>(() => ({
+  append: canTouchTable.value && caps.canCommand('lots.replace', { replaceMode: 'append' }),
+  replace:
+    canTouchTable.value &&
+    (caps.canCommand('lots.replace', { replaceMode: 'replace', paid: true }) ||
+      (caps.canCommand('lots.replace', { replaceMode: 'replace' }) &&
+        affectedPaid(store.live, { kind: 'replace' }).count === 0)),
+  save: caps.streamer(),
+}))
 
 watch(open, (isOpen) => {
   if (!isOpen) return
@@ -95,7 +112,8 @@ watch(open, (isOpen) => {
   header.value = false
   readError.value = false
   tooBig.value = false
-  destination.value = canTouchTable.value ? 'append' : 'save'
+  destination.value =
+    (['append', 'replace', 'save'] as const).find((d) => allowed.value[d]) ?? 'save'
   saveName.value = ''
 })
 
@@ -195,7 +213,7 @@ const canImport = computed(
     !tooMany.value &&
     !tooManyBids.value &&
     (destination.value !== 'save' || saveName.value.trim() !== '') &&
-    (destination.value === 'save' || canTouchTable.value),
+    allowed.value[destination.value],
 )
 
 function issueText(issue: ImportIssue): string {
@@ -236,10 +254,11 @@ async function readFile(event: Event, kind: 'file' | 'csv') {
   }
 }
 
+// A moderator never gets "save" (hidden); append or replace only lack the state or the grant now.
 const destinationOptions = computed(() => [
-  { value: 'append' as const, label: t('importLots.toAppend'), disabled: !canTouchTable.value },
-  { value: 'replace' as const, label: t('importLots.toReplace'), disabled: !canTouchTable.value },
-  { value: 'save' as const, label: t('importLots.toSave') },
+  { value: 'append' as const, label: t('importLots.toAppend'), disabled: !allowed.value.append },
+  { value: 'replace' as const, label: t('importLots.toReplace'), disabled: !allowed.value.replace },
+  ...(allowed.value.save ? [{ value: 'save' as const, label: t('importLots.toSave') }] : []),
 ])
 
 async function runImport() {

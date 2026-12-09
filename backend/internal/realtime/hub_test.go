@@ -36,15 +36,20 @@ func testAuth(r *http.Request) (Principal, error) {
 	}
 }
 
-// testFeed authorises like an engine would and sends a snapshot on subscribe.
+// testFeed authorises like an engine would and sends a snapshot on subscribe. The auction
+// "revoked" admits and then refuses inside Subscribe, as the engine's actor does when its
+// grants are newer than the cache's: a forbidden frame and Ended before Subscribe returns.
 type testFeed struct {
 	mu   sync.Mutex
 	subs map[string]map[*testSub]struct{}
+	last map[string]Subscriber // the Subscriber of each auction's latest subscription
 }
 
 type testSub struct{ s Subscriber }
 
-func newTestFeed() *testFeed { return &testFeed{subs: map[string]map[*testSub]struct{}{}} }
+func newTestFeed() *testFeed {
+	return &testFeed{subs: map[string]map[*testSub]struct{}{}, last: map[string]Subscriber{}}
+}
 
 func (f *testFeed) Subscribe(_ context.Context, p Principal, auctionID string, afterSeq int64, s Subscriber) (func(), error) {
 	switch {
@@ -52,11 +57,16 @@ func (f *testFeed) Subscribe(_ context.Context, p Principal, auctionID string, a
 		return nil, ErrForbidden
 	case auctionID == "busy":
 		return nil, ErrBusy
+	case auctionID == "revoked":
+		s.Enqueue(mustJSON(ServerMessage{Type: MsgError, AuctionID: auctionID, Code: ErrCodeForbidden}))
+		s.Ended(auctionID)
+		return func() {}, nil
 	case auctionID != "auction-1" && auctionID != "secret":
 		return nil, ErrNotFound
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.last[auctionID] = s
 	sub := &testSub{s: s}
 	if f.subs[auctionID] == nil {
 		f.subs[auctionID] = map[*testSub]struct{}{}
@@ -76,6 +86,24 @@ func (f *testFeed) publish(auctionID string, msg []byte) {
 	for sub := range f.subs[auctionID] {
 		sub.s.Enqueue(msg)
 	}
+}
+
+// end ends every subscription to auctionID as the engine does when a reader loses access:
+// it forgets them and calls Ended.
+func (f *testFeed) end(auctionID string) {
+	f.mu.Lock()
+	subs := f.subs[auctionID]
+	delete(f.subs, auctionID)
+	f.mu.Unlock()
+	for sub := range subs {
+		sub.s.Ended(auctionID)
+	}
+}
+
+func (f *testFeed) lastSubscriber(auctionID string) Subscriber {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.last[auctionID]
 }
 
 func (f *testFeed) count(auctionID string) int {
@@ -766,6 +794,35 @@ func TestMaxSubscriptionsPerSocket(t *testing.T) {
 	if m := read(t, c); m.Type != MsgSnapshot {
 		t.Fatalf("resubscribe: %+v", m)
 	}
+}
+
+// A subscription the feed ended (its reader lost access) no longer counts against
+// MaxSubscriptions; an Ended for a subscription the client has since replaced does not
+// remove the new one; an Ended before Subscribe returns keeps the subscription out.
+func TestEndedSubscriptionIsForgotten(t *testing.T) {
+	f := newFixture(t, Options{MaxSubscriptions: 1}, nil)
+	c := f.mustDial(t, "owner")
+	subscribe := func(id, wantType, wantCode string) {
+		t.Helper()
+		send(t, c, ClientMessage{Type: MsgSubscribe, AuctionID: id})
+		if m := read(t, c); m.Type != wantType || m.Code != wantCode || m.AuctionID != id {
+			t.Fatalf("subscribe %s: got %+v, want %s %s", id, m, wantType, wantCode)
+		}
+	}
+	subscribe("auction-1", MsgSnapshot, "")
+	f.feed.end("auction-1")
+	subscribe("secret", MsgSnapshot, "") // the ended one no longer counts
+
+	// The client resubscribes; a late Ended for the replaced subscription keeps the new one.
+	old := f.feed.lastSubscriber("secret")
+	subscribe("secret", MsgSnapshot, "")
+	old.Ended("secret")
+	subscribe("auction-1", MsgError, ErrCodeRateLimited) // "secret" still counts
+
+	// Ended while subscribing: the subscription is not kept.
+	f.feed.end("secret")
+	subscribe("revoked", MsgError, ErrCodeForbidden)
+	subscribe("auction-1", MsgSnapshot, "")
 }
 
 func TestBinaryFrameClosesWithPolicy(t *testing.T) {

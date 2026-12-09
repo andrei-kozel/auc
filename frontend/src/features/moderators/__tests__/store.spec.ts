@@ -85,4 +85,39 @@ describe('moderators store (M4-01)', () => {
     expect(store.invites.find((i) => i.id === 'inv-1')?.state).toBe('revoked')
     expect(store.openInvites).toEqual([])
   })
+
+  it('update sends version, preset and permissions and replaces the row', async () => {
+    api.listModerators.mockResolvedValue(list)
+    const updated = { ...list.items[0]!, preset: 'custom', permissions: ['refunds'], version: 2 }
+    api.updateModerator.mockResolvedValue(updated)
+    const store = useModeratorsStore()
+    await store.load()
+    const result = await store.update('g1', 1, 'custom', ['refunds'])
+    expect(api.updateModerator).toHaveBeenCalledWith('g1', {
+      version: 1,
+      preset: 'custom',
+      permissions: ['refunds'],
+    })
+    expect(result).toEqual(updated)
+    expect(store.items).toEqual([updated])
+  })
+
+  it('update leaves the row alone when the call fails', async () => {
+    api.listModerators.mockResolvedValue(list)
+    api.updateModerator.mockRejectedValue(new Error('boom'))
+    const store = useModeratorsStore()
+    await store.load()
+    await expect(store.update('g1', 1, 'custom', [])).rejects.toThrow('boom')
+    expect(store.items).toEqual(list.items)
+  })
+
+  it('remove drops the row after the server confirms', async () => {
+    api.listModerators.mockResolvedValue(list)
+    api.removeModerator.mockResolvedValue()
+    const store = useModeratorsStore()
+    await store.load()
+    await store.remove('g1')
+    expect(api.removeModerator).toHaveBeenCalledWith('g1')
+    expect(store.items).toEqual([])
+  })
 })

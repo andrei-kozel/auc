@@ -52,6 +52,8 @@ func (s *frames) Enqueue(msg []byte) {
 	}
 }
 
+func (s *frames) Ended(string) {}
+
 func (s *frames) at(id string) (time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

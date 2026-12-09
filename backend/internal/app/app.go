@@ -200,7 +200,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		CheckInvariants: !cfg.IsProd(),
 		NewID:           newID,
 		OnAuctionChange: func(streamerID, auctionID, status string) {
-			a.publishUser(streamerID, realtime.ServerMessage{Type: realtime.MsgAuction, AuctionID: auctionID, Status: status})
+			a.publishTeam(bgCtx, streamerID, realtime.ServerMessage{Type: realtime.MsgAuction, AuctionID: auctionID, Status: status})
 		},
 		// Reward binding (m3-design §5.5) and redemption statuses wanted by a commit (§4.3);
 		// neither blocks.
@@ -278,7 +278,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		Logger: a.logger, Store: settingsStore,
 		OnChange: func(userID string, s dto.Settings) {
 			eng.SettingsChanged(userID, s.Version, settings.TimerRules(s), settings.WheelRules(s), settings.IntakeRules(s))
-			hub.PublishUser(userID, realtime.ServerMessage{Type: realtime.MsgSettings, Version: s.Version})
+			a.publishTeam(bgCtx, userID, realtime.ServerMessage{Type: realtime.MsgSettings, Version: s.Version})
 		},
 	}
 
@@ -336,6 +336,34 @@ func (a *App) publishUser(userID string, msg realtime.ServerMessage) {
 	if h := a.published.Load(); h != nil {
 		h.PublishUser(userID, msg)
 	}
+}
+
+// teamFanOutTimeout bounds the lookup of a streamer's moderators for one message.
+const teamFanOutTimeout = 5 * time.Second
+
+// publishTeam sends msg, stamped with streamerID, to the streamer at once and to the
+// streamer's active moderators from a goroutine (m4-design §7.3, PD-15): the lookup reads
+// the database and the callers (an auction's actor, the settings handler) must not wait for
+// it. A failed lookup is logged; the streamer's own message has gone out already.
+func (a *App) publishTeam(ctx context.Context, streamerID string, msg realtime.ServerMessage) {
+	msg.StreamerID = streamerID
+	a.publishUser(streamerID, msg)
+	go func() {
+		lookupCtx, cancel := context.WithTimeout(ctx, teamFanOutTimeout)
+		defer cancel()
+		grants, err := a.moderators.Active(lookupCtx, streamerID)
+		if err != nil {
+			if ctx.Err() == nil { // not shutting down
+				a.logger.Warn("realtime: moderators for a team message", "streamer", streamerID, "type", msg.Type, "err", err)
+			}
+			return
+		}
+		for userID := range grants {
+			if userID != streamerID { // Active names the streamer too
+				a.publishUser(userID, msg)
+			}
+		}
+	}()
 }
 
 // buildIntegrations builds the Twitch integration and the inbox (m3-design §5, §6). The

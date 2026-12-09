@@ -55,9 +55,13 @@ type Principal struct {
 type Authenticator func(r *http.Request) (Principal, error)
 
 // Subscriber receives the frames of one subscription. Enqueue must not block: a socket that
-// cannot keep up is closed with 4008.
+// cannot keep up is closed with 4008. Ended tells the subscriber that the feed has ended the
+// subscription by itself (its reader lost access; the forbidden error went out first) and
+// sends nothing more for it; it must not block either, and may come before Subscribe
+// returns or after the subscription was cancelled.
 type Subscriber interface {
 	Enqueue(msg []byte)
+	Ended(auctionID string)
 }
 
 // Feed serves auction subscriptions. Subscribe authorises p, sends the first frame to s
@@ -277,7 +281,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	c := &conn{
 		hub: h, ws: ws, principal: p, ip: ip,
-		send: make(chan []byte, h.opts.SendQueue), subs: map[string]func(){},
+		send: make(chan []byte, h.opts.SendQueue), subs: map[string]*connSub{},
 		ctx: ctx, cancel: cancel,
 		limiter:     rate.NewLimiter(h.opts.MessageRate, h.opts.MessageBurst),
 		subsLimiter: rate.NewLimiter(h.opts.SubscribeRate, h.opts.SubscribeBurst),
@@ -458,10 +462,9 @@ func (h *Hub) register(c *conn) bool {
 
 func (h *Hub) unregister(c *conn) {
 	c.cancel()
-	for _, cancel := range c.subs { // subs belong to this (the reader) goroutine
-		cancel()
+	for _, s := range c.dropAll() {
+		s.cancel()
 	}
-	clear(c.subs)
 	h.mu.Lock()
 	delete(h.conns, c)
 	h.releaseLocked(c.ip, c.principal.UserID)

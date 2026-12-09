@@ -258,13 +258,6 @@ func TestRevokeInviteRoute(t *testing.T) {
 
 func TestLaterRoutesStill501(t *testing.T) {
 	f := newHFixture(t)
-	s := f.user("S", "1", "streamer_s")
-	for _, c := range []struct{ method, path string }{
-		{"PUT", "/api/v1/moderators/x"}, {"DELETE", "/api/v1/moderators/x"},
-		{"GET", "/api/v1/moderating"}, {"DELETE", "/api/v1/moderating/x"},
-	} {
-		wantStatus(t, f.do(s, c.method, c.path, "{}"), 501, dto.CodeNotImplemented)
-	}
 	rec := f.do("", "GET", "/api/v1/moderators/twitch/import", "")
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
 		t.Fatalf("import without user = %d %q", rec.Code, rec.Header().Get("Location"))

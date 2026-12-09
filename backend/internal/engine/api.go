@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -333,11 +334,22 @@ func (e *Engine) prepare(ctx context.Context, a *actor, who auction.Actor, userI
 	return env, nil
 }
 
+// reader is who reads a state (withState) and how to get the team they see it with: from
+// the actor's grants when live, the engine's when ended. team runs only when called, in the
+// goroutine that calls f.
+type reader struct {
+	who  auction.Actor
+	team func(context.Context) []dto.TeamMember
+}
+
 // withState runs f on the auction's state: in its actor when live (retrying if the actor
 // stops in between), on the final snapshot when ended. A user that allow refuses, or a
 // moderator on an ended auction (PD-16), gets ErrForbidden before anything is read. f must
-// not keep s.
-func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow func(auction.Actor) bool, f func(s *auction.Auction, v *view)) error {
+// not keep s. Live, the engine's cache only admits: the actor's grants decide (as for
+// commands and subscriptions), reloaded first when stale (grantsStale). A user they do not
+// know or allow refuses gets ErrForbidden; a failed reload is ErrUnavailable for everyone but
+// the streamer, whom grants never decide.
+func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow func(auction.Actor) bool, f func(s *auction.Auction, v *view, r reader)) error {
 	for range attempts {
 		a, row, who, err := e.getRetry(ctx, auctionID, userID)
 		if readRefused(who, err, allow) {
@@ -348,13 +360,40 @@ func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow 
 			if err != nil {
 				return err
 			}
-			f(&s, v)
+			f(&s, v, reader{who: who, team: func(ctx context.Context) []dto.TeamMember {
+				return e.team(ctx, row.StreamerID)
+			}})
 			return nil
 		}
 		if err != nil {
 			return e.m.refused(forbiddenRead, err)
 		}
-		err = a.query(ctx, func(a *actor) { f(&a.state, a.view) })
+		refused, stale := false, false
+		err = a.query(ctx, func(a *actor) {
+			// The caller was admitted by the engine's cache; the actor's grants may be newer
+			// (a reload dropped the reader's subscription already) or older (a change is
+			// pending): they decide, after the pending change, as in subscribe. The streamer
+			// is admitted without grants, so a failed reload does not refuse their read.
+			if a.grantsStale() && !a.reloadGrants() && userID != a.streamerID {
+				stale = true
+				return
+			}
+			w, ok := a.actorFor(userID)
+			if !ok || !allow(w) {
+				refused = true
+				return
+			}
+			r := reader{who: w, team: func(context.Context) []dto.TeamMember {
+				return slices.Clone(a.lastTeam) // f runs in the actor; its result leaves it
+			}}
+			f(&a.state, a.view, r)
+		})
+		if err == nil && stale {
+			return ErrUnavailable
+		}
+		if err == nil && refused {
+			return e.m.refused(forbiddenRead, ErrForbidden)
+		}
 		if !errors.Is(err, errActorGone) {
 			return err
 		}
@@ -366,8 +405,32 @@ func (e *Engine) withState(ctx context.Context, userID, auctionID string, allow 
 // snapshot when ended. The streamer and moderators who may see amounts (canRead).
 func (e *Engine) State(ctx context.Context, userID, auctionID string) (dto.AuctionState, error) {
 	var out dto.AuctionState
-	err := e.withState(ctx, userID, auctionID, canRead, func(s *auction.Auction, v *view) { out = v.state(s) })
-	return out, err
+	err := e.withState(ctx, userID, auctionID, canRead, func(s *auction.Auction, v *view, r reader) {
+		out = v.state(s)
+		out.Viewer = viewerOf(r.who)
+		out.Team = r.team(ctx)
+	})
+	if err != nil {
+		// A timed-out query may still run f later: out is not read (final review finding 2).
+		return dto.AuctionState{}, err
+	}
+	return out, nil
+}
+
+// team is the team of streamerID's auctions by the engine's grants cache (teamOf), for an
+// ended auction, which has no actor. A failed load does not fail the read: only the streamer
+// reads an ended auction (PD-16), and they see a team of themselves alone, with a warning
+// logged.
+func (e *Engine) team(ctx context.Context, streamerID string) []dto.TeamMember {
+	if e.opts.Grants == nil {
+		return teamOf(streamerID, nil)
+	}
+	grants, err := e.grantsOf(ctx, streamerID)
+	if err != nil {
+		e.logger.Warn("engine: grants for an ended auction's team failed; the streamer alone", "streamer", streamerID, "err", err)
+		return teamOf(streamerID, nil)
+	}
+	return teamOf(streamerID, grants)
 }
 
 // Table returns the auction's summary and lot table as a save (for POST /saves
@@ -377,10 +440,13 @@ func (e *Engine) Table(ctx context.Context, userID, auctionID string) (auction.S
 		sum   auction.Summary
 		table []auction.SavedLot
 	)
-	err := e.withState(ctx, userID, auctionID, isStreamer, func(s *auction.Auction, _ *view) {
+	err := e.withState(ctx, userID, auctionID, isStreamer, func(s *auction.Auction, _ *view, _ reader) {
 		sum, table = auction.SummaryOf(*s), auction.TableOf(*s)
 	})
-	return sum, table, err
+	if err != nil {
+		return auction.Summary{}, nil, err // as State: f may still run after a timeout
+	}
+	return sum, table, nil
 }
 
 // Verify proves the "Done when" totals rule on the live state: invariants hold, every lot
@@ -388,7 +454,7 @@ func (e *Engine) Table(ctx context.Context, userID, auctionID string) (auction.S
 // streamed from the database, never held in memory at once. Who may: as State.
 func (e *Engine) Verify(ctx context.Context, userID, auctionID string) (dto.VerifyResult, error) {
 	var s auction.Auction
-	if err := e.withState(ctx, userID, auctionID, canRead, func(st *auction.Auction, _ *view) { s = st.Clone() }); err != nil {
+	if err := e.withState(ctx, userID, auctionID, canRead, func(st *auction.Auction, _ *view, _ reader) { s = st.Clone() }); err != nil {
 		return dto.VerifyResult{}, err
 	}
 	out := dto.VerifyResult{Seq: s.Seq, Problems: []string{}}
@@ -446,6 +512,7 @@ func (e *Engine) Subscribe(ctx context.Context, p realtime.Principal, auctionID 
 				return nil, err
 			}
 			state := v.state(&st)
+			state.Viewer, state.Team = viewerOf(who), e.team(ctx, row.StreamerID)
 			s.Enqueue(snapshotFrame(auctionID, &state))
 			return func() {}, nil
 		case errors.Is(err, ErrNotFound):
@@ -555,6 +622,14 @@ func eventsFrame(auctionID string, events []json.RawMessage) []byte {
 		b = append(b, e...)
 	}
 	return append(b, "]}"...)
+}
+
+func teamFrame(auctionID string, team []dto.TeamMember) []byte {
+	b, err := json.Marshal(realtime.ServerMessage{Type: realtime.MsgTeam, AuctionID: auctionID, Team: team})
+	if err != nil {
+		panic(err) // our own DTOs always marshal
+	}
+	return b
 }
 
 func errorFrame(auctionID, code, message string) []byte {

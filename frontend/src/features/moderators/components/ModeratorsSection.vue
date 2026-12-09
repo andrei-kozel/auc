@@ -3,11 +3,13 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AAvatar, ABadge, ABanner, AButton, AModal, ASkeleton, useToast } from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
+import type { Moderator } from '@/shared/api/contract'
 import { useModeratorsStore } from '../store'
 import InviteDialog from './InviteDialog.vue'
+import PermissionEditor from './PermissionEditor.vue'
 
 /**
- * Settings → Moderators (M4-01): current moderators (read-only for now) and the single-use
+ * Settings → Moderators (M4-01): current moderators (edit permissions, remove) and the single-use
  * invite links. It owns its store and loading state, independent of the settings draft.
  */
 const { t, te } = useI18n()
@@ -24,6 +26,45 @@ onMounted(reload)
 
 function presetLabel(preset: string): string {
   return te(`moderators.presets.${preset}`) ? t(`moderators.presets.${preset}`) : preset
+}
+
+/** The moderator whose editor is open; null while it is closed. */
+const editing = ref<Moderator | null>(null)
+const editOpen = computed({
+  get: () => editing.value !== null,
+  set: (isOpen: boolean) => {
+    if (!isOpen) editing.value = null
+  },
+})
+
+function saved() {
+  editing.value = null
+  toast.show({ message: t('moderators.editor.saved'), tone: 'success' })
+}
+
+/** The moderator the remove dialog asks about; null while it is closed. */
+const removing = ref<Moderator | null>(null)
+const removeBusy = ref(false)
+const removeOpen = computed({
+  get: () => removing.value !== null,
+  set: (isOpen: boolean) => {
+    if (!isOpen) removing.value = null
+  },
+})
+
+async function remove() {
+  const moderator = removing.value
+  if (moderator === null || removeBusy.value) return
+  removeBusy.value = true
+  try {
+    await store.remove(moderator.id)
+    removing.value = null
+    toast.show({ message: t('moderators.removed'), tone: 'success' })
+  } catch {
+    toast.show({ message: t('moderators.removeFailed'), tone: 'danger' })
+  } finally {
+    removeBusy.value = false
+  }
 }
 
 /** The invite the confirm dialog asks about; null while it is closed. */
@@ -104,6 +145,19 @@ async function revoke() {
             </template>
             <ABadge v-else size="sm" tone="success">{{ t('moderators.statusActive') }}</ABadge>
           </span>
+          <span class="moderators__row-actions">
+            <AButton variant="ghost" size="sm" data-test="moderator-edit" @click="editing = item">
+              {{ t('moderators.edit') }}
+            </AButton>
+            <AButton
+              variant="ghost"
+              size="sm"
+              data-test="moderator-remove"
+              @click="removing = item"
+            >
+              {{ t('moderators.remove') }}
+            </AButton>
+          </span>
         </li>
       </ul>
       <p v-else class="moderators__empty">{{ t('moderators.empty') }}</p>
@@ -140,6 +194,50 @@ async function revoke() {
     </template>
 
     <InviteDialog v-model:open="dialogOpen" />
+
+    <AModal
+      v-model:open="editOpen"
+      :title="t('moderators.editor.title', { name: editing?.name ?? '' })"
+      :close-label="t('moderators.dialog.close')"
+    >
+      <PermissionEditor
+        v-if="editing"
+        :key="editing.id"
+        :moderator="editing"
+        @saved="saved"
+        @cancel="editing = null"
+      />
+    </AModal>
+
+    <AModal
+      v-model:open="removeOpen"
+      :title="t('moderators.removeTitle', { name: removing?.name ?? '' })"
+      :close-label="t('moderators.dialog.close')"
+      :persistent="removeBusy"
+      size="sm"
+    >
+      <div class="moderators__confirm" data-test="remove-dialog">
+        <p>{{ t('moderators.removeDescription') }}</p>
+        <div class="moderators__confirm-actions">
+          <AButton
+            variant="ghost"
+            :disabled="removeBusy"
+            data-test="remove-cancel"
+            @click="removeOpen = false"
+          >
+            {{ t('moderators.cancel') }}
+          </AButton>
+          <AButton
+            variant="danger-solid"
+            :loading="removeBusy"
+            data-test="remove-confirm"
+            @click="remove"
+          >
+            {{ t('moderators.removeConfirm') }}
+          </AButton>
+        </div>
+      </div>
+    </AModal>
 
     <AModal
       v-model:open="revokeOpen"
@@ -217,6 +315,11 @@ async function revoke() {
 
 .moderators__status {
   color: var(--color-text-2);
+}
+
+.moderators__row-actions {
+  display: flex;
+  gap: var(--space-1);
 }
 
 .moderators__actions {

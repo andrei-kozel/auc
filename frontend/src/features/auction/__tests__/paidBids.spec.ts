@@ -433,13 +433,15 @@ describe('PaidBidsDialog (M3-05)', () => {
     ])
   })
 
-  it('hides Refund points without the Refunds permission', async () => {
+  it('without the Refunds permission offers neither choice, only Cancel (M4, PD-5)', async () => {
     await board()
     const prompts = usePaidPromptStore()
     void prompts.ask({ target: { kind: 'queueBid', bidId: 'q-paid' }, canRefund: false })
     await flushPromises()
     expect(page().find('[data-test="paid-refund"]').exists()).toBe(false)
-    expect(page().find('[data-test="paid-accept"]').exists()).toBe(true)
+    expect(page().find('[data-test="paid-accept"]').exists()).toBe(false)
+    expect(page().get('[data-test="paid-not-allowed"]').text()).toContain('Refund redemptions')
+    expect(page().find('[data-test="paid-cancel"]').exists()).toBe(true)
     prompts.answer(null)
   })
 

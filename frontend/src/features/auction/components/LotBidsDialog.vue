@@ -8,6 +8,8 @@ import { useCommand } from '../useCommand'
 import { usePaidRemoval } from '../usePaidRemoval'
 import { CodeConflict } from '@/shared/api/generated/dto'
 import { sourceLabel } from '../sources'
+import { isPaid } from '../paidBids'
+import { useCapabilities } from '../useCapabilities'
 
 /**
  * Every bid record of a lot (SPEC "Bid data model"): who put what in, and the remove action
@@ -21,6 +23,14 @@ const fmt = useFormat()
 const command = useCommand()
 const { busy } = command
 const removal = usePaidRemoval(command)
+const caps = useCapabilities()
+
+/** The remove column: live, and the viewer may delete (M4-03). */
+const canRemoveAny = computed(() => !props.readonly && caps.canCommand('bid.remove'))
+/** A channel-point bid also needs refunds. */
+function canRemove(bid: Bid): boolean {
+  return canRemoveAny.value && caps.canCommand('bid.remove', { paid: isPaid(bid) })
+}
 
 const content = ref<HTMLElement>()
 // A removed row takes its focused button with it: keep focus in the dialog (the next row's
@@ -68,7 +78,7 @@ async function removeBid(bid: Bid) {
               <th scope="col">{{ t('lotBids.colMessage') }}</th>
               <th scope="col" class="lot-bids__num">{{ t('lotBids.colAmount') }}</th>
               <th scope="col">{{ t('lotBids.colTime') }}</th>
-              <th v-if="!readonly" scope="col">
+              <th v-if="canRemoveAny" scope="col">
                 <span class="a-visually-hidden">{{ t('lotBids.colActions') }}</span>
               </th>
             </tr>
@@ -89,8 +99,9 @@ async function removeBid(bid: Bid) {
                 {{ bid.amount === undefined ? '' : fmt.amount(bid.amount, hideAmounts) }}
               </td>
               <td class="lot-bids__muted a-num">{{ fmt.time(bid.createdAt) }}</td>
-              <td v-if="!readonly" class="lot-bids__actions">
+              <td v-if="canRemoveAny" class="lot-bids__actions">
                 <AIconButton
+                  v-if="canRemove(bid)"
                   icon="trash"
                   variant="ghost"
                   size="sm"
@@ -108,7 +119,7 @@ async function removeBid(bid: Bid) {
               <td class="lot-bids__num a-num" :class="{ 'a-hidden-amount': hideAmounts }">
                 {{ fmt.amount(sum, hideAmounts) }}
               </td>
-              <td :colspan="readonly ? 1 : 2" />
+              <td :colspan="canRemoveAny ? 2 : 1" />
             </tr>
           </tfoot>
         </table>

@@ -5,12 +5,16 @@ import type {
   InviteCreated,
   InvitePreview,
   Moderating,
+  ModeratingList,
+  Moderator,
   ModeratorList,
+  ModeratorUpdate,
 } from '@/shared/api/contract'
 import type { InviteToken } from '@/shared/api/generated/dto'
 
 const moderatorsPath = '/api/v1/moderators'
 const invitesPath = '/api/v1/invites'
+const moderatingPath = '/api/v1/moderating'
 
 export function listModerators(): Promise<ModeratorList> {
   return api.get<ModeratorList>(moderatorsPath)
@@ -32,4 +36,24 @@ export function previewInvite(token: string): Promise<InvitePreview> {
 export function acceptInvite(token: string): Promise<Moderating> {
   const body: InviteToken = { token }
   return api.post<Moderating>(`${invitesPath}/accept`, body)
+}
+
+/** A stale `version` is a 409 `conflict`; the error's `seq` is the current version. */
+export function updateModerator(id: string, body: ModeratorUpdate): Promise<Moderator> {
+  return api.put<Moderator>(`${moderatorsPath}/${encodeURIComponent(id)}`, body)
+}
+
+/** Removes an active or pending moderator. */
+export async function removeModerator(id: string): Promise<void> {
+  await api.delete(`${moderatorsPath}/${encodeURIComponent(id)}`)
+}
+
+/** The streamers the signed-in user moderates. */
+export function listModerating(): Promise<ModeratingList> {
+  return api.get<ModeratingList>(moderatingPath)
+}
+
+/** A moderator gives up moderating `streamerId`. */
+export async function leaveStreamer(streamerId: string): Promise<void> {
+  await api.delete(`${moderatingPath}/${encodeURIComponent(streamerId)}`)
 }

@@ -20,6 +20,7 @@ import {
 import { useFormat } from '@/shared/i18n/format'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
+import { useCapabilities } from '../useCapabilities'
 import { auctionTypeLabel, chipType, customPrefix } from '../auctionTypes'
 import TwitchStatusPill from '@/features/integrations/components/TwitchStatusPill.vue'
 
@@ -34,6 +35,13 @@ const fmt = useFormat()
 const store = useAuctionStore()
 const router = useRouter()
 const rename = useCommand()
+const caps = useCapabilities()
+
+// What this viewer may do (M4-03). A new auction is the streamer's whatever the grant (§3.3).
+const canRename = computed(() => store.isLive && caps.canCommand('auction.rename'))
+const canRetype = computed(() => store.isLive && caps.canCommand('auction.setType'))
+const canSpin = computed(() => caps.canCommand('wheel.spin'))
+const canEnd = computed(() => store.isLive && caps.canCommand('auction.end'))
 
 /** The wheel spins this auction's lots (M2-01); a normal link for new tabs, routed in place. */
 function openWheel(event: MouseEvent) {
@@ -80,13 +88,10 @@ async function stopRename() {
   ;(renameTrigger.value?.$el as HTMLElement | undefined)?.focus()
 }
 
-// The auction ended (here or elsewhere): it can no longer be renamed.
-watch(
-  () => store.isLive,
-  (live) => {
-    if (!live) editing.value = false
-  },
-)
+// The auction ended (here or elsewhere), or the viewer lost editSettings: no more renaming.
+watch(canRename, (on) => {
+  if (!on) editing.value = false
+})
 
 async function saveName() {
   if (rename.busy.value) return
@@ -171,7 +176,7 @@ async function applyType(close: () => void) {
         <template v-else>
           <h1 class="top-bar__name" data-test="auction-name">{{ meta.name }}</h1>
           <AIconButton
-            v-if="store.isLive"
+            v-if="canRename"
             ref="renameTrigger"
             icon="pencil"
             variant="ghost"
@@ -183,7 +188,7 @@ async function applyType(close: () => void) {
         </template>
 
         <APopover
-          v-if="store.isLive"
+          v-if="canRetype"
           v-model:open="typeOpen"
           :label="t('topBar.changeType')"
           :width="260"
@@ -243,6 +248,7 @@ async function applyType(close: () => void) {
 
     <div class="top-bar__actions">
       <AButton
+        v-if="caps.streamer()"
         variant="secondary"
         icon-start="plus"
         data-test="top-new-auction"
@@ -250,11 +256,17 @@ async function applyType(close: () => void) {
       >
         {{ t('topBar.newAuction') }}
       </AButton>
-      <AButton icon-start="target" href="/wheel" data-test="top-spin-wheel" @click="openWheel">
+      <AButton
+        v-if="canSpin"
+        icon-start="target"
+        href="/wheel"
+        data-test="top-spin-wheel"
+        @click="openWheel"
+      >
         {{ t('topBar.spinWheel') }}
       </AButton>
       <AButton
-        v-if="store.isLive"
+        v-if="canEnd"
         variant="danger"
         icon-start="flag"
         data-test="top-end-auction"

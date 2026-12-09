@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -17,12 +18,16 @@ import (
 // conn is one socket. The handler goroutine reads; writeLoop is the only writer of data
 // frames. close may be called from any goroutine.
 type conn struct {
-	hub         *Hub
-	ws          *websocket.Conn
-	principal   Principal
-	ip          netip.Prefix // ipKey of the client address
-	send        chan []byte
-	subs        map[string]func() // auction id → cancel; used only by the reader goroutine
+	hub       *Hub
+	ws        *websocket.Conn
+	principal Principal
+	ip        netip.Prefix // ipKey of the client address
+	send      chan []byte
+	// subs is auction id → subscription. The reader goroutine adds, replaces and cancels;
+	// the feed's Ended (from an auction's actor) removes. Never held across a feed call or a
+	// cancel.
+	mu          sync.Mutex
+	subs        map[string]*connSub
 	ctx         context.Context
 	cancel      context.CancelFunc
 	limiter     *rate.Limiter // every client message
@@ -31,8 +36,72 @@ type conn struct {
 	closing     atomic.Bool   // set by the first close; later ones are no-ops
 }
 
+// connSub is one subscription of a socket and the Subscriber the feed sends it to. Each
+// subscribe makes a new one, so an Ended for a subscription the client has since replaced
+// (a resubscribe to the same auction) cannot remove the new one.
+type connSub struct {
+	c         *conn
+	auctionID string
+	cancel    func() // set before the entry is stored in c.subs
+	ended     bool   // guarded by c.mu: Ended came, possibly before Subscribe returned
+}
+
 // Enqueue implements Subscriber.
-func (c *conn) Enqueue(msg []byte) { c.enqueue(msg) }
+func (s *connSub) Enqueue(msg []byte) { s.c.enqueue(msg) }
+
+// Ended implements Subscriber: the feed sends nothing more, so the socket forgets the
+// subscription (it no longer counts against MaxSubscriptions). Never blocks for long: it
+// runs on the auction's actor.
+func (s *connSub) Ended(string) {
+	c := s.c
+	c.mu.Lock()
+	s.ended = true
+	if c.subs[s.auctionID] == s {
+		delete(c.subs, s.auctionID)
+	}
+	c.mu.Unlock()
+}
+
+// keep stores a subscription Subscribe has just returned, unless the feed ended it already;
+// false means it was not stored.
+func (c *conn) keep(s *connSub, cancel func()) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s.ended {
+		return false
+	}
+	s.cancel = cancel
+	c.subs[s.auctionID] = s
+	return true
+}
+
+// drop removes auctionID's subscription and returns it (nil when there is none); the caller
+// cancels it outside the lock.
+func (c *conn) drop(auctionID string) *connSub {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.subs[auctionID]
+	delete(c.subs, auctionID)
+	return s
+}
+
+// dropAll removes every subscription and returns them to be cancelled.
+func (c *conn) dropAll() []*connSub {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]*connSub, 0, len(c.subs))
+	for _, s := range c.subs {
+		out = append(out, s)
+	}
+	clear(c.subs)
+	return out
+}
+
+func (c *conn) subCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.subs)
+}
 
 // queueSlackBytes is what may already be queued when a message alone larger than the
 // byte budget (a big snapshot) is accepted: a few small frames such as hello or an error
@@ -142,20 +211,22 @@ func (c *conn) handle(msg ClientMessage) {
 			return
 		}
 		// A repeated subscribe replaces the old subscription (that is how a client resyncs).
-		if cancel, ok := c.subs[msg.AuctionID]; ok {
-			cancel()
-			delete(c.subs, msg.AuctionID)
+		if old := c.drop(msg.AuctionID); old != nil {
+			old.cancel()
 		}
-		if len(c.subs) >= c.hub.opts.MaxSubscriptions {
+		if c.subCount() >= c.hub.opts.MaxSubscriptions {
 			c.sendError(msg.AuctionID, ErrCodeRateLimited, "too many subscriptions")
 			return
 		}
+		sub := &connSub{c: c, auctionID: msg.AuctionID}
 		ctx, cancelCtx := context.WithTimeout(c.ctx, 5*time.Second)
-		cancel, err := c.hub.feed.Subscribe(ctx, c.principal, msg.AuctionID, msg.AfterSeq, c)
+		cancel, err := c.hub.feed.Subscribe(ctx, c.principal, msg.AuctionID, msg.AfterSeq, sub)
 		cancelCtx()
 		switch {
 		case err == nil:
-			c.subs[msg.AuctionID] = cancel
+			if !c.keep(sub, cancel) {
+				cancel() // ended while subscribing (refused by the actor); cancel is idempotent
+			}
 		case errors.Is(err, ErrNotFound):
 			c.sendError(msg.AuctionID, ErrCodeAuctionNotFound, "no such auction")
 		case errors.Is(err, ErrForbidden):
@@ -169,9 +240,8 @@ func (c *conn) handle(msg ClientMessage) {
 			c.sendError(msg.AuctionID, ErrCodeUnavailable, "try again")
 		}
 	case MsgUnsubscribe:
-		if cancel, ok := c.subs[msg.AuctionID]; ok {
-			cancel()
-			delete(c.subs, msg.AuctionID)
+		if s := c.drop(msg.AuctionID); s != nil {
+			s.cancel()
 		}
 	case MsgPing:
 		c.enqueue(pongMessage)

@@ -79,7 +79,10 @@ export function createFakeRealtime(now: () => number = () => Date.now()): FakeRe
       subscriptions.get(auctionId)?.subscriber.onEvents(events)
     },
     error(auctionId, error) {
-      subscriptions.get(auctionId)?.subscriber.onError?.(error)
+      const entry = subscriptions.get(auctionId)
+      // As the real client: a forbidden error ends the subscription before the subscriber hears.
+      if (error.code === 'forbidden') subscriptions.delete(auctionId)
+      entry?.subscriber.onError?.(error)
     },
   }
 }

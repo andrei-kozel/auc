@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -134,6 +135,9 @@ type actor struct {
 	grantsGen      int64
 	grantsDirty    atomic.Bool
 	grantsLoadedAt time.Time
+	// lastTeam is the team the subscribers know: set at activation, and published as a `team`
+	// message by a reload that changes it (m4-design §7.3).
+	lastTeam []dto.TeamMember
 }
 
 // grantsLoadTimeout bounds a reload of the grants in the actor goroutine.
@@ -165,11 +169,10 @@ func (a *actor) grantsStale() bool {
 	return a.e.opts.Grants != nil && a.e.opts.Now().Sub(a.grantsLoadedAt) >= grantsTTL
 }
 
-// reloadGrants reloads the grants in the actor goroutine (ctl, or the batch, subscribe and
-// the idle check when they are stale). The
-// flag is cleared first, so a GrantsChanged arriving during the load is not lost; a failed
-// load sets it again and the old grants are not used: the next batch retries and fails until
-// a load succeeds.
+// reloadGrants reloads the grants in the actor goroutine (ctl, or the batch, subscribe, a
+// read (withState) and the idle check when they are stale). The flag is cleared first, so a
+// GrantsChanged arriving during the load is not lost; a failed load sets it again and the old
+// grants are not used: the next batch retries and fails until a load succeeds.
 func (a *actor) reloadGrants() bool {
 	a.grantsDirty.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), grantsLoadTimeout)
@@ -194,22 +197,37 @@ func (a *actor) onGrantsReloaded() {
 		}
 	}
 	// A reader who lost access is told once, counted as a read refusal, and dropped; the
-	// socket stays open (m4-design §6.2).
+	// socket stays open and forgets the subscription (Ended; m4-design §6.2).
 	var frame []byte
 	for sub := range a.subs {
-		if a.mayRead(sub.userID) {
-			continue
+		if !a.mayRead(sub.userID) {
+			a.dropReader(sub, &frame)
 		}
-		if frame == nil {
-			frame = errorFrame(a.id, realtime.ErrCodeForbidden, "not allowed")
-		}
-		if !sub.cancelled.Swap(true) {
-			sub.s.Enqueue(frame)
-			a.e.m.forbidden.WithLabelValues(forbiddenRead).Inc()
-		}
-		delete(a.subs, sub)
+	}
+	// Those who remain hear of a change of the team: who is on it, not what they may do.
+	if team := a.team(); !slices.Equal(team, a.lastTeam) {
+		a.lastTeam = team
+		a.publish(teamFrame(a.id, team))
 	}
 }
+
+// dropReader tells a subscriber who may not read (once), counts the refusal and drops them;
+// the socket stays open and forgets the subscription (Ended). frame is the forbidden frame,
+// encoded on first use and shared across the caller's loop.
+func (a *actor) dropReader(sub *subscription, frame *[]byte) {
+	if *frame == nil {
+		*frame = errorFrame(a.id, realtime.ErrCodeForbidden, "not allowed")
+	}
+	if !sub.cancelled.Swap(true) {
+		sub.s.Enqueue(*frame)
+		sub.s.Ended(a.id)
+		a.e.m.forbidden.WithLabelValues(forbiddenRead).Inc()
+	}
+	delete(a.subs, sub)
+}
+
+// team is the team of the actor's streamer by its grants (teamOf).
+func (a *actor) team() []dto.TeamMember { return teamOf(a.streamerID, a.grants) }
 
 // mayRead reports whether userID may read this auction by the actor's grants. An empty user
 // never may (internal callers do not subscribe).
@@ -296,6 +314,7 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		a.releaseLease()
 		return nil, err
 	}
+	a.lastTeam = a.team() // nobody subscribed yet: nothing to publish
 	sett, err := e.settings.Get(ctx, row.StreamerID)
 	if err != nil {
 		a.releaseLease()
@@ -1009,12 +1028,50 @@ func (a *actor) publish(frame []byte) {
 	}
 }
 
+// resyncSubscribers sends every subscriber a snapshot with their own viewer; subscribers
+// who may do the same share one encoded frame.
 func (a *actor) resyncSubscribers() {
 	st := a.view.state(&a.state)
-	a.publish(snapshotFrame(a.id, &st))
+	st.Team = a.lastTeam
+	type viewerKey struct {
+		kind  auction.ActorKind
+		perms auction.Permission
+	}
+	frames := map[viewerKey][]byte{}
+	var forbidden []byte
+	for sub := range a.subs {
+		if sub.cancelled.Load() {
+			delete(a.subs, sub)
+			continue
+		}
+		// Every subscriber is admitted (subscribe, onGrantsReloaded). Should that break, one
+		// the grants do not admit is dropped, never sent a snapshot: a zero viewer is left
+		// out of the frame, and the client reads an absent viewer as the streamer.
+		who, ok := a.actorFor(sub.userID)
+		if !ok || !canRead(who) {
+			a.dropReader(sub, &forbidden)
+			continue
+		}
+		k := viewerKey{who.Kind, who.Permissions}
+		f, ok := frames[k]
+		if !ok {
+			st.Viewer = viewerOf(who)
+			f = snapshotFrame(a.id, &st)
+			frames[k] = f
+		}
+		sub.s.Enqueue(f)
+	}
 }
 
-// subscribe sends the first frame (§6.2) and adds the subscriber; runs between batches.
+// stateFor is the state as who sees it: with their viewer and the team.
+func (a *actor) stateFor(who auction.Actor) dto.AuctionState {
+	st := a.view.state(&a.state)
+	st.Viewer, st.Team = viewerOf(who), a.lastTeam
+	return st
+}
+
+// subscribe sends the first frame (§6.2) and adds the subscriber; runs between batches. A
+// resume (afterSeq within the tail) gets the missed events and, with Grants, the team.
 // A subscription cancelled before this runs (its Subscribe call timed out) is skipped.
 // The caller was admitted from the engine's cache, which may be older than the actor's
 // grants: they are checked again here, reloading first when they are stale (grantsStale). A
@@ -1027,9 +1084,11 @@ func (a *actor) subscribe(sub *subscription, afterSeq int64) error {
 	if a.grantsStale() && !a.reloadGrants() {
 		return errGrantsStale
 	}
-	if !a.mayRead(sub.userID) {
+	who, ok := a.actorFor(sub.userID)
+	if !ok || !canRead(who) {
 		if !sub.cancelled.Swap(true) {
 			sub.s.Enqueue(errorFrame(a.id, realtime.ErrCodeForbidden, "not allowed"))
+			sub.s.Ended(a.id) // before Subscribe returns: the socket does not keep it
 			a.e.m.forbidden.WithLabelValues(forbiddenRead).Inc()
 		}
 		return nil
@@ -1037,11 +1096,16 @@ func (a *actor) subscribe(sub *subscription, afterSeq int64) error {
 	if afterSeq > 0 {
 		if lives, ok := a.tail.liveFrom(afterSeq, a.state.Seq); ok {
 			sub.s.Enqueue(eventsFrame(a.id, lives))
+			// The subscriber may have missed a team message while away. Without Grants the
+			// team never changes.
+			if a.e.opts.Grants != nil {
+				sub.s.Enqueue(teamFrame(a.id, a.lastTeam))
+			}
 			a.subs[sub] = struct{}{}
 			return nil
 		}
 	}
-	st := a.view.state(&a.state)
+	st := a.stateFor(who)
 	sub.s.Enqueue(snapshotFrame(a.id, &st))
 	a.subs[sub] = struct{}{}
 	return nil

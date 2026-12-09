@@ -6,11 +6,15 @@ import { MaxLotNameLength } from '@/shared/api/contract'
 import { useCommand } from '../useCommand'
 import { useFormat } from '@/shared/i18n/format'
 import { checkAmount } from '../amountInput'
+import { useCapabilities } from '../useCapabilities'
 
 /** "Add a lot" form above the lot table (design 1): name and optional starting amount. */
 const { t } = useI18n()
 const fmt = useFormat()
 const { run, busy } = useCommand()
+const caps = useCapabilities()
+/** A first amount needs changeAmounts as well as editLots (M4-03); without it, names only. */
+const withAmount = computed(() => caps.canCommand('lot.add', { amount: true }))
 
 const name = ref('')
 const amount = ref('')
@@ -25,9 +29,9 @@ const amountError = computed(() => (submitted.value ? amountCheck.value.error : 
 
 async function submit() {
   submitted.value = true
-  if (nameError.value || amountCheck.value.error) return
+  if (nameError.value || (withAmount.value && amountCheck.value.error)) return
   const payload: { name: string; amount?: number } = { name: name.value.trim() }
-  if (amountCheck.value.value) payload.amount = amountCheck.value.value
+  if (withAmount.value && amountCheck.value.value) payload.amount = amountCheck.value.value
   // Clear at once so the next lot can be typed (and sent) while this one is in flight.
   const sent = { name: name.value, amount: amount.value }
   name.value = ''
@@ -66,7 +70,7 @@ defineExpose({ focus: () => nameInput.value?.focus() })
         data-test="add-lot-name"
       />
     </div>
-    <div class="add-lot__amount">
+    <div v-if="withAmount" class="add-lot__amount">
       <AInput
         v-model="amount"
         :label="t('lots.amountLabel')"

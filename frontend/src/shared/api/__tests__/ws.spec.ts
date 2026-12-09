@@ -2,9 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import {
   backoffDelay,
   createRealtimeClient,
+  emitAccess,
   emitAuctionAnnouncement,
+  emitModeratedChange,
+  emitTeam,
+  onAccess,
   onAuctionAnnounced,
+  onModeratedChange,
+  onTeam,
+  realtimeUserId,
+  setRealtimeUserId,
+  type AccessMessage,
+  type AuctionAnnouncement,
   type LiveServerMessage,
+  type ModeratedChange,
+  type TeamMessage,
   type RealtimeError,
   type RealtimeClientOptions,
   type WebSocketLike,
@@ -1127,5 +1139,165 @@ describe('realtime client', () => {
       stopB()
       vi.unstubAllGlobals()
     })
+  })
+})
+
+describe('M4 team messages', () => {
+  it('passes access messages to onAccess (permissions default to none)', () => {
+    const onAccess = vi.fn<(message: AccessMessage) => void>()
+    const { client, last } = setup({ onAccess })
+    client.hold()
+    last().open()
+    last().receive({
+      type: 'access',
+      streamerId: 'u-alice',
+      role: 'moderator',
+      permissions: ['placeBids', 'editLots'],
+      preset: 'helper',
+    })
+    last().receive({ type: 'access', streamerId: 'u-alice', role: 'none' })
+    last().receive({ type: 'access', role: 'none' }) // no streamer: ignored
+    expect(onAccess.mock.calls).toEqual([
+      [
+        {
+          streamerId: 'u-alice',
+          role: 'moderator',
+          permissions: ['placeBids', 'editLots'],
+          preset: 'helper',
+        },
+      ],
+      [{ streamerId: 'u-alice', role: 'none', permissions: [] }],
+    ])
+  })
+
+  it('passes team messages to onTeam', () => {
+    const onTeam = vi.fn<(message: TeamMessage) => void>()
+    const { client, last } = setup({ onTeam })
+    client.subscribe('a1', subscriber())
+    last().open()
+    const team = [
+      { userId: 'u-alice', name: 'Alice', role: 'streamer' },
+      { userId: 'u-bob', name: 'Bob', role: 'moderator' },
+    ]
+    last().receive({ type: 'team', auctionId: 'a1', team })
+    last().receive({ type: 'team', team }) // no auction: ignored
+    expect(onTeam.mock.calls).toEqual([[{ auctionId: 'a1', team }]])
+  })
+
+  it('a forbidden error ends that subscription: onError, and it is not resent after a reconnect', async () => {
+    const { client, last, onError } = setup()
+    const gone = subscriber()
+    const kept = subscriber()
+    const stopGone = client.subscribe('a1', gone)
+    client.subscribe('a2', kept)
+    last().open()
+    last().receive(snapshot('a1', 3))
+    last().receive(snapshot('a2', 5))
+
+    last().receive({ type: 'error', auctionId: 'a1', code: 'forbidden', message: 'revoked' })
+    expect(gone.onError).toHaveBeenCalledWith({ code: 'forbidden', message: 'revoked' })
+    expect(onError).not.toHaveBeenCalled()
+    // Frames for it are no longer delivered.
+    last().receive(events('a1', 4))
+    expect(gone.onEvents).not.toHaveBeenCalled()
+    // Leaving afterwards sends nothing: the server forgot it already.
+    const sentBefore = last().sent.length
+    stopGone()
+    expect(last().sent).toHaveLength(sentBefore)
+
+    last().serverClose(1006)
+    await vi.advanceTimersByTimeAsync(250)
+    last().open()
+    expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a2', afterSeq: 5 }])
+    // The same auction can be followed again later.
+    expect(() => client.subscribe('a1', subscriber())).not.toThrow()
+  })
+
+  it('other subscription errors keep the subscription (resent on reconnect)', async () => {
+    const { client, last } = setup()
+    const sub = subscriber()
+    client.subscribe('a1', sub)
+    last().open()
+    last().receive({ type: 'error', auctionId: 'a1', code: 'busy', message: '' })
+    expect(sub.onError).toHaveBeenCalledWith({ code: 'busy', message: '' })
+    last().serverClose(1006)
+    await vi.advanceTimersByTimeAsync(250)
+    last().open()
+    expect(subscribes(last())).toEqual([{ type: 'subscribe', auctionId: 'a1' }])
+  })
+
+  it('a forbidden error for the last subscription lets the idle socket close', () => {
+    const { client, last } = setup({ idleCloseMs: 100 })
+    client.subscribe('a1', subscriber())
+    last().open()
+    last().receive({ type: 'error', auctionId: 'a1', code: 'forbidden', message: '' })
+    vi.advanceTimersByTime(100)
+    expect(client.status.value).toBe('idle')
+  })
+
+  describe('auction and settings messages carry streamerId (R7)', () => {
+    function routed(userId: string | undefined) {
+      const onAuctionAnnounced = vi.fn<(a: AuctionAnnouncement) => void>()
+      const onModeratedChange = vi.fn<(change: ModeratedChange) => void>()
+      const ctx = setup({ onAuctionAnnounced, onModeratedChange, userId: () => userId })
+      ctx.client.hold()
+      ctx.last().open()
+      return { ...ctx, onAuctionAnnounced, onModeratedChange }
+    }
+
+    it('the own messages (no streamerId, or the user’s own id) go to the own callbacks', () => {
+      const { last, onAuctionAnnounced, onSettingsChanged, onModeratedChange } = routed('u-me')
+      last().receive({ type: 'auction', auctionId: 'a1', status: 'live' })
+      last().receive({ type: 'auction', auctionId: 'a2', status: 'ended', streamerId: 'u-me' })
+      last().receive({ type: 'settings', version: 4 })
+      last().receive({ type: 'settings', version: 5, streamerId: 'u-me' })
+      expect(onAuctionAnnounced.mock.calls).toEqual([
+        [{ auctionId: 'a1', status: 'live' }],
+        [{ auctionId: 'a2', status: 'ended' }],
+      ])
+      expect(onSettingsChanged.mock.calls).toEqual([[4], [5]])
+      expect(onModeratedChange).not.toHaveBeenCalled()
+    })
+
+    it('a moderated streamer’s messages go to onModeratedChange only', () => {
+      const { last, onAuctionAnnounced, onSettingsChanged, onModeratedChange } = routed('u-me')
+      last().receive({ type: 'auction', auctionId: 'a9', status: 'live', streamerId: 'u-alice' })
+      last().receive({ type: 'settings', version: 7, streamerId: 'u-alice' })
+      expect(onAuctionAnnounced).not.toHaveBeenCalled()
+      expect(onSettingsChanged).not.toHaveBeenCalled()
+      expect(onModeratedChange.mock.calls).toEqual([
+        [{ streamerId: 'u-alice', type: 'auction', auctionId: 'a9', status: 'live' }],
+        [{ streamerId: 'u-alice', type: 'settings', version: 7 }],
+      ])
+    })
+
+    it('without a known user id every message counts as the user’s own (as before M4)', () => {
+      const { last, onAuctionAnnounced, onModeratedChange } = routed(undefined)
+      last().receive({ type: 'auction', auctionId: 'a9', status: 'live', streamerId: 'u-alice' })
+      expect(onAuctionAnnounced).toHaveBeenCalledWith({ auctionId: 'a9', status: 'live' })
+      expect(onModeratedChange).not.toHaveBeenCalled()
+    })
+  })
+
+  it('module-level emitters reach their listeners', () => {
+    const access = vi.fn<(message: AccessMessage) => void>()
+    const team = vi.fn<(message: TeamMessage) => void>()
+    const moderated = vi.fn<(change: ModeratedChange) => void>()
+    const stops = [onAccess(access), onTeam(team), onModeratedChange(moderated)]
+    emitAccess({ streamerId: 'u-alice', role: 'none', permissions: [] })
+    emitTeam({ auctionId: 'a1', team: [] })
+    emitModeratedChange({ streamerId: 'u-alice', type: 'settings', version: 2 })
+    for (const stop of stops) stop()
+    emitAccess({ streamerId: 'u-alice', role: 'none', permissions: [] })
+    expect(access).toHaveBeenCalledTimes(1)
+    expect(team).toHaveBeenCalledWith({ auctionId: 'a1', team: [] })
+    expect(moderated).toHaveBeenCalledWith({ streamerId: 'u-alice', type: 'settings', version: 2 })
+  })
+
+  it('the signed-in user id set for the tab routes the shared client’s messages', () => {
+    setRealtimeUserId('u-me')
+    expect(realtimeUserId()).toBe('u-me')
+    setRealtimeUserId(undefined)
+    expect(realtimeUserId()).toBeUndefined()
   })
 })

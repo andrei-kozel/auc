@@ -1,0 +1,192 @@
+[
+  {
+    "type": "auction.end",
+    "always": [
+      "pickWinner"
+    ]
+  },
+  {
+    "type": "auction.rename",
+    "always": [
+      "editSettings"
+    ]
+  },
+  {
+    "type": "auction.setType",
+    "always": [
+      "editSettings"
+    ]
+  },
+  {
+    "type": "bid.remove",
+    "always": [
+      "delete"
+    ],
+    "withPaid": [
+      "refunds"
+    ]
+  },
+  {
+    "type": "lot.add",
+    "always": [
+      "editLots"
+    ],
+    "withAmount": [
+      "changeAmounts"
+    ]
+  },
+  {
+    "type": "lot.addCost",
+    "always": [
+      "changeAmounts"
+    ]
+  },
+  {
+    "type": "lot.delete",
+    "always": [
+      "delete"
+    ],
+    "withPaid": [
+      "refunds"
+    ]
+  },
+  {
+    "type": "lot.lock",
+    "always": [
+      "changeAmounts"
+    ]
+  },
+  {
+    "type": "lot.merge",
+    "always": [
+      "groupLots"
+    ]
+  },
+  {
+    "type": "lot.pin",
+    "always": [
+      "editLots"
+    ]
+  },
+  {
+    "type": "lot.rename",
+    "always": [
+      "editLots"
+    ]
+  },
+  {
+    "type": "lot.setAmount",
+    "always": [
+      "changeAmounts"
+    ]
+  },
+  {
+    "type": "lots.clear",
+    "always": [
+      "delete"
+    ],
+    "withPaid": [
+      "refunds"
+    ]
+  },
+  {
+    "type": "lots.replace",
+    "always": [
+      "editLots",
+      "changeAmounts"
+    ],
+    "unlessAppend": [
+      "delete"
+    ],
+    "withPaid": [
+      "refunds"
+    ]
+  },
+  {
+    "type": "queue.add",
+    "always": [
+      "changeAmounts"
+    ]
+  },
+  {
+    "type": "queue.createLot",
+    "always": [
+      "placeBids"
+    ]
+  },
+  {
+    "type": "queue.delete",
+    "always": [
+      "delete"
+    ],
+    "withPaid": [
+      "refunds"
+    ]
+  },
+  {
+    "type": "queue.place",
+    "always": [
+      "placeBids"
+    ]
+  },
+  {
+    "type": "queue.split",
+    "always": [
+      "split"
+    ]
+  },
+  {
+    "type": "rollback",
+    "always": [
+      "rollback",
+      "undoOthers"
+    ]
+  },
+  {
+    "type": "timer.add",
+    "always": [
+      "timer"
+    ]
+  },
+  {
+    "type": "timer.pause",
+    "always": [
+      "timer"
+    ]
+  },
+  {
+    "type": "timer.reset",
+    "always": [
+      "timer"
+    ]
+  },
+  {
+    "type": "timer.set",
+    "always": [
+      "timer"
+    ]
+  },
+  {
+    "type": "timer.start",
+    "always": [
+      "timer"
+    ]
+  },
+  {
+    "type": "undo",
+    "always": [],
+    "notes": "per target"
+  },
+  {
+    "type": "wheel.confirm",
+    "always": [
+      "pickWinner"
+    ]
+  },
+  {
+    "type": "wheel.spin",
+    "always": [
+      "pickWinner"
+    ]
+  }
+]

@@ -9,6 +9,7 @@ import { paidCountOf } from '../paidBids'
 import { useCommand } from '../useCommand'
 import { chipType, lotTypeLabel } from '../auctionTypes'
 import { useAuctionStore } from '../store'
+import { useCapabilities } from '../useCapabilities'
 import { BidDragType } from '../amountInput'
 import { draggingBid } from '../dragState'
 import ContributorsPopover from './ContributorsPopover.vue'
@@ -39,6 +40,14 @@ const { t } = useI18n()
 const fmt = useFormat()
 const rename = useCommand()
 const pin = useCommand()
+const caps = useCapabilities()
+
+// What this viewer may do with the lot (M4-03); nothing on a read-only board.
+const canRename = computed(() => !props.readonly && caps.canCommand('lot.rename'))
+const canPin = computed(() => !props.readonly && caps.canCommand('lot.pin'))
+const canLock = computed(() => !props.readonly && caps.canCommand('lot.lock'))
+/** A drop target for queued bids. */
+const canPlace = computed(() => !props.readonly && caps.canCommand('queue.place'))
 
 const editing = ref(false)
 watch(editing, (on) => emit('editing', on))
@@ -56,13 +65,10 @@ async function stopRename() {
   ;(renameTrigger.value?.$el as HTMLElement | undefined)?.focus()
 }
 
-// The auction ended (here or elsewhere): the table is read-only now.
-watch(
-  () => props.readonly,
-  (off) => {
-    if (off) editing.value = false
-  },
-)
+// The auction ended (here or elsewhere), or the viewer lost editLots: no more renaming.
+watch(canRename, (on) => {
+  if (!on) editing.value = false
+})
 const dropping = ref(false)
 
 const contributors = computed(() => contributorsOf(props.lot))
@@ -81,7 +87,7 @@ const barWidth = computed(() =>
 )
 
 async function startRename() {
-  if (props.readonly) return
+  if (!canRename.value) return
   draft.value = props.lot.name
   editing.value = true
   await nextTick()
@@ -103,7 +109,7 @@ function togglePin() {
 }
 
 function accepts(event: DragEvent): boolean {
-  return !props.readonly && Boolean(event.dataTransfer?.types.includes(BidDragType))
+  return canPlace.value && Boolean(event.dataTransfer?.types.includes(BidDragType))
 }
 
 function onDragOver(event: DragEvent) {
@@ -194,7 +200,7 @@ function onDrop(event: DragEvent) {
           <AIcon name="coins" :size="14" :label="t('paidBids.lotMark')" />
         </span>
         <AIconButton
-          v-if="!readonly"
+          v-if="canRename"
           ref="renameTrigger"
           class="lot-row__edit"
           icon="pencil"
@@ -241,6 +247,7 @@ function onDrop(event: DragEvent) {
     <ATd align="end" class="lot-row__actions">
       <template v-if="!readonly">
         <AIconButton
+          v-if="canPin"
           icon="pin"
           variant="ghost"
           size="sm"
@@ -251,7 +258,7 @@ function onDrop(event: DragEvent) {
           data-test="lot-pin"
           @click="togglePin"
         />
-        <LockPercentPopover :lot="lot" :hide-amounts="hideAmounts" />
+        <LockPercentPopover v-if="canLock" :lot="lot" :hide-amounts="hideAmounts" />
         <LotActionsMenu :lot="lot" @bids="emit('bids')" @merge="emit('merge')" />
       </template>
       <AIconButton

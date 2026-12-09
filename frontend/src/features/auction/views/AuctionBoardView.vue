@@ -34,6 +34,7 @@ import EndAuctionDialog from '../components/EndAuctionDialog.vue'
 import LotTools from '../components/LotTools.vue'
 import PaidBidsDialog from '../components/PaidBidsDialog.vue'
 import { useCommand } from '../useCommand'
+import { useCapabilities } from '../useCapabilities'
 import { useFormat } from '@/shared/i18n/format'
 import { commandErrorMessage } from '../commandErrors'
 import { useHotkeys } from '@/features/settings/useHotkeys'
@@ -46,6 +47,7 @@ const settingsStore = useSettingsStore()
 const toast = useToast()
 const fmt = useFormat()
 const place = useCommand()
+const caps = useCapabilities()
 
 const newAuctionOpen = ref(false)
 const endOpen = ref(false)
@@ -74,6 +76,8 @@ const display = computed(() => settingsStore.settings.display)
 /** Amounts and chances hidden (also while the settings are unknown). */
 const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
 const readonly = computed(() => store.phase !== 'live')
+/** The timer's controls and hotkeys: live, and the viewer has the timer permission (M4-03). */
+const timerReadonly = computed(() => readonly.value || !caps.canCommand('timer.start'))
 /** Lots being renamed inline stay visible even if they stop matching the search. */
 const editingIds = ref<ReadonlySet<string>>(new Set())
 function setEditing(lotId: string, on: boolean) {
@@ -107,6 +111,20 @@ watch(
     editingIds.value = new Set()
   },
 )
+// The viewer lost the permission a dialog acts with (an `access` message, M4-03): close it.
+watch(
+  () =>
+    [
+      caps.canCommand('queue.split'),
+      caps.canCommand('lot.merge'),
+      caps.canCommand('auction.end'),
+    ] as const,
+  ([split, merge, end]) => {
+    if (!split) splitOpen.value = false
+    if (!merge) mergeOpen.value = false
+    if (!end) endOpen.value = false
+  },
+)
 const winner = computed(() => store.live?.meta.winner)
 const winnerChance = computed(() => winnerChances(winner.value))
 
@@ -137,6 +155,7 @@ function openMerge(lotId: string) {
 }
 
 async function dropBid(lotId: string, bidId: string) {
+  if (!caps.canCommand('queue.place')) return
   const lot = store.live?.lots[lotId]
   const bid = store.pending.find((b) => b.id === bidId)
   const result = await place.run('queue.place', { bidId, lotId })
@@ -237,6 +256,16 @@ watch(
         <RouterLink to="/history" class="board__link">{{ t('board.openHistory') }}</RouterLink>
       </AEmptyState>
 
+      <!-- M4-03: this user's access to the auction was removed; retrying cannot bring it back. -->
+      <div
+        v-else-if="store.phase === 'forbidden'"
+        class="board__error"
+        data-test="board-access-removed"
+      >
+        <h1 class="a-text-h1">{{ t('board.accessRemovedTitle') }}</h1>
+        <ABanner tone="danger">{{ t('board.accessRemoved') }}</ABanner>
+      </div>
+
       <div v-else-if="store.phase === 'error'" class="board__error" data-test="board-error">
         <h1 class="a-text-h1">{{ t('board.errorTitle') }}</h1>
         <ABanner tone="danger">
@@ -333,7 +362,7 @@ watch(
 
             <LotTools />
 
-            <AddLotForm v-if="!readonly" ref="addLotForm" />
+            <AddLotForm v-if="!readonly && caps.canCommand('lot.add')" ref="addLotForm" />
 
             <LotTable
               v-if="visible.length"
@@ -379,7 +408,7 @@ watch(
               :step-ms="settingsStore.settings.timer.stepMs"
               :initial-ms="settingsStore.settings.timer.initialMs"
               :show-total-time="settingsStore.settings.timer.showTotalTime"
-              :readonly="readonly"
+              :readonly="timerReadonly"
             />
             <BidQueue
               ref="queue"

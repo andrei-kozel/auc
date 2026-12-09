@@ -17,6 +17,7 @@ export type {
   CurrentAuction,
   CustomAuctionType,
   DisplaySettings,
+  DisplayView,
   EventActor,
   ExtendRule,
   Invite,
@@ -29,13 +30,17 @@ export type {
   Lot,
   LotHeader,
   Moderating,
+  ModeratingList,
   Moderator,
   ModeratorList,
+  ModeratorUpdate,
   Op,
   Settings,
+  TeamMember,
   Timer,
   TimerSettings,
   VerifyResult,
+  Viewer,
   Winner,
 } from './generated/dto'
 export {
@@ -57,6 +62,11 @@ export {
   WherePending as PendingWhere,
 } from './generated/dto'
 export { MsgEvents, MsgSettings, MsgSnapshot } from './generated/realtime'
+
+// ── Team (M4, m4-design §6.2, §7.3) ─────────────────────────────────────────────────────
+
+export { AccessRoleModerator, AccessRoleNone, MsgAccess, MsgTeam } from './generated/realtime'
+export { RoleModerator, RoleStreamer } from './generated/dto'
 
 // ── Wheel (M2, m2-design §7) ────────────────────────────────────────────────────────────
 

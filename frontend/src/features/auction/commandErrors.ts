@@ -6,6 +6,8 @@ import {
   CodeNotFound,
   CodeConflict,
   CodeQueueNotEmpty,
+  CodeRolledBack,
+  CodeTooManyDependents,
 } from '@/shared/api/generated/dto'
 import {
   CodeBusy,
@@ -64,6 +66,10 @@ export function commandErrorMessage(
       return t('commandErrors.notInvertible')
     case CodeDependents:
       return t('commandErrors.dependents')
+    case CodeRolledBack:
+      return t('commandErrors.rolledBack')
+    case CodeTooManyDependents:
+      return t('commandErrors.tooManyDependents')
     case CodeBusy:
       return t('commandErrors.busy')
     case CodeHandleRequired:
