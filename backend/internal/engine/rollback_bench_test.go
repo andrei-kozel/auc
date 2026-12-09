@@ -139,9 +139,9 @@ func percentile(lat []time.Duration, p float64) time.Duration {
 // TestRollbackKeepsTheActorResponsive prepares rollback{toSeq: 1} of the benchmark fixture
 // (outside the actor) while another client sends commands, which must each be answered in
 // under 100 ms; then confirms the rollback, which reuses the prepared input, and checks it.
-// The budget applies to the 95th percentile: a preparation that blocked the actor would delay
-// most answers, while a single slow commit on a busy CI runner (seen: 132 ms of 648) is noise
-// that says nothing about the actor. The slowest answer is logged.
+// The budget applies to the 95th percentile (under 100 ms) with a 500 ms ceiling on any single
+// answer: a preparation that blocked the actor would delay most answers or cause a multi-second
+// stall, while a single slow commit on a busy CI runner (seen: 132 ms of 648) is noise.
 func TestRollbackKeepsTheActorResponsive(t *testing.T) {
 	if testing.Short() {
 		t.Skip("writes a 50,000-event log")
@@ -178,8 +178,8 @@ func TestRollbackKeepsTheActorResponsive(t *testing.T) {
 	if res.in.UpToSeq < benchEvents || res.in.Target.Seq != 1 {
 		t.Fatalf("prepared up to %d, target at %d", res.in.UpToSeq, res.in.Target.Seq)
 	}
-	if len(lat) == 0 || p95 >= 100*time.Millisecond {
-		t.Fatalf("the actor answered %d commands during the preparation, p95 %v, slowest %v (budget: p95 under 100 ms)", len(lat), p95, worst)
+	if len(lat) == 0 || p95 >= 100*time.Millisecond || worst >= 500*time.Millisecond {
+		t.Fatalf("the actor answered %d commands during the preparation, p95 %v, slowest %v (budget: p95 under 100 ms, slowest under 500 ms)", len(lat), p95, worst)
 	}
 
 	start = time.Now()

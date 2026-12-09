@@ -202,6 +202,11 @@ watch(
 </template>
 
 <style scoped>
+/* Keep keyboard-focused cells clear of the sticky 112 px actions column when scrolling sideways. */
+.lot-table {
+  scroll-padding-right: 112px;
+}
+
 /* Sticks to the right edge like the rows' action cells (LotRow), above them while scrolling. */
 .lot-table__actions {
   position: sticky;

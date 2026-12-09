@@ -298,31 +298,40 @@ const ProviderTwitch = "twitch"
 // at later logins. It returns the streamers whose grant became active (with an error, those
 // activated before it).
 func (s *Store) ActivatePending(ctx context.Context, userID, provider, providerUserID string, limit int) ([]string, error) {
+	activated, _, err := s.activatePending(ctx, userID, provider, providerUserID, limit)
+	return activated, err
+}
+
+// activatePending runs ActivatePending and also returns the streamers whose pending row
+// stayed limit-blocked (their list's visible blocked state changed to "limit").
+func (s *Store) activatePending(ctx context.Context, userID, provider, providerUserID string, limit int) (activated, blocked []string, err error) {
 	if provider != ProviderTwitch || !twitchIDPattern.MatchString(providerUserID) || !validID(userID) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT streamer_id::text FROM moderator_grants
 		 WHERE status = 'pending' AND twitch_user_id = $1 AND expires_at > $2 AND streamer_id <> $3
 		 ORDER BY created_at, id LIMIT $4`, providerUserID, s.now(), userID, MaxActivationsPerLogin)
 	if err != nil {
-		return nil, fmt.Errorf("moderators: find pending grants: %w", err)
+		return nil, nil, fmt.Errorf("moderators: find pending grants: %w", err)
 	}
 	streamers, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, fmt.Errorf("moderators: find pending grants: %w", err)
+		return nil, nil, fmt.Errorf("moderators: find pending grants: %w", err)
 	}
-	var activated []string
 	for _, streamerID := range streamers {
 		got, err := s.activate(ctx, streamerID, userID, providerUserID, limit)
 		if err != nil {
-			return activated, err
+			return activated, blocked, err
 		}
-		if got == activationDone {
+		switch got {
+		case activationDone:
 			activated = append(activated, streamerID)
+		case activationBlocked:
+			blocked = append(blocked, streamerID)
 		}
 	}
-	return activated, nil
+	return activated, blocked, nil
 }
 
 // activation is the outcome of activate.
@@ -415,6 +424,8 @@ type ImportResult struct {
 	// Skipped are people with an active grant or a pending row that waits for their first
 	// login (never overwritten), the streamer, duplicates, and entries without a Twitch id.
 	Skipped int
+	// Renewed is the number of existing pending rows whose expires_at this import refreshed.
+	Renewed int
 	// Activated are the users whose grant became active, for the caller's notifications.
 	Activated []string
 	// NotModerators are the ids of the streamer's grants imported from Twitch earlier whose
@@ -544,6 +555,7 @@ func (s *Store) Import(ctx context.Context, streamerID string, mods []TwitchMode
 					} else {
 						res.Skipped++
 					}
+					res.Renewed++
 					batch.Queue(`UPDATE moderator_grants SET expires_at = $2 WHERE id = $1`, rowID, now.Add(PendingTTL))
 				}
 				continue

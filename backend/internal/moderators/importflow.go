@@ -375,6 +375,9 @@ func (h *Handler) revoke(ctx context.Context, tok twitch.Token) {
 // meanwhile gets none (Remove sent role none); a failed lookup is logged.
 func (h *Handler) notifyImported(ctx context.Context, streamerID string, res ImportResult) {
 	if res.Active == 0 && res.Pending == 0 && res.Limited == 0 {
+		if res.Renewed > 0 {
+			listChanged(h.o.PublishUser, streamerID)
+		}
 		return
 	}
 	h.o.Notifier.GrantsChanged(streamerID)

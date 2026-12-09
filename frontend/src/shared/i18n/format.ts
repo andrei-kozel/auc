@@ -92,7 +92,8 @@ export function useFormat() {
     date: (value: string | number | Date) => formatDate(value, current.value),
     dateTime: (value: string | number | Date) => formatDateTime(value, current.value),
     time: (value: string | number | Date) => formatTime(value, current.value),
-    relative: (value: string | number | Date) => formatRelative(value, current.value),
+    relative: (value: string | number | Date, now?: number) =>
+      formatRelative(value, current.value, now),
     /**
      * An amount, or a fixed-width mask when amounts are hidden (blind auctions): the mask must
      * not reveal how many digits the number has.

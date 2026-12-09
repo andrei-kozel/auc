@@ -115,7 +115,8 @@ func TestLoginActivatorLimit(t *testing.T) {
 	if len(notes.grants) != 0 || len(notes.published) != 0 {
 		t.Fatalf("notified at the limit: %v %v", notes.grants, notes.published)
 	}
-	wantLists(t, notes)
+	// The streamer's open Settings tab learns that the pending row is now blocked by the limit.
+	wantLists(t, notes, s)
 	if grants, _ := f.list(s); len(grants) != 2 || grants[1].Status != StatusPending || grants[1].Blocked != BlockedLimit {
 		t.Fatalf("grants = %+v", grants)
 	}
@@ -126,7 +127,7 @@ func TestLoginActivatorLimit(t *testing.T) {
 	if !slices.Equal(notes.grants, []string{s}) || len(notes.published) != 1 {
 		t.Fatalf("after a slot freed: %v %v", notes.grants, notes.published)
 	}
-	wantLists(t, notes, s)
+	wantLists(t, notes, s, s)
 }
 
 // failingNotifier closes the pool when told, so the grant lookup that follows fails.

@@ -26,11 +26,15 @@ func LoginActivator(store *Store, notifier Notifier, publish func(userID string,
 	limit int, logger *slog.Logger) func(ctx context.Context, userID, provider, subject string) {
 	return func(ctx context.Context, userID, provider, subject string) {
 		actx, cancelActivate := context.WithTimeout(ctx, loginActivateBudget)
-		activated, err := store.ActivatePending(actx, userID, provider, subject, limit)
+		activated, blocked, err := store.activatePending(actx, userID, provider, subject, limit)
 		cancelActivate()
 		if err != nil {
 			// Rows activated before the error are committed: they are still announced below.
 			logger.ErrorContext(ctx, "login: activate imported moderator grants", "user_id", userID, "err", err)
+		}
+		for _, streamerID := range blocked {
+			// The row stayed pending, but its visible blocked state is now "limit".
+			listChanged(publish, streamerID)
 		}
 		if len(activated) == 0 {
 			return
