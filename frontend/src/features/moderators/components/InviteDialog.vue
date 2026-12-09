@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AInput, AModal, ASegmented, useToast } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import { CodeRateLimited, LimitInvites } from '@/shared/api/generated/dto'
 import { CodeLimit } from '@/shared/api/contract'
+import { useFormat } from '@/shared/i18n/format'
 import { useModeratorsStore } from '../store'
 import { invitePresets, presetPermissions, type InvitePreset } from '../presets'
 
@@ -25,14 +26,40 @@ const maxInvitesPerDay = 20
 const dailyCapRetryAfter = 3600
 
 const { t } = useI18n()
+const fmt = useFormat()
 const toast = useToast()
 const store = useModeratorsStore()
 
 const preset = ref<InvitePreset>('helper')
 const url = ref('')
+/** The created invite's expiry: the server's TTL (24 h in production, shorter in dev). */
+const expiresAt = ref('')
+const now = ref(Date.now())
+let clock: ReturnType<typeof setInterval> | undefined
 const busy = ref(false)
 const error = ref('')
 const field = ref<{ focus: () => void } | null>(null)
+
+function stopClock() {
+  if (clock !== undefined) {
+    clearInterval(clock)
+    clock = undefined
+  }
+}
+
+watch(
+  () => open.value && Boolean(url.value),
+  (active) => {
+    stopClock()
+    if (!active) return
+    now.value = Date.now()
+    clock = setInterval(() => {
+      now.value = Date.now()
+    }, 15_000)
+  },
+)
+
+onBeforeUnmount(stopClock)
 
 const presetOptions = computed(() =>
   invitePresets.map((value) => ({ value, label: t(`moderators.presets.${value}`) })),
@@ -43,6 +70,7 @@ watch(open, (isOpen) => {
   if (isOpen) return
   preset.value = 'helper'
   url.value = ''
+  expiresAt.value = ''
   error.value = ''
   busy.value = false
 })
@@ -65,7 +93,9 @@ async function create() {
   busy.value = true
   error.value = ''
   try {
-    url.value = (await store.create(preset.value)).url
+    const created = await store.create(preset.value)
+    expiresAt.value = created.invite.expiresAt
+    url.value = created.url
     // The Create button just unmounted with focus on it: bring focus to the link.
     await nextTick()
     field.value?.focus()
@@ -140,7 +170,9 @@ async function copy() {
             t('moderators.dialog.copy')
           }}</AButton>
         </div>
-        <p class="invite-dialog__warning">{{ t('moderators.dialog.warning') }}</p>
+        <p class="invite-dialog__warning" data-test="invite-warning">
+          {{ t('moderators.dialog.warning', { when: fmt.relative(expiresAt, now) }) }}
+        </p>
         <p class="a-text-small invite-dialog__hint">{{ t('moderators.dialog.shownOnce') }}</p>
       </template>
     </div>

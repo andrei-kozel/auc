@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -36,11 +37,13 @@ type hfix struct {
 	notes   *recorder
 }
 
-// recorder records the Notifier and PublishUser calls.
+// recorder records the Notifier and PublishUser calls: moderators messages (to the streamer,
+// about their own list) in lists, every other message in published.
 type recorder struct {
 	mu        sync.Mutex
 	grants    []string
 	published []published
+	lists     []string // the streamer of each moderators message
 }
 
 type published struct {
@@ -57,7 +60,24 @@ func (r *recorder) GrantsChanged(streamerID string) {
 func (r *recorder) publish(userID string, msg realtime.ServerMessage) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if msg.Type == realtime.MsgModerators {
+		if msg.StreamerID != userID || !reflect.DeepEqual(msg, realtime.ServerMessage{Type: msg.Type, StreamerID: userID}) {
+			panic(fmt.Sprintf("moderators message %+v sent to %s", msg, userID))
+		}
+		r.lists = append(r.lists, userID)
+		return
+	}
 	r.published = append(r.published, published{userID, msg})
+}
+
+// wantLists checks the streamers sent a moderators message so far, in order.
+func wantLists(t *testing.T, r *recorder, want ...string) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !slices.Equal(r.lists, want) {
+		t.Fatalf("moderators messages to %v, want %v", r.lists, want)
+	}
 }
 
 func newHFixture(t *testing.T) *hfix {
@@ -150,6 +170,7 @@ func TestCreateInviteReturnsURLOnce(t *testing.T) {
 	if got.Invite.State != dto.InviteOpen {
 		t.Fatalf("state = %q", got.Invite.State)
 	}
+	wantLists(t, f.notes, s) // the streamer's other tabs
 	if want := auction.Presets[auction.PresetModerator].Names(); !slices.Equal(got.Invite.Permissions, want) {
 		t.Fatalf("permissions = %v, want %v", got.Invite.Permissions, want)
 	}
@@ -192,6 +213,7 @@ func TestCreateInviteRejectsBadInput(t *testing.T) {
 	if n := f.count(`SELECT count(*) FROM moderator_invites`); n != 0 {
 		t.Fatalf("%d invites created by bad requests", n)
 	}
+	wantLists(t, f.notes)
 }
 
 func TestCreateInviteLimits(t *testing.T) {
@@ -241,7 +263,9 @@ func TestRevokeInviteRoute(t *testing.T) {
 	path := "/api/v1/moderators/invites/" + inv.ID
 
 	wantStatus(t, f.do(other, "DELETE", path, ""), 404, dto.CodeNotFound)
+	wantLists(t, f.notes)
 	wantStatus(t, f.do(s, "DELETE", path, ""), 204, "")
+	wantLists(t, f.notes, s)
 	l := decode[dto.ModeratorList](t, f.do(s, "GET", "/api/v1/moderators", ""))
 	if len(l.Invites) != 1 || l.Invites[0].State != dto.InviteRevoked {
 		t.Fatalf("invites = %+v", l.Invites)
@@ -254,6 +278,7 @@ func TestRevokeInviteRoute(t *testing.T) {
 	}
 	wantStatus(t, f.do(s, "DELETE", "/api/v1/moderators/invites/"+used.ID, ""), 409, dto.CodeInviteUsed)
 	wantStatus(t, f.do(s, "DELETE", "/api/v1/moderators/invites/not-a-uuid", ""), 404, dto.CodeNotFound)
+	wantLists(t, f.notes, s, s) // the repeated revoke answers 204 too; the refusals send nothing
 }
 
 // Without Twitch credentials the import start sends the streamer back with
@@ -289,6 +314,7 @@ func TestPreviewAndAccept(t *testing.T) {
 	if len(f.notes.grants) != 0 {
 		t.Fatal("preview notified")
 	}
+	wantLists(t, f.notes)
 
 	rec = f.do(b, "POST", "/api/v1/invites/accept", tokenBody(token))
 	wantStatus(t, rec, 200, "")
@@ -313,6 +339,8 @@ func TestPreviewAndAccept(t *testing.T) {
 	if got.userID != b || !reflect.DeepEqual(got.msg, want) {
 		t.Fatalf("published = %+v, want to %s %+v", got, b, want)
 	}
+	// The streamer's open Settings learns of the new moderator (QA: it showed none until reload).
+	wantLists(t, f.notes, s)
 
 	l := decode[dto.ModeratorList](t, f.do(s, "GET", "/api/v1/moderators", ""))
 	if len(l.Items) != 1 || l.Items[0].UserID != b || l.Items[0].Status != "active" {
@@ -404,6 +432,7 @@ func TestAcceptErrors(t *testing.T) {
 	if len(f.notes.grants) != 1 || len(f.notes.published) != 1 {
 		t.Fatalf("refused accepts notified: %v %+v", f.notes.grants, f.notes.published)
 	}
+	wantLists(t, f.notes, s)
 }
 
 func TestAcceptTwiceIsNot500(t *testing.T) {

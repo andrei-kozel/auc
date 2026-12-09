@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
@@ -93,6 +95,28 @@ describe('AModal', () => {
     ;(document.querySelector('.a-modal') as HTMLElement).click()
     await flushPromises()
     expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    wrapper.unmount()
+  })
+
+  it('the close button is a 44 px target on touch screens only (m4-design §8)', async () => {
+    const Open = defineComponent({
+      components: { AModal },
+      setup: () => ({ open: ref(true) }),
+      template: `<AModal v-model:open="open" title="T" close-label="Close"><p>x</p></AModal>`,
+    })
+    const wrapper = mount(Open, { attachTo: document.body })
+    await flushPromises()
+    const button = document.querySelector('[data-test="modal-close"]')!
+    expect(button.classList).toContain('a-modal__close')
+    expect(button.classList).toContain('a-icon-button--md') // 40 px on desktop, as before
+    // jsdom applies no media queries: check the rule itself (the browser check is in QA).
+    const source = readFileSync(resolve(__dirname, '../AModal.vue'), 'utf8')
+    const rule =
+      /@media \(pointer: coarse\) \{\s*\.a-modal__header \.a-modal__close \{([^}]*)\}/.exec(source)
+    expect(rule?.[1]).toMatch(/width: var\(--control-height-md\)/)
+    expect(rule?.[1]).toMatch(/height: var\(--control-height-md\)/)
+    const tokens = readFileSync(resolve(__dirname, '../../../tokens/tokens.css'), 'utf8')
+    expect(tokens).toMatch(/--control-height-md: 44px;/)
     wrapper.unmount()
   })
 })

@@ -170,7 +170,7 @@ watch(
         <ATh align="end" width="104px">{{ t('lots.colTotal') }}</ATh>
         <ATh v-if="showChances" width="16%">{{ t('lots.colChance') }}</ATh>
         <ATh width="19%">{{ t('lots.colContributors') }}</ATh>
-        <ATh align="end" width="112px"
+        <ATh align="end" width="112px" class="lot-table__actions"
           ><span class="a-visually-hidden">{{ t('lots.colActions') }}</span></ATh
         >
       </tr>
@@ -202,6 +202,18 @@ watch(
 </template>
 
 <style scoped>
+/* Keep keyboard-focused cells clear of the sticky 112 px actions column when scrolling sideways. */
+.lot-table {
+  scroll-padding-right: 112px;
+}
+
+/* Sticks to the right edge like the rows' action cells (LotRow), above them while scrolling. */
+.lot-table__actions {
+  position: sticky;
+  right: 0;
+  z-index: calc(var(--z-sticky) + 1);
+}
+
 .lot-table__pad td {
   padding: 0;
   border: 0;

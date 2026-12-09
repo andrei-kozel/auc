@@ -1264,6 +1264,7 @@ const en = {
     removeConfirm: 'Remove moderator',
     removed: 'Moderator removed',
     removeFailed: 'Could not remove the moderator. Try again.',
+    gone: 'This moderator is no longer on your team.',
     editor: {
       title: 'Permissions for {name}',
       preset: 'Role',
@@ -1286,8 +1287,7 @@ const en = {
       copy: 'Copy',
       copied: 'Link copied',
       copyManually: 'Could not copy automatically. Select the link and copy it manually.',
-      warning:
-        'Anyone with this link can become your moderator. It works once and expires in 24 hours.',
+      warning: 'Anyone with this link can become your moderator. It works once and expires {when}.',
       shownOnce:
         'The link is shown only now. Close this window and it is gone; create a new one if you need it.',
     },
@@ -1499,8 +1499,7 @@ const en = {
     rolledBack: 'Rolled the auction back to right after #{seq}',
     rollbackUndone: 'Undid the rollback to #{seq}',
     requeued: '{n} Twitch bid went back to the queue | {n} Twitch bids went back to the queue',
-    keptRemoved:
-      '{n} removed Twitch bid stayed removed | {n} removed Twitch bids stayed removed',
+    keptRemoved: '{n} removed Twitch bid stayed removed | {n} removed Twitch bids stayed removed',
     more: 'and {n} more change | and {n} more changes',
     unknown: '{type}',
     undo: {

@@ -40,6 +40,11 @@ const (
 	// MsgTeam: the team of the auction's streamer changed (auctionId, team); sent to the
 	// auction's subscribers.
 	MsgTeam = "team"
+	// MsgModerators: the streamer's own moderators list (GET /api/v1/moderators: grants and
+	// invites) changed (streamerId = the streamer): refetch it. Sent to the streamer's sockets
+	// only, so an open Settings page follows an accepted invite, a moderator leaving, an
+	// activated import or another tab's change (m4-design §7.3).
+	MsgModerators = "moderators"
 )
 
 // Roles in an `access` message.
@@ -98,8 +103,8 @@ type ServerMessage struct {
 	Spin *dto.Spin `json:"spin,omitempty"`
 	// auction (with auctionId): "live" when created, "ended" when it ended
 	Status string `json:"status,omitempty"`
-	// auction, settings (since M4 also sent to moderators), access: whose auction, settings
-	// or grant it is
+	// auction, settings (since M4 also sent to moderators), access, moderators: whose
+	// auction, settings, grant or moderators list it is
 	StreamerID string `json:"streamerId,omitempty"`
 	// access: "moderator" (with permissions and preset) or "none"
 	Role        string   `json:"role,omitempty"`

@@ -5,6 +5,7 @@ import { ApiError } from '@/shared/api/http'
 import type { Invite, ModeratorList } from '@/shared/api/contract'
 import { mountView } from '@/__tests__/mountView'
 import { deferred } from '@/__tests__/fetchMock'
+import { emitModeratorsChanged, emitRealtimeOpen } from '@/shared/api/ws'
 import * as moderatorsApi from '../api'
 import { presetPermissions } from '../presets'
 import ModeratorsSection from '../components/ModeratorsSection.vue'
@@ -152,6 +153,51 @@ describe('ModeratorsSection', () => {
     q<HTMLButtonElement>('[data-test="invite-copy"]')!.click()
     await flushPromises()
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(url)
+  })
+
+  it('says when the created invite expires, from its expiresAt (INVITE_TTL may be shorter)', async () => {
+    await open()
+    const warning = () => q('[data-test="invite-warning"]')!.textContent!.trim()
+    // 24 h minus the request's round trip still reads "24 hours".
+    const day = {
+      ...invite('i9', 'open'),
+      expiresAt: new Date(Date.now() + 86_400_000 - 2_000).toISOString(),
+    }
+    api.createInvite.mockResolvedValue({ invite: day, url })
+    await openDialog()
+    await create()
+    expect(warning()).toBe(
+      'Anyone with this link can become your moderator. It works once and expires in 24 hours.',
+    )
+
+    q<HTMLButtonElement>('[data-test="invite-done"]')!.click()
+    await flushPromises()
+    api.createInvite.mockResolvedValue({
+      invite: {
+        ...invite('i10', 'open'),
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      },
+      url,
+    })
+    await openDialog()
+    await create()
+    expect(warning()).toContain('expires in 10 minutes.')
+  })
+
+  it('says when the created invite expires in Russian', async () => {
+    api.listModerators.mockResolvedValue(structuredClone(list))
+    wrapper = (await mountView(ModeratorsSection, '/settings', { attach: true, locale: 'ru' }))
+      .wrapper
+    await flushPromises()
+    api.createInvite.mockResolvedValue({
+      invite: { ...invite('i9', 'open'), expiresAt: inHours(2) },
+      url,
+    })
+    await openDialog()
+    await create()
+    expect(q('[data-test="invite-warning"]')!.textContent!.trim()).toBe(
+      'Любой, у кого есть эта ссылка, может стать вашим модератором. Она работает один раз, срок действия истекает через 2 часа.',
+    )
   })
 
   it('moves focus to the link field after Create', async () => {
@@ -402,6 +448,123 @@ describe('ModeratorsSection', () => {
       expect(q('[data-test="remove-dialog"]')).not.toBeNull()
       expect(useToast().toasts[0]?.tone).toBe('danger')
       expect(wrapper.findAll('[data-test="moderator-row"]')).toHaveLength(3)
+    })
+  })
+
+  describe('live updates (QA: an accepted invite showed only after a reload)', () => {
+    const accepted: ModeratorList = {
+      ...structuredClone(list),
+      items: [
+        ...structuredClone(list.items),
+        {
+          id: 'g4',
+          userId: 'u4',
+          name: 'Dave',
+          status: 'active',
+          source: 'invite',
+          preset: 'helper',
+          permissions: [...presetPermissions.helper],
+          version: 1,
+        },
+      ],
+      invites: [invite('i1', 'used'), invite('i5', 'open', 'cohost')],
+    }
+
+    it('reloads the list on a moderators message, without a loading state', async () => {
+      await open({ ...list, items: [] })
+      expect(body()).toContain('No moderators yet.')
+      const answer = deferred<ModeratorList>()
+      api.listModerators.mockReturnValue(answer.promise)
+      emitModeratorsChanged({ streamerId: 'u-me' })
+      await flushPromises()
+      expect(q('[aria-busy="true"]')).toBeNull()
+      answer.resolve(structuredClone(accepted))
+      await flushPromises()
+      expect(api.listModerators).toHaveBeenCalledTimes(2)
+      const rows = wrapper.findAll('[data-test="moderator-row"]')
+      expect(rows).toHaveLength(4)
+      expect(rows[3]!.text()).toContain('Dave')
+      expect(wrapper.findAll('[data-test="invite-row"]')).toHaveLength(1)
+    })
+
+    it('reloads after a reconnect, and stops listening when unmounted', async () => {
+      await open()
+      emitRealtimeOpen()
+      await flushPromises()
+      expect(api.listModerators).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+      emitModeratorsChanged({ streamerId: 'u-me' })
+      emitRealtimeOpen()
+      await flushPromises()
+      expect(api.listModerators).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps the list when the refetch fails', async () => {
+      await open()
+      api.listModerators.mockRejectedValue(new ApiError(503, 'unavailable', 'x'))
+      emitModeratorsChanged({ streamerId: 'u-me' })
+      await flushPromises()
+      expect(wrapper.findAll('[data-test="moderator-row"]')).toHaveLength(3)
+      expect(body()).not.toContain('Could not load moderators.')
+    })
+
+    it('an open editor keeps its draft while its moderator is still listed', async () => {
+      await open()
+      await wrapper
+        .findAll('[data-test="moderator-row"]')[0]!
+        .find('[data-test="moderator-edit"]')
+        .trigger('click')
+      await flushPromises()
+      q<HTMLElement>('[data-test="permission-editor"] [role="switch"]')!.click()
+      await flushPromises()
+      const before = document.querySelectorAll('[role="switch"][aria-checked="true"]').length
+      api.listModerators.mockResolvedValue(structuredClone(accepted))
+      emitModeratorsChanged({ streamerId: 'u-me' })
+      await flushPromises()
+      expect(q('[data-test="permission-editor"]')).not.toBeNull()
+      expect(document.querySelectorAll('[role="switch"][aria-checked="true"]')).toHaveLength(before)
+    })
+
+    it('closes the editor and the remove dialog of a moderator who is gone', async () => {
+      await open()
+      await wrapper
+        .findAll('[data-test="moderator-row"]')[0]!
+        .find('[data-test="moderator-edit"]')
+        .trigger('click')
+      await flushPromises()
+      const left = structuredClone(list)
+      left.items = left.items.slice(1)
+      api.listModerators.mockResolvedValue(left)
+      emitModeratorsChanged({ streamerId: 'u-me' })
+      await flushPromises()
+      expect(q('[data-test="permission-editor"]')).toBeNull()
+      expect(useToast().toasts[0]?.message).toBe('This moderator is no longer on your team.')
+
+      await wrapper
+        .findAll('[data-test="moderator-row"]')[0]!
+        .find('[data-test="moderator-remove"]')
+        .trigger('click')
+      await flushPromises()
+      expect(q('[data-test="remove-dialog"]')).not.toBeNull()
+      api.listModerators.mockResolvedValue({ ...left, items: left.items.slice(1) })
+      emitModeratorsChanged({ streamerId: 'u-me' })
+      await flushPromises()
+      expect(q('[data-test="remove-dialog"]')).toBeNull()
+    })
+
+    it('closes the revoke dialog of an invite that was used meanwhile', async () => {
+      await open()
+      await wrapper
+        .findAll('[data-test="invite-row"]')[0]!
+        .find('[data-test="invite-revoke"]')
+        .trigger('click')
+      await flushPromises()
+      expect(q('[data-test="revoke-dialog"]')).not.toBeNull()
+      api.listModerators.mockResolvedValue(structuredClone(accepted))
+      emitModeratorsChanged({ streamerId: 'u-me' })
+      await flushPromises()
+      expect(q('[data-test="revoke-dialog"]')).toBeNull()
+      expect(api.revokeInvite).not.toHaveBeenCalled()
     })
   })
 

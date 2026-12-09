@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AAvatar, ABadge, ABanner, AButton, AModal, ASkeleton, useToast } from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
 import type { Moderator } from '@/shared/api/contract'
+import { onModeratorsChanged, onRealtimeOpen } from '@/shared/api/ws'
 import { moderatorImportUrl } from '../api'
 import { invitePresets, presetPermissions } from '../presets'
 import { useModeratorsStore } from '../store'
@@ -24,8 +25,6 @@ const importUrl = moderatorImportUrl()
 function reload() {
   void store.load().catch(() => {})
 }
-
-onMounted(reload)
 
 function presetLabel(preset: string): string {
   return te(`moderators.presets.${preset}`) ? t(`moderators.presets.${preset}`) : preset
@@ -106,6 +105,45 @@ async function revoke() {
     revokeBusy.value = false
   }
 }
+/**
+ * The list changed elsewhere (a `moderators` message: an invite accepted, a moderator left, an
+ * import activated, another tab), or a reconnect may have missed such a message: refetch
+ * quietly. Settings holds the socket open. A failure keeps the list shown.
+ */
+function refresh() {
+  if (store.status !== 'ready') return reload()
+  void store.load().then(dropGone, () => {})
+}
+
+/**
+ * A dialog about a row that is gone after a refresh closes. An open editor keeps its draft: a
+ * changed grant answers its save with a conflict, which reloads it (PermissionEditor).
+ */
+function dropGone() {
+  const has = (id: string) => store.items.some((item) => item.id === id)
+  if (editing.value && !has(editing.value.id)) {
+    editing.value = null
+    toast.show({ message: t('moderators.gone'), tone: 'neutral' })
+  }
+  if (removing.value && !removeBusy.value && !has(removing.value.id)) removing.value = null
+  const revokeId = revoking.value
+  if (revokeId !== null && !revokeBusy.value && !store.openInvites.some((i) => i.id === revokeId))
+    revoking.value = null
+}
+
+let stopMessages: (() => void) | undefined
+let stopOpen: (() => void) | undefined
+
+onMounted(() => {
+  reload()
+  stopMessages = onModeratorsChanged(refresh)
+  stopOpen = onRealtimeOpen(refresh)
+})
+
+onBeforeUnmount(() => {
+  stopMessages?.()
+  stopOpen?.()
+})
 </script>
 
 <template>
