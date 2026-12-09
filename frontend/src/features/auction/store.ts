@@ -44,6 +44,12 @@ const noBids: Bid[] = []
 const noTeam: TeamMember[] = []
 
 /**
+ * Called after a batch of live events has been applied, with the state before it (M4-07: the
+ * badges read who changed what). Not called for snapshots or a batch that failed to apply.
+ */
+export type LiveEventsListener = (events: LiveEvent[], before: LiveAuction) => void
+
+/**
  * `forbidden` (M4): the user lost access to the followed auction (the subscription was refused
  * or revoked, or an `access` message ended the grant). Not retried; `live` is cleared.
  */
@@ -171,10 +177,21 @@ export const useAuctionStore = defineStore('auction', () => {
     afterChange()
   }
 
+  const eventListeners = new Set<LiveEventsListener>()
+
+  /** Follows applied live events (see LiveEventsListener); returns the unsubscribe. */
+  function onLiveEvents(listener: LiveEventsListener): () => void {
+    eventListeners.add(listener)
+    return () => {
+      eventListeners.delete(listener)
+    }
+  }
+
   function applyEvents(events: LiveEvent[]): void {
-    if (!live.value) return
+    const before = live.value
+    if (!before) return
     try {
-      live.value = applyOps(live.value, events)
+      live.value = applyOps(before, events)
     } catch (error) {
       // A gap, or ops this client cannot apply: never keep a state that may be wrong. Start over
       // from a fresh snapshot (and report anything that is not a plain gap).
@@ -183,6 +200,13 @@ export const useAuctionStore = defineStore('auction', () => {
       return
     }
     afterChange()
+    for (const listener of eventListeners) {
+      try {
+        listener(events, before)
+      } catch (error) {
+        reportError(error)
+      }
+    }
   }
 
   function afterChange(): void {
@@ -410,6 +434,7 @@ export const useAuctionStore = defineStore('auction', () => {
     send,
     applySnapshot,
     applyEvents,
+    onLiveEvents,
     leave,
   }
 })

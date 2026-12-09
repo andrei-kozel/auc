@@ -26,8 +26,8 @@ const rest = computed(() => Math.max(0, props.items.length - props.max))
 <template>
   <span class="a-avatar-group" role="group" :aria-label="label">
     <AAvatar
-      v-for="item in visible"
-      :key="item.name"
+      v-for="(item, index) in visible"
+      :key="`${index}:${item.name}`"
       :name="item.name"
       :src="item.src"
       :tone="item.tone"
