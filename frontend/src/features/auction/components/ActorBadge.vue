@@ -37,8 +37,16 @@ const name = computed(() =>
 </template>
 
 <style scoped>
-.actor-badge {
+/*
+ * In a row that is short of room (a lot's name cell at 1280 px) the badge gives way first:
+ * it shrinks, its name truncating, down to a few letters before the lot name it sits next to
+ * shrinks at all (browser QA: the name read "Cha…"). The badge never wraps, so the row keeps
+ * its height. `.a-badge` is not shrinkable on its own (flex: none).
+ */
+.actor-badge.a-badge {
   position: relative;
+  flex: 0 1000 auto;
+  min-width: 6ch;
   max-width: 14ch;
 }
 
