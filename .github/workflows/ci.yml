@@ -84,6 +84,10 @@ jobs:
         run: npm run test:unit -- --run
       - name: Build
         run: npm run build-only
+      # First load of a public page ≤ 150 KB gzip (m5-design §10.1, PD5-23); reads the build's
+      # dist/.vite/manifest.json.
+      - name: Public bundle budget
+        run: npm run check:budget
 
   image:
     runs-on: ubuntu-latest
