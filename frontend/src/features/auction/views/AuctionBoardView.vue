@@ -24,6 +24,7 @@ import SplitBidDialog from '../components/SplitBidDialog.vue'
 import EndAuctionDialog from '../components/EndAuctionDialog.vue'
 import LotTools from '../components/LotTools.vue'
 import PaidBidsDialog from '../components/PaidBidsDialog.vue'
+import EventLogPanel from '../log/EventLogPanel.vue'
 import { useCommand } from '../useCommand'
 import { useCapabilities } from '../useCapabilities'
 import { useFormat } from '@/shared/i18n/format'
@@ -42,6 +43,7 @@ const caps = useCapabilities()
 
 const newAuctionOpen = ref(false)
 const endOpen = ref(false)
+const logOpen = ref(false)
 const search = ref('')
 const bidsLotId = ref<string | null>(null)
 const bidsOpen = ref(false)
@@ -86,6 +88,7 @@ watch(
   (id, previous) => {
     if (previous === undefined || id === previous) return
     endOpen.value = false
+    logOpen.value = false
     bidsOpen.value = false
     mergeOpen.value = false
     splitOpen.value = false
@@ -264,6 +267,7 @@ watch(
           :custom-types="settingsStore.settings.auctionTypes"
           @new-auction="newAuctionOpen = true"
           @end-auction="endOpen = true"
+          @log="logOpen = true"
         />
 
         <ABanner
@@ -421,6 +425,7 @@ watch(
           :target="mergeLotId ? store.live.lots[mergeLotId] : undefined"
           :lots="store.orderedLots"
         />
+        <EventLogPanel v-model:open="logOpen" />
         <!-- Last, so it stacks above the dialogs it can be opened from (saves, import, bids). -->
         <PaidBidsDialog />
       </template>

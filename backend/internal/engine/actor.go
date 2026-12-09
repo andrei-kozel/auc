@@ -839,7 +839,7 @@ fill:
 				panic(err) // our own DTOs always marshal
 			}
 			data := datas[i]
-			stored = append(stored, storedEvent{Event: ev, ClientCmdID: env.clientCmdID, UserID: env.userID, Data: data, size: len(data)})
+			stored = append(stored, storedEvent{Event: ev, ClientCmdID: env.clientCmdID, UserID: env.userID, CmdSeq: d.Events[0].Seq, Data: data, size: len(data)})
 			lives = append(lives, live)
 			liveEvs = append(liveEvs, le)
 			resets = append(resets, isReset(ops))

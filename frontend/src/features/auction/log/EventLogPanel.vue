@@ -1,0 +1,296 @@
+<script setup lang="ts">
+/**
+ * The auction's event log (M4-04, m4-design §8): newest first, grouped by command, filtered by
+ * person and category, older pages on scroll, and refreshed while open when the auction moves
+ * on. Undone entries are greyed with the undo that took them back. Amounts follow the viewer's
+ * audience and the streamer's Hide amounts.
+ */
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ABadge, ABanner, AButton, AChip, AModal, ASelect, ASpinner } from '@/shared/ui'
+import { useFormat } from '@/shared/i18n/format'
+import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
+import { RoleStreamer } from '@/shared/api/contract'
+import { useSettingsStore } from '@/features/settings/store'
+import { useAuctionStore } from '../store'
+import { useCapabilities } from '../useCapabilities'
+import { actorName, describeEntry, groupEntries, type DescribeContext } from './describe'
+import { useEventLog } from './useEventLog'
+
+const open = defineModel<boolean>('open', { default: false })
+
+const { t } = useI18n()
+const fmt = useFormat()
+const store = useAuctionStore()
+const settings = useSettingsStore()
+const caps = useCapabilities()
+
+const auctionId = computed(() => store.live?.meta.id)
+const log = useEventLog(auctionId)
+
+/** The categories of the filter, in the order shown (rollback arrives with M4-06). */
+const categoryNames = [
+  'lots',
+  'bids',
+  'queue',
+  'timer',
+  'wheel',
+  'paid',
+  'undo',
+  'settings',
+  'system',
+]
+
+const personOptions = computed(() => [
+  { value: '', label: t('log.everyone') },
+  ...store.team.map((m) => ({
+    value: `${m.role === RoleStreamer ? 'streamer' : 'moderator'}:${m.userId}`,
+    label: m.name || t('log.deletedUser'),
+  })),
+  { value: 'integration', label: t('log.twitch') },
+  { value: 'system', label: t('log.system') },
+])
+
+function toggleCategory(name: string, on: boolean) {
+  const set = new Set(log.categories.value)
+  if (on) set.add(name)
+  else set.delete(name)
+  log.categories.value = categoryNames.filter((c) => set.has(c))
+}
+
+const ctx = computed<DescribeContext>(() => ({
+  t: (key, values, plural) =>
+    plural === undefined ? t(key, values ?? {}) : t(key, values ?? {}, plural),
+  num: fmt.num,
+  pct: fmt.pct,
+  people: log.people.value,
+  lots: log.lots.value,
+  amountsHidden: caps.hideBidAmounts(settings.effectiveHideAmounts),
+}))
+
+const groups = computed(() =>
+  groupEntries(log.items.value).map((g) => {
+    const first = g.entries[g.entries.length - 1]! // the command's first event (oldest)
+    return {
+      key: g.cmdSeq,
+      actor: actorName(first.actor, ctx.value),
+      at: first.at,
+      seq: first.seq,
+      entries: g.entries
+        .slice()
+        .reverse()
+        .map((e) => ({ entry: e, lines: describeEntry(e, ctx.value) })),
+    }
+  }),
+)
+
+const filtered = computed(() => log.actor.value !== '' || log.categories.value.length > 0)
+
+// Open, or a filter changed: start from the newest page.
+watch(
+  () => [open.value, auctionId.value, log.actor.value, log.categories.value] as const,
+  ([isOpen]) => {
+    if (isOpen) void log.reload()
+  },
+)
+
+// The auction moved on while the log is open: refresh the newest page, at most every 500 ms.
+let timer: ReturnType<typeof setTimeout> | undefined
+watch(
+  () => store.live?.seq,
+  (seq, prev) => {
+    if (!open.value || seq === undefined || seq === prev || timer) return
+    timer = setTimeout(() => {
+      timer = undefined
+      if (open.value) void log.refreshNewest()
+    }, 500)
+  },
+)
+
+// Older pages load when the end of the list scrolls into view; the button stays as a fallback.
+const sentinel = ref<HTMLElement>()
+let observer: IntersectionObserver | undefined
+watch(sentinel, (el) => {
+  observer?.disconnect()
+  observer = undefined
+  if (!el || typeof IntersectionObserver === 'undefined') return
+  observer = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting)) void log.loadMore()
+  })
+  observer.observe(el)
+})
+
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  if (timer) clearTimeout(timer)
+})
+</script>
+
+<template>
+  <AModal
+    v-model:open="open"
+    :title="t('log.title')"
+    :close-label="t('log.close')"
+    size="lg"
+    placement="end"
+    icon="clock"
+  >
+    <div class="log" data-test="event-log">
+      <div class="log__filters">
+        <ASelect
+          v-model="log.actor.value"
+          :label="t('log.person')"
+          :options="personOptions"
+          size="sm"
+          data-test="log-person"
+        />
+        <div class="log__chips" role="group" :aria-label="t('log.categoriesLabel')">
+          <AChip
+            v-for="c in categoryNames"
+            :key="c"
+            :pressed="log.categories.value.includes(c)"
+            :data-test="`log-category-${c}`"
+            @toggle="(on) => toggleCategory(c, on)"
+          >
+            {{ t(`log.categories.${c}`) }}
+          </AChip>
+        </div>
+      </div>
+
+      <ABanner v-if="log.failed.value" tone="danger" data-test="log-failed">
+        {{ t('log.failed') }} {{ apiErrorMessage(log.failed.value, t) }}
+        <template #actions>
+          <AButton variant="secondary" size="sm" @click="log.reload()">
+            {{ t('common.retry') }}
+          </AButton>
+        </template>
+      </ABanner>
+
+      <ol v-if="groups.length" class="log__list" data-test="log-list">
+        <li v-for="g in groups" :key="g.key" class="log__group" :data-test="`log-group-${g.key}`">
+          <div class="log__head">
+            <span class="log__actor">{{ g.actor }}</span>
+            <time class="log__time a-num" :datetime="g.at">{{ fmt.time(g.at) }}</time>
+            <span class="log__seq a-num">#{{ g.seq }}</span>
+          </div>
+          <div
+            v-for="{ entry, lines } in g.entries"
+            :key="entry.seq"
+            class="log__entry"
+            :class="{ 'log__entry--undone': entry.undoneBy || entry.rolledBackBy }"
+            :data-test="`log-entry-${entry.seq}`"
+          >
+            <p v-for="(line, i) in lines" :key="i" class="log__line">{{ line }}</p>
+            <ABadge v-if="entry.undoneBy" tone="neutral" data-test="log-undone">
+              {{ t('log.undoneBy', { seq: entry.undoneBy }) }}
+            </ABadge>
+            <ABadge v-else-if="entry.rolledBackBy" tone="neutral">
+              {{ t('log.rolledBackBy', { seq: entry.rolledBackBy }) }}
+            </ABadge>
+          </div>
+        </li>
+      </ol>
+      <p
+        v-else-if="!log.loading.value && !log.failed.value"
+        class="log__empty"
+        data-test="log-empty"
+      >
+        {{ filtered ? t('log.emptyFiltered') : t('log.empty') }}
+      </p>
+
+      <div v-if="log.loading.value" class="log__more" aria-live="polite">
+        <ASpinner :label="t('log.loading')" />
+      </div>
+      <div v-else-if="log.nextBefore.value" ref="sentinel" class="log__more">
+        <AButton variant="secondary" size="sm" data-test="log-more" @click="log.loadMore()">
+          {{ t('log.loadMore') }}
+        </AButton>
+      </div>
+    </div>
+  </AModal>
+</template>
+
+<style scoped>
+.log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.log__filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.log__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.log__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.log__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
+
+.log__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.log__actor {
+  font-weight: var(--font-weight-medium);
+}
+
+.log__time,
+.log__seq {
+  color: var(--color-text-2);
+  font-size: var(--font-size-sm);
+}
+
+.log__seq {
+  margin-left: auto;
+}
+
+.log__entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.log__entry--undone .log__line {
+  color: var(--color-text-3);
+  text-decoration: line-through;
+}
+
+.log__line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.log__empty {
+  color: var(--color-text-2);
+}
+
+.log__more {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-2);
+}
+</style>

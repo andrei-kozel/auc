@@ -318,6 +318,15 @@ func CommandTargets(events []Event) []int64 // the seqs "undo this action" sends
 live state), participant nicknames (participants) and actor names (user_logins). Amount fields
 are marked so the DTO layer can mask them (`Field == "amount"` on a bid).
 
+As built (PR 8): the entities, fields and value shapes are constants in `describe.go`
+(`ChangeEntity*`, `ChangeField*`, `ChangeLot`, `ChangeBid`, `ChangeTimer`, `ChangeWinner`),
+exported to TypeScript. People appear only as ids (actor and participant ids); lot and auction
+names are values, since renames need both. A bid's place is a lot id or `null` for the queue; a
+running timer's value is the time left at the event. `TypesIn(categories)` maps the filter to
+event types; `LotsIn(e)` gives the lots an event carries in full, for names of lots no longer in
+the state. Categories: `AuctionCreated`/`AuctionEnded` → system, `BidQueued` → queue, other bid
+events → bids, merges and replacements → lots; rollback has no event types until PR 10.
+
 ### 4.3 Undo (M4-05): dependents defined precisely
 
 **Footprint instead of touches.** Today dependents use `Touches()`, which the diff also uses. That
@@ -786,7 +795,13 @@ SELECT seq, type, at, actor_kind, actor_id, causation, cmd_seq, client_user_id, 
 
 Names are joined at read time (P4): actors from `user_logins` (display name of the twitch login;
 missing → "Deleted user"), integration → "Twitch", system → none; nicknames from `participants`
-(erased → "Anonymous"); messages are not shown in the log. Erasure never edits `auction_events`
+(erased → "Anonymous"); messages are not shown in the log. As built (PR 8): `People` holds both
+user ids and participant ids; a missing user is left out and the client shows the translated
+"Deleted user". `cmd_seq` is written on every commit (the event's own seq for `AuctionCreated`);
+rows without it (written before M4) group by a run of consecutive events with the same submitter
+and `clientCmdId` on the page. `undoneBy` comes from the `UndoApplied` events after the page's
+oldest seq. A moderator reads the log of a live auction only (PD-16); the streamer also of an
+ended one. Erasure never edits `auction_events`
 (ADR-0004/0013); the log simply resolves the new nickname. Retention: the log lives as long as the
 auction (ADR-0013 §1); nothing new to expire.
 
@@ -819,7 +834,8 @@ auction (ADR-0013 §1); nothing new to expire.
 | M4-01 | route `/invite` (**public**, not `requiresAuth`: the view moves the `#t=` token into `sessionStorage` and strips the hash *before* any redirect, because the guard's `returnTo` is `to.fullPath`, which includes the hash and would put the token into the login URL); if logged out → `/login?returnTo=/invite`; preview card (streamer, preset, permissions) → Accept → `/mod/:handle`. `settings` section `#moderators` (`features/moderators/ModeratorsSection.vue`): list (active, pending with expiry and "waiting for login"/"plan limit"), invite dialog (preset, toggles, copy link once, "expires in 24 h"), open invites with Revoke, "Import from Twitch" (top-level navigation; toast from `?imported=…`/`?import_error=`) |
 | M4-02 | `features/moderators/PermissionEditor.vue` (preset select + toggles; shows "(changed)"; Save with `version`, 409 → refetch); presets and names from generated `commands.ts` |
 | M4-03 | `features/auction/capabilities.ts`: `can(perm)` from `state.viewer`; every control hides or disables by it; `forbidden` answers show "You no longer have permission to …" and refetch `/moderating`. No security relies on the UI |
-| M4-04 | `features/auction/log/EventLogPanel.vue`: newest first, grouped by `cmdSeq`, filters (person from `team` + "Twitch" + "System"; categories), infinite scroll (`before`), live append from `events` frames (the store already receives every `LiveEvent`), entries render `changes` with names from `people`/`lots`; undone and rolled-back entries greyed with "undone by …" |
+| M4-04 | `features/auction/log/EventLogPanel.vue`: newest first, grouped by `cmdSeq`, filters (person from `team` + "Twitch" + "System"; categories), infinite scroll (`before`), live updates (as built: while open, a new `LiveEvent` refetches the newest page, debounced
+500 ms, since only the server describes events; more than a page behind starts the list over), entries render `changes` with names from `people`/`lots`; undone and rolled-back entries greyed with "undone by …" |
 | M4-05 | "Undo" on an entry → `undo{seqs: CommandTargets}`; `dependents` → dialog listing them (via the log entries) → confirm sends the union; `too_many_dependents` → offer rollback; `rolled_back` → offer "undo the rollback" |
 | M4-06 | "Roll back to here" on an entry → preview dialog (counts, people affected, paid notes "N Twitch bids go back to the queue", "M refunded bids stay removed", "Timer and wheel are not changed") → `rollback{toSeq, seenSeq}`; `conflict` → re-preview; the `RolledBack` entry offers Undo |
 | M4-07 | `features/auction/useActorBadges.ts`: for each `LiveEvent` whose actor is not the viewing user, collect lot ids and bid ids from its ops (`lot.add/update/remove`, `bid.add.where`/`bid.id`) → badge `{name, kind}` on that row/card for 5 s (latest wins); integration → "Twitch", system → none (PD-18) |

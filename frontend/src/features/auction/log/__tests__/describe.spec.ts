@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest'
+import type { LogEntry } from '@/shared/api/generated/dto'
+import { i18n } from '@/shared/i18n'
+import { actorName, describeEntry, groupEntries, type DescribeContext } from '../describe'
+
+function ctx(overrides: Partial<DescribeContext> = {}): DescribeContext {
+  const t = i18n.global.t as (k: string, v?: Record<string, unknown>, n?: number) => string
+  return {
+    t: (key, values, plural) =>
+      plural === undefined ? t(key, values ?? {}) : t(key, values ?? {}, plural),
+    num: (n) => String(n),
+    pct: (f) => (f * 100).toFixed(2),
+    people: { 'u-1': 'Alice', 'p-1': 'viewer_one' },
+    lots: { 'lot-1': { number: 1, name: 'Hades' } },
+    amountsHidden: false,
+    ...overrides,
+  }
+}
+
+function entry(changes: LogEntry['changes'], extra: Partial<LogEntry> = {}): LogEntry {
+  return {
+    seq: 5,
+    cmdSeq: 5,
+    type: 'BidQueued',
+    category: 'queue',
+    at: '2026-12-09T19:00:00Z',
+    actor: { kind: 'streamer', id: 'u-1' },
+    changes,
+    undoable: true,
+    ...extra,
+  }
+}
+
+const queued = entry([
+  {
+    entity: 'bid',
+    id: 'b-1',
+    field: 'added',
+    to: { lot: null, participant: 'p-1', source: 'manual' },
+  },
+  { entity: 'bid', id: 'b-1', field: 'amount', to: 700 },
+])
+
+describe('event log text (M4-04)', () => {
+  it('names the bidder, the amount and the place', () => {
+    expect(describeEntry(queued, ctx())).toEqual(['viewer_one: 700 → the queue'])
+  })
+
+  it('leaves the amount out when amounts are hidden or masked', () => {
+    expect(describeEntry(queued, ctx({ amountsHidden: true }))).toEqual([
+      'viewer_one: bid → the queue',
+    ])
+    const masked = entry([queued.changes[0]!])
+    expect(describeEntry(masked, ctx())).toEqual(['viewer_one: bid → the queue'])
+  })
+
+  it('describes lots, moves, the timer and undo', () => {
+    const lines = describeEntry(
+      entry([
+        { entity: 'lot', id: 'lot-1', field: 'name', from: 'Hades', to: 'Hades II' },
+        { entity: 'bid', id: 'b-1', field: 'place', from: null, to: 'lot-1' },
+        { entity: 'lot', id: 'lot-1', field: 'lock', from: null, to: 2550 },
+        { entity: 'timer', field: 'reason', to: 'start' },
+        {
+          entity: 'timer',
+          field: 'state',
+          from: { state: 'stopped', remainingMs: 600_000 },
+          to: { state: 'running', remainingMs: 600_000 },
+        },
+        { entity: 'event', field: 'undone', to: [3, 4] },
+        { entity: 'event', field: 'more', to: 1 },
+      ]),
+      ctx(),
+    )
+    expect(lines).toEqual([
+      'Renamed lot “Hades” → “Hades II”',
+      'Moved a bid: the queue → lot #1 Hades',
+      'Locked lot #1 Hades at 25.50%',
+      'Started the timer',
+      'Timer: 10:00 stopped → 10:00 running',
+      'Undid 2 events',
+      'and 1 more change',
+    ])
+  })
+
+  it('falls back for people and lots it cannot name', () => {
+    expect(actorName({ kind: 'moderator', id: 'gone' }, ctx())).toBe('Deleted user')
+    expect(actorName({ kind: 'integration', id: 'c' }, ctx())).toBe('Twitch')
+    expect(actorName({ kind: 'system' }, ctx())).toBe('System')
+    const lines = describeEntry(
+      entry([{ entity: 'bid', id: 'x', field: 'place', from: 'lot-9', to: null }]),
+      ctx(),
+    )
+    expect(lines).toEqual(['Moved a bid: a deleted lot → the queue'])
+  })
+
+  it('groups consecutive entries of one command', () => {
+    const groups = groupEntries([
+      entry([], { seq: 9, cmdSeq: 8 }),
+      entry([], { seq: 8, cmdSeq: 8 }),
+      entry([], { seq: 7, cmdSeq: 7 }),
+    ])
+    expect(groups.map((g) => [g.cmdSeq, g.entries.map((e) => e.seq)])).toEqual([
+      [8, [9, 8]],
+      [7, [7]],
+    ])
+  })
+})
