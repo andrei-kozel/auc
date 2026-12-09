@@ -12,7 +12,7 @@ const props = withDefaults(
     label: string
     /** Keep the label for screen readers only (e.g. a search box with an icon). */
     hideLabel?: boolean
-    type?: 'text' | 'search' | 'email' | 'url' | 'password' | 'number' | 'tel'
+    type?: 'text' | 'search' | 'email' | 'url' | 'password' | 'number' | 'tel' | 'date'
     placeholder?: string
     hint?: string
     /** Error message; also sets aria-invalid. */

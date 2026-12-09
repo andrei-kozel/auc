@@ -1,21 +1,24 @@
 <script setup lang="ts">
-import { RouterView } from 'vue-router'
+import { computed, defineAsyncComponent } from 'vue'
+import { RouterView, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import AToastRegion from './shared/ui/components/AToast/AToastRegion.vue'
-import SettleRedemptionsDialog from './features/redemptions/components/SettleRedemptionsDialog.vue'
-import { useIntegrationsApp } from './features/integrations/useIntegrationsApp'
-import { useImportResult } from './features/moderators/useImportResult'
-import { useSignOutReset } from './app/useSignOutReset'
 
 const { t } = useI18n()
-useIntegrationsApp()
-useImportResult()
-useSignOutReset()
+const route = useRoute()
+
+const AppChrome = defineAsyncComponent(() => import('./app/AppChrome.vue'))
+
+/**
+ * Public pages (`meta.public`) are anonymous and cookie-free: the signed-in app's app-wide pieces
+ * stay unmounted there (m5-design §9.2). Nothing is mounted before the first route resolves, so
+ * a public page never starts them even for a moment.
+ */
+const signedInApp = computed(() => route.matched.length > 0 && route.meta.public !== true)
 </script>
 
 <template>
   <RouterView />
-  <!-- App-wide: an end on the wheel page often navigates on before the streamer settles. -->
-  <SettleRedemptionsDialog />
+  <AppChrome v-if="signedInApp" />
   <AToastRegion :dismiss-label="t('toast.dismiss')" :label="t('toast.region')" />
 </template>

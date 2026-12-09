@@ -8,6 +8,8 @@ export default mergeConfig(
     test: {
       environment: 'jsdom',
       exclude: [...configDefaults.exclude, 'e2e/**'],
+      // Both languages' messages (the app loads one at a time).
+      setupFiles: ['src/__tests__/setupI18n.ts'],
       root: fileURLToPath(new URL('./', import.meta.url)),
     },
   }),

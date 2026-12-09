@@ -146,7 +146,7 @@ const isTimeoutError = (error: unknown) =>
  * caller's `abort(reason)` with a custom reason), anything else is a network failure. A
  * `TimeoutError` (e.g. `AbortSignal.timeout()`) counts as a network failure.
  */
-function transportError(error: unknown, signal: AbortSignal | undefined): unknown {
+export function transportError(error: unknown, signal: AbortSignal | undefined): unknown {
   if (isAbortError(error)) return error
   if (signal?.aborted && !isTimeoutError(signal.reason)) return error
   return new ApiError(0, CodeNetwork, error instanceof Error ? error.message : String(error))
@@ -162,7 +162,10 @@ async function readText(response: Response, signal: AbortSignal | undefined): Pr
 }
 
 /** Lenient: an error body that cannot be read or parsed just yields a status-derived code. */
-async function toApiError(response: Response, signal: AbortSignal | undefined): Promise<ApiError> {
+export async function toApiError(
+  response: Response,
+  signal: AbortSignal | undefined,
+): Promise<ApiError> {
   let text = ''
   try {
     text = await response.text()

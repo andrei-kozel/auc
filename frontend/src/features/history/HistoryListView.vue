@@ -3,7 +3,7 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { winnerChances } from './winnerFacts'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
-import { ABanner, AButton, AChip, AEmptyState, ASkeleton } from '@/shared/ui'
+import { ABanner, AButton, AChip, AEmptyState, ASkeleton, ASwitch, useToast } from '@/shared/ui'
 import { api } from '@/shared/api/http'
 import type { AuctionList, AuctionSummary } from '@/shared/api/contract'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
@@ -12,6 +12,8 @@ import AppShell from '@/features/shell/AppShell.vue'
 import { useSettingsStore } from '@/features/settings/store'
 import SettingsFailedNotice from '@/features/settings/components/SettingsFailedNotice.vue'
 import { auctionTypeLabel, chipType } from '@/features/auction/auctionTypes'
+import { useAuthStore } from '@/features/auth/store'
+import { publicPageApi } from '@/features/settings/publicPageApi'
 
 /** /history: the streamer's ended auctions, newest first (M1-08; private in M1). */
 const { t } = useI18n()
@@ -70,6 +72,40 @@ onMounted(() => {
   void settingsStore.ensureLoaded().catch(() => {})
   void load()
 })
+
+// ── M5-04: hide an auction from the public page ──
+const toast = useToast()
+const auth = useAuthStore()
+const handle = computed(() => auth.me?.streamer?.handle ?? '')
+const visibilityBusy = ref(new Set<string>())
+
+function replaceItem(id: string, change: Partial<AuctionSummary>) {
+  items.value = items.value.map((item) => (item.id === id ? { ...item, ...change } : item))
+}
+
+async function setHidden(item: AuctionSummary, hidden: boolean) {
+  if (visibilityBusy.value.has(item.id)) return
+  visibilityBusy.value = new Set([...visibilityBusy.value, item.id])
+  const before = Boolean(item.hidden)
+  replaceItem(item.id, { hidden })
+  try {
+    await publicPageApi.setAuctionHidden(item.id, hidden)
+    toast.show({
+      message: hidden ? t('history.hiddenToast') : t('history.shownToast'),
+      tone: 'success',
+    })
+  } catch (error) {
+    replaceItem(item.id, { hidden: before })
+    toast.show({
+      message: `${t('history.visibilityFailed')} ${apiErrorMessage(error, t)}`,
+      tone: 'danger',
+    })
+  } finally {
+    const next = new Set(visibilityBusy.value)
+    next.delete(item.id)
+    visibilityBusy.value = next
+  }
+}
 </script>
 
 <template>
@@ -166,6 +202,24 @@ onMounted(() => {
                   })
                 }}
               </p>
+            </div>
+            <div class="history__public">
+              <ASwitch
+                :model-value="Boolean(item.hidden)"
+                :label="t('history.publicHidden')"
+                :disabled="visibilityBusy.has(item.id)"
+                :data-test="`history-hidden-${item.id}`"
+                @update:model-value="(value: boolean) => setHidden(item, value)"
+              />
+              <a
+                v-if="handle && !item.hidden"
+                :href="`/@${handle}/auctions/${item.id}`"
+                target="_blank"
+                rel="noopener"
+                class="history__public-link"
+                data-test="history-public-link"
+                >{{ t('history.viewPublic') }}</a
+              >
             </div>
           </li>
         </ul>
@@ -275,6 +329,28 @@ onMounted(() => {
 
 .history__more {
   align-self: center;
+}
+
+/* Above the card's link overlay, so the switch and the link get the clicks. */
+.history__public {
+  position: relative;
+  z-index: var(--z-raised);
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding-top: var(--space-3);
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.history__public-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-sm);
+  color: var(--color-accent-fg);
+  font-weight: var(--font-weight-medium);
 }
 
 @media (max-width: 640px) {

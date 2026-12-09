@@ -1113,6 +1113,48 @@ re-anchor the local monotonic countdown clock from `serverTimeMs` and `Age` (kee
 ticking locally across 304 responses without re-anchoring on 304 `Age`); back-off to 10 s on
 429/5xx; stops when the tab is hidden for > 10 min and resumes on focus.
 
+**As built (M5 PR 8: public views, step 8).** Where this section left the choice open:
+
+- **Chunking.** Vite 8 bundles with Rolldown, so the `public` chunk is a
+  `build.rolldownOptions.output.codeSplitting.groups` entry matching `src/features/public/` with
+  `includeDependenciesRecursively: false` (with the default, Vue itself was pulled into `public`
+  and the entry imported it back). `build.manifest: true` is on so the budget script can follow
+  imports. Engineer D's admin `input` map goes next to it in the same `rolldownOptions` block.
+- **App split.** `App.vue` keeps only `RouterView` and `AToastRegion`; the app-wide pieces moved to
+  `app/AppChrome.vue`, loaded with `defineAsyncComponent` and mounted only when the matched route
+  has no `meta.public`. Public routes declare `meta.public: true` (added to `RouteMeta`).
+- **Lazy locale messages.** Shipping en and ru in the entry put the first load at 154.7 KB gzip, over
+  budget. `shared/i18n` now loads one locale as its own chunk before `app.mount` (falling back to
+  English without saving the choice), and loads the other on switch; a failed switch keeps the
+  current language. Tests register both locales in a Vitest setup file.
+- **Budget.** `npm run check:budget` (`frontend/scripts/check-public-budget.mjs`) reads
+  `dist/.vite/manifest.json` after `vite build` and counts, gzipped at the default level: the
+  entry, the `public` chunk, everything they import statically, their CSS and the **larger** locale
+  chunk. Budget 150,000 bytes; exit 1 when over. At this PR: 136.2 KB. Wiring it into CI is a
+  `.github/workflows` change (engineer B's file) and is not part of this PR.
+- **Handles.** Vue Router matches paths case-insensitively, so `/@Carlic` matches the handle
+  pattern; a `beforeEnter` guard redirects it to the lower-case address.
+- **Live board** (`/@handle/live`, `useLivePoll`) is in this PR, polling as in §9.3. The timer uses
+  `endsAtMs − (serverTimeMs + Age)` corrected for the request's round trip. Private, unavailable
+  and not-found answers stop polling; other errors keep the last snapshot with a "not current"
+  banner and retry after 10 s.
+- **Filters and tabs** live in component state, not in the URL. The type filter offers the
+  built-in types only: custom types appear on cards but cannot be chosen, since the public API
+  gives no list of them. Nickname search runs on submit and is exact (any letter case), as §3.
+  Date ranges over 366 days or with "to" before "from" are refused in the form.
+- **noindex** is added for private, unavailable and unknown handles, not only for private ones.
+- **Footer.** "Made with auc" only; Report and Privacy request links arrive with step 13.
+- **Settings → Public page.** Each switch saves on its own (`PUT` with the version read), with an
+  optimistic update; a 409 shows a toast and reloads what is stored. Admin redactions are listed
+  with "Hidden by auc" and cannot be undone by the streamer. Lot redactions are listed for
+  information only.
+- **`/history`.** The "Hidden from public page" switch is on each `/history` card, not on
+  `/history/:id`: `AuctionMeta` carries no `hidden`, so the result page could not show the current
+  state. The result page has "View on public page" and a collapsed "Nicknames on the public page"
+  section (participants gathered from the bids; redactions load when it opens) with
+  Hide/Show again per nickname. The privileged `Bid` has no staff flag, so staff
+  (`user:` participants) are listed too; hiding them is harmless.
+
 ### 9.4 Admin SPA (D)
 
 `frontend/admin.html` + `frontend/src/admin/main.ts`, own router (`/`, `/users`, `/users/:id`,

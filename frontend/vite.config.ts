@@ -53,6 +53,27 @@ export default defineConfig({
     __VUE_I18N_LEGACY_API__: false,
     __INTLIFY_PROD_DEVTOOLS__: false,
   },
+  build: {
+    // dist/.vite/manifest.json: read by scripts/check-public-budget.mjs (m5-design §10.1).
+    manifest: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // The public pages (/@handle…) in one route-level chunk, so their weight is known
+            // and budgeted (m5-design §9.2): entry + public + CSS ≤ 150 KB gzip. Only the
+            // feature's own modules: with their dependencies the group would swallow Vue and
+            // the entry would load it on every page.
+            {
+              name: 'public',
+              test: /[\\/]src[\\/]features[\\/]public[\\/]/,
+              includeDependenciesRecursively: false,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     proxy: {
       // changeOrigin stays false: the backend checks Origin/Host against localhost:5173.

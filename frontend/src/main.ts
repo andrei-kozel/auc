@@ -9,7 +9,7 @@ import './shared/ui/tokens/base.css'
 
 import App from './App.vue'
 import router from './router'
-import { i18n } from './shared/i18n'
+import { i18n, loadLocaleMessages } from './shared/i18n'
 import { initTheme } from './shared/ui/composables/useTheme'
 
 initTheme()
@@ -20,4 +20,13 @@ app.use(createPinia())
 app.use(i18n)
 app.use(router)
 
-app.mount('#app')
+// Only the active language's messages ship with the page; mount once they are here. If they
+// cannot load (offline), try English for this page (the stored choice stays), and mount anyway.
+void loadLocaleMessages(i18n.global.locale.value)
+  .catch(() =>
+    loadLocaleMessages('en').then(() => {
+      i18n.global.locale.value = 'en'
+    }),
+  )
+  .catch(() => {})
+  .finally(() => app.mount('#app'))
