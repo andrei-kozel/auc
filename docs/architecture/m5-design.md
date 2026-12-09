@@ -1298,6 +1298,53 @@ Where this document was open, PR 1 chose:
 - The end hook inserts the job from a goroutine with a 5 s timeout (`app.queueProjection`);
   the cdn writer helper of this step is `cdn.Queue`/`QueueStreamer` from PR 6.
 
+**As built (M5 PR 7).** Public history: queries in `internal/history/public.go`
+(`PublicQueries`), builders at the end of `dto/public.go` (`NewPublicAuctionList`,
+`NewPublicAuctionDetail`, `NewPublicParticipantList`, `NewPublicPopularLots`; they take the
+read-model rows, `PublicSettings` and the text filter), handlers in
+`httpapi/public_history.go` (`NewPublicHistory`, wired in `app.go`). Choices:
+
+- *Only projected auctions are public:* every list and detail also requires
+  `history_version IS NOT NULL`. An ended auction appears once projected (the projection
+  purges the page), never as a row with zero lots and participants.
+- *Canonical query:* checked before the handle is resolved, so a 400 touches no database
+  (tested by counting pool acquires); cached like history and tagged `s:{handle}` when the
+  handle is well-formed. Values are compared after percent-decoding: two encodings of one
+  value are two edge cache entries with the same answer (the per-IP limit bounds that); the
+  frontend's `publicUrl()` encoding is not imposed. `to − from` is counted in days of the
+  dates as given (`2025-01-01…2026-01-02` = 366 is allowed). The profile and the detail take
+  no parameters (any → 400). A malformed cursor → 400; an auction id that is not a UUID → 404
+  `auction_not_found` without a query.
+- *Profanity* (`profanity.Default().Clean`) on auction names, type labels, winner and lot
+  names, contributors, participant nicknames and popular-lot names while
+  `profanity_filter` is on.
+- *Admin-hidden lot names:* the detail and the winner say `nameHidden` with `""`; popular
+  lots take the name and links of the latest lot whose name is not hidden, and leave out a
+  group whose every name is hidden. Name and links of a group follow `ended_at DESC,
+  auction_id DESC, number` (A's §11.5 note).
+- *Participants ranking:* ties after `bids, auctions, nickname` break on participant id.
+  Contributors: the first 20 per lot by first bid.
+- *Winner chance and lot chances:* `dashboard.ChanceBp`; lot chance = effective / Σ effective of
+  the auction's lots, only with history totals.
+- **Popular lots missed the budget** on the §12.2 fixture (430 ms: distinct bidders per lot key
+  from 333,000 `history_bids` rows). As §3.4 foresaw, the projection now stores each lot's
+  distinct non-staff bidders in **`history_lots.bidder_ids uuid[]`** (migration **`00014_history_lot_bidders.sql`**, written by
+  the projector from `Build`'s bid rows, so `Build` is unchanged), and the query counts
+  distinct `(lot_key, bidder)` pairs from those arrays with `SET LOCAL work_mem = '32MB'`
+  (the ~300,000 pairs of a busy year are hashed in memory instead of spilling to disk):
+  ~120 ms. The participants ranking aggregates `history_participants` per participant before
+  joining `participants` and checking redactions (5,000 rows instead of 116,000): ~35 ms.
+  `history.Version` is not bumped: no projection has shipped; a development database
+  re-projects with `UPDATE auctions SET history_version = NULL`.
+- *EXPLAIN fixture* (`history/public_explain_test.go`, always on, ~15 s): one streamer, 500
+  auctions (every 10th hidden), 10,000 lots, 500,000 bids, 5,000 viewers; every query, best of
+  three `EXPLAIN (ANALYZE, TIMING OFF)` runs, under 200 ms (popular lots ~120 ms,
+  participants ~35 ms, the rest < 3 ms when run alone; under the full parallel test suite on
+  one shared Postgres expect up to about 1.6×), and
+  `history_bids` never scanned sequentially. With one streamer owning every row the planner
+  rightly reads `history_lots` and `history_participants` in full, so "index scans" is
+  asserted only for `history_bids`. `AUC_EXPLAIN_SMALL=1` builds a tenth for quick runs.
+
 ### 11.3 Starting before M4 PR 11
 
 M4 PR 11 changes `internal/engine` (rollback preparation, preview, `state?atSeq`, `/verify`) and

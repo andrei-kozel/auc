@@ -1,6 +1,11 @@
 package dto
 
-import "time"
+import (
+	"time"
+
+	"auc/backend/internal/dashboard"
+	"auc/backend/internal/history"
+)
 
 // Public audience: the anonymous responses of /api/public (docs/architecture/m5-design.md
 // §3.1, §3.6). Rule V1: no type in this file has a field that can hold a per-person amount, a
@@ -8,7 +13,7 @@ import "time"
 // and chances appear only when the streamer shows them, nicknames only with Show nicknames.
 // The streamer's own settings for the page (PublicSettings, PublicRedaction) are account
 // audience and live in publicpage.go, so a reflection test can hold every type here to the
-// allow-list. Builders arrive with the handlers (M5 PR 7, PR 14).
+// allow-list. The history builders are at the end of this file (M5 PR 7).
 
 // Values of PublicLive.State.
 const (
@@ -138,4 +143,112 @@ type PublicLive struct {
 type PublicClientConfig struct {
 	// TurnstileSiteKey is empty when reports and privacy requests are switched off.
 	TurnstileSiteKey string `json:"turnstileSiteKey"`
+}
+
+// --- Builders (V1: the only way public history responses are made) ----------------------
+
+// Each builder takes clean, which cleans a text shown on public pages: the profanity
+// filter while the streamer keeps it on, nil for none.
+
+func publicText(clean func(string) string, s string) string {
+	if clean == nil || s == "" {
+		return s
+	}
+	return clean(s)
+}
+
+// NewPublicAuctionSummary builds an ended auction of the public list.
+func NewPublicAuctionSummary(a history.AuctionRow, s PublicSettings, clean func(string) string) PublicAuctionSummary {
+	out := PublicAuctionSummary{
+		ID: a.ID, Name: publicText(clean, a.Name), Type: a.Type, TypeLabel: publicText(clean, a.TypeLabel),
+		EndedAt: a.EndedAt.UTC(), DurationMs: a.EndedAt.Sub(a.CreatedAt).Milliseconds(),
+		LotCount: a.LotCount, ParticipantCount: a.ParticipantCount,
+	}
+	if out.DurationMs < 0 {
+		out.DurationMs = 0
+	}
+	if a.HasWinner() {
+		w := &PublicWinner{LotNumber: a.WinnerNumber, Method: a.EndMethod}
+		if a.WinnerNameHidden {
+			w.NameHidden = true
+		} else {
+			w.Name = publicText(clean, a.WinnerName)
+		}
+		if s.ShowHistoryTotals && a.WinnerEffective != nil && a.WinnerPool != nil {
+			w.ChanceBp = dashboard.ChanceBp(*a.WinnerEffective, *a.WinnerPool)
+		}
+		out.Winner = w
+	}
+	return out
+}
+
+// NewPublicAuctionList builds a page of the public list.
+func NewPublicAuctionList(rows []history.AuctionRow, next string, s PublicSettings, clean func(string) string) PublicAuctionList {
+	out := PublicAuctionList{Items: make([]PublicAuctionSummary, len(rows)), NextCursor: next}
+	for i, a := range rows {
+		out.Items[i] = NewPublicAuctionSummary(a, s, clean)
+	}
+	return out
+}
+
+// NewPublicAuctionDetail builds the public detail of an ended auction: every lot by place;
+// totals and chances only with history totals, contributors only with nicknames shown, an
+// admin-hidden lot name as "" with nameHidden.
+func NewPublicAuctionDetail(a history.AuctionRow, lots []history.LotRowPublic, s PublicSettings, clean func(string) string) PublicAuctionDetail {
+	out := PublicAuctionDetail{
+		PublicAuctionSummary: NewPublicAuctionSummary(a, s, clean),
+		Lots:                 make([]PublicHistoryLot, len(lots)),
+		TotalsHidden:         !s.ShowHistoryTotals,
+		NicknamesHidden:      !s.ShowNicknames,
+	}
+	var pool int64
+	for _, l := range lots {
+		pool += l.Effective
+	}
+	for i, l := range lots {
+		pl := PublicLot{Number: l.Number, Type: l.Type, Links: links(l.Links)}
+		h := PublicHistoryLot{Place: l.Place, Won: l.Won, BidderCount: l.BidderCount}
+		if l.NameHidden {
+			h.NameHidden = true
+		} else {
+			pl.Name = publicText(clean, l.Name)
+		}
+		if s.ShowHistoryTotals {
+			total := l.Total
+			pl.Total = &total
+			pl.ChanceBp = dashboard.ChanceBp(l.Effective, pool)
+		}
+		if s.ShowNicknames && len(l.Contributors) > 0 {
+			pl.Contributors = make([]string, len(l.Contributors))
+			for j, n := range l.Contributors {
+				pl.Contributors[j] = publicText(clean, n)
+			}
+		}
+		h.PublicLot = pl
+		out.Lots[i] = h
+	}
+	return out
+}
+
+// NewPublicParticipantList builds the most active participants; with nicknames hidden it
+// is {hidden: true, items: []} whatever rows says.
+func NewPublicParticipantList(rows []history.ParticipantRank, s PublicSettings, clean func(string) string) PublicParticipantList {
+	if !s.ShowNicknames {
+		return PublicParticipantList{Hidden: true, Items: []PublicParticipant{}}
+	}
+	out := PublicParticipantList{Items: make([]PublicParticipant, len(rows))}
+	for i, r := range rows {
+		out.Items[i] = PublicParticipant{Nickname: publicText(clean, r.Nickname), Bids: r.Bids, Auctions: r.Auctions, Wins: r.Wins}
+	}
+	return out
+}
+
+// NewPublicPopularLots builds the popular lots of one lot type.
+func NewPublicPopularLots(lotType string, rows []history.PopularLot, clean func(string) string) PublicPopularLots {
+	out := PublicPopularLots{Type: lotType, Items: make([]PublicPopularLot, len(rows))}
+	for i, r := range rows {
+		out.Items[i] = PublicPopularLot{Name: publicText(clean, r.Name), Type: lotType, Links: links(r.Links),
+			Auctions: r.Auctions, Bidders: r.Bidders, Wins: r.Wins}
+	}
+	return out
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -200,6 +201,18 @@ func writeRows(ctx context.Context, tx pgx.Tx, auctionID, streamerID string, row
 			return fmt.Errorf("history: clear %s: %w", table, err)
 		}
 	}
+	// bidder_ids (migration 00014): each lot's distinct non-staff bidders, sorted, for the
+	// popular-lots ranking (§3.4, As built M5 PR 7).
+	bidders := map[string][]string{}
+	seen := map[[2]string]bool{}
+	for _, b := range rows.Bids {
+		k := [2]string{b.LotID, b.ParticipantID}
+		if b.Staff || seen[k] {
+			continue
+		}
+		seen[k] = true
+		bidders[b.LotID] = append(bidders[b.LotID], b.ParticipantID)
+	}
 	lots := make([][]any, len(rows.Lots))
 	for i, l := range rows.Lots {
 		links := l.Links
@@ -210,12 +223,17 @@ func writeRows(ctx context.Context, tx pgx.Tx, auctionID, streamerID string, row
 		if err != nil {
 			return err
 		}
+		ids := bidders[l.LotID]
+		slices.Sort(ids)
+		if ids == nil {
+			ids = []string{}
+		}
 		lots[i] = []any{l.AuctionID, l.LotID, streamerID, l.EndedAt, l.Number, l.Name, l.Type, raw, l.LotKey,
-			l.Total, l.Effective, l.Place, l.Won, l.BidCount, l.BidderCount}
+			l.Total, l.Effective, l.Place, l.Won, l.BidCount, l.BidderCount, ids}
 	}
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"history_lots"},
 		[]string{"auction_id", "lot_id", "streamer_id", "ended_at", "number", "name", "type", "links", "lot_key",
-			"total", "effective", "place", "won", "bid_count", "bidder_count"},
+			"total", "effective", "place", "won", "bid_count", "bidder_count", "bidder_ids"},
 		pgx.CopyFromRows(lots)); err != nil {
 		return fmt.Errorf("history: copy lots: %w", err)
 	}

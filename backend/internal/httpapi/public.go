@@ -153,6 +153,10 @@ func (p *PublicResolve) unavailable(w http.ResponseWriter, r *http.Request, op s
 // Profile handles GET /api/public/s/{handle}: the page header. A private page answers 200
 // with private: true and nothing else switched on, so the page can say so (PD5-8).
 func (p *PublicResolve) Profile(w http.ResponseWriter, r *http.Request) {
+	if _, err := canonicalQuery(r.URL.RawQuery, nil); err != nil {
+		badQuery(w, r, err)
+		return
+	}
 	page, ok := p.Page(w, r, httpx.CacheHistory, true)
 	if !ok {
 		return
