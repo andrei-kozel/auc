@@ -89,6 +89,10 @@ func (e *Engine) PublicLive(ctx context.Context, auctionID string, r PublicRules
 		if err != nil {
 			return PublicSnapshot{}, err
 		}
+		if a.pubEnded.Load() {
+			// Ended, but the actor has not left the registry yet: answer as get will.
+			return PublicSnapshot{}, ErrNotFound
+		}
 		now := e.opts.Now()
 		a.pubRead.Store(now.UnixNano())
 		snap, err := e.publicFrom(ctx, a, r, now)

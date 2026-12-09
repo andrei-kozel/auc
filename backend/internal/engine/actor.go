@@ -159,6 +159,9 @@ type actor struct {
 	pubMu    sync.Mutex
 	pubCalls map[int64]*publicCall
 	pubGen   int64 // bumped by dropPublic; a build stores/joins only if unchanged (guarded by pubMu)
+	// pubEnded is set when a commit ends the auction, before anyone is answered: the actor
+	// stays registered until its loop exits, and the board must not be served meanwhile.
+	pubEnded atomic.Bool
 
 	// erasedGen is the engine's erasure generation captured before load(): if an erasure ran
 	// while the actor was activating in e.loading, registration refreshes the view before
@@ -986,6 +989,7 @@ fill:
 	// Announce an end before answering, so the streamer's other tabs hear about it no later
 	// than the tab that ended the auction (and tests can rely on the order).
 	if ended {
+		a.pubEnded.Store(true)
 		a.e.auctionChanged(a.streamerID, a.id, auction.StatusEnded)
 	}
 	a.signalOpen(false)
@@ -1069,6 +1073,7 @@ func (a *actor) reload() bool {
 		a.e.logger.Warn("engine: the auction ended in a commit reported as failed", "auction", a.id)
 		// Announce before the final snapshot, as an ordinary end does: whoever sees the ended
 		// state can rely on the end having been announced.
+		a.pubEnded.Store(true)
 		a.e.auctionChanged(a.streamerID, a.id, auction.StatusEnded)
 		a.resyncSubscribers()
 		a.signalOpen(false) // closed: the reward binding must not stay open after the end
