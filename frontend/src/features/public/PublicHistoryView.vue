@@ -87,7 +87,7 @@ usePageMeta({
 </script>
 
 <template>
-  <PublicLayout :handle="handle">
+  <PublicLayout :handle="handle" :report-target="{ kind: 'page' }">
     <section v-if="status === 'loading'" class="hero" aria-busy="true" role="status">
       <span class="a-visually-hidden">{{ t('public.loading') }}</span>
       <ASkeleton shape="circle" width="72px" height="72px" />

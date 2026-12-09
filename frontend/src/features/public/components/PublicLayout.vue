@@ -1,16 +1,37 @@
 <script setup lang="ts">
+import { defineAsyncComponent, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { ALogo } from '@/shared/ui'
 import LocaleSwitch from '@/shared/i18n/LocaleSwitch.vue'
+import { openReport, reportState, type ReportTarget } from '../report'
+
+// Loaded on first use: the report form and Turnstile stay out of the page's first load.
+const ReportDialog = defineAsyncComponent(() => import('@/features/report/ReportDialog.vue'))
 
 /**
  * Frame of the public pages (design "carlic_live — auction history"): the auc mark, the
  * streamer's handle, the language switch, and a footer with the page's links.
  */
-defineProps<{ handle?: string }>()
+const props = defineProps<{
+  handle?: string
+  /** What the footer's "Report" link reports (none: no link). */
+  reportTarget?: ReportTarget
+}>()
 
 const { t } = useI18n()
+const reportUsed = ref(false)
+watch(
+  () => reportState.open,
+  (open) => {
+    if (open) reportUsed.value = true
+  },
+  { immediate: true },
+)
+
+function reportPage() {
+  if (props.handle && props.reportTarget) openReport(props.handle, props.reportTarget)
+}
 </script>
 
 <template>
@@ -37,8 +58,31 @@ const { t } = useI18n()
     </main>
     <footer class="public__footer">
       <slot name="footer" />
+      <nav class="public__links" :aria-label="t('report.footerLabel')">
+        <button
+          v-if="handle && reportTarget"
+          type="button"
+          class="public__link"
+          data-test="footer-report"
+          @click="reportPage"
+        >
+          {{ t('report.link') }}
+        </button>
+        <RouterLink
+          :to="handle ? { path: '/privacy', query: { handle } } : '/privacy'"
+          class="public__link"
+          data-test="footer-privacy"
+          >{{ t('privacy.link') }}</RouterLink
+        >
+      </nav>
       <a href="/" class="public__made">{{ t('public.madeWith', { app: t('app.name') }) }}</a>
     </footer>
+    <ReportDialog
+      v-if="reportUsed && reportState.target"
+      v-model:open="reportState.open"
+      :handle="reportState.handle"
+      :target="reportState.target"
+    />
   </div>
 </template>
 
@@ -123,6 +167,13 @@ const { t } = useI18n()
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
+}
+
+.public__links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-1) var(--space-4);
 }
 
 .public__footer :deep(a:hover),

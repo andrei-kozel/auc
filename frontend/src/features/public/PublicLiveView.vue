@@ -7,6 +7,7 @@ import {
   AButton,
   AChip,
   AEmptyState,
+  AIconButton,
   AProgress,
   ASkeleton,
   ATimer,
@@ -20,6 +21,7 @@ import { usePageMeta } from './usePageMeta'
 import PublicLayout from './components/PublicLayout.vue'
 import PublicFailureState from './components/PublicFailureState.vue'
 import LotLinks from './components/LotLinks.vue'
+import { openReport } from './report'
 
 /**
  * `/@handle/live` (M5-02, m5-design §3.3, §9.3): the running auction, read-only and polled.
@@ -75,7 +77,7 @@ usePageMeta({
 </script>
 
 <template>
-  <PublicLayout :handle="handle">
+  <PublicLayout :handle="handle" :report-target="{ kind: 'live' }">
     <section v-if="!data && !failure" class="board" aria-busy="true" role="status">
       <span class="a-visually-hidden">{{ t('public.loading') }}</span>
       <ASkeleton shape="text" width="40%" height="32px" />
@@ -150,6 +152,23 @@ usePageMeta({
                 <span class="a-lot-number lot__number">#{{ lot.number }}</span>
                 <span class="lot__name">{{ lot.name }}</span>
                 <LotLinks :links="lot.links" :name="lot.name" />
+                <AIconButton
+                  icon="flag"
+                  variant="ghost"
+                  size="sm"
+                  class="lot__report"
+                  :label="t('report.lot', { name: lot.name })"
+                  data-test="live-lot-report"
+                  @click="
+                    openReport(handle, {
+                      kind: 'lot',
+                      auctionId: live.auction?.id,
+                      lotNumber: lot.number,
+                      text: lot.name,
+                      nicknames: lot.contributors ?? [],
+                    })
+                  "
+                />
               </p>
               <AProgress
                 v-if="lot.chanceBp !== undefined"

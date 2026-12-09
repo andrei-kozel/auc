@@ -1185,6 +1185,38 @@ ticking locally across 304 responses without re-anchoring on 304 `Age`); back-of
   cursor.
 - **Navigation.** "Dashboard" joins the rail after History (icon `chart`).
 
+**As built (M5 PR 13: report and privacy UI, step 13).**
+
+- **Loading.** The report dialog (`features/report/ReportDialog.vue`) loads on first use, so the
+  public pages' first load is unchanged (budget at this PR: 140.7 KB of 150). `/privacy` and
+  `/privacy/status` are their own route chunks with `meta.public` and use the public page frame.
+  `GET /api/public/config` is read cookie-free when a form opens and cached for the page. The
+  Turnstile script (`?render=explicit`) is added only when a form shows with a non-empty site
+  key. An empty key shows "switched off" and loads nothing.
+- **CSP.** `script-src 'self' https://challenges.cloudflare.com` and
+  `frame-src https://challenges.cloudflare.com`, as in §6.1. No other directive needed a change:
+  Cloudflare's test widget rendered on the built `/privacy` page under this CSP in headless
+  Chromium.
+- **Report targets.** Every public page footer has "Privacy request" (with `?handle=`) and, where
+  there is a target, "Report". The target is the page on `/@handle`, the auction on its detail
+  page, and the live auction on `/live`. Each lot on the detail and live views has a "Report"
+  flag button. Nicknames are reported through their lot: the dialog's "What is wrong" picker
+  offers the lot name or one of the lot's listed nicknames. A nickname is sent as
+  `targetKind: nickname` with the lot's `auctionId`, `lotNumber` and the nickname as
+  `targetText`. A separate button on every nickname chip would double each chip. Names in the
+  Participants tab have no report item.
+- **Report form.** Category is required. The message is optional (≤ 1,000), and `locale` is the
+  page language. A refused token (`turnstile_failed`) resets the widget and keeps the form; 429
+  and `busy` ask the user to come back later. "This is about my personal data" opens
+  `/privacy?handle=…`.
+- **Privacy form.** Handles are typed freely (spaces, commas, `@`, any case) and checked against
+  the handle pattern, 1–10. Nicknames go one per line, 0–10, ≤ 64 runes each. The status link
+  `…/privacy/status#id=…&k=…` is shown once in a read-only field with Copy. "Prove it with my
+  Twitch login" is sent as asked; the page does not read `/api/v1/me` first. A 401 shows "log
+  in first" with `/login?returnTo=/privacy…`, and the typed form is not kept across the login.
+- **Status page.** It reads the fragment and posts `{id, token}`. A missing fragment and a 404
+  get their own messages. The page is `noindex`.
+
 ### 9.4 Admin SPA (D)
 
 `frontend/admin.html` + `frontend/src/admin/main.ts`, own router (`/`, `/users`, `/users/:id`,

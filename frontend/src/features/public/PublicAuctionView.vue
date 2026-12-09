@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
-import { AChip, AIcon, ASkeleton } from '@/shared/ui'
+import { AChip, AIcon, AIconButton, ASkeleton } from '@/shared/ui'
 import type { PublicAuctionDetail, PublicHistoryLot } from '@/shared/api/generated/dto'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useFormat } from '@/shared/i18n/format'
@@ -14,6 +14,7 @@ import { usePageMeta } from './usePageMeta'
 import PublicLayout from './components/PublicLayout.vue'
 import PublicFailureState from './components/PublicFailureState.vue'
 import LotLinks from './components/LotLinks.vue'
+import { openReport, type ReportTarget } from './report'
 
 /**
  * `/@handle/auctions/:id` (M5-01): one ended auction — the winner, and every lot by final place
@@ -66,6 +67,22 @@ function hasTotal(lot: PublicHistoryLot): boolean {
   return !detail.value?.totalsHidden && lot.total !== undefined
 }
 
+const pageTarget = computed<ReportTarget>(() => ({
+  kind: 'auction',
+  auctionId: props.id,
+  text: detail.value?.name,
+}))
+
+function reportLot(lot: PublicHistoryLot) {
+  openReport(props.handle, {
+    kind: 'lot',
+    auctionId: props.id,
+    lotNumber: lot.number,
+    text: lot.nameHidden ? undefined : lot.name,
+    nicknames: detail.value?.nicknamesHidden ? [] : (lot.contributors ?? []),
+  })
+}
+
 usePageMeta({
   title: () => (detail.value ? `${detail.value.name} · @${props.handle}` : `@${props.handle}`),
   noindex: () => status.value === 'error' && failure.value !== 'other',
@@ -73,7 +90,7 @@ usePageMeta({
 </script>
 
 <template>
-  <PublicLayout :handle="handle">
+  <PublicLayout :handle="handle" :report-target="pageTarget">
     <RouterLink :to="{ name: 'public-history', params: { handle } }" class="back">
       <AIcon name="chevron-left" :size="16" />
       {{ t('public.allAuctions') }}
@@ -184,6 +201,15 @@ usePageMeta({
                 }}</span>
                 <span v-if="lot.won" class="lot__won">{{ t('public.detail.won') }}</span>
                 <LotLinks :links="lot.links" :name="lot.name" />
+                <AIconButton
+                  icon="flag"
+                  variant="ghost"
+                  size="sm"
+                  class="lot__report"
+                  :label="t('report.lot', { name: lotName(lot) })"
+                  data-test="lot-report"
+                  @click="reportLot(lot)"
+                />
               </p>
               <p class="lot__facts">
                 <AChip v-if="lot.type" :type="chipType(lot.type)">{{

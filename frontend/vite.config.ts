@@ -12,12 +12,17 @@ const wsUrl = apiUrl.replace(/^http/, 'ws')
  * Content Security Policy for production builds (m2-design §8.3, security.md). `img-src https:`
  * lets the streamer's centre image come from any https host; `frame-ancestors` needs the HTTP
  * header (Caddy). Not in dev: Vite's client needs inline scripts and HMR sockets there.
+ * Cloudflare Turnstile (report and privacy forms, m5-design §6.1) needs its script and frame
+ * from `challenges.cloudflare.com`; the script is loaded only when such a form opens.
  */
+const turnstileOrigin = 'https://challenges.cloudflare.com'
+
 export const contentSecurityPolicy = [
   "default-src 'self'",
   "img-src 'self' data: https:",
   "connect-src 'self'",
-  "script-src 'self'",
+  `script-src 'self' ${turnstileOrigin}`,
+  `frame-src ${turnstileOrigin}`,
   "style-src 'self'",
   "font-src 'self'",
   "object-src 'none'",

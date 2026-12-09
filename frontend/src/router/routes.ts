@@ -125,6 +125,19 @@ export const routes: RouteRecordRaw[] = [
     meta: { public: true },
   },
   {
+    // M5-09: anyone may ask for their data; a session is needed only for "prove it with Twitch".
+    path: '/privacy',
+    name: 'privacy',
+    component: () => import('@/features/privacy/PrivacyRequestView.vue'),
+    meta: { public: true },
+  },
+  {
+    path: '/privacy/status',
+    name: 'privacy-status',
+    component: () => import('@/features/privacy/PrivacyStatusView.vue'),
+    meta: { public: true },
+  },
+  {
     path: '/login',
     name: 'login',
     component: () => import('@/features/auth/views/LoginView.vue'),
