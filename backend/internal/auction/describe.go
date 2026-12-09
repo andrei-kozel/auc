@@ -1,19 +1,87 @@
 package auction
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"slices"
+	"time"
+)
 
 // The event log's "before → after" (M4-04) comes from the domain, so the engine and the HTTP
 // layer never switch on event types (R4). m4-design §4.2.
 
-// Change is one before → after of an event, for the log. Values are small JSON values with
-// ids, never names: the HTTP layer joins lot names, nicknames and actor names at read time
-// (P4). A bid's amount is Field "amount" on Entity "bid", so the DTO layer can mask it.
+// Change is one before → after of an event, for the log. Values are small JSON values. People
+// appear only as ids (actor and participant ids); the HTTP layer joins their names at read
+// time (P4). Lot and auction names are part of the auction and appear as values. A bid's
+// amount is Field "amount" on Entity "bid", so the DTO layer can mask it.
 type Change struct {
-	Entity string          `json:"entity"`         // lot | bid | queue | timer | auction | wheel
+	Entity string          `json:"entity"`         // lot | bid | timer | auction | wheel | event
 	ID     string          `json:"id,omitempty"`   // lot or bid id
 	Field  string          `json:"field"`          // name | pinned | lock | amount | place | added | removed | state | type | outcome …
-	From   json.RawMessage `json:"from,omitempty"` // small JSON value; ids, never names
+	From   json.RawMessage `json:"from,omitempty"` // small JSON value
 	To     json.RawMessage `json:"to,omitempty"`
+}
+
+// Change.Entity values.
+const (
+	ChangeEntityLot     = "lot"
+	ChangeEntityBid     = "bid"
+	ChangeEntityTimer   = "timer"
+	ChangeEntityAuction = "auction"
+	ChangeEntityWheel   = "wheel"
+	ChangeEntityEvent   = "event" // undo, and "more"
+)
+
+// Change.Field values. The value shapes are listed per field.
+const (
+	ChangeFieldName     = "name"     // lot, auction: string → string
+	ChangeFieldPinned   = "pinned"   // lot: bool → bool
+	ChangeFieldLock     = "lock"     // lot: basis points or null → basis points or null
+	ChangeFieldAdded    = "added"    // lot: to ChangeLot; bid: to ChangeBid
+	ChangeFieldRemoved  = "removed"  // lot: from ChangeLot; bid: from ChangeBid
+	ChangeFieldAmount   = "amount"   // bid: number (from when removed, to when added); masked without View amounts
+	ChangeFieldPlace    = "place"    // bid: lot id or null (the queue) → lot id or null
+	ChangeFieldMerged   = "merged"   // lot (the target): from the source lot ids, to the number of bids moved
+	ChangeFieldUnmerged = "unmerged" // lot (the target): to the source lot ids that are back
+	ChangeFieldReplace  = "replace"  // auction: to the ReplaceReason (clear | load | import | undo)
+	ChangeFieldReturned = "returned" // bid (no id): to the number of bids sent back to the queue
+	ChangeFieldDropped  = "dropped"  // bid (no id): to the number of manual bids discarded
+	ChangeFieldState    = "state"    // timer: ChangeTimer → ChangeTimer; auction: "live" → "ended"
+	ChangeFieldReason   = "reason"   // timer: to the TimerReason
+	ChangeFieldType     = "type"     // auction: AuctionType → AuctionType
+	ChangeFieldWinner   = "winner"   // auction: to ChangeWinner
+	ChangeFieldOutcome  = "outcome"  // wheel: to the winning lot id; bid (no id): to the PaidOutcome
+	ChangeFieldUndone   = "undone"   // event: to the seqs undone
+	ChangeFieldMore     = "more"     // event: to the number of changes left out
+)
+
+// ChangeLot is the value of a lot's added and removed changes.
+type ChangeLot struct {
+	Number int    `json:"number"`
+	Name   string `json:"name"`
+	Total  int64  `json:"total"`
+	Bids   int    `json:"bids"`
+}
+
+// ChangeBid is the value of a bid's added and removed changes; the amount is a separate
+// change. Lot is null for the queue.
+type ChangeBid struct {
+	Lot         *string `json:"lot" tstype:"string | null,required"`
+	Participant string  `json:"participant"`
+	Source      Source  `json:"source" tstype:"string"` // manual | twitch | …
+}
+
+// ChangeTimer is the value of the timer's state change. RemainingMs is what the timer showed
+// at the event: for a running timer, the time left until its deadline.
+type ChangeTimer struct {
+	State       TimerState `json:"state" tstype:"'stopped' | 'running' | 'paused'"`
+	RemainingMs int64      `json:"remainingMs"`
+}
+
+// ChangeWinner is the value of an ended auction's winner change; Lot is empty for none.
+type ChangeWinner struct {
+	Lot    string    `json:"lot,omitempty"`
+	Method EndMethod `json:"method" tstype:"'topBid' | 'wheel' | 'none'"`
+	Total  int64     `json:"total"`
 }
 
 // Category groups event types for the log's filter.
@@ -32,19 +100,61 @@ const (
 	CategorySystem   Category = "system"
 )
 
-// Describe returns the changes e made, for the log: at most 50, then one {field: "more",
-// to: n}.
-//
-// Not implemented yet (m4-design §4.2; M4 PR 8): it returns nil.
-func Describe(e Event) []Change {
-	return nil
+// MaxDescribedChanges bounds Describe: past it, one {field: "more"} says how many were left
+// out.
+const MaxDescribedChanges = 50
+
+var categories = map[EventType]Category{
+	EventAuctionCreated:     CategorySystem,
+	EventAuctionRenamed:     CategorySettings,
+	EventAuctionTypeChanged: CategorySettings,
+	EventLotAdded:           CategoryLots,
+	EventLotRenamed:         CategoryLots,
+	EventLotDeleted:         CategoryLots,
+	EventLotRestored:        CategoryLots,
+	EventLotPinned:          CategoryLots,
+	EventLotLockChanged:     CategoryLots,
+	EventLotsMerged:         CategoryLots,
+	EventMergeReverted:      CategoryLots,
+	EventLotsReplaced:       CategoryLots,
+	EventBidPlaced:          CategoryBids,
+	EventBidRemoved:         CategoryBids,
+	EventBidMoved:           CategoryBids,
+	EventBidSplit:           CategoryBids,
+	EventSplitReverted:      CategoryBids,
+	EventBidQueued:          CategoryQueue,
+	EventTimerChanged:       CategoryTimer,
+	EventTimerEnded:         CategoryTimer,
+	EventWheelSpun:          CategoryWheel,
+	EventAuctionEnded:       CategorySystem,
+	EventPaidBidsRemoved:    CategoryPaid,
+	EventUndoApplied:        CategoryUndo,
 }
 
-// CategoryOf returns the log category of an event type.
-//
-// Not implemented yet (m4-design §4.2; M4 PR 8): it returns "".
-func CategoryOf(t EventType) Category {
-	return ""
+// CategoryOf returns the log category of an event type, or "" for an unknown type.
+func CategoryOf(t EventType) Category { return categories[t] }
+
+// ParseCategory reports whether c is a category.
+func ParseCategory(c string) (Category, bool) {
+	switch cat := Category(c); cat {
+	case CategoryLots, CategoryBids, CategoryQueue, CategoryTimer, CategoryWheel, CategorySettings,
+		CategoryPaid, CategoryUndo, CategoryRollback, CategorySystem:
+		return cat, true
+	}
+	return "", false
+}
+
+// TypesIn returns the event types of the given categories, sorted. A category without event
+// types yet (rollback) contributes none.
+func TypesIn(cats []Category) []EventType {
+	var out []EventType
+	for t, c := range categories {
+		if slices.Contains(cats, c) {
+			out = append(out, t)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Undoable is the log's static hint that e can be undone: it is invertible and not itself an
@@ -59,9 +169,285 @@ func Undoable(e Event) bool {
 }
 
 // CommandTargets returns the seqs "undo this action" sends for the events of one command:
-// all of them except an auto-extend TimerChanged{extend} (PD-24).
-//
-// Not implemented yet (m4-design §4.2; M4 PR 8): it returns nil.
+// all of them except an auto-extend TimerChanged{extend} (PD-24), which the undo of the bid
+// that caused it leaves alone.
 func CommandTargets(events []Event) []int64 {
+	out := make([]int64, 0, len(events))
+	for _, e := range events {
+		if p, ok := e.Payload.(TimerChanged); ok && p.Reason == TimerReasonExtend {
+			continue
+		}
+		out = append(out, e.Seq)
+	}
+	return out
+}
+
+// LotLabelEventTypes are the event types from which LotsIn can resolve a lot's number and name.
+var LotLabelEventTypes = []string{
+	string(EventLotAdded),
+	string(EventLotDeleted),
+	string(EventLotRestored),
+	string(EventLotsMerged),
+	string(EventMergeReverted),
+	string(EventLotsReplaced),
+}
+
+// LotIDsIn returns the lot ids referenced by e (for resolving historical lot labels when a
+// filtered log page excludes the event that created or deleted a lot).
+func LotIDsIn(e Event) []string {
+	var out []string
+	for _, ref := range e.Touches() {
+		if ref.Kind == "lot" && ref.ID != "" {
+			out = append(out, ref.ID)
+		}
+	}
+	switch p := e.Payload.(type) {
+	case WheelSpun:
+		if i := p.Spin.WinnerIndex; i >= 0 && i < len(p.Spin.Slots) && p.Spin.Slots[i].Key != "" {
+			out = append(out, p.Spin.Slots[i].Key)
+		}
+	case AuctionEnded:
+		if p.Winner.LotID != "" {
+			out = append(out, p.Winner.LotID)
+		}
+	}
+	return out
+}
+
+// LotsIn returns the lots an event carries in full (added, deleted, restored, merged or
+// replaced lots), for the log's lot names when a lot is no longer in the state.
+func LotsIn(e Event) []Lot {
+	switch p := e.Payload.(type) {
+	case LotAdded:
+		return []Lot{p.Lot}
+	case LotDeleted:
+		return []Lot{p.Lot}
+	case LotRestored:
+		return []Lot{p.Lot}
+	case LotsMerged:
+		return mergeLots(p)
+	case MergeReverted:
+		return mergeLots(LotsMerged(p))
+	case LotsReplaced:
+		return append(slices.Clone(p.Removed), p.Added...)
+	}
 	return nil
+}
+
+func mergeLots(p LotsMerged) []Lot {
+	out := make([]Lot, len(p.Sources))
+	for i, s := range p.Sources {
+		out[i] = s.Lot
+	}
+	return out
+}
+
+// Describe returns the changes e made, for the log: at most MaxDescribedChanges, then one
+// {entity: "event", field: "more", to: n}. An unknown payload describes as no changes.
+func Describe(e Event) []Change {
+	var d describer
+	switch p := e.Payload.(type) {
+	case AuctionCreated:
+		d.add(ChangeEntityAuction, "", ChangeFieldName, nil, p.Name)
+		d.add(ChangeEntityAuction, "", ChangeFieldType, nil, AuctionType{Type: p.Type, TypeLabel: p.TypeLabel})
+	case AuctionRenamed:
+		d.add(ChangeEntityAuction, "", ChangeFieldName, p.From, p.To)
+	case AuctionTypeChanged:
+		d.add(ChangeEntityAuction, "", ChangeFieldType, p.From, p.To)
+	case LotAdded:
+		d.lotAdded(p.Lot)
+	case LotRestored:
+		d.lotAdded(p.Lot)
+	case LotRenamed:
+		d.add(ChangeEntityLot, p.LotID, ChangeFieldName, p.From, p.To)
+	case LotDeleted:
+		d.lotRemoved(p.Lot)
+		d.lotBidsLeft(p.Lot, p.ReturnedBidIDs, p.DiscardedBidIDs)
+	case LotPinned:
+		d.add(ChangeEntityLot, p.LotID, ChangeFieldPinned, p.From, p.To)
+	case LotLockChanged:
+		d.add(ChangeEntityLot, p.LotID, ChangeFieldLock, p.FromBP, p.ToBP)
+	case BidPlaced:
+		d.bidAdded(p.LotID, p.Bid)
+	case BidQueued:
+		d.bidAdded("", p.Bid)
+	case BidRemoved:
+		d.bidRemoved(p.LotID, p.Bid)
+	case BidMoved:
+		d.add(ChangeEntityBid, p.BidID, ChangeFieldPlace, place(p.From.LotID), place(p.To.LotID))
+	case BidSplit:
+		d.split(p, false)
+	case SplitReverted:
+		d.split(BidSplit(p), true)
+	case LotsMerged:
+		ids := make([]string, len(p.Sources))
+		for i, s := range p.Sources {
+			ids[i] = s.Lot.ID
+		}
+		d.add(ChangeEntityLot, p.TargetLotID, ChangeFieldMerged, ids, len(p.MovedBidIDs))
+		for _, s := range p.Sources {
+			d.lotRemoved(s.Lot)
+		}
+	case MergeReverted:
+		ids := make([]string, len(p.Sources))
+		for i, s := range p.Sources {
+			ids[i] = s.Lot.ID
+		}
+		d.add(ChangeEntityLot, p.TargetLotID, ChangeFieldUnmerged, nil, ids)
+		for _, s := range p.Sources {
+			d.lotAdded(s.Lot)
+		}
+	case LotsReplaced:
+		d.add(ChangeEntityAuction, "", ChangeFieldReplace, nil, p.Reason)
+		if n := len(p.ReturnedBidIDs); n > 0 {
+			d.add(ChangeEntityBid, "", ChangeFieldReturned, nil, n)
+		}
+		if n := len(p.DiscardedBidIDs); n > 0 {
+			d.add(ChangeEntityBid, "", ChangeFieldDropped, nil, n)
+		}
+		for _, l := range p.Removed {
+			d.lotRemoved(l)
+		}
+		for _, l := range p.Added {
+			d.lotHeader(ChangeFieldAdded, l)
+		}
+	case TimerChanged:
+		d.add(ChangeEntityTimer, "", ChangeFieldReason, nil, p.Reason)
+		d.add(ChangeEntityTimer, "", ChangeFieldState, timerAt(p.From, e.At), timerAt(p.To, e.At))
+	case TimerEnded:
+		d.add(ChangeEntityTimer, "", ChangeFieldState, timerAt(p.From, e.At), timerAt(p.To, e.At))
+	case AuctionEnded:
+		d.add(ChangeEntityAuction, "", ChangeFieldState, StatusLive, StatusEnded)
+		d.add(ChangeEntityAuction, "", ChangeFieldWinner, nil,
+			ChangeWinner{Lot: p.Winner.LotID, Method: p.Winner.Method, Total: p.Winner.Total})
+	case UndoApplied:
+		d.add(ChangeEntityEvent, "", ChangeFieldUndone, nil, p.Targets)
+	case WheelSpun:
+		winner := ""
+		if i := p.Spin.WinnerIndex; i >= 0 && i < len(p.Spin.Slots) {
+			winner = p.Spin.Slots[i].Key
+		}
+		d.add(ChangeEntityWheel, "", ChangeFieldOutcome, nil, winner)
+	case PaidBidsRemoved:
+		d.add(ChangeEntityBid, "", ChangeFieldOutcome, nil, p.Outcome)
+		for _, r := range p.Redemptions {
+			for _, rb := range r.Removed {
+				d.bidRemoved(rb.LotID, rb.Bid)
+			}
+		}
+	}
+	return d.done()
+}
+
+// describer collects changes up to the bound and counts the rest.
+type describer struct {
+	out  []Change
+	more int
+}
+
+func (d *describer) add(entity, id, field string, from, to any) {
+	if len(d.out) >= MaxDescribedChanges {
+		d.more++
+		return
+	}
+	d.out = append(d.out, Change{Entity: entity, ID: id, Field: field, From: value(from), To: value(to)})
+}
+
+func (d *describer) done() []Change {
+	if d.out == nil {
+		d.out = []Change{}
+	}
+	if d.more > 0 {
+		d.out = append(d.out, Change{Entity: ChangeEntityEvent, Field: ChangeFieldMore, To: value(d.more)})
+	}
+	return d.out
+}
+
+func (d *describer) lotHeader(field string, l Lot) {
+	v := ChangeLot{Number: l.Number, Name: l.Name, Total: l.Total, Bids: len(l.Bids)}
+	if field == ChangeFieldAdded {
+		d.add(ChangeEntityLot, l.ID, field, nil, v)
+	} else {
+		d.add(ChangeEntityLot, l.ID, field, v, nil)
+	}
+}
+
+// lotAdded is a lot with the bids it brings.
+func (d *describer) lotAdded(l Lot) {
+	d.lotHeader(ChangeFieldAdded, l)
+	for _, b := range l.Bids {
+		d.bidAdded(l.ID, b)
+	}
+}
+
+func (d *describer) lotRemoved(l Lot) { d.lotHeader(ChangeFieldRemoved, l) }
+
+// lotBidsLeft says where a deleted lot's bids went: back to the queue, or discarded.
+func (d *describer) lotBidsLeft(l Lot, returned, discarded []string) {
+	for _, b := range l.Bids {
+		switch {
+		case slices.Contains(returned, b.ID):
+			d.add(ChangeEntityBid, b.ID, ChangeFieldPlace, place(l.ID), place(""))
+		case slices.Contains(discarded, b.ID):
+			d.bidRemoved(l.ID, b)
+		}
+	}
+}
+
+func (d *describer) bidAdded(lotID string, b Bid) {
+	d.add(ChangeEntityBid, b.ID, ChangeFieldAdded, nil, bidValue(lotID, b))
+	d.add(ChangeEntityBid, b.ID, ChangeFieldAmount, nil, b.Amount)
+}
+
+func (d *describer) bidRemoved(lotID string, b Bid) {
+	d.add(ChangeEntityBid, b.ID, ChangeFieldRemoved, bidValue(lotID, b), nil)
+	d.add(ChangeEntityBid, b.ID, ChangeFieldAmount, b.Amount, nil)
+}
+
+// split is a queued bid replaced by parts in lots, or (reverted) the parts back to the bid.
+func (d *describer) split(p BidSplit, reverted bool) {
+	if reverted {
+		for _, part := range p.Parts {
+			d.bidRemoved(part.LotID, part.Bid)
+		}
+		d.bidAdded("", p.Source)
+		return
+	}
+	d.bidRemoved("", p.Source)
+	for _, part := range p.Parts {
+		d.bidAdded(part.LotID, part.Bid)
+	}
+}
+
+func bidValue(lotID string, b Bid) ChangeBid {
+	return ChangeBid{Lot: place(lotID), Participant: b.ParticipantID, Source: b.Source}
+}
+
+// place is a bid's location as a change value: the lot id, or nil for the queue.
+func place(lotID string) *string {
+	if lotID == "" {
+		return nil
+	}
+	return &lotID
+}
+
+func timerAt(t Timer, at time.Time) ChangeTimer {
+	rem := t.RemainingMs
+	if t.State == TimerRunning {
+		rem = max(t.EndsAt.Sub(at).Milliseconds(), 0)
+	}
+	return ChangeTimer{State: t.State, RemainingMs: rem}
+}
+
+// value encodes a change value; nil stays absent. A nil pointer (a queue place, an unlocked
+// lot) is JSON null, which is a value.
+func value(v any) json.RawMessage {
+	if v == nil {
+		return nil
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(err) // change values are plain data
+	}
+	return raw
 }

@@ -32,6 +32,7 @@ type storedEvent struct {
 	Event       auction.Event
 	ClientCmdID string
 	UserID      string // who submitted the command (client_user_id); "" when unknown
+	CmdSeq      int64  // first seq of the command that produced it (cmd_seq); 0 = the event's own
 	Data        []byte // the event as JSON when already encoded (the actor encodes once)
 	size        int    // bytes of the stored JSON, for the tail's memory budget
 }
@@ -352,11 +353,15 @@ func insertEvents(ctx context.Context, tx pgx.Tx, auctionID string, events []sto
 		if se.ClientCmdID != "" {
 			user = nullIfEmpty(se.UserID)
 		}
+		cmdSeq := se.CmdSeq
+		if cmdSeq == 0 {
+			cmdSeq = e.Seq
+		}
 		rows[i] = []any{auctionID, e.Seq, string(e.Type), e.At, string(e.Actor.Kind),
-			nullIfEmpty(e.Actor.ID), nullIfZero(e.Causation), nullIfEmpty(se.ClientCmdID), user, refs, data}
+			nullIfEmpty(e.Actor.ID), nullIfZero(e.Causation), nullIfEmpty(se.ClientCmdID), user, refs, cmdSeq, data}
 	}
 	_, err := tx.CopyFrom(ctx, pgx.Identifier{"auction_events"},
-		[]string{"auction_id", "seq", "type", "at", "actor_kind", "actor_id", "causation", "client_cmd_id", "client_user_id", "touches", "data"},
+		[]string{"auction_id", "seq", "type", "at", "actor_kind", "actor_id", "causation", "client_cmd_id", "client_user_id", "touches", "cmd_seq", "data"},
 		pgx.CopyFromRows(rows))
 	if err != nil {
 		return fmt.Errorf("insert events: %w", err)

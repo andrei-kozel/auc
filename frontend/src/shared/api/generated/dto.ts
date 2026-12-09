@@ -742,7 +742,11 @@ export interface Op {
 export interface EventLog {
   items: LogEntry[];
   nextBefore?: number /* int64 */; // absent on the last page
-  people: { [key: string]: string}; // actor id → display name
+  /**
+   * People maps user ids (streamer, moderators) to their display name and participant ids
+   * (bidders in Changes) to their nickname. A deleted user is absent: "Deleted user".
+   */
+  people: { [key: string]: string};
   lots: { [key: string]: LogLot}; // lot id → number and name
 }
 /**
@@ -752,7 +756,7 @@ export interface LogEntry {
   seq: number /* int64 */;
   cmdSeq: number /* int64 */; // first seq of the command that produced it (grouping, "undo this action")
   type: string;
-  category: string; // commands.Category
+  category: string; // auction.Category
   at: string /* RFC 3339 */;
   actor: EventActor;
   /**

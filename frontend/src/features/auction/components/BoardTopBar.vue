@@ -28,7 +28,7 @@ import TwitchStatusPill from '@/features/integrations/components/TwitchStatusPil
 const props = withDefaults(defineProps<{ customTypes?: CustomAuctionType[] }>(), {
   customTypes: () => [],
 })
-const emit = defineEmits<{ newAuction: []; endAuction: [] }>()
+const emit = defineEmits<{ newAuction: []; endAuction: []; log: [] }>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -247,6 +247,9 @@ async function applyType(close: () => void) {
     <TwitchStatusPill />
 
     <div class="top-bar__actions">
+      <AButton variant="secondary" icon-start="clock" data-test="top-log" @click="emit('log')">
+        {{ t('log.open') }}
+      </AButton>
       <AButton
         v-if="caps.streamer()"
         variant="secondary"

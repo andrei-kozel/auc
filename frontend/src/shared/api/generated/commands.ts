@@ -4,16 +4,151 @@
 // source: describe.go
 
 /**
- * Change is one before → after of an event, for the log. Values are small JSON values with
- * ids, never names: the HTTP layer joins lot names, nicknames and actor names at read time
- * (P4). A bid's amount is Field "amount" on Entity "bid", so the DTO layer can mask it.
+ * Change is one before → after of an event, for the log. Values are small JSON values. People
+ * appear only as ids (actor and participant ids); the HTTP layer joins their names at read
+ * time (P4). Lot and auction names are part of the auction and appear as values. A bid's
+ * amount is Field "amount" on Entity "bid", so the DTO layer can mask it.
  */
 export interface Change {
-  entity: string; // lot | bid | queue | timer | auction | wheel
+  entity: string; // lot | bid | timer | auction | wheel | event
   id?: string; // lot or bid id
   field: string; // name | pinned | lock | amount | place | added | removed | state | type | outcome …
-  from?: unknown; // small JSON value; ids, never names
+  from?: unknown; // small JSON value
   to?: unknown;
+}
+/**
+ * Change.Entity values.
+ */
+export const ChangeEntityLot = "lot";
+/**
+ * Change.Entity values.
+ */
+export const ChangeEntityBid = "bid";
+/**
+ * Change.Entity values.
+ */
+export const ChangeEntityTimer = "timer";
+/**
+ * Change.Entity values.
+ */
+export const ChangeEntityAuction = "auction";
+/**
+ * Change.Entity values.
+ */
+export const ChangeEntityWheel = "wheel";
+/**
+ * Change.Entity values.
+ */
+export const ChangeEntityEvent = "event"; // undo, and "more"
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldName = "name"; // lot, auction: string → string
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldPinned = "pinned"; // lot: bool → bool
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldLock = "lock"; // lot: basis points or null → basis points or null
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldAdded = "added"; // lot: to ChangeLot; bid: to ChangeBid
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldRemoved = "removed"; // lot: from ChangeLot; bid: from ChangeBid
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldAmount = "amount"; // bid: number (from when removed, to when added); masked without View amounts
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldPlace = "place"; // bid: lot id or null (the queue) → lot id or null
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldMerged = "merged"; // lot (the target): from the source lot ids, to the number of bids moved
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldUnmerged = "unmerged"; // lot (the target): to the source lot ids that are back
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldReplace = "replace"; // auction: to the ReplaceReason (clear | load | import | undo)
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldReturned = "returned"; // bid (no id): to the number of bids sent back to the queue
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldDropped = "dropped"; // bid (no id): to the number of manual bids discarded
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldState = "state"; // timer: ChangeTimer → ChangeTimer; auction: "live" → "ended"
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldReason = "reason"; // timer: to the TimerReason
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldType = "type"; // auction: AuctionType → AuctionType
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldWinner = "winner"; // auction: to ChangeWinner
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldOutcome = "outcome"; // wheel: to the winning lot id; bid (no id): to the PaidOutcome
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldUndone = "undone"; // event: to the seqs undone
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldMore = "more"; // event: to the number of changes left out
+/**
+ * ChangeLot is the value of a lot's added and removed changes.
+ */
+export interface ChangeLot {
+  number: number /* int */;
+  name: string;
+  total: number /* int64 */;
+  bids: number /* int */;
+}
+/**
+ * ChangeBid is the value of a bid's added and removed changes; the amount is a separate
+ * change. Lot is null for the queue.
+ */
+export interface ChangeBid {
+  lot: string | null;
+  participant: string;
+  source: string; // manual | twitch | …
+}
+/**
+ * ChangeTimer is the value of the timer's state change. RemainingMs is what the timer showed
+ * at the event: for a running timer, the time left until its deadline.
+ */
+export interface ChangeTimer {
+  state: 'stopped' | 'running' | 'paused';
+  remainingMs: number /* int64 */;
+}
+/**
+ * ChangeWinner is the value of an ended auction's winner change; Lot is empty for none.
+ */
+export interface ChangeWinner {
+  lot?: string;
+  method: 'topBid' | 'wheel' | 'none';
+  total: number /* int64 */;
 }
 /**
  * Category groups event types for the log's filter.
@@ -29,6 +164,11 @@ export const CategoryPaid: Category = "paid";
 export const CategoryUndo: Category = "undo";
 export const CategoryRollback: Category = "rollback";
 export const CategorySystem: Category = "system";
+/**
+ * MaxDescribedChanges bounds Describe: past it, one {field: "more"} says how many were left
+ * out.
+ */
+export const MaxDescribedChanges = 50;
 
 //////////
 // source: wire.go

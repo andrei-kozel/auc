@@ -36,9 +36,10 @@ type AuctionLogHandlers interface {
 	StateAt(w http.ResponseWriter, r *http.Request)         // GET /api/v1/auctions/{id}/state?atSeq=
 }
 
-// mountModerators adds the M4 routes to the /api/v1 mux. Until their handlers land (M4 PRs
-// 4–6, 8, 11) a nil d.Moderators or d.AuctionLog mounts stubs that answer 501 behind the
-// same authentication the real routes will have.
+// mountModerators adds the M4 routes to the /api/v1 mux. A nil d.Moderators mounts stubs
+// that answer 501 behind the same authentication the real routes have; a nil d.AuctionLog
+// serves the log from d.Engine (the rollback routes answer 501 until M4 PR 11), or stubs
+// without an engine.
 func mountModerators(v1 *http.ServeMux, d Deps) {
 	user := auth.RequireUser
 	var m ModeratorHandlers = notImplementedModerators{}
@@ -59,8 +60,11 @@ func mountModerators(v1 *http.ServeMux, d Deps) {
 	v1.Handle("DELETE /api/v1/moderating/{streamerId}", user(http.HandlerFunc(m.Leave)))
 
 	var l AuctionLogHandlers = notImplementedAuctionLog{}
-	if d.AuctionLog != nil {
+	switch {
+	case d.AuctionLog != nil:
 		l = d.AuctionLog
+	case d.Engine != nil:
+		l = auctionLog{h: &auctionHandlers{logger: d.Logger, engine: d.Engine}}
 	}
 	v1.Handle("GET /api/v1/auctions/{id}/events", user(http.HandlerFunc(l.Events)))
 	v1.Handle("GET /api/v1/auctions/{id}/rollback-preview", user(http.HandlerFunc(l.RollbackPreview)))

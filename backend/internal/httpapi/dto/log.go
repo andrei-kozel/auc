@@ -14,10 +14,12 @@ import (
 // EventLog is GET /api/v1/auctions/{id}/events: newest first, at most 50 entries, paged by
 // seq (pass NextBefore as ?before=).
 type EventLog struct {
-	Items      []LogEntry        `json:"items"`
-	NextBefore int64             `json:"nextBefore,omitempty"` // absent on the last page
-	People     map[string]string `json:"people"`               // actor id → display name
-	Lots       map[string]LogLot `json:"lots"`                 // lot id → number and name
+	Items      []LogEntry `json:"items"`
+	NextBefore int64      `json:"nextBefore,omitempty"` // absent on the last page
+	// People maps user ids (streamer, moderators) to their display name and participant ids
+	// (bidders in Changes) to their nickname. A deleted user is absent: "Deleted user".
+	People map[string]string `json:"people"`
+	Lots   map[string]LogLot `json:"lots"` // lot id → number and name
 }
 
 // LogEntry is one event of the log.
@@ -25,7 +27,7 @@ type LogEntry struct {
 	Seq      int64      `json:"seq"`
 	CmdSeq   int64      `json:"cmdSeq"` // first seq of the command that produced it (grouping, "undo this action")
 	Type     string     `json:"type"`
-	Category string     `json:"category"` // commands.Category
+	Category string     `json:"category"` // auction.Category
 	At       time.Time  `json:"at"`
 	Actor    EventActor `json:"actor"`
 	// Causation is set on events produced by an undo.

@@ -1,5 +1,7 @@
 package dto
 
+import "auc/backend/internal/auction"
+
 // Masking for the `masked` audience: moderators without View amounts (m4-design §6.3).
 // Server-only: excluded from the generated TypeScript (tygo.yaml).
 //
@@ -60,6 +62,19 @@ func maskBids(in []Bid) []Bid {
 	out := make([]Bid, len(in))
 	for i, b := range in {
 		out[i] = MaskBid(b)
+	}
+	return out
+}
+
+// MaskChanges returns the log changes without bid amounts (auction.Change Field "amount" on
+// Entity "bid"). The input is not changed.
+func MaskChanges(in []auction.Change) []auction.Change {
+	out := make([]auction.Change, 0, len(in))
+	for _, c := range in {
+		if c.Entity == auction.ChangeEntityBid && c.Field == auction.ChangeFieldAmount {
+			continue
+		}
+		out = append(out, c)
 	}
 	return out
 }
