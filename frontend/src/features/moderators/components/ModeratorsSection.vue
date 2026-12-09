@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { AAvatar, ABadge, ABanner, AButton, AModal, ASkeleton, useToast } from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
 import type { Moderator } from '@/shared/api/contract'
+import { moderatorImportUrl } from '../api'
 import { useModeratorsStore } from '../store'
 import InviteDialog from './InviteDialog.vue'
 import PermissionEditor from './PermissionEditor.vue'
@@ -17,6 +18,7 @@ const fmt = useFormat()
 const toast = useToast()
 const store = useModeratorsStore()
 const dialogOpen = ref(false)
+const importUrl = moderatorImportUrl()
 
 function reload() {
   void store.load().catch(() => {})
@@ -190,6 +192,12 @@ async function revoke() {
         <AButton data-test="invite-open" @click="dialogOpen = true">{{
           t('moderators.invite')
         }}</AButton>
+        <AButton variant="secondary" :href="importUrl" data-test="import-open">{{
+          t('moderators.import.button')
+        }}</AButton>
+        <p class="moderators__note a-text-small" data-test="import-note">
+          {{ t('moderators.import.note', { preset: t('moderators.presets.helper') }) }}
+        </p>
       </div>
     </template>
 
@@ -323,7 +331,17 @@ async function revoke() {
 }
 
 .moderators__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
   margin-top: var(--space-4);
+}
+
+.moderators__note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--color-text-muted);
 }
 
 .moderators__confirm {

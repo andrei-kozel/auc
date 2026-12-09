@@ -1,15 +1,21 @@
 package app
 
 import (
+	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/moderators"
 	"auc/backend/internal/realtime"
+	"auc/backend/internal/twitch/twitchtest"
 )
 
 // TestInviteEndToEnd: a streamer invites, a user without a handle previews and accepts, and
@@ -206,5 +212,147 @@ func wantForbidden(t *testing.T, resp *http.Response) {
 	wantStatus(t, resp, http.StatusForbidden)
 	if body := decode[dto.ErrorBody](t, resp); body.Code != dto.CodeForbidden {
 		t.Fatalf("%s %s: body %+v, want code %q", resp.Request.Method, resp.Request.URL.Path, body, dto.CodeForbidden)
+	}
+}
+
+// importPending stores a pending import of Twitch user twitchID for the streamer, as the
+// import callback does (the e2e harness has no Twitch Get Moderators).
+func importPending(t *testing.T, e *e2e, streamerID, twitchID, name string, limit int) {
+	t.Helper()
+	res, err := e.app.moderators.Import(context.Background(), streamerID,
+		[]moderators.TwitchModerator{{UserID: twitchID, Login: strings.ToLower(name), Name: name}}, limit)
+	if err != nil || res.Pending != 1 {
+		t.Fatalf("import = %+v, %v", res, err)
+	}
+}
+
+func (e *e2e) moderating(t *testing.T) []dto.Moderating {
+	t.Helper()
+	resp := e.do("GET", "/api/v1/moderating", nil, false)
+	wantStatus(t, resp, http.StatusOK)
+	return decode[dto.ModeratingList](t, resp).Items
+}
+
+// TestImportedModeratorActivatesOnLogin: a Twitch moderator alice imported before he used auc
+// becomes her active Helper the first time he logs in with that Twitch account; at the
+// moderator limit the row stays pending, the login still succeeds, and a later login after
+// a slot frees up activates it and tells his open sockets.
+func TestImportedModeratorActivatesOnLogin(t *testing.T) {
+	t.Run("first login", func(t *testing.T) {
+		alice := startApp(t)
+		alice.streamer(t, "alice_streams")
+		aliceID := decode[dto.Me](t, alice.do("GET", "/api/v1/me", nil, false)).User.ID
+		importPending(t, alice, aliceID, "67890", "Twitch_Bob", 0)
+		if list := decode[dto.ModeratorList](t, alice.do("GET", "/api/v1/moderators", nil, false)); len(list.Items) != 1 ||
+			list.Items[0].Status != dto.ModeratorPending {
+			t.Fatalf("before login: moderators = %+v", list.Items)
+		}
+
+		bob := alice.asNewBrowser()
+		alice.oidc.SetUser("67890", "Bob")
+		if loc := bob.login("/"); loc != "/" {
+			t.Fatalf("login → %q", loc)
+		}
+		bobID := decode[dto.Me](t, bob.do("GET", "/api/v1/me", nil, false)).User.ID
+		if m := bob.moderating(t); len(m) != 1 || m[0].StreamerID != aliceID || m[0].Preset != "helper" || len(m[0].Permissions) == 0 {
+			t.Fatalf("moderating = %+v", m)
+		}
+		list := decode[dto.ModeratorList](t, alice.do("GET", "/api/v1/moderators", nil, false))
+		if len(list.Items) != 1 || list.Items[0].Status != dto.ModeratorActive || list.Items[0].UserID != bobID ||
+			list.Items[0].Name != "Bob" || list.Items[0].Source != "twitch" || list.Items[0].Blocked != "" {
+			t.Fatalf("after login: moderators = %+v", list.Items)
+		}
+	})
+
+	t.Run("at the limit", func(t *testing.T) {
+		t.Setenv("MAX_MODERATORS", "1")
+		alice := startApp(t)
+		alice.streamer(t, "alice_streams")
+		aliceID := decode[dto.Me](t, alice.do("GET", "/api/v1/me", nil, false)).User.ID
+		_, carol := inviteModerator(t, alice, "cohost") // the one slot
+		importPending(t, alice, aliceID, "67890", "Twitch_Bob", 1)
+
+		bob := alice.asNewBrowser()
+		alice.oidc.SetUser("67890", "Robert")
+		if loc := bob.login("/"); loc != "/" {
+			t.Fatalf("login at the limit → %q", loc)
+		}
+		if m := bob.moderating(t); len(m) != 0 {
+			t.Fatalf("moderating at the limit = %+v", m)
+		}
+		list := decode[dto.ModeratorList](t, alice.do("GET", "/api/v1/moderators", nil, false))
+		if len(list.Items) != 2 || list.Items[1].Status != dto.ModeratorPending || list.Items[1].Blocked != dto.ModeratorBlockedLimit {
+			t.Fatalf("at the limit: moderators = %+v", list.Items)
+		}
+
+		// A slot frees up; Bob's next login (another device) activates the row and his open
+		// socket is told.
+		ws := bob.helloWS(t)
+		wantStatus(t, alice.do("DELETE", "/api/v1/moderators/"+carol.ID, nil, true), http.StatusNoContent)
+		if loc := bob.asNewBrowser().login("/"); loc != "/" {
+			t.Fatalf("second login → %q", loc)
+		}
+		m := readUntil(t, ws, "access", func(m realtime.ServerMessage) bool { return m.Type == realtime.MsgAccess })
+		if m.StreamerID != aliceID || m.Role != realtime.AccessRoleModerator || m.Preset != "helper" || len(m.Permissions) == 0 {
+			t.Fatalf("access = %+v", m)
+		}
+		if mods := bob.moderating(t); len(mods) != 1 || mods[0].StreamerID != aliceID {
+			t.Fatalf("moderating after the second login = %+v", mods)
+		}
+	})
+}
+
+// TestTwitchImportEndToEnd: the import is wired to the Twitch client and to the channel-points
+// connections. A streamer with a handle is sent to Twitch's consent for moderation:read (not
+// import_error=twitch_unavailable), the callback imports and revokes; with a connection that
+// holds a grant for the channel the import keeps its own (m3-design §5.2).
+func TestTwitchImportEndToEnd(t *testing.T) {
+	fake := twitchtest.New(t, twitchtest.Options{})
+	fake.SetModerators(twitchtest.DefaultUserID, []twitchtest.User{{ID: "201", Login: "mod_a", DisplayName: "Mod_A"}})
+	e := startAppWith(t, fake)
+	e.login("/")
+	wantStatus(t, e.do("POST", "/api/v1/me/handle", dto.ClaimHandleRequest{Handle: "cool_streamer"}, true), http.StatusCreated)
+
+	importFlow := func() string {
+		t.Helper()
+		resp := e.do("GET", "/api/v1/moderators/twitch/import", nil, false)
+		wantStatus(t, resp, http.StatusFound)
+		authz, err := url.Parse(resp.Header.Get("Location"))
+		if err != nil || authz.Scheme+"://"+authz.Host != fake.Issuer() || authz.Path != "/authorize" ||
+			authz.Query().Get("scope") != "moderation:read" {
+			t.Fatalf("start → %s", resp.Header.Get("Location"))
+		}
+		resp = e.do("GET", authz.String(), nil, false) // the fake's consent
+		wantStatus(t, resp, http.StatusFound)
+		resp = e.do("GET", resp.Header.Get("Location"), nil, false) // our callback
+		wantStatus(t, resp, http.StatusSeeOther)
+		return resp.Header.Get("Location")
+	}
+
+	if loc := importFlow(); loc != "/settings?imported=0&pending=1&skipped=0#moderators" {
+		t.Fatalf("import → %s", loc)
+	}
+	revokes := fake.CountCalls(http.MethodPost, "/revoke")
+	if revokes == 0 {
+		t.Fatal("the import grant was not revoked")
+	}
+
+	// A channel-points connection holding a grant for the channel (what connect stores).
+	conn, err := pgx.Connect(context.Background(), e.dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(context.Background(), `
+		INSERT INTO integration_connections (id, streamer_id, provider, provider_user_id, provider_login, status, config, access_token, refresh_token)
+		SELECT $1, user_id, 'twitch', $2, 'cool_streamer', 'active', '{}', '\x01', '\x01' FROM streamers WHERE handle = 'cool_streamer'`,
+		uuid.Must(uuid.NewV7()), twitchtest.DefaultUserID); err != nil {
+		t.Fatal(err)
+	}
+	if loc := importFlow(); loc != "/settings?imported=0&pending=0&skipped=1#moderators" {
+		t.Fatalf("re-import → %s", loc)
+	}
+	if n := fake.CountCalls(http.MethodPost, "/revoke"); n != revokes {
+		t.Fatalf("revoked %d more despite the connection", n-revokes)
 	}
 }

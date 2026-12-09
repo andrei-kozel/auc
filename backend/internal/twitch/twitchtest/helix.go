@@ -100,6 +100,8 @@ func (f *Fake) helix(w http.ResponseWriter, r *http.Request) {
 		f.redemptionsAPI(c)
 	case "/eventsub/subscriptions":
 		f.eventsubAPI(c)
+	case "/moderation/moderators":
+		f.moderatorsAPI(c)
 	default:
 		c.err(http.StatusNotFound, "not found")
 	}
@@ -581,4 +583,45 @@ func (f *Fake) authorisedLocked(broadcasterID string) bool {
 		}
 	}
 	return false
+}
+
+// moderatorsAPI is Get Moderators: user token with moderation:read (or
+// channel:manage:moderators) of the same broadcaster, else 401; no Affiliate status needed.
+// first is 1..100 (default 20); the cursor is the index of the next entry.
+func (f *Fake) moderatorsAPI(c *helixCtx) {
+	if c.r.Method != http.MethodGet {
+		c.err(http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	b := c.q.Get("broadcaster_id")
+	if c.tok.userID == "" || b == "" || b != c.tok.userID {
+		c.err(http.StatusUnauthorized, "The ID in broadcaster_id must match the user ID found in the request's OAuth token.")
+		return
+	}
+	if !slices.Contains(c.tok.scopes, "moderation:read") && !slices.Contains(c.tok.scopes, "channel:manage:moderators") {
+		c.err(http.StatusUnauthorized, "Missing scope: moderation:read or channel:manage:moderators")
+		return
+	}
+	first := 20
+	if n, err := strconv.Atoi(c.q.Get("first")); err == nil && n >= 1 && n <= 100 {
+		first = n
+	}
+	start := 0
+	if a, err := strconv.Atoi(c.q.Get("after")); err == nil && a > 0 {
+		start = a
+	}
+	f.mu.Lock()
+	all := f.moderators[b]
+	end := min(len(all), start+first)
+	out := []map[string]any{}
+	for i := start; i < end; i++ {
+		out = append(out, map[string]any{"user_id": all[i].ID, "user_login": all[i].Login, "user_name": all[i].DisplayName})
+	}
+	more := end < len(all)
+	f.mu.Unlock()
+	resp := map[string]any{"data": out, "pagination": map[string]any{}}
+	if more {
+		resp["pagination"] = map[string]any{"cursor": strconv.Itoa(end)}
+	}
+	c.json(http.StatusOK, resp)
 }

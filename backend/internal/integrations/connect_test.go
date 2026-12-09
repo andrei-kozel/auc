@@ -220,3 +220,31 @@ func TestConnectAnotherChannelCleansUpTheOld(t *testing.T) {
 		t.Fatalf("%d rewards on the new channel", n)
 	}
 }
+
+// HasChannelConnection is the moderator import's "keep the grant" check (M3's rule in
+// completeConnect): a connection with tokens for that channel, or any when the channel is
+// unknown.
+func TestHasChannelConnection(t *testing.T) {
+	e := newEnv(t)
+	has := func(twitchID string) bool {
+		t.Helper()
+		ok, err := e.svc.HasChannelConnection(e.ctx, e.userID, twitchID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if has(twitchtest.DefaultUserID) || has("") {
+		t.Fatal("connected before connecting")
+	}
+	e.connect()
+	if !has(twitchtest.DefaultUserID) || !has("") || has(twitchtest.OtherUserID) {
+		t.Fatal("wrong answer with a connection")
+	}
+	if _, err := e.pool.Exec(e.ctx, `UPDATE integration_connections SET access_token = NULL, refresh_token = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if has(twitchtest.DefaultUserID) || has("") {
+		t.Fatal("a connection without tokens counts")
+	}
+}

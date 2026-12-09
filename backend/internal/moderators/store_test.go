@@ -513,7 +513,7 @@ func TestImportOverTheLimitActivatesLater(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := f.store.Import(ctx, s, []TwitchModerator{{UserID: "100", Login: "alice", Name: "Alice"}}, 1)
-	if err != nil || res.Active != 0 || res.Pending != 1 {
+	if err != nil || res.Active != 0 || res.Pending != 0 || res.Limited != 1 {
 		t.Fatalf("import = %+v, %v", res, err)
 	}
 	grants, _ := f.list(s)
@@ -528,6 +528,85 @@ func TestImportOverTheLimitActivatesLater(t *testing.T) {
 	}
 	if got, err := f.store.ActivatePending(ctx, a, ProviderTwitch, "100", 1); err != nil || !slices.Equal(got, []string{s}) {
 		t.Fatalf("activation with a free slot: %v, %v", got, err)
+	}
+}
+
+// A re-import activates the pending grant of an existing user the limit blocked once a slot
+// is free (m4-design §2.3 step 5), keeping what the streamer set on the row; while the limit
+// still blocks it, the row counts as limited (not skipped) and its expiry restarts (PD-9).
+func TestReimportActivatesABlockedPendingGrant(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	s := f.user("S", "1", "streamer_s")
+	first := f.user("First", "2", "")
+	a := f.user("Alice", "100", "")
+	_, token := f.invite(s, auction.PresetHelper)
+	if _, err := f.store.AcceptInvite(ctx, token, first, 1); err != nil {
+		t.Fatal(err)
+	}
+	alice := []TwitchModerator{{UserID: "100", Login: "alice", Name: "Alice"}}
+	if res, err := f.store.Import(ctx, s, alice, 1); err != nil || res.Limited != 1 || res.Pending != 0 || res.Skipped != 0 {
+		t.Fatalf("import = %+v, %v", res, err)
+	}
+	f.advance(time.Hour)
+	res, err := f.store.Import(ctx, s, alice, 1)
+	if err != nil || res.Active != 0 || res.Limited != 1 || res.Pending != 0 || res.Skipped != 0 || len(res.Activated) != 0 {
+		t.Fatalf("re-import at the limit = %+v, %v", res, err)
+	}
+	if n := f.count(`SELECT count(*) FROM moderator_grants WHERE streamer_id = $1 AND twitch_user_id = '100' AND status = 'pending' AND expires_at = $2`,
+		s, f.now().Add(PendingTTL)); n != 1 {
+		t.Fatalf("%d pending rows of Alice with a restarted expiry", n)
+	}
+	// The streamer made the row a Moderator meanwhile.
+	f.exec(`UPDATE moderator_grants SET preset = 'moderator', permissions = $2 WHERE streamer_id = $1 AND twitch_user_id = '100'`,
+		s, int64(auction.Presets[auction.PresetModerator]))
+	grants, _ := f.list(s)
+	for _, g := range grants {
+		if g.UserID == first {
+			if _, err := f.store.Remove(ctx, s, g.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	res, err = f.store.Import(ctx, s, alice, 1)
+	if err != nil || res.Active != 1 || res.Limited != 0 || res.Pending != 0 || res.Skipped != 0 || !slices.Equal(res.Activated, []string{a}) {
+		t.Fatalf("re-import with a free slot = %+v, %v", res, err)
+	}
+	grants, _ = f.list(s)
+	if len(grants) != 1 || grants[0].Status != StatusActive || grants[0].UserID != a || grants[0].Name != "Alice" ||
+		grants[0].ExpiresAt != nil || grants[0].Preset != auction.PresetModerator || grants[0].Source != SourceTwitch {
+		t.Fatalf("grants = %+v", grants)
+	}
+	if n := f.count(`SELECT count(*) FROM moderator_grants WHERE pending_name IS NOT NULL`); n != 0 {
+		t.Errorf("%d active grants keep the pending name", n)
+	}
+	// Active now: a further re-import skips it.
+	if res, err := f.store.Import(ctx, s, alice, 1); err != nil || res.Skipped != 1 || res.Active != 0 || res.Limited != 0 {
+		t.Fatalf("third import = %+v, %v", res, err)
+	}
+}
+
+// A re-import restarts the expiry of a still-pending row it skips (PD-9).
+func TestReimportRestartsPendingExpiry(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	s := f.user("S", "1", "streamer_s")
+	bob := []TwitchModerator{{UserID: "200", Login: "bob", Name: "Bob"}}
+	if res, err := f.store.Import(ctx, s, bob, 0); err != nil || res.Pending != 1 {
+		t.Fatalf("import = %+v, %v", res, err)
+	}
+	f.advance(PendingTTL - time.Hour)
+	res, err := f.store.Import(ctx, s, bob, 0)
+	if err != nil || res.Skipped != 1 || res.Pending != 0 || res.Limited != 0 {
+		t.Fatalf("re-import = %+v, %v", res, err)
+	}
+	grants, _ := f.list(s)
+	if len(grants) != 1 || grants[0].Status != StatusPending || grants[0].ExpiresAt == nil || !grants[0].ExpiresAt.Equal(f.now().Add(PendingTTL)) {
+		t.Fatalf("grants = %+v", grants)
+	}
+	f.advance(2 * time.Hour) // past the first expiry
+	if grants, _ := f.list(s); len(grants) != 1 || grants[0].Status != StatusPending {
+		t.Fatalf("after the first expiry = %+v", grants)
 	}
 }
 
@@ -576,6 +655,78 @@ func TestActivatePending(t *testing.T) {
 	}
 	if _, pending, err := f.store.Cleanup(ctx); err != nil || pending != 1 {
 		t.Fatalf("cleanup: %d pending, %v", pending, err)
+	}
+}
+
+// One login activates at most MaxActivationsPerLogin pending imports, oldest first; the rest
+// activate at later logins.
+func TestActivatePendingIsBounded(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	var streamers []string
+	for i := range MaxActivationsPerLogin + 1 {
+		s := f.user(fmt.Sprintf("S%d", i), fmt.Sprintf("%d", 1000+i), fmt.Sprintf("streamer_%d", i))
+		if _, err := f.store.Import(ctx, s, []TwitchModerator{{UserID: "200", Login: "bob", Name: "Bob"}}, 0); err != nil {
+			t.Fatal(err)
+		}
+		streamers = append(streamers, s)
+		f.advance(time.Second) // created_at orders the rows
+	}
+	b := f.user("Bob", "200", "")
+	got, err := f.store.ActivatePending(ctx, b, ProviderTwitch, "200", 0)
+	if err != nil || !slices.Equal(got, streamers[:MaxActivationsPerLogin]) {
+		t.Fatalf("first login = %v, %v", got, err)
+	}
+	got, err = f.store.ActivatePending(ctx, b, ProviderTwitch, "200", 0)
+	if err != nil || !slices.Equal(got, streamers[MaxActivationsPerLogin:]) {
+		t.Fatalf("second login = %v, %v", got, err)
+	}
+}
+
+// A person whose first login (and its ActivatePending) runs while an import is still open
+// does not see the import's uncommitted pending row; the import activates them after its
+// commit instead, or counts them Limited when the limit blocks them.
+func TestImportActivatesWhoLoggedInMeanwhile(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	s := f.user("S", "1", "streamer_s")
+	var bob string
+	firstLogin := func() {
+		bob = f.user("Bob", "200", "") // own connection, committed at once
+		if got, err := f.store.ActivatePending(ctx, bob, ProviderTwitch, "200", 0); err != nil || len(got) != 0 {
+			t.Errorf("activation during the import: %v, %v", got, err)
+		}
+	}
+	f.store.beforeImportCommit = firstLogin
+	mods := []TwitchModerator{{UserID: "200", Login: "bob", Name: "Bob"}, {UserID: "300", Login: "carol", Name: "Carol"}}
+	res, err := f.store.Import(ctx, s, mods, 0)
+	if err != nil || res.Active != 1 || res.Pending != 1 || res.Limited != 0 || !slices.Equal(res.Activated, []string{bob}) {
+		t.Fatalf("import = %+v, %v", res, err)
+	}
+	if n := f.count(`SELECT count(*) FROM moderator_grants WHERE streamer_id = $1 AND user_id = $2 AND status = 'active'`, s, bob); n != 1 {
+		t.Fatalf("%d active grants of Bob", n)
+	}
+
+	// At the limit: the reconcile leaves the row pending and counts it Limited.
+	s2 := f.user("S2", "2", "streamer_two")
+	first := f.user("First", "3", "")
+	_, token := f.invite(s2, auction.PresetHelper)
+	if _, err := f.store.AcceptInvite(ctx, token, first, 1); err != nil {
+		t.Fatal(err)
+	}
+	var dan string
+	f.store.beforeImportCommit = func() {
+		dan = f.user("Dan", "400", "")
+		if got, err := f.store.ActivatePending(ctx, dan, ProviderTwitch, "400", 1); err != nil || len(got) != 0 {
+			t.Errorf("activation during the import: %v, %v", got, err)
+		}
+	}
+	res, err = f.store.Import(ctx, s2, []TwitchModerator{{UserID: "400", Login: "dan", Name: "Dan"}}, 1)
+	if err != nil || res.Active != 0 || res.Pending != 0 || res.Limited != 1 || len(res.Activated) != 0 {
+		t.Fatalf("import at the limit = %+v, %v", res, err)
+	}
+	if n := f.count(`SELECT count(*) FROM moderator_grants WHERE streamer_id = $1 AND twitch_user_id = '400' AND status = 'pending'`, s2); n != 1 {
+		t.Fatalf("%d pending rows of Dan", n)
 	}
 }
 

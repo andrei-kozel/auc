@@ -88,8 +88,11 @@ async function create() {
   await flushPromises()
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetAllMocks()
+  // The start URL is pure: keep the real one under the automock.
+  const actual = await vi.importActual<typeof import('../api')>('../api')
+  api.moderatorImportUrl.mockImplementation(actual.moderatorImportUrl)
   useToast().clearAll()
   Object.defineProperty(navigator, 'clipboard', {
     value: { writeText: vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined) },
@@ -425,6 +428,31 @@ describe('ModeratorsSection', () => {
     await openDialog()
     await create()
     expect(body()).toContain('Можно создать не больше 20 приглашений в день. Попробуйте позже.')
+  })
+
+  it('offers the Twitch import as a plain link, with the Helper note', async () => {
+    await open()
+    const link = wrapper.get('[data-test="import-open"]')
+    expect(link.element.tagName).toBe('A')
+    expect(link.attributes('href')).toBe(
+      '/api/v1/moderators/twitch/import?returnTo=%2Fsettings%23moderators',
+    )
+    expect(link.text()).toBe('Import from Twitch')
+    expect(wrapper.get('[data-test="import-note"]').text()).toBe(
+      'Imported moderators start as Helper. You can change that afterwards.',
+    )
+  })
+
+  it('has the import link and note in Russian', async () => {
+    api.listModerators.mockResolvedValue(structuredClone(list))
+    wrapper = (await mountView(ModeratorsSection, '/settings', { attach: true, locale: 'ru' }))
+      .wrapper
+    await flushPromises()
+    expect(wrapper.get('[data-test="import-open"]').text()).toBe('Импортировать из Twitch')
+    // The note names the preset as the role picker does.
+    expect(wrapper.get('[data-test="import-note"]').text()).toBe(
+      'Импортированные модераторы получают роль «Помощник». Позже её можно изменить.',
+    )
   })
 
   it('shows a retry banner when loading fails', async () => {

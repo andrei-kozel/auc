@@ -1,10 +1,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { json, mockApi, noContent } from '@/__tests__/fetchMock'
-import { leaveStreamer, listModerating, removeModerator, updateModerator } from '../api'
+import {
+  leaveStreamer,
+  listModerating,
+  moderatorImportUrl,
+  removeModerator,
+  updateModerator,
+} from '../api'
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('moderators api (M4-02)', () => {
+  it('moderatorImportUrl is the start URL with an encoded returnTo, Settings by default', () => {
+    expect(moderatorImportUrl()).toBe(
+      '/api/v1/moderators/twitch/import?returnTo=%2Fsettings%23moderators',
+    )
+    expect(moderatorImportUrl('/a?b=1')).toBe(
+      '/api/v1/moderators/twitch/import?returnTo=%2Fa%3Fb%3D1',
+    )
+  })
+
   it('updateModerator PUTs the body to the grant', async () => {
     const moderator = { id: 'g 1', version: 2 }
     const { requests } = mockApi({

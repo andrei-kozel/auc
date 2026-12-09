@@ -134,6 +134,20 @@ func (f *Fake) controlRoutes(mux *http.ServeMux) {
 		id, err := f.CreateForeignReward(in.BroadcasterID, in.Title, in.Cost)
 		return map[string]string{"rewardId": id}, err
 	})
+	post("set-moderators", func(b []byte) (any, error) {
+		var in struct {
+			BroadcasterID string `json:"broadcasterId"`
+			Moderators    []User `json:"moderators"`
+		}
+		if err := decode(b, &in); err != nil {
+			return nil, err
+		}
+		if in.BroadcasterID == "" {
+			in.BroadcasterID = f.State().ChannelUser
+		}
+		f.SetModerators(in.BroadcasterID, in.Moderators)
+		return nil, nil
+	})
 	post("revoke", func(b []byte) (any, error) {
 		var in idBody
 		if err := decode(b, &in); err != nil {

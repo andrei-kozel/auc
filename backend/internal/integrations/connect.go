@@ -217,7 +217,7 @@ func (s *Service) completeConnect(ctx context.Context, userID, code, verifier st
 	refuse := func(code string) string {
 		s.opts.Logger.InfoContext(ctx, "twitch connect refused", "user_id", userID, "code", code)
 		prev, err := s.connByStreamer(ctx, s.opts.Pool, userID)
-		if err == nil && prev.hasTokens() && (v.UserID == "" || v.UserID == prev.BroadcasterID) {
+		if err == nil && prev.holdsGrantFor(v.UserID) {
 			return code // keep the working connection's channel untouched
 		}
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -325,6 +325,26 @@ func (s *Service) dropRevokedGrant(ctx context.Context, connID string) {
 	if err != nil && !errors.Is(err, errNoConnection) {
 		s.opts.Logger.ErrorContext(ctx, "twitch connect: mark the old channel needs_reauth", "err", err)
 	}
+}
+
+// holdsGrantFor reports whether the connection has tokens for Twitch channel twitchID
+// ("" = the channel is unknown: any).
+func (c conn) holdsGrantFor(twitchID string) bool {
+	return c.hasTokens() && (twitchID == "" || twitchID == c.BroadcasterID)
+}
+
+// HasChannelConnection reports whether the streamer has a connection with tokens for Twitch
+// channel twitchID ("" = unknown: any channel). The moderator import (M4) then keeps its own
+// grant rather than revoke it, the rule completeConnect follows for a refused grant.
+func (s *Service) HasChannelConnection(ctx context.Context, streamerID, twitchID string) (bool, error) {
+	c, err := s.connByStreamer(ctx, s.opts.Pool, streamerID)
+	if errors.Is(err, errNoConnection) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return c.holdsGrantFor(twitchID), nil
 }
 
 // isTwitchLogin reports whether twitchID is one of the Twitch accounts the user logs in

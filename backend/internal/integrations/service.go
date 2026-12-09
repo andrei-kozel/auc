@@ -192,7 +192,7 @@ func (s *Service) SetIngest(i Ingest) { s.ingest = i }
 // SetJobs sets the River client used to enqueue twitch.* jobs (insert-only is enough).
 func (s *Service) SetJobs(c *river.Client[pgx.Tx]) { s.jobs = c }
 
-// Client is the Twitch client (tests and tools).
+// Client is the Twitch client (tests, tools and the moderator import).
 func (s *Service) Client() *twitch.Client { return s.client }
 
 // Redemptions returns the Twitch client bound to the connections' user tokens.

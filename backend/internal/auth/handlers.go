@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,10 @@ type Handler struct {
 	OnSessionEnd func(sessionID string)
 	// OnUserLogout runs after all of a user's sessions end (logout everywhere).
 	OnUserLogout func(userID string)
+	// OnLogin runs after every successful login, once the new session exists and before the
+	// redirect, with the provider's subject (e.g. to activate imported moderators, m4-design
+	// §2.3). It cannot fail the login: it handles and logs its own errors.
+	OnLogin func(ctx context.Context, userID, provider, subject string)
 	// Now is the clock of the login state's expiry; nil is time.Now.
 	Now func() time.Time
 }
@@ -183,6 +188,9 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	// could not be revoked (they reconnect with the new cookie).
 	endPrevious()
 	h.Logger.InfoContext(r.Context(), "login", "user_id", userID, "provider", id.Provider, "new_user", created)
+	if h.OnLogin != nil {
+		h.OnLogin(r.Context(), userID, id.Provider, id.Subject)
+	}
 	http.Redirect(w, r, st.ReturnTo, http.StatusSeeOther)
 }
 
