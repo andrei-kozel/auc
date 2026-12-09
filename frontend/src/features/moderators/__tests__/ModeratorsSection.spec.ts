@@ -155,6 +155,51 @@ describe('ModeratorsSection', () => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(url)
   })
 
+  it('says when the created invite expires, from its expiresAt (INVITE_TTL may be shorter)', async () => {
+    await open()
+    const warning = () => q('[data-test="invite-warning"]')!.textContent!.trim()
+    // 24 h minus the request's round trip still reads "24 hours".
+    const day = {
+      ...invite('i9', 'open'),
+      expiresAt: new Date(Date.now() + 86_400_000 - 2_000).toISOString(),
+    }
+    api.createInvite.mockResolvedValue({ invite: day, url })
+    await openDialog()
+    await create()
+    expect(warning()).toBe(
+      'Anyone with this link can become your moderator. It works once and expires in 24 hours.',
+    )
+
+    q<HTMLButtonElement>('[data-test="invite-done"]')!.click()
+    await flushPromises()
+    api.createInvite.mockResolvedValue({
+      invite: {
+        ...invite('i10', 'open'),
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      },
+      url,
+    })
+    await openDialog()
+    await create()
+    expect(warning()).toContain('expires in 10 minutes.')
+  })
+
+  it('says when the created invite expires in Russian', async () => {
+    api.listModerators.mockResolvedValue(structuredClone(list))
+    wrapper = (await mountView(ModeratorsSection, '/settings', { attach: true, locale: 'ru' }))
+      .wrapper
+    await flushPromises()
+    api.createInvite.mockResolvedValue({
+      invite: { ...invite('i9', 'open'), expiresAt: inHours(2) },
+      url,
+    })
+    await openDialog()
+    await create()
+    expect(q('[data-test="invite-warning"]')!.textContent!.trim()).toBe(
+      'Любой, у кого есть эта ссылка, может стать вашим модератором. Она работает один раз, срок действия истекает через 2 часа.',
+    )
+  })
+
   it('moves focus to the link field after Create', async () => {
     await open()
     api.createInvite.mockResolvedValue({ invite: invite('i9', 'open'), url })

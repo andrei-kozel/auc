@@ -1287,8 +1287,7 @@ const en = {
       copy: 'Copy',
       copied: 'Link copied',
       copyManually: 'Could not copy automatically. Select the link and copy it manually.',
-      warning:
-        'Anyone with this link can become your moderator. It works once and expires in 24 hours.',
+      warning: 'Anyone with this link can become your moderator. It works once and expires {when}.',
       shownOnce:
         'The link is shown only now. Close this window and it is gone; create a new one if you need it.',
     },
