@@ -256,11 +256,18 @@ func TestRevokeInviteRoute(t *testing.T) {
 	wantStatus(t, f.do(s, "DELETE", "/api/v1/moderators/invites/not-a-uuid", ""), 404, dto.CodeNotFound)
 }
 
-func TestLaterRoutesStill501(t *testing.T) {
+// Without Twitch credentials the import start sends the streamer back with
+// twitch_unavailable; without a user it still goes to /login.
+func TestImportWithoutTwitch(t *testing.T) {
 	f := newHFixture(t)
 	rec := f.do("", "GET", "/api/v1/moderators/twitch/import", "")
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
 		t.Fatalf("import without user = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	s := f.user("S", "1", "streamer_s")
+	rec = f.do(s, "GET", "/api/v1/moderators/twitch/import", "")
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/settings?import_error=twitch_unavailable#moderators" {
+		t.Fatalf("import without Twitch = %d %q", rec.Code, loc)
 	}
 }
 

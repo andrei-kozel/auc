@@ -38,6 +38,7 @@ import (
 	"auc/backend/internal/realtime"
 	"auc/backend/internal/saves"
 	"auc/backend/internal/settings"
+	"auc/backend/internal/twitch"
 	"auc/backend/internal/wheel"
 )
 
@@ -290,6 +291,14 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		})
 	go wheelHandler.Run(bgCtx)
 
+	// The Twitch moderator import (m4-design §2.3) reuses the M3 Twitch client; without
+	// credentials it answers twitch_unavailable.
+	var modTwitch *twitch.Client
+	if a.integrations.Configured() {
+		modTwitch = a.integrations.Client()
+	}
+	modMetrics := moderators.NewMetrics()
+	a.metrics.Registry.MustRegister(modMetrics.Collectors()...)
 	modHandler := moderators.NewHandler(moderators.HandlerOptions{
 		Store: a.moderators, Logger: a.logger, PublicBaseURL: cfg.PublicBaseURL, MaxModerators: cfg.MaxModerators,
 		Notifier: eng,
@@ -302,6 +311,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 			return dto.DisplayView{HideAmounts: s.Display.HideAmounts, ShowChances: s.Display.ShowChances, Pinning: s.Display.Pinning}, nil
 		},
 		PublishUser: hub.PublishUser,
+		Twitch:      modTwitch, Keyring: keyring, SecureCookies: cfg.SecureCookies(), PKCE: cfg.TwitchPKCE, Metrics: modMetrics,
 	})
 	go modHandler.Run(bgCtx)
 

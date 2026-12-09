@@ -253,6 +253,39 @@ func (s *Store) Active(ctx context.Context, streamerID string) (map[string]Grant
 	return out, nil
 }
 
+// GrantOf returns the streamer's active grant of userID, for the access message after a
+// grant became active (an import, a login that activated a pending import). ErrNotFound
+// when there is none.
+func (s *Store) GrantOf(ctx context.Context, streamerID, userID string) (Moderator, error) {
+	if !validID(streamerID) || !validID(userID) {
+		return Moderator{}, ErrNotFound
+	}
+	m, err := scanGrant(s.pool.QueryRow(ctx, `SELECT `+grantColumns+` FROM moderator_grants g
+		WHERE g.streamer_id = $1 AND g.user_id = $2 AND g.status = 'active'`, streamerID, userID))
+	if db.IsNoRows(err) {
+		return Moderator{}, ErrNotFound
+	}
+	if err != nil {
+		return Moderator{}, fmt.Errorf("moderators: find grant: %w", err)
+	}
+	return m, nil
+}
+
+// HasTwitchLogin reports whether twitchID is one of the Twitch accounts the user logs in
+// with (the import's consent must come from the streamer's own channel, m4-design §2.3).
+func (s *Store) HasTwitchLogin(ctx context.Context, userID, twitchID string) (bool, error) {
+	if !validID(userID) || !twitchIDPattern.MatchString(twitchID) {
+		return false, nil
+	}
+	var ok bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_logins
+		WHERE user_id = $1 AND provider = 'twitch' AND provider_user_id = $2)`, userID, twitchID).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("moderators: find twitch login: %w", err)
+	}
+	return ok, nil
+}
+
 // ProviderTwitch is the login provider whose user ids pending imports are keyed by.
 const ProviderTwitch = "twitch"
 

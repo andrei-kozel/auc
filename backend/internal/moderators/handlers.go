@@ -14,8 +14,10 @@ import (
 	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/platform/crypto"
 	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/realtime"
+	"auc/backend/internal/twitch"
 )
 
 // Notifier tells the engine that a streamer's grants changed (m4-design §6.2).
@@ -41,6 +43,16 @@ type HandlerOptions struct {
 	Display     func(ctx context.Context, streamerID string) (dto.DisplayView, error)
 	PublishUser func(userID string, msg realtime.ServerMessage)
 	Now         func() time.Time // default time.Now
+
+	// The Twitch import (m4-design §2.3; importflow.go). A nil Twitch (credentials not set)
+	// answers every import twitch_unavailable.
+	Twitch        *twitch.Client
+	Keyring       *crypto.Keyring // seals the import state cookie
+	SecureCookies bool            // __Host- cookie, Secure
+	PKCE          bool            // TWITCH_PKCE
+	Metrics       *Metrics        // default unregistered
+	// ImportLimit limits import starts per user; default 5 a minute.
+	ImportLimit *httpx.KeyLimiter
 }
 
 // Handler serves the moderator routes (m4-design §7.1, §7.2); it implements
@@ -65,6 +77,12 @@ func NewHandler(o HandlerOptions) *Handler {
 	if o.PublishUser == nil { // nil Live and Display are handled where they are used
 		o.PublishUser = func(string, realtime.ServerMessage) {}
 	}
+	if o.Metrics == nil {
+		o.Metrics = NewMetrics()
+	}
+	if o.ImportLimit == nil {
+		o.ImportLimit = httpx.NewKeyLimiter(12*time.Second, 5)
+	}
 	return &Handler{
 		o:        o,
 		inviteIP: httpx.NewKeyLimiter(6*time.Second, 10), inviteUser: httpx.NewKeyLimiter(6*time.Second, 10),
@@ -74,7 +92,7 @@ func NewHandler(o HandlerOptions) *Handler {
 // Run runs the handler's background work until ctx ends.
 func (h *Handler) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	for _, l := range []*httpx.KeyLimiter{h.inviteIP, h.inviteUser} {
+	for _, l := range []*httpx.KeyLimiter{h.inviteIP, h.inviteUser, h.o.ImportLimit} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -285,26 +303,6 @@ func (h *Handler) RevokeInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func notImplemented(w http.ResponseWriter, _ *http.Request) {
-	httpx.WriteError(w, http.StatusNotImplemented, dto.CodeNotImplemented, "not implemented yet")
-}
-
-// notImplementedNavigation redirects to /login without a user, else answers 501.
-func notImplementedNavigation(w http.ResponseWriter, r *http.Request) {
-	if _, ok := auth.UserFrom(r.Context()); !ok {
-		http.Redirect(w, r, "/login", http.StatusFound)
-		return
-	}
-	notImplemented(w, r)
-}
-
-// The routes of later tasks answer 501 until they land.
-
-func (h *Handler) ImportStart(w http.ResponseWriter, r *http.Request) { notImplementedNavigation(w, r) }
-func (h *Handler) ImportCallback(w http.ResponseWriter, r *http.Request) {
-	notImplementedNavigation(w, r)
 }
 
 // Update handles PUT /api/v1/moderators/{id} {version, preset, permissions} → dto.Moderator.
