@@ -147,7 +147,13 @@ func TestRollbackKeepsTheActorResponsive(t *testing.T) {
 		t.Skip("writes a 50,000-event log")
 	}
 	h := newHarness(t)
-	e := h.engine("inst-1", func(o *Options) { o.CheckInvariants = false })
+	// The test is about the actor answering while a preparation runs, not about how long
+	// the preparation takes: a slow CI runner with -race has needed more than the 10 s
+	// production timeout for the 50,000 events (fixture 17 s, then "auction unavailable").
+	e := h.engine("inst-1", func(o *Options) {
+		o.CheckInvariants = false
+		o.RollbackPrepareTimeout = 2 * time.Minute
+	})
 	start := time.Now()
 	id := bigRollbackAuction(t, h, e)
 	t.Logf("fixture: %d events, %d bids in %v", benchEvents, benchBids, time.Since(start))

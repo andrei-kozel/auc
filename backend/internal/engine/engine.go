@@ -70,7 +70,10 @@ type Options struct {
 	// table-wide commands.
 	RollbackEvery time.Duration // 10 s
 	RollbackBurst int           // 2
-	Entitlements  auction.Entitlements
+	// RollbackPrepareTimeout bounds one rollback preparation (reading the log outside the
+	// actor); past it the request answers unavailable. Tests on slow runners raise it.
+	RollbackPrepareTimeout time.Duration // 10 s
+	Entitlements           auction.Entitlements
 	// CheckInvariants runs auction.Check after every event (ENV=dev and tests); a violation
 	// is logged at error level and stops the actor.
 	CheckInvariants bool
@@ -120,6 +123,7 @@ func (o Options) withDefaults() Options {
 	defInt(&o.SpinBurst, 3)
 	def(&o.RollbackEvery, 10*time.Second)
 	defInt(&o.RollbackBurst, 2)
+	def(&o.RollbackPrepareTimeout, 10*time.Second)
 	defInt(&o.UndoBurst, 20)
 	defInt(&o.Mailbox, 256)
 	defInt(&o.Control, 64)

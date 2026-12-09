@@ -27,7 +27,6 @@ const (
 	rollbackCacheTTL = 60 * time.Second
 	rollbackCacheMax = 16 // prepared inputs kept; each holds one state (a few MB at the caps)
 	prepareSlots     = 2  // preparations at once per instance
-	prepareTimeout   = 10 * time.Second
 	// readEvery and readBurst limit the rollback preview and the state at a seq per user
 	// (m4-design §6.5: one per 2 s; a small burst lets a conflict re-preview at once).
 	readEvery = 2 * time.Second
@@ -150,8 +149,8 @@ func (e *Engine) rollbackInput(ctx context.Context, auctionID string, toSeq, min
 	e.m.rollbackCache.WithLabelValues("miss").Inc()
 
 	// The preparation outlives a cancelled request (its result is cached for the retry),
-	// but never prepareTimeout.
-	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), prepareTimeout)
+	// but never Options.RollbackPrepareTimeout.
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.opts.RollbackPrepareTimeout)
 	start := time.Now()
 	run.res, run.err = e.prepareRollback(pctx, auctionID, toSeq)
 	cancel()
