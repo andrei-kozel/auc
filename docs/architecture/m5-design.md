@@ -1357,6 +1357,23 @@ Where this document was open, PR 1 chose:
   created by an older `setup.sh` would otherwise stop starting). A QA run with `free` on
   staging must change the deploy step as well.
 
+**As built (M5 PR 3, plans).** `internal/billing/plan`: `Compute`, `Service` (`For`, `ForMany`,
+`Invalidate`) and the override store (`Overrides`, `CreateOverride`, `RevokeOverride`, each
+taking the pool or a transaction so the admin writes its audit row in the same one). Choices:
+
+- `Input` gains `MaxModerators` (from `MAX_MODERATORS`), so `Compute` fills
+  `Entitlements.MaxModerators` without a second source; an unknown or empty default is `free`.
+- "Newest" is the latest `created_at`, ties by the higher id (UUIDv7, so insertion order).
+- The service caches each user's **active override rows** for 30 s and computes at read
+  time, so a trial ends at its `expires_at` exactly, not up to 30 s late; `Invalidate` drops
+  the user on this instance, other instances follow within 30 s.
+- Validation: reason 1–500 runes; `expiresAt` must be in the future; a **trial is always of
+  `pro` and always has an `expiresAt`** (a `free` trial or an open trial means nothing; a
+  `grant` may be either plan and open-ended). Overrides start at the time of the request
+  (`starts_at` is not part of the request).
+- `app.go` builds one `plan.Service` from `PLAN_DEFAULT` for the dashboard (A, PR 9) and the
+  admin area (PR 11).
+
 **As built (M5 PR 6).** Where this document was open, PR 6 chose:
 
 - *Packages:* `internal/cdn` (`Queue`, `QueueStreamer`, `StreamerTag`, the `cdn.purge` job,

@@ -22,6 +22,7 @@ import (
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
+	"auc/backend/internal/billing/plan"
 	"auc/backend/internal/cdn"
 	"auc/backend/internal/config"
 	"auc/backend/internal/dashboard"
@@ -67,7 +68,9 @@ type App struct {
 	integrations *integrations.Service
 	moderators   *moderators.Store
 	// pages resolves public handles; the projection drops its entries (local purge hook).
-	pages  *publicpage.Resolver
+	pages *publicpage.Resolver
+	// plans answers entitlements (m5-design §5.4): PLAN_DEFAULT and admin overrides.
+	plans  *plan.Service
 	ingest *ingest.Service
 	// startWorker starts the worker (worker.Start); a seam for tests.
 	startWorker func(context.Context) error
@@ -138,6 +141,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 
 	a.moderators = moderators.NewStore(pool, moderators.Options{InviteTTL: cfg.InviteTTL})
 	a.pages = publicpage.NewResolver(pool)
+	a.plans = plan.NewService(pool, plan.Options{Default: plan.Plan(cfg.PlanDefault), MaxModerators: cfg.MaxModerators})
 
 	// The River client exists before the API: handlers insert jobs in their own transactions
 	// (the webhook's inbox insert, m3-design §6.3). Workers start only in Serve, after the
