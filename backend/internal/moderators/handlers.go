@@ -1,0 +1,194 @@
+package moderators
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"time"
+
+	"auc/backend/internal/auction"
+	"auc/backend/internal/auth"
+	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/platform/httpx"
+	"auc/backend/internal/realtime"
+)
+
+// Notifier tells the engine that a streamer's grants changed (m4-design §6.2).
+type Notifier interface {
+	GrantsChanged(streamerID string)
+}
+
+// NopNotifier ignores every notification.
+type NopNotifier struct{}
+
+func (NopNotifier) GrantsChanged(string) {}
+
+// HandlerOptions configure a Handler.
+type HandlerOptions struct {
+	Store         *Store
+	Logger        *slog.Logger
+	PublicBaseURL *url.URL // the invite link is {PublicBaseURL}/invite#t=<token>
+	MaxModerators int      // the plan's active moderator limit; 0 = unlimited
+	Notifier      Notifier // default NopNotifier
+	// Live returns the streamer's live auction, nil if none; Display the display settings
+	// that apply on moderators' screens.
+	Live        func(ctx context.Context, streamerID string) (*dto.AuctionSummary, error)
+	Display     func(ctx context.Context, streamerID string) (dto.DisplayView, error)
+	PublishUser func(userID string, msg realtime.ServerMessage)
+	Now         func() time.Time // default time.Now
+}
+
+// Handler serves the moderator routes (m4-design §7.1, §7.2); it implements
+// httpapi.ModeratorHandlers.
+type Handler struct {
+	o HandlerOptions
+}
+
+// NewHandler returns a Handler; zero optional fields get defaults.
+func NewHandler(o HandlerOptions) *Handler {
+	if o.Logger == nil {
+		o.Logger = slog.Default()
+	}
+	if o.Notifier == nil {
+		o.Notifier = NopNotifier{}
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return &Handler{o: o}
+}
+
+// Run runs the handler's background work until ctx ends.
+func (h *Handler) Run(ctx context.Context) {}
+
+func (h *Handler) user(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
+	u, ok := auth.UserFrom(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, dto.CodeUnauthorized, "log in first")
+	}
+	return u, ok
+}
+
+// fail maps a store error to its response; anything unexpected is logged (never the request
+// body) and answered 503.
+func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
+	var le *LimitError
+	switch {
+	case errors.Is(err, ErrNotFound):
+		httpx.WriteError(w, http.StatusNotFound, dto.CodeNotFound, "not found")
+	case errors.Is(err, ErrNotStreamer):
+		httpx.WriteError(w, http.StatusForbidden, dto.CodeHandleRequired, "pick a handle first")
+	case errors.Is(err, ErrBadRequest):
+		httpx.WriteError(w, http.StatusBadRequest, dto.CodeInvalid, "invalid request")
+	case errors.Is(err, ErrInviteInvalid):
+		httpx.WriteError(w, http.StatusNotFound, dto.CodeInviteInvalid, "this invite is not valid")
+	case errors.Is(err, ErrInviteUsed):
+		httpx.WriteError(w, http.StatusConflict, dto.CodeInviteUsed, "this invite was already used")
+	case errors.Is(err, ErrOwnInvite):
+		httpx.WriteError(w, http.StatusConflict, dto.CodeOwnInvite, "this is your own invite")
+	case errors.Is(err, ErrAlreadyModerator):
+		httpx.WriteError(w, http.StatusConflict, dto.CodeAlreadyModerator, "you already moderate this streamer")
+	case errors.Is(err, ErrTooManyInvites):
+		w.Header().Set("Retry-After", "3600")
+		httpx.WriteError(w, http.StatusTooManyRequests, dto.CodeRateLimited, "too many invites created today")
+	case errors.As(err, &le):
+		httpx.WriteJSON(w, http.StatusConflict, dto.ErrorBody{Code: dto.CodeLimit, Message: "limit reached", Limit: le.Limit})
+	default:
+		h.o.Logger.ErrorContext(r.Context(), "moderators", "err", err, "request_id", httpx.RequestID(r.Context()))
+		httpx.WriteError(w, http.StatusServiceUnavailable, dto.CodeUnavailable, "try again")
+	}
+}
+
+// List handles GET /api/v1/moderators → dto.ModeratorList.
+func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	grants, invites, err := h.o.Store.List(r.Context(), u.ID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	out := dto.ModeratorList{
+		Items: make([]dto.Moderator, 0, len(grants)), Invites: make([]dto.Invite, 0, len(invites)), Limit: h.o.MaxModerators,
+	}
+	for _, g := range grants {
+		out.Items = append(out.Items, toModerator(g))
+	}
+	for _, i := range invites {
+		out.Invites = append(out.Invites, toInvite(i))
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+// CreateInvite handles POST /api/v1/moderators/invites {preset, permissions} →
+// 201 dto.InviteCreated. A named preset with no permissions listed grants the preset's set;
+// listed permissions are taken as sent (the stored preset stays the one picked, m4-design §3.2).
+func (h *Handler) CreateInvite(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	var req dto.InviteCreate
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteDecodeError(w, err)
+		return
+	}
+	preset := auction.Preset(req.Preset)
+	perms, err := auction.ParsePermissions(req.Permissions)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, dto.CodeInvalid, err.Error())
+		return
+	}
+	if p, named := auction.Presets[preset]; named && len(req.Permissions) == 0 {
+		perms = p
+	}
+	inv, token, err := h.o.Store.CreateInvite(r.Context(), u.ID, preset, perms)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, dto.InviteCreated{Invite: toInvite(inv), URL: InviteURL(h.o.PublicBaseURL, token)})
+}
+
+// RevokeInvite handles DELETE /api/v1/moderators/invites/{id} → 204.
+func (h *Handler) RevokeInvite(w http.ResponseWriter, r *http.Request) {
+	u, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	if err := h.o.Store.RevokeInvite(r.Context(), u.ID, r.PathValue("id")); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func notImplemented(w http.ResponseWriter, _ *http.Request) {
+	httpx.WriteError(w, http.StatusNotImplemented, dto.CodeNotImplemented, "not implemented yet")
+}
+
+// notImplementedNavigation redirects to /login without a user, else answers 501.
+func notImplementedNavigation(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.UserFrom(r.Context()); !ok {
+		http.Redirect(w, r, "/login", http.StatusFound)
+		return
+	}
+	notImplemented(w, r)
+}
+
+// The routes of later tasks answer 501 until they land.
+
+func (h *Handler) Update(w http.ResponseWriter, r *http.Request)      { notImplemented(w, r) }
+func (h *Handler) Remove(w http.ResponseWriter, r *http.Request)      { notImplemented(w, r) }
+func (h *Handler) ImportStart(w http.ResponseWriter, r *http.Request) { notImplementedNavigation(w, r) }
+func (h *Handler) ImportCallback(w http.ResponseWriter, r *http.Request) {
+	notImplementedNavigation(w, r)
+}
+func (h *Handler) PreviewInvite(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
+func (h *Handler) AcceptInvite(w http.ResponseWriter, r *http.Request)  { notImplemented(w, r) }
+func (h *Handler) Moderating(w http.ResponseWriter, r *http.Request)    { notImplemented(w, r) }
+func (h *Handler) Leave(w http.ResponseWriter, r *http.Request)         { notImplemented(w, r) }
