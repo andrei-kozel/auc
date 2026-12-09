@@ -344,7 +344,9 @@ func (f *Filter) scan(s string, emit func(Span)) {
 				break
 			}
 			i += size
-			runes++
+			if r < utf8.RuneSelf || (!isFormat(r) && !unicode.IsMark(r)) {
+				runes++
+			}
 		}
 		tok := s[start:i]
 		if runes == 1 {

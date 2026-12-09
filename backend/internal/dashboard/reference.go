@@ -12,6 +12,7 @@ package dashboard
 import (
 	"cmp"
 	"fmt"
+	"math/bits"
 	"slices"
 	"time"
 
@@ -381,13 +382,18 @@ func winnerRow(a *auction.Auction) WinnerRow {
 }
 
 // ChanceBp is effective/pool in basis points rounded half up (§2.2 "winner chance"); nil
-// when pool ≤ 0.
+// when pool ≤ 0. Uses 128-bit arithmetic so 9999 bp locked pools up to math.MaxInt64 never
+// overflow.
 func ChanceBp(effective, pool int64) *int {
 	if pool <= 0 || effective < 0 {
 		return nil
 	}
-	// effective ≤ pool ≤ ~1e13 (caps), so effective × 20000 fits int64.
-	bp := int((effective*20_000 + pool) / (2 * pool))
+	q, r := effective/pool, effective%pool
+	hi, lo := bits.Mul64(uint64(r), 20_000)
+	lo, carry := bits.Add64(lo, uint64(pool), 0)
+	hi += carry
+	remBp, _ := bits.Div64(hi, lo, 2*uint64(pool))
+	bp := int(uint64(q)*10_000 + remBp)
 	return &bp
 }
 

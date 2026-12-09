@@ -54,9 +54,12 @@ func TestClean(t *testing.T) {
 		{"f u c k you", "f****** you"},
 		{"х-у-й", "х****"},
 		{"a b c", "a b c"},
-		// invisible characters inside a word
+		// invisible characters and combining marks inside a word or split-letter run
 		{"fu\u200bck", "f****"},
 		{"су\u00adка", "с****"},
+		{"f\u0338uck", "f****"},
+		{"f\u200b.u.c.k", "f*******"},
+		{"f\u0338.u.c.k", "f*******"},
 		// NFKC: full-width and circled letters
 		{"ｆｕｃｋ", "ｆ***"},
 		{"ⓕⓤⓒⓚ", "ⓕ***"},

@@ -10,7 +10,7 @@ import (
 // Normalisation of one word (m5-design §6.2):
 //
 //	NFKC, lower case, "ё" → "е", invisible format characters (zero-width space, soft
-//	hyphen, …) dropped; then two skeletons:
+//	hyphen, …) and combining marks dropped; then two skeletons:
 //	  Latin:    Cyrillic and Greek lookalikes → Latin; leetspeak 0→o 1→i 3→e 4→a 5→s 7→t @→a $→s
 //	  Cyrillic: Latin and Greek lookalikes a e o p c x y k m t h b → а е о р с х у к м т н в;
 //	            digits 3→з 0→о 6→б 4→ч; @→а
@@ -103,7 +103,8 @@ func (w *word) load(s string) {
 	}
 }
 
-// lower returns r in lower case with "ё" → "е"; false for an invisible format character.
+// lower returns r in lower case with "ё" → "е"; false for an invisible format character or
+// combining mark (NFKC has already composed precomposable letters such as ё and й).
 // ASCII and the basic Cyrillic letters take a fast path.
 func lower(r rune) (rune, bool) {
 	switch {
@@ -117,7 +118,7 @@ func lower(r rune) (rune, bool) {
 	case r == 'Ё' || r == 'ё':
 		return 'е', true
 	case 'а' <= r && r <= 'я':
-	case isFormat(r):
+	case isFormat(r) || unicode.IsMark(r):
 		return 0, false
 	default:
 		r = unicode.ToLower(r)

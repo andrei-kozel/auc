@@ -47,8 +47,11 @@ Rules R1–R5 (M1), W1–W3 (M2), I1–I6 (M3), P1–P6 (M4) carry over. New rul
   field** that can hold a per-person amount, a bid message, a bid id, a participant id, an external
   id, a currency or a user id; a reflection test enforces a field allow-list (§12.2).
 - **V2** A public response is a pure function of `(path, canonical query)` and server state: no
-  cookies read, no per-user variation, never `Set-Cookie`, unknown or non-canonical query
-  parameters → 400 before any database work.
+  cookies read, no per-user variation, never `Set-Cookie`; the origin rejects unknown or
+  non-canonical query parameters with 400 before any database work. Because Cloudflare's cache key
+  only includes the allow-listed parameters (§4.2) to block cache busting, a request with extra
+  parameter names that hits a warm edge cache receives the cached canonical 200 (cache-miss
+  requests reach the origin and return 400).
 - **V3** Every write that can change a public response inserts its purge tag (`s:{handle}`) into
   `cdn_purges` **in the same transaction** as the write (§4.3). No other code calls Cloudflare.
 - **V4** History read models are derived only from an ended auction's final snapshot (which equals
@@ -364,7 +367,9 @@ CREATE INDEX privacy_requests_open_idx ON privacy_requests (created_at) WHERE st
 CREATE INDEX privacy_requests_closed_idx ON privacy_requests (closed_at) WHERE closed_at IS NOT NULL AND redacted_at IS NULL;
 
 -- ADR-0013 §1: participant ids and scope, never the erased nickname. Kept for the life of the
--- service; the restore runbook re-applies it.
+-- service; also appended to an independent durable erasure log outside the database (e.g. backup
+-- object storage) so a point-in-time restore to before an erasure can replay every later erasure
+-- before taking traffic (see §8.2).
 CREATE TABLE erasure_log (
     id               uuid PRIMARY KEY,
     request_id       uuid REFERENCES privacy_requests (id) ON DELETE SET NULL,
@@ -515,7 +520,11 @@ func (e *Engine) PublicLive(ctx context.Context, auctionID string, r PublicRules
   and returns it. Concurrent misses share one build (`singleflight` per auction).
 - Activation: a live auction whose actor is not running is activated as for `State` (one live
   auction per streamer bounds this). A streamer blocked → `ErrBlocked` (§7.5).
-- Names: the actor's in-memory names (ADR-0004); erasure refreshes them (§8.2).
+- Names: the actor's in-memory names (ADR-0004); erasure refreshes them (§8.2). Creating or
+  deleting a `public_redactions` row (`POST`/`DELETE /api/v1/public-redactions` or an admin lot
+  redaction) bumps `public_settings.version` in the same transaction (advancing `rulesVersion`
+  and the ETag), drops the live actor's cached public snapshot immediately via the same engine
+  notification used for erasure, and inserts `s:{handle}` into `cdn_purges` (§4.3).
 - `rules.Version` = `public_settings.version × 2^20 + streamer_settings.version` (both from the
   handler's handle resolution); `ShowTotals = show_live_totals && !display.hideAmounts`,
   `ShowChances = ShowTotals && display.showChances`.
@@ -574,11 +583,18 @@ SELECT hp.participant_id, p.nickname, sum(hp.bids) AS bids, count(*) AS auctions
  GROUP BY hp.participant_id, p.nickname
  ORDER BY bids DESC, auctions DESC, p.nickname LIMIT 50;                 -- history_participants_time_idx
 
--- most popular lots (M5-03), per lot type, last 366 days
+-- most popular lots (M5-03), per lot type, last 366 days.
+-- Lots with a kind='lot' public_redactions row are excluded before aggregation, so redacted lot
+-- names never surface and redacted lots do not count toward public auctions, wins, or bidders
+-- (a lot_key group whose lots are all redacted is omitted).
 WITH lots AS (
   SELECT hl.auction_id, hl.lot_id, hl.lot_key, hl.name, hl.links, hl.won, hl.ended_at
     FROM history_lots hl JOIN auctions a ON a.id = hl.auction_id AND NOT a.public_hidden
-   WHERE hl.streamer_id = $s AND hl.type = $type AND hl.ended_at >= now() - interval '366 days'),
+   WHERE hl.streamer_id = $s AND hl.type = $type AND hl.ended_at >= now() - interval '366 days'
+     AND NOT EXISTS (
+       SELECT 1 FROM public_redactions r
+        WHERE r.streamer_id = $s AND r.kind = 'lot'
+          AND r.auction_id = hl.auction_id AND r.lot_id = hl.lot_id)),
 bidders AS (
   SELECT l.lot_key, count(DISTINCT hb.participant_id) AS bidders
     FROM lots l JOIN history_bids hb ON hb.auction_id = l.auction_id AND hb.lot_id = l.lot_id AND NOT hb.staff
@@ -675,9 +691,12 @@ type PublicRedaction struct {
 }
 ```
 
-The client computes the live timer as `endsAtMs − (serverTimeMs + Age × 1000)` using the `Age`
+On each 200 snapshot response, the client anchors the running countdown to a local monotonic clock
+(`performance.now()`) with remaining time `endsAtMs − (serverTimeMs + Age × 1000)` using the `Age`
 response header (Cloudflare sets it on cached responses), so a cached snapshot does not show a
-timer up to 1 s ahead. New codes: `private`, `nicknames_hidden`, `streamer_unavailable` (404).
+timer up to 1 s ahead. The countdown ticks locally from that anchor across 304 responses (a 304
+carries no new `serverTimeMs`, so its `Age` does not replace the anchor). New codes: `private`,
+`nicknames_hidden`, `streamer_unavailable` (404).
 
 ---
 
@@ -708,9 +727,11 @@ backend hit, and with purge-on-change (V3) an hour of edge TTL is safe. `publicC
 
 Cloudflare (by hand, §10.1): the existing Cache Rule (`/api/public/*` eligible, origin
 cache-control) plus **cache key** "query string: include only `type, from, to, nickname, cursor`"
-(ADR-0005 revised); a second Cache Rule makes `starts_with(path, "/@") or starts_with(path,
-"/privacy")` eligible with origin cache-control. The `Cache-Tag` header is removed by Cloudflare
-before responses reach browsers (tag purge is available on Free and Pro,
+(ADR-0005 revised; extra query parameter names map to the canonical cache key and return the
+cached canonical 200 when warm, while cache misses reach the origin and return 400 per V2); a
+second Cache Rule makes `starts_with(path, "/@") or starts_with(path, "/privacy")` eligible with
+origin cache-control. The `Cache-Tag` header is removed by Cloudflare before responses reach
+browsers (tag purge is available on Free and Pro,
 [purge docs](https://developers.cloudflare.com/cache/how-to/purge-cache/)).
 
 ### 4.3 Purge (`internal/cdn`, B)
@@ -1002,7 +1023,10 @@ the invite link), and says backups keep erased data up to 30 days (ADR-0013 §5)
    re-run).
 3. After each commit: `engine.ParticipantsErased(streamerID, ids)` (A): each running actor of
    those streamers replaces the names in memory, re-snapshots its privileged subscribers (a
-   `names` op) and drops its public snapshot cache.
+   `names` op) and drops its public snapshot cache. Each erasure is also exported to an
+   independent durable erasure record outside the primary database (stored alongside backups in
+   object storage / backup host; participant ids and timestamps only, never nicknames) so the
+   restore runbook can replay erasures executed after a backup before serving traffic.
 4. Done → `status = 'done', closed_at = now()`; a failure after retries → `failed` (visible in the
    admin queue; re-execute is safe).
 
@@ -1080,9 +1104,10 @@ moderator has `viewAmounts`.
 
 ### 9.3 Live board client
 
-`features/public/useLivePoll.ts` (~60 lines): poll with `If-None-Match`; on `state` change
-re-render; server time from `serverTimeMs` and `Age`; back-off to 10 s on 429/5xx; stops when the
-tab is hidden for > 10 min and resumes on focus.
+`features/public/useLivePoll.ts` (~60 lines): poll with `If-None-Match`; on 200 re-render and
+re-anchor the local monotonic countdown clock from `serverTimeMs` and `Age` (keeping the timer
+ticking locally across 304 responses without re-anchoring on 304 `Age`); back-off to 10 s on
+429/5xx; stops when the tab is hidden for > 10 min and resumes on focus.
 
 ### 9.4 Admin SPA (D)
 
@@ -1384,7 +1409,7 @@ Engineers build to the recommendation; a different decision changes this file fi
 | PD5-21 | Trials before M9 (Q13) | grant a 14-day trial at signup now | **Admin-managed only** (`plan_overrides` kind `trial`); automatic trials come with M9 |
 | PD5-22 | Public live board content | all lots; queue; wheel spin | **Top 100 lots by amount + "N more"**, timer, totals/chances per switches; no queue, no spin |
 | PD5-23 | If Cloudflare is throttled in Russia (M5-11) | alternate CDN for Russia; second edge (rejected in ADR-0009) | **Accept with budgets** (150 KB public bundle, ≤ 16 KB JSON for typical pages) if time-to-interactive ≤ 10 s on two Russian networks; otherwise the PO decides with the measurements |
-| PD5-24 | "Same lot" across auctions | name only; AI-only (M6) | **First link normalised to a store id, else the normalised name** (§2.3); public shows auctions, bidders, wins; money only on the dashboard |
+| PD5-24 | "Same lot" across auctions | name only; AI-only (M6) | **First link normalised (known store id, else `url:<host><path>`), else the normalised name** (§2.3); public shows auctions, bidders, wins; money only on the dashboard |
 | PD5-25 | Auction duration | timer run time | **Wall clock from creation to end** |
 | PD5-26 | Browser tests for 360 px | manual only | **Playwright (Chromium) layout suite in CI** with mocked API, plus one real Android and iPhone pass |
 | PD5-27 | Dashboard range | unbounded | **≤ 366 days per query, default the last 90 days,** in the browser's time zone |
