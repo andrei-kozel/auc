@@ -1251,6 +1251,7 @@ const en = {
       limit: 'You have {max} open invites. Revoke one to create another.',
       rateLimited: 'Too many invites created. Try again in {seconds} s.',
       rateLimitedSoon: 'Too many invites created. Wait a moment and try again.',
+      dailyCap: 'You can create up to {max} invites a day. Try again later.',
       generic: 'Could not create the invite. Try again.',
     },
     permissions: {

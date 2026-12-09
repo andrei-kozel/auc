@@ -255,6 +255,27 @@ describe('ModeratorsSection', () => {
     expect(body()).toContain('Too many invites created. Try again in 30 s.')
   })
 
+  it('explains the daily cap instead of counting down an hour in seconds', async () => {
+    await open()
+    // The server answers the 20-a-day cap with Retry-After: 3600.
+    api.createInvite.mockRejectedValue(new ApiError(429, 'rate_limited', 'today', 3600))
+    await openDialog()
+    await create()
+    expect(body()).toContain('You can create up to 20 invites a day. Try again later.')
+    expect(body()).not.toContain('3600')
+  })
+
+  it('explains the daily cap in Russian', async () => {
+    api.listModerators.mockResolvedValue(structuredClone(list))
+    wrapper = (await mountView(ModeratorsSection, '/settings', { attach: true, locale: 'ru' }))
+      .wrapper
+    await flushPromises()
+    api.createInvite.mockRejectedValue(new ApiError(429, 'rate_limited', 'today', 3600))
+    await openDialog()
+    await create()
+    expect(body()).toContain('Можно создать не больше 20 приглашений в день. Попробуйте позже.')
+  })
+
   it('shows a retry banner when loading fails', async () => {
     await open(new ApiError(500, 'internal', 'x'))
     expect(wrapper.text()).toContain('Could not load moderators')

@@ -16,6 +16,13 @@ const open = defineModel<boolean>('open', { default: false })
 
 /** The most open invites the server allows at once (m4-design §3). */
 const maxOpenInvites = 10
+/** The most invites a streamer may create in 24 hours (`moderators.MaxInvitesPerDay`). */
+const maxInvitesPerDay = 20
+/**
+ * The daily cap is the only 429 that asks to wait an hour or more (Retry-After: 3600); the
+ * request limiters ask for seconds. A countdown in seconds would be noise there.
+ */
+const dailyCapRetryAfter = 3600
 
 const { t } = useI18n()
 const toast = useToast()
@@ -43,10 +50,13 @@ watch(open, (isOpen) => {
 function errorText(err: unknown): string {
   if (isApiError(err, CodeLimit) && err.limit === LimitInvites)
     return t('moderators.errors.limit', { max: maxOpenInvites })
-  if (isApiError(err, CodeRateLimited) || (isApiError(err) && err.status === 429))
+  if (isApiError(err, CodeRateLimited) || (isApiError(err) && err.status === 429)) {
+    if (err.retryAfter !== undefined && err.retryAfter >= dailyCapRetryAfter)
+      return t('moderators.errors.dailyCap', { max: maxInvitesPerDay })
     return err.retryAfter
       ? t('moderators.errors.rateLimited', { seconds: Math.ceil(err.retryAfter) })
       : t('moderators.errors.rateLimitedSoon')
+  }
   return t('moderators.errors.generic')
 }
 
