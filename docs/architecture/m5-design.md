@@ -920,8 +920,9 @@ func (f *Filter) Match(s string) []Span         // for tests and the admin previ
 ### 7.1 Who is admin
 
 `users.role = 'admin'`, set only by the server CLI `api admin grant <user-id|@handle>` (exists;
-prints and logs an audit line). M5 adds **`api admin revoke <user-id|@handle>`** (same shape) and
-both CLI commands also insert an `admin_audit` row (`admin_id` NULL, `action` `admin.grant` /
+prints and logs an audit line). M5 adds **`api admin revoke <user-id|@handle>`** (same shape),
+which also deletes all `sessions` rows with `kind = 'admin'` for that user in the same transaction.
+Both CLI commands insert an `admin_audit` row (`admin_id` NULL, `action` `admin.grant` /
 `admin.revoke`). There is no API to change roles.
 
 ### 7.2 Host, login, sessions (PD5-19)
@@ -938,7 +939,10 @@ both CLI commands also insert an `admin_audit` row (`admin_id` NULL, `action` `a
   by `user_logins` (never creates one), requires `role = 'admin'` and not blocked, else redirects
   to `/?error=not_admin`. It creates a `sessions` row with `kind = 'admin'`, cookie
   `__Host-auc_admin` (dev `auc_admin`), **8 h absolute** (no sliding touch). Admin cookies are
-  never accepted on the app host and app cookies never on the admin host (`kind` checked).
+  never accepted on the app host and app cookies never on the admin host (`kind` checked). The
+  `/admin/api/*` route guard validates the `kind = 'admin'` session and reads `users.role = 'admin'`
+  (and `blocked_at IS NULL`) directly from PostgreSQL without the 30 s in-process `auth.Sessions`
+  cache, so `api admin revoke` and blocking end privileged access immediately across all instances.
 - **Re-login for destructive actions:** block, unblock, erasure execute and access export require
   a session created within the last 10 min, else 401 `reauth_required`; the admin SPA sends the
   admin through login with `returnTo` and retries.
