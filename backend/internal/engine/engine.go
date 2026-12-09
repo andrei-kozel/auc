@@ -65,7 +65,12 @@ type Options struct {
 	SpinCommands []string
 	SpinEvery    time.Duration // 2 s
 	SpinBurst    int           // 3
-	Entitlements auction.Entitlements
+	// Rollback (m4-design §6.5): RollbackBurst at once per user, then one per RollbackEvery.
+	// A rollback takes no heavy token for its size and earns an undo credit, like the
+	// table-wide commands.
+	RollbackEvery time.Duration // 10 s
+	RollbackBurst int           // 2
+	Entitlements  auction.Entitlements
 	// CheckInvariants runs auction.Check after every event (ENV=dev and tests); a violation
 	// is logged at error level and stops the actor.
 	CheckInvariants bool
@@ -113,6 +118,8 @@ func (o Options) withDefaults() Options {
 	def(&o.UndoEvery, time.Second)
 	def(&o.SpinEvery, 2*time.Second)
 	defInt(&o.SpinBurst, 3)
+	def(&o.RollbackEvery, 10*time.Second)
+	defInt(&o.RollbackBurst, 2)
 	defInt(&o.UndoBurst, 20)
 	defInt(&o.Mailbox, 256)
 	defInt(&o.Control, 64)
@@ -183,6 +190,10 @@ type Engine struct {
 
 	grants grantsCache // per-streamer grants for access
 
+	prep       *rollbackPrep // rollback preparations: limits and cache (rollback.go)
+	readMu     sync.Mutex
+	readLimits map[string]*readLimiter // per user: rollback preview and state at a seq
+
 	hooks  hooks     // test seams; zero in production
 	notify *notifier // OnAuctionOpen and OnRedemptions, off the actors' goroutines
 }
@@ -217,6 +228,8 @@ func (e *Engine) sweepCaches(now time.Time) {
 	}
 	e.rulesMu.Unlock()
 	e.grants.sweep(e.opts.Now()) // on the engine clock, like the entries' loadedAt
+	e.prep.sweep(now)
+	e.sweepReadLimits(now)
 }
 
 // hooks let tests inject failures into the database paths.
@@ -241,7 +254,7 @@ func New(pool *pgxpool.Pool, logger *slog.Logger, metrics *obs.Metrics, opts Opt
 		st: &store{pool: pool}, settings: settings.NewStore(pool), logger: logger,
 		m: newEngineMetrics(metrics), opts: opts.withDefaults(),
 		actors: map[string]*actor{}, loading: map[string]*activation{}, quit: make(chan struct{}),
-		rules: map[string]versionedRules{},
+		rules: map[string]versionedRules{}, prep: newRollbackPrep(), readLimits: map[string]*readLimiter{},
 	}
 	e.quitCtx, e.quitCancel = context.WithCancel(context.Background())
 	e.notify = newNotifier(e.opts.OnAuctionOpen, e.opts.OnRedemptions)
@@ -264,6 +277,8 @@ func (e *Engine) isHeavy(typ string) bool { return slices.Contains(e.opts.HeavyC
 func (e *Engine) isUndo(typ string) bool { return slices.Contains(e.opts.UndoCommands, typ) }
 
 func (e *Engine) isSpin(typ string) bool { return slices.Contains(e.opts.SpinCommands, typ) }
+
+func isRollback(typ string) bool { return typ == auction.CmdRollback }
 
 // Start runs the batched lease renewal until ctx is done or Drain is called.
 func (e *Engine) Start(ctx context.Context) {

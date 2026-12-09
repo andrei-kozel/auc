@@ -105,6 +105,29 @@ describe('event log text (M4-04)', () => {
     expect(lines).toEqual(['Moved a bid: a deleted lot → the queue'])
   })
 
+  it('describes a rollback, its paid carve-outs and its undo (M4-06)', () => {
+    const rolledBack = entry(
+      [
+        { entity: 'event', field: 'rolledBack', to: 12 },
+        { entity: 'bid', field: 'requeued', to: 2 },
+        { entity: 'bid', field: 'keptRemoved', to: 1 },
+        { entity: 'lot', id: 'lot-1', field: 'name', from: 'Hades II', to: 'Hades' },
+      ],
+      { type: 'RolledBack', category: 'rollback' },
+    )
+    expect(describeEntry(rolledBack, ctx())).toEqual([
+      'Rolled the auction back to right after #12',
+      '2 Twitch bids went back to the queue',
+      '1 removed Twitch bid stayed removed',
+      'Renamed lot “Hades II” → “Hades”',
+    ])
+    const reverted = entry([{ entity: 'event', field: 'rolledBack', from: 12 }], {
+      type: 'RollbackReverted',
+      category: 'rollback',
+    })
+    expect(describeEntry(reverted, ctx())).toEqual(['Undid the rollback to #12'])
+  })
+
   it('groups consecutive entries of one command', () => {
     const groups = groupEntries([
       entry([], { seq: 9, cmdSeq: 8 }),

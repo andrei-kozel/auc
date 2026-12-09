@@ -859,7 +859,7 @@ fill:
 		env.res = reply{res: dto.CommandResult{Seq: a.state.Seq}}
 		if len(d.Events) > 0 {
 			env.res.res.FirstSeq = d.Events[0].Seq
-			if env.metered() && (e.isHeavy(env.typ) || tookHeavy) {
+			if env.metered() && (e.isHeavy(env.typ) || isRollback(env.typ) || tookHeavy) {
 				// Only what took the heavy budget earns a credit (not an undo paid with
 				// one), granted to its sender once the batch is committed (H6.3).
 				earnedCredits[a.limitsOf(env).user]++
@@ -1258,8 +1258,8 @@ func (a *actor) limitsOf(env *envelope) limits {
 }
 
 // allow applies the per-user limits that can be checked before deciding: table-wide
-// commands, undo (review finding 4, QA BUG-02) and wheel spins (m2-design §4), each from the
-// sender's own bucket and, for a moderator, the ceiling's (m4-design §6.5). When refused it
+// commands, undo (review finding 4, QA BUG-02), wheel spins (m2-design §4) and rollbacks,
+// each from the sender's own bucket and, for a moderator, the ceiling's (m4-design §6.5). When refused it
 // returns how long until both have a token again. An undo while its bucket is empty is not
 // refused here: needCredit says it may still go through on an undo credit, which
 // allowDecision spends only if the undo is accepted (M1 review H6.2). The system's and the
@@ -1279,13 +1279,16 @@ func (a *actor) allow(env *envelope) (wait time.Duration, ok, needCredit bool) {
 	case e.isSpin(env.typ):
 		wait, ok = a.limitsOf(env).take(spinBucket)
 		return wait, ok, false
+	case isRollback(env.typ):
+		wait, ok = a.limitsOf(env).take(rollbackBucket)
+		return wait, ok, false
 	}
 	return 0, true, false
 }
 
 // allowDecision applies the limits that need the decision: a command (other than the
-// table-wide ones, which took a heavy token already) whose events encode to more than
-// LargeEventBytes takes a heavy token too, so lot.delete and lot.merge of big lots, and
+// table-wide ones, which took a heavy token already, and rollbacks, whose own bucket is
+// stricter) whose events encode to more than LargeEventBytes takes a heavy token too, so lot.delete and lot.merge of big lots, and
 // undoing them, cannot write megabytes per second (M1 review H6.1). An undo may use one of
 // its sender's undo credits instead (earned by their heavy commands, so whatever went
 // through can be undone); an undo whose own bucket was empty always needs one. spent counts
@@ -1296,7 +1299,7 @@ func (a *actor) allowDecision(env *envelope, size int, needCredit bool, spent ma
 	}
 	e := a.e
 	l := a.limitsOf(env)
-	if size > e.opts.LargeEventBytes && !e.isHeavy(env.typ) && !needCredit {
+	if size > e.opts.LargeEventBytes && !e.isHeavy(env.typ) && !isRollback(env.typ) && !needCredit {
 		w, ok := l.take(heavyBucket)
 		if ok {
 			return 0, true, true

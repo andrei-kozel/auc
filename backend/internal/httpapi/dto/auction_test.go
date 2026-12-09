@@ -172,7 +172,7 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"EventLog":        {EventLog{}, "items nextBefore people lots"},
 		"LogEntry":        {LogEntry{}, "seq cmdSeq type category at actor causation changes undoable undoneBy rolledBackBy"},
 		"LogLot":          {LogLot{}, "number name"},
-		"RollbackPreview": {RollbackPreview{}, "toSeq seenSeq lotsRestored lotsRemoved lotsChanged manualBidsRestored manualBidsRemoved requeued keptRemoved metaChanged people blocked"},
+		"RollbackPreview": {RollbackPreview{}, "toSeq seenSeq lotsRestored lotsRemoved lotsChanged manualBidsRestored manualBidsRemoved requeued keptRemoved metaChanged queueChanged people blocked"},
 	}
 	for name, c := range cases {
 		typ := reflect.TypeOf(c.v)

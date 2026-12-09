@@ -155,6 +155,7 @@ export interface CommandPayloads {
   'wheel.spin': cmd.WheelSpin
   'wheel.confirm': cmd.WheelConfirm
   undo: cmd.Undo
+  rollback: cmd.Rollback
 }
 
 export type CommandType = keyof CommandPayloads

@@ -4,7 +4,9 @@
  * person and category, older pages on scroll, and refreshed while open when the auction moves
  * on. Undone entries are greyed with the undo that took them back. Amounts follow the viewer's
  * audience and the streamer's Hide amounts. An action the viewer may undo offers Undo (M4-05),
- * which asks before taking later changes back too (UndoDialog).
+ * which asks before taking later changes back too (UndoDialog). With Roll back and Undo others,
+ * every action but the newest offers "Roll back to here" (M4-06): the preview, then the
+ * rollback (RollbackDialog); a rollback's own entry offers Undo like any action.
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -20,8 +22,10 @@ import { actorName, describeEntry, groupEntries, type DescribeContext } from './
 import type { LogEntry } from '@/shared/api/generated/dto'
 import { useEventLog } from './useEventLog'
 import { useLogUndo } from './useLogUndo'
+import { useLogRollback } from './useLogRollback'
 import { mayUndo, undoTargets } from './undo'
 import UndoDialog from './UndoDialog.vue'
+import RollbackDialog from './RollbackDialog.vue'
 
 const open = defineModel<boolean>('open', { default: false })
 
@@ -35,8 +39,12 @@ const auth = useAuthStore()
 const auctionId = computed(() => store.live?.meta.id)
 const log = useEventLog(auctionId)
 const undo = useLogUndo(auctionId, () => log.items.value)
+const rollback = useLogRollback(auctionId, () => store.live?.seq ?? 0)
 
-/** The categories of the filter, in the order shown (rollback arrives with M4-06). */
+/** May the viewer roll back (Roll back and Undo others, PD-1) on this live auction? */
+const canRollback = computed(() => store.isLive && caps.canCommand('rollback'))
+
+/** The categories of the filter, in the order shown. */
 const categoryNames = [
   'lots',
   'bids',
@@ -45,6 +53,7 @@ const categoryNames = [
   'wheel',
   'paid',
   'undo',
+  'rollback',
   'settings',
   'system',
 ]
@@ -104,6 +113,8 @@ const groups = computed(() => {
       maxSeq,
       incomplete,
       undo: undoableSeqs(g.entries),
+      // "Roll back to here": the state right after this action; not for the newest one.
+      rollback: canRollback.value && maxSeq < (store.live?.seq ?? 0),
       actor: actorName(first.actor, ctx.value),
       at: first.at,
       seq: first.seq,
@@ -121,6 +132,26 @@ function onUndo(group: { key: number; maxSeq: number; incomplete: boolean; undo:
     return
   }
   undo.start(group.undo)
+}
+
+function onRollback(group: { key: number; maxSeq: number; incomplete: boolean }) {
+  if (group.incomplete) {
+    void rollback.startGroup(group.key, group.maxSeq)
+    return
+  }
+  rollback.start(group.maxSeq)
+}
+
+/** The undo dialog's hint "roll back to before #seq": its preview replaces the dialog. */
+function onRollbackInstead(toSeq: number) {
+  undo.close()
+  rollback.start(toSeq)
+}
+
+/** The undo dialog's hint "undo the rollback #seq": that rollback's undo, through the same flow. */
+function onUndoRollback(seq: number) {
+  undo.close()
+  undo.start([seq])
 }
 
 /** The log's context with the names of dependents fetched for the undo dialog. */
@@ -228,6 +259,18 @@ onBeforeUnmount(() => {
             >
               {{ t('log.undo.action') }}
             </AButton>
+            <AButton
+              v-if="g.rollback"
+              variant="ghost"
+              size="sm"
+              icon-start="reset"
+              :aria-label="t('rollback.actionLabel', { seq: g.maxSeq })"
+              :disabled="rollback.busy.value"
+              :data-test="`log-rollback-${g.key}`"
+              @click="onRollback(g)"
+            >
+              {{ t('rollback.action') }}
+            </AButton>
           </div>
           <div
             v-for="{ entry, lines } in g.entries"
@@ -271,8 +314,24 @@ onBeforeUnmount(() => {
     :ctx="undoCtx"
     :busy="undo.busy.value"
     :loading="undo.loadingEntries.value"
+    :can-rollback="canRollback"
     @confirm="undo.confirm()"
     @close="undo.close()"
+    @rollback="onRollbackInstead"
+    @undo-rollback="onUndoRollback"
+  />
+  <RollbackDialog
+    v-model:open="rollback.open.value"
+    :to-seq="rollback.toSeq.value"
+    :preview="rollback.preview.value"
+    :loading="rollback.loading.value"
+    :error="rollback.error.value"
+    :changed="rollback.changed.value"
+    :busy="rollback.busy.value"
+    :can-confirm="rollback.canConfirm.value"
+    @confirm="rollback.confirm()"
+    @close="rollback.close()"
+    @retry="rollback.retry()"
   />
 </template>
 
@@ -315,8 +374,16 @@ onBeforeUnmount(() => {
 
 .log__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-2);
+}
+
+/* Touch screens: log actions get full-size targets (m4-design §8, ≥ 44 px). */
+@media (pointer: coarse) {
+  .log__head :deep(.a-button) {
+    min-height: 44px;
+  }
 }
 
 .log__actor {

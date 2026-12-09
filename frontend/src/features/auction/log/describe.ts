@@ -178,6 +178,19 @@ export function describeEntry(entry: LogEntry, ctx: DescribeContext): string[] {
       case 'event.undone':
         lines.push(count('log.undone', (c.to as number[]).length, ctx))
         break
+      case 'event.rolledBack': // RolledBack: to the seq; RollbackReverted: from it
+        lines.push(
+          c.to !== undefined && c.to !== null
+            ? t('log.rolledBack', { seq: c.to })
+            : t('log.rollbackUndone', { seq: c.from }),
+        )
+        break
+      case 'bid.requeued':
+        lines.push(count('log.requeued', c.to as number, ctx))
+        break
+      case 'bid.keptRemoved':
+        lines.push(count('log.keptRemoved', c.to as number, ctx))
+        break
       case 'event.more':
         lines.push(count('log.more', c.to as number, ctx))
         break

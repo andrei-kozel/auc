@@ -483,6 +483,7 @@ type RollbackSummary struct {
 	Requeued           int // redemptions sent to the queue (arrived after ToSeq)
 	KeptRemoved        int // redemptions removed after ToSeq that stay removed
 	MetaChanged        bool
+	QueueChanged       bool // the pending queue changes (including order-only changes)
 	// People are the humans (streamer, moderators) who acted after ToSeq, in the order they
 	// first appear in log; the HTTP layer joins their names.
 	People []Actor
@@ -510,7 +511,7 @@ func DescribeRollback(cur Auction, in RollbackInput, log []Event, ent Entitlemen
 	}
 	p := res.event
 	sum := RollbackSummary{ToSeq: in.ToSeq, Requeued: len(p.Requeued), KeptRemoved: len(p.KeptRemoved),
-		MetaChanged: p.Meta != nil, Blocked: res.blocked(&cur, ent), People: []Actor{}}
+		MetaChanged: p.Meta != nil, QueueChanged: p.Pending != nil, Blocked: res.blocked(&cur, ent), People: []Actor{}}
 	before := toSet(lotOrder(p.Removed))
 	after := toSet(lotOrder(p.Added))
 	for id := range after {

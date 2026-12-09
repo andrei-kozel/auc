@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
  * Asks before an undo from the log takes later changes back too (M4-05), or says what to do
- * instead when it cannot: roll back (too many changes) or undo the rollback (already rolled
- * back). Rollback itself arrives with M4-06; here it is only named.
+ * instead when it cannot: roll back to before the action (too many changes; also suggested
+ * when the auction keeps changing) or undo the rollback that already reverted it. With the
+ * permissions for it, each comes with a button that opens that flow (M4-06).
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -20,9 +21,18 @@ const props = defineProps<{
   ctx: DescribeContext
   busy: boolean
   loading: boolean
+  /** The viewer may roll back (Roll back and Undo others), so the hints offer it. */
+  canRollback?: boolean
 }>()
 const open = defineModel<boolean>('open', { default: false })
-const emit = defineEmits<{ confirm: []; close: [] }>()
+const emit = defineEmits<{
+  confirm: []
+  close: []
+  /** Preview a rollback to right after `toSeq` (before the action). */
+  rollback: [toSeq: number]
+  /** Undo the rollback at `seq` instead. */
+  undoRollback: [seq: number]
+}>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -62,6 +72,15 @@ const message = computed(() => {
     return t('log.undo.tooMany', { max: fmt.num(MaxUndoTargets), seq: a.seq })
   if (a?.kind === 'rolledBack') return t('log.undo.rolledBack', { seq: a.seq })
   return ''
+})
+
+/** The seq a rollback "to before #seq" goes back to, or 0 when there is none to offer. */
+const rollbackTo = computed(() => {
+  const a = props.ask
+  if (!props.canRollback) return 0
+  if (a?.kind === 'tooMany') return a.seq - 1
+  if (a?.kind === 'dependents' && a.round >= suggestRollbackFrom) return earliest.value - 1
+  return 0
 })
 
 function onOpen(value: boolean) {
@@ -118,7 +137,21 @@ function onOpen(value: boolean) {
           <AButton variant="ghost" :disabled="busy" @click="onOpen(false)">
             {{ t('log.undo.cancel') }}
           </AButton>
-          <AButton :loading="busy" :disabled="loading" data-test="undo-confirm" @click="emit('confirm')">
+          <AButton
+            v-if="rollbackTo >= 1"
+            variant="secondary"
+            :disabled="busy"
+            data-test="undo-open-rollback"
+            @click="emit('rollback', rollbackTo)"
+          >
+            {{ t('log.undo.openRollback') }}
+          </AButton>
+          <AButton
+            :loading="busy"
+            :disabled="loading"
+            data-test="undo-confirm"
+            @click="emit('confirm')"
+          >
             {{ t('log.undo.confirm', { n: fmt.num(total) }, total) }}
           </AButton>
         </div>
@@ -128,7 +161,21 @@ function onOpen(value: boolean) {
           {{ message }}
         </p>
         <div class="undo__actions">
-          <AButton variant="secondary" @click="onOpen(false)">{{ t('log.undo.close') }}</AButton>
+          <AButton variant="ghost" @click="onOpen(false)">{{ t('log.undo.close') }}</AButton>
+          <AButton
+            v-if="rollbackTo >= 1"
+            data-test="undo-open-rollback"
+            @click="emit('rollback', rollbackTo)"
+          >
+            {{ t('log.undo.openRollback') }}
+          </AButton>
+          <AButton
+            v-if="ask.kind === 'rolledBack' && canRollback"
+            data-test="undo-the-rollback"
+            @click="emit('undoRollback', ask.seq)"
+          >
+            {{ t('log.undo.undoRollback', { seq: ask.seq }) }}
+          </AButton>
         </div>
       </template>
     </div>

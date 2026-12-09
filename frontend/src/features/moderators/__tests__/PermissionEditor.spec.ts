@@ -75,11 +75,11 @@ describe('PermissionEditor', () => {
     expect(wrapper.text()).not.toContain('(changed)')
   })
 
-  it('toggling marks it changed and switches the preset to Custom', async () => {
+  it('toggling keeps the picked preset and marks it changed (Helper (changed))', async () => {
     await mountEditor()
     await toggles()[8]!.trigger('click')
-    expect(select().value).toBe('custom')
-    expect(wrapper.text()).toContain('(changed)')
+    expect(select().value).toBe('helper')
+    expect(wrapper.find('[data-test="editor-preset-changed"]').text()).toBe('(changed)')
     await toggles()[8]!.trigger('click')
     expect(select().value).toBe('helper')
     expect(wrapper.text()).not.toContain('(changed)')
@@ -97,19 +97,27 @@ describe('PermissionEditor', () => {
     await wrapper.get('select').setValue('cohost')
     expect(checked()).toHaveLength(13)
     expect(checked()).not.toContain('editSettings')
-    expect(wrapper.text()).toContain('(changed)')
+    expect(wrapper.text()).not.toContain('(changed)')
+  })
+
+  it('with Custom picked, a set matching no preset stays Custom', async () => {
+    await mountEditor()
+    await wrapper.get('select').setValue('custom')
+    await toggles()[8]!.trigger('click')
+    expect(select().value).toBe('custom')
+    expect(wrapper.text()).not.toContain('(changed)')
   })
 
   it('saves version, shown preset and the full list, then emits saved', async () => {
     await mountEditor()
-    const saved: Moderator = { ...moderator, preset: 'custom', version: 4 }
+    const saved: Moderator = { ...moderator, version: 4 }
     api.updateModerator.mockResolvedValue(saved)
     await toggles()[8]!.trigger('click')
     await wrapper.get('[data-test="editor-save"]').trigger('click')
     await flushPromises()
     expect(api.updateModerator).toHaveBeenCalledWith('g1', {
       version: 3,
-      preset: 'custom',
+      preset: 'helper',
       permissions: ['placeBids', 'editLots', 'refunds', 'viewAmounts', 'groupLots'],
     })
     expect(wrapper.emitted('saved')![0]).toEqual([saved])

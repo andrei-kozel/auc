@@ -1,6 +1,13 @@
-/** The event log over HTTP (M4-04, m4-design §7.1). */
+/** The event log and the rollback preview over HTTP (M4-04, M4-06, m4-design §7.1). */
 import { api } from '@/shared/api/http'
-import type { EventLog, LogEntry, LogLot } from '@/shared/api/generated/dto'
+import type { EventLog, LogEntry, LogLot, RollbackPreview } from '@/shared/api/generated/dto'
+
+/** What `rollback{toSeq}` would do now; send its `seenSeq` with the rollback. */
+export function fetchRollbackPreview(auctionId: string, toSeq: number): Promise<RollbackPreview> {
+  return api.get<RollbackPreview>(
+    `/api/v1/auctions/${encodeURIComponent(auctionId)}/rollback-preview?toSeq=${toSeq}`,
+  )
+}
 
 /** One page request: `before` pages back from `nextBefore`; no categories means all. */
 export interface LogQuery {

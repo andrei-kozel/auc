@@ -42,10 +42,10 @@ type logFilter struct {
 	types   []string // nil = every type
 }
 
-func parseLogQuery(q LogQuery) (logFilter, bool, error) {
+func parseLogQuery(q LogQuery) (logFilter, error) {
 	f := logFilter{before: q.Before, limit: q.Limit}
 	if f.before < 0 {
-		return f, false, badRequest("before must not be negative")
+		return f, badRequest("before must not be negative")
 	}
 	if f.before == 0 {
 		f.before = 1<<63 - 1
@@ -54,42 +54,39 @@ func parseLogQuery(q LogQuery) (logFilter, bool, error) {
 	case f.limit == 0:
 		f.limit = DefaultLogLimit
 	case f.limit < 0 || f.limit > MaxLogLimit:
-		return f, false, badRequest("limit must be 1..%d", MaxLogLimit)
+		return f, badRequest("limit must be 1..%d", MaxLogLimit)
 	}
 	switch kind, id, _ := strings.Cut(q.Actor, ":"); auction.ActorKind(kind) {
 	case "":
 	case auction.ActorIntegration, auction.ActorSystem:
 		if id != "" {
-			return f, false, badRequest("actor %s takes no id", kind)
+			return f, badRequest("actor %s takes no id", kind)
 		}
 		f.kind = kind
 	case auction.ActorStreamer, auction.ActorModerator:
 		if !uuidPattern.MatchString(id) {
-			return f, false, badRequest("actor must be streamer:<id> or moderator:<id>")
+			return f, badRequest("actor must be streamer:<id> or moderator:<id>")
 		}
 		f.kind, f.actorID = kind, id
 	default:
-		return f, false, badRequest("unknown actor %q", q.Actor)
+		return f, badRequest("unknown actor %q", q.Actor)
 	}
 	if len(q.Categories) > 0 {
 		cats := make([]auction.Category, 0, len(q.Categories))
 		for _, c := range q.Categories {
 			cat, ok := auction.ParseCategory(c)
 			if !ok {
-				return f, false, badRequest("unknown category %q", c)
+				return f, badRequest("unknown category %q", c)
 			}
 			cats = append(cats, cat)
 		}
-		types := auction.TypesIn(cats)
-		if len(types) == 0 {
-			return f, true, nil // categories without event types (rollback, until M4-06)
-		}
+		types := auction.TypesIn(cats) // every category has event types
 		f.types = make([]string, len(types))
 		for i, t := range types {
 			f.types[i] = string(t)
 		}
 	}
-	return f, false, nil
+	return f, nil
 }
 
 // logRow is one event of a log page with its stored columns.
@@ -102,7 +99,7 @@ type logRow struct {
 
 // Log returns one page of the auction's event log for userID.
 func (e *Engine) Log(ctx context.Context, userID, auctionID string, q LogQuery) (dto.EventLog, error) {
-	f, empty, err := parseLogQuery(q)
+	f, err := parseLogQuery(q)
 	if err != nil {
 		return dto.EventLog{}, err
 	}
@@ -123,9 +120,6 @@ func (e *Engine) Log(ctx context.Context, userID, auctionID string, q LogQuery) 
 		return dto.EventLog{}, err // as State: f may still run after a timeout, lots is not read
 	}
 	out := dto.EventLog{Items: []dto.LogEntry{}, People: map[string]string{}, Lots: lots}
-	if empty {
-		return out, nil
-	}
 	// Bound the log page and undo lookups to the sequence visible at authorization so events
 	// committed after a concurrent grant downgrade or auction end cannot leak into this read.
 	if upToSeq < 1<<63-1 && f.before > upToSeq+1 {
@@ -142,7 +136,7 @@ func (e *Engine) Log(ctx context.Context, userID, auctionID string, q LogQuery) 
 	if len(rows) == 0 {
 		return out, nil
 	}
-	undone, err := e.st.undoneSince(ctx, auctionID, rows[len(rows)-1].event.Seq, upToSeq)
+	undone, rolledBack, err := e.st.undoneSince(ctx, auctionID, rows[len(rows)-1].event.Seq, upToSeq)
 	if err != nil {
 		return dto.EventLog{}, err
 	}
@@ -161,7 +155,7 @@ func (e *Engine) Log(ctx context.Context, userID, auctionID string, q LogQuery) 
 			Category: string(auction.CategoryOf(ev.Type)), At: ev.At,
 			Actor:     dto.EventActor{Kind: string(ev.Actor.Kind), ID: ev.Actor.ID},
 			Causation: ev.Causation, Changes: changes, Undoable: auction.Undoable(ev),
-			UndoneBy: undone[ev.Seq],
+			UndoneBy: undone[ev.Seq], RolledBackBy: rolledBack.by(ev.Seq, undone),
 		})
 		if (ev.Actor.Kind == auction.ActorStreamer || ev.Actor.Kind == auction.ActorModerator) && ev.Actor.ID != "" {
 			userIDs[ev.Actor.ID] = true
@@ -269,36 +263,58 @@ func (s *store) logPage(ctx context.Context, auctionID string, f logFilter) ([]l
 }
 
 // undoneSince maps each event with from ≤ seq ≤ upTo that an undo marked to the seq of
-// that UndoApplied. An undo always comes after its targets, so only undos in (from, upTo]
-// matter.
-func (s *store) undoneSince(ctx context.Context, auctionID string, from, upTo int64) (map[int64]int64, error) {
+// that UndoApplied, and returns the rollbacks in (from, upTo]. An undo or a rollback always
+// comes after the events it reverts, so only those in (from, upTo] matter.
+func (s *store) undoneSince(ctx context.Context, auctionID string, from, upTo int64) (map[int64]int64, rollbackRanges, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT data FROM auction_events
-		 WHERE auction_id = $1 AND seq > $2 AND seq <= $3 AND type = $4`,
-		auctionID, from, upTo, string(auction.EventUndoApplied))
+		 WHERE auction_id = $1 AND seq > $2 AND seq <= $3 AND type = ANY($4::text[])
+		 ORDER BY seq`,
+		auctionID, from, upTo, []string{string(auction.EventUndoApplied), string(auction.EventRolledBack)})
 	if err != nil {
-		return nil, fmt.Errorf("engine: load undos: %w", err)
+		return nil, nil, fmt.Errorf("engine: load undos: %w", err)
 	}
 	out := map[int64]int64{}
+	var rbs rollbackRanges
 	var raw []byte
 	_, err = pgx.ForEachRow(rows, []any{&raw}, func() error {
 		var ev auction.Event
 		if err := json.Unmarshal(raw, &ev); err != nil {
 			return fmt.Errorf("decode event: %w", err)
 		}
-		if p, ok := ev.Payload.(auction.UndoApplied); ok {
+		switch p := ev.Payload.(type) {
+		case auction.UndoApplied:
 			for _, t := range p.Targets {
 				if t >= from {
 					out[t] = ev.Seq
 				}
 			}
+		case auction.RolledBack:
+			rbs = append(rbs, rollbackRange{seq: ev.Seq, toSeq: p.ToSeq, fromSeq: p.FromSeq})
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("engine: load undos: %w", err)
+		return nil, nil, fmt.Errorf("engine: load undos: %w", err)
 	}
-	return out, nil
+	return out, rbs, nil
+}
+
+// rollbackRange is a RolledBack at seq that reverted the events (toSeq, fromSeq].
+type rollbackRange struct{ seq, toSeq, fromSeq int64 }
+
+// rollbackRanges are the rollbacks of a log page, oldest first.
+type rollbackRanges []rollbackRange
+
+// by is the seq of the earliest rollback that is not undone and holds seq in its range (the
+// one an undo of seq is referred to, as auction.checkNotRolledBack), or 0.
+func (rs rollbackRanges) by(seq int64, undone map[int64]int64) int64 {
+	for _, r := range rs {
+		if undone[r.seq] == 0 && seq > r.toSeq && seq <= r.fromSeq {
+			return r.seq
+		}
+	}
+	return 0
 }
 
 // lotLabels resolves missing lot IDs from lot-carrying events up to upTo (newest first),

@@ -55,12 +55,29 @@ const none = computed(() => selected.value.size === 0)
 const canSave = computed(() => changed.value && !none.value)
 const noneHintId = useId()
 
-/** The preset whose set equals the toggles; Custom when none does. */
+/** The preset last picked (m4-design §3.2): the grant's own, then the select's. */
+const basePreset = ref<string>(props.moderator.preset)
+
+function namedPreset(value: string): (typeof invitePresets)[number] | undefined {
+  return invitePresets.find((name) => name === value)
+}
+
+/**
+ * The preset the select shows: the one whose set equals the toggles, else the preset last
+ * picked (shown as "changed"), else Custom.
+ */
 const shownPreset = computed(
   () =>
     invitePresets.find((name) => sameSet(selected.value, presetPermissions[name])) ??
+    namedPreset(basePreset.value) ??
     perm.PresetCustom,
 )
+
+/** The toggles differ from the shown preset's set: "Co-host (changed)". */
+const presetChanged = computed(() => {
+  const named = namedPreset(shownPreset.value)
+  return named !== undefined && !sameSet(selected.value, presetPermissions[named])
+})
 
 const presetOptions = computed(() =>
   [...invitePresets, perm.PresetCustom].map((value) => ({
@@ -70,7 +87,8 @@ const presetOptions = computed(() =>
 )
 
 function choosePreset(value: string | undefined) {
-  const named = invitePresets.find((name) => name === value)
+  if (value) basePreset.value = value
+  const named = namedPreset(value ?? '')
   if (named) selected.value = new Set(presetPermissions[named])
 }
 
@@ -96,6 +114,7 @@ async function onConflict() {
     return
   }
   current.value = fresh
+  basePreset.value = fresh.preset
   selected.value = new Set(fresh.permissions)
   error.value = t('moderators.editor.conflict')
 }
@@ -136,9 +155,12 @@ async function save() {
         data-test="editor-preset"
         @update:model-value="choosePreset"
       />
-      <span v-if="changed" class="a-text-small permission-editor__changed">{{
-        t('moderators.editor.changed')
-      }}</span>
+      <span
+        v-if="presetChanged"
+        class="a-text-small permission-editor__changed"
+        data-test="editor-preset-changed"
+        >{{ t('moderators.editor.changed') }}</span
+      >
     </div>
 
     <div

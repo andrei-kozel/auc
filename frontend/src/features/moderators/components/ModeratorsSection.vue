@@ -5,6 +5,7 @@ import { AAvatar, ABadge, ABanner, AButton, AModal, ASkeleton, useToast } from '
 import { useFormat } from '@/shared/i18n/format'
 import type { Moderator } from '@/shared/api/contract'
 import { moderatorImportUrl } from '../api'
+import { invitePresets, presetPermissions } from '../presets'
 import { useModeratorsStore } from '../store'
 import InviteDialog from './InviteDialog.vue'
 import PermissionEditor from './PermissionEditor.vue'
@@ -28,6 +29,18 @@ onMounted(reload)
 
 function presetLabel(preset: string): string {
   return te(`moderators.presets.${preset}`) ? t(`moderators.presets.${preset}`) : preset
+}
+
+/** "Co-host (changed)" when the permissions differ from the picked preset's (m4-design §3.2). */
+function moderatorPresetLabel(item: Moderator): string {
+  const named = invitePresets.find((name) => name === item.preset)
+  const set = named ? presetPermissions[named] : undefined
+  const differs =
+    set !== undefined &&
+    (set.length !== item.permissions.length || set.some((p) => !item.permissions.includes(p)))
+  return differs
+    ? `${presetLabel(item.preset)} ${t('moderators.editor.changed')}`
+    : presetLabel(item.preset)
 }
 
 /** The moderator whose editor is open; null while it is closed. */
@@ -133,7 +146,7 @@ async function revoke() {
         >
           <AAvatar :name="item.name" size="sm" decorative />
           <span class="moderators__name">{{ item.name }}</span>
-          <ABadge size="sm" variant="surface">{{ presetLabel(item.preset) }}</ABadge>
+          <ABadge size="sm" variant="surface">{{ moderatorPresetLabel(item) }}</ABadge>
           <span class="moderators__status a-text-small">
             <ABadge v-if="item.blocked === 'limit'" size="sm" tone="warning">{{
               t('moderators.planLimit')

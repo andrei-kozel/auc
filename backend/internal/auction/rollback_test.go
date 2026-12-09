@@ -609,3 +609,31 @@ func TestApplyRollbackVerifies(t *testing.T) {
 		t.Fatalf("the real event: %v", err)
 	}
 }
+
+// With the undo footprint (PR 9), a rename of a lot the rollback rewrote depends on the
+// rollback; a bid into a lot it left alone does not.
+func TestUndoRollbackFootprintDependents(t *testing.T) {
+	h := newHarness(t)
+	a := h.addLot("A", 10)
+	b := h.addLot("B", 1)
+	n := h.state.Seq
+	h.do(streamer, RenameLot{LotID: a.ID, Name: "A2"})
+	rb := h.do(streamer, Rollback{ToSeq: n, SeenSeq: h.state.Seq})[0].Seq
+
+	h.do(streamer, AddPendingBid{Nickname: "v", Amount: 5})
+	h.do(streamer, PlacePendingBid{BidID: h.state.Pending[0].ID, LotID: b.ID})
+	rename := h.do(streamer, RenameLot{LotID: a.ID, Name: "A3"})[0].Seq
+
+	_, err := h.undo(streamer, rb)
+	var de *DependentsError
+	if !errors.As(err, &de) || !reflect.DeepEqual(de.Seqs, []int64{rename}) {
+		t.Fatalf("err = %#v, want dependents [%d]", err, rename)
+	}
+	if _, err := h.undo(streamer, rb, rename); err != nil {
+		t.Fatalf("undo of the rollback with its dependent: %v", err)
+	}
+	if h.lotByName("A2").ID != a.ID {
+		t.Fatalf("lots: %s", lotNames(h.state))
+	}
+	replayEquals(t, h)
+}
