@@ -18,6 +18,11 @@ declare module 'vue-router' {
      * the moderator list (/mod) instead of the handle picker (M4-08).
      */
     moderatorHome?: boolean
+    /**
+     * Public pages (`/@handle…`, m5-design §9.2): anonymous, no session lookup, and App.vue
+     * leaves the signed-in app's app-wide pieces unmounted.
+     */
+    public?: boolean
   }
 }
 

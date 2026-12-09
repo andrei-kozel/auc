@@ -1,0 +1,184 @@
+<script setup lang="ts">
+import { ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
+import { ABanner, AButton, AChip, ASkeleton } from '@/shared/ui'
+import type { WinnerRow } from '@/shared/api/generated/dto'
+import { useFormat } from '@/shared/i18n/format'
+import { isBuiltinType } from '@/features/auction/auctionTypes'
+import { dashboardApi } from '../api'
+import type { DashboardFilter } from '../range'
+import { useRequest } from '../useRequest'
+
+/**
+ * Winners of the filter, newest first, 50 at a time. The streamer's rows link to the result
+ * in History; a moderator has no History of this streamer.
+ */
+const props = defineProps<{ filter: DashboardFilter; linkResults: boolean }>()
+const { t } = useI18n()
+const fmt = useFormat()
+
+const items = shallowRef<WinnerRow[]>([])
+const cursor = ref<string>()
+const moreLoading = ref(false)
+const moreFailed = ref(false)
+
+const { data, error, loading, reload } = useRequest(
+  (signal) => dashboardApi.winners(props.filter, undefined, signal),
+  () => props.filter,
+)
+watch(data, (page) => {
+  items.value = page?.items ?? []
+  cursor.value = page?.nextCursor
+  moreFailed.value = false
+})
+
+async function more() {
+  if (!cursor.value || moreLoading.value || loading.value) return
+  const filter = props.filter
+  moreLoading.value = true
+  moreFailed.value = false
+  try {
+    const page = await dashboardApi.winners(filter, cursor.value)
+    if (filter !== props.filter) return
+    items.value = [...items.value, ...page.items]
+    cursor.value = page.nextCursor
+  } catch {
+    moreFailed.value = true
+  } finally {
+    moreLoading.value = false
+  }
+}
+
+function methodText(method: string) {
+  return method === 'wheel' || method === 'topBid' ? t(`public.method.${method}`) : method
+}
+</script>
+
+<template>
+  <section class="winners" data-test="dashboard-winners" :aria-busy="loading">
+    <h2 class="winners__title">{{ t('dashboard.winners.title') }}</h2>
+    <ABanner v-if="error" tone="danger">
+      {{ t('dashboard.partFailed') }}
+      <template #actions>
+        <AButton variant="secondary" size="sm" @click="reload">{{ t('common.retry') }}</AButton>
+      </template>
+    </ABanner>
+    <div v-else-if="loading && !data" class="winners__loading">
+      <ASkeleton v-for="n in 3" :key="n" shape="block" height="56px" />
+    </div>
+    <p v-else-if="!items.length" class="winners__empty">{{ t('dashboard.winners.empty') }}</p>
+    <template v-else>
+      <ul class="winners__list">
+        <li v-for="row in items" :key="row.auctionId" class="winner" data-test="winner-row">
+          <span class="winner__lot">{{ row.lotName }}</span>
+          <span class="winner__meta">
+            <RouterLink
+              v-if="linkResults"
+              :to="{ name: 'history-result', params: { id: row.auctionId } }"
+              class="winner__auction"
+              >{{ row.auctionName }}</RouterLink
+            >
+            <span v-else class="winner__auction">{{ row.auctionName }}</span>
+            <!-- WinnerRow has no typeLabel: a custom type would show its raw id, so it shows none. -->
+            <AChip v-if="isBuiltinType(row.type)" :type="row.type">{{
+              t(`auctionTypes.${row.type}`)
+            }}</AChip>
+          </span>
+          <span class="winner__facts">
+            <span>{{ methodText(row.method) }}</span>
+            <span v-if="row.chanceBp !== undefined">
+              {{ t('dashboard.winners.chance', { p: fmt.pct(row.chanceBp / 100) }) }}
+            </span>
+            <span>{{ t('dashboard.points', { n: fmt.num(row.total) }) }}</span>
+            <span>{{ fmt.date(row.endedAt) }}</span>
+          </span>
+        </li>
+      </ul>
+      <ABanner v-if="moreFailed" tone="danger">{{ t('dashboard.partFailed') }}</ABanner>
+      <AButton
+        v-if="cursor"
+        variant="secondary"
+        :loading="moreLoading"
+        data-test="winners-more"
+        @click="more"
+        >{{ t('dashboard.winners.more') }}</AButton
+      >
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.winners {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.winners__title {
+  font-family: var(--font-display);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-medium);
+}
+
+.winners__loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.winners__empty {
+  color: var(--color-text-2);
+}
+
+.winners__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.winner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2-5) 0;
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.winner__lot {
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.winner__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.winner__auction {
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
+a.winner__auction {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--color-text);
+}
+
+.winner__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  color: var(--color-text-2);
+  font-size: var(--font-size-sm);
+}
+</style>

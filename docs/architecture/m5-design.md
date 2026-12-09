@@ -1113,6 +1113,110 @@ re-anchor the local monotonic countdown clock from `serverTimeMs` and `Age` (kee
 ticking locally across 304 responses without re-anchoring on 304 `Age`); back-off to 10 s on
 429/5xx; stops when the tab is hidden for > 10 min and resumes on focus.
 
+**As built (M5 PR 8: public views, step 8).** Where this section left the choice open:
+
+- **Chunking.** Vite 8 bundles with Rolldown, so the `public` chunk is a
+  `build.rolldownOptions.output.codeSplitting.groups` entry matching `src/features/public/` with
+  `includeDependenciesRecursively: false` (with the default, Vue itself was pulled into `public`
+  and the entry imported it back). `build.manifest: true` is on so the budget script can follow
+  imports. Engineer D's admin `input` map goes next to it in the same `rolldownOptions` block.
+- **App split.** `App.vue` keeps only `RouterView` and `AToastRegion`; the app-wide pieces moved to
+  `app/AppChrome.vue`, loaded with `defineAsyncComponent` and mounted only when the matched route
+  has no `meta.public`. Public routes declare `meta.public: true` (added to `RouteMeta`).
+- **Lazy locale messages.** Shipping en and ru in the entry put the first load at 154.7 KB gzip, over
+  budget. `shared/i18n` now loads one locale as its own chunk before `app.mount` (falling back to
+  English without saving the choice), and loads the other on switch; a failed switch keeps the
+  current language. Tests register both locales in a Vitest setup file.
+- **Budget.** `npm run check:budget` (`frontend/scripts/check-public-budget.mjs`) reads
+  `dist/.vite/manifest.json` after `vite build` and counts, gzipped at the default level: the
+  entry, the `public` chunk, everything they import statically, their CSS and the **larger** locale
+  chunk. Budget 150,000 bytes; exit 1 when over. At this PR: 136.2 KB. Wiring it into CI is a
+  `.github/workflows` change (engineer B's file) and is not part of this PR.
+- **Handles.** Vue Router matches paths case-insensitively, so `/@Carlic` matches the handle
+  pattern; a `beforeEnter` guard redirects it to the lower-case address.
+- **Live board** (`/@handle/live`, `useLivePoll`) is in this PR, polling as in §9.3. The timer uses
+  `endsAtMs − (serverTimeMs + Age)` corrected for the request's round trip. Private, unavailable
+  and not-found answers stop polling; other errors keep the last snapshot with a "not current"
+  banner and retry after 10 s.
+- **Filters and tabs** live in component state, not in the URL. The type filter offers the
+  built-in types only: custom types appear on cards but cannot be chosen, since the public API
+  gives no list of them. Nickname search runs on submit and is exact (any letter case), as §3.
+  Date ranges over 366 days or with "to" before "from" are refused in the form.
+- **noindex** is added for private, unavailable and unknown handles, not only for private ones.
+- **Footer.** "Made with auc" only; Report and Privacy request links arrive with step 13.
+- **Settings → Public page.** Each switch saves on its own (`PUT` with the version read), with an
+  optimistic update; a 409 shows a toast and reloads what is stored. Admin redactions are listed
+  with "Hidden by auc" and cannot be undone by the streamer. Lot redactions are listed for
+  information only.
+- **`/history`.** The "Hidden from public page" switch is on each `/history` card, not on
+  `/history/:id`: `AuctionMeta` carries no `hidden`, so the result page could not show the current
+  state. The result page has "View on public page" and a collapsed "Nicknames on the public page"
+  section (participants gathered from the bids; redactions load when it opens) with
+  Hide/Show again per nickname. The privileged `Bid` has no staff flag, so staff
+  (`user:` participants) are listed too; hiding them is harmless.
+
+**As built (M5 PR 12: dashboard UI, step 12).** Built against fixtures typed from
+`dto/dashboard.go`:
+
+- **Period.** Chips "Last 30 days", "Last 90 days" (default), "This year" and "Custom" (two dates,
+  applied with Show). The design's "All time" is left out because the server caps a range at 366
+  days. Chips are used instead of a segmented control because four periods do not fit 360 px.
+  The page works in whole local days: `from` is local midnight of the first day, `to` is local
+  midnight after the last (exclusive), `tz` is the browser's zone. A custom range is checked in
+  the form (both dates, order, at most 366 days counting both ends), so a refused range is never
+  sent.
+- **Type filter** offers the built-in types only. `TypeCount` and `WinnerRow` carry no
+  `typeLabel`, so a custom type would show its raw id: the chart counts custom types under
+  "Other" and a winner row shows no type chip for them.
+- **Loading.** The summary and the three lists load in parallel, each with its own Retry. A
+  `plan_required`, `forbidden` or `not_found` answer to the summary replaces the whole page
+  with an explanation. The plan message has no upgrade link until billing exists (M9).
+  Week/month is a switch on the chart (default week) and reloads the summary only.
+- **Not built from the design:** "vs previous period" deltas on the totals, which would need a
+  second summary request that §5 does not define.
+- **Amounts** are shown even when the streamer's Hide amounts is on. That setting governs the
+  board on stream; masking would leave the dashboard empty.
+- **Sorts** for viewers and lots are selects. The viewers table scrolls sideways on a phone.
+- **Moderators.** `/mod/:handle/dashboard` uses the moderator frame. `ModTabs` (Board ·
+  Dashboard) shows on both pages, but on `/mod/:handle` only when the grant has View amounts.
+  No viewer search, no profile links (the rows carry no `participantId`) and no History links.
+- **Viewer profile.** Each bid links its auction to `/history/:id`, marks auctions hidden from
+  the public page, and shows an erased-on-request banner when `erased`. Older bids load with the
+  cursor.
+- **Navigation.** "Dashboard" joins the rail after History (icon `chart`).
+
+**As built (M5 PR 13: report and privacy UI, step 13).**
+
+- **Loading.** The report dialog (`features/report/ReportDialog.vue`) loads on first use, so the
+  public pages' first load is unchanged (budget at this PR: 140.7 KB of 150). `/privacy` and
+  `/privacy/status` are their own route chunks with `meta.public` and use the public page frame.
+  `GET /api/public/config` is read cookie-free when a form opens and cached for the page. The
+  Turnstile script (`?render=explicit`) is added only when a form shows with a non-empty site
+  key. An empty key shows "switched off" and loads nothing.
+- **CSP.** `script-src 'self' https://challenges.cloudflare.com` and
+  `frame-src https://challenges.cloudflare.com`, as in §6.1. No other directive needed a change:
+  Cloudflare's test widget rendered on the built `/privacy` page under this CSP in headless
+  Chromium.
+- **Report targets.** Every public page footer has "Privacy request" (with `?handle=`) and, where
+  there is a target, "Report". The target is the page on `/@handle`, the auction on its detail
+  page, and the live auction on `/live`. Each lot on the detail and live views has a "Report"
+  flag button. Nicknames are reported through their lot: the dialog's "What is wrong" picker
+  offers the lot name or one of the lot's listed nicknames. A nickname is sent as
+  `targetKind: nickname` with the lot's `auctionId`, `lotNumber` and the nickname as
+  `targetText`. A separate button on every nickname chip would double each chip. Names in the
+  Participants tab have no report item.
+- **Report form.** Category is required. The message is optional (≤ 1,000), and `locale` is the
+  page language. A refused token (`turnstile_failed`) resets the widget and keeps the form; 429
+  and `busy` ask the user to come back later. "This is about my personal data" opens
+  `/privacy?handle=…`.
+- **Privacy form.** Handles are typed freely (spaces, commas, `@`, any case) and checked against
+  the handle pattern, 1–10. Nicknames go one per line, 0–10, ≤ 64 runes each. The status link
+  `…/privacy/status#id=…&k=…` is shown once in a read-only field with Copy. "Prove it with my
+  Twitch login" is sent as asked; the page does not read `/api/v1/me` first. A 401 shows "log
+  in first" with `/login?returnTo=/privacy…`, and the typed form is not kept across the login.
+- **Status page.** It reads the fragment and posts `{id, token}`. A missing fragment and a 404
+  get their own messages. The page is `noindex`.
+
 ### 9.4 Admin SPA (D)
 
 `frontend/admin.html` + `frontend/src/admin/main.ts`, own router (`/`, `/users`, `/users/:id`,

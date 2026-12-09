@@ -1,4 +1,32 @@
-import type { RouteRecordRaw } from 'vue-router'
+import type { NavigationGuardWithThis, RouteRecordRaw } from 'vue-router'
+
+/** Handles are `^[a-z0-9_]{3,25}$` (ADR-0011); routes match case-insensitively. */
+const handle = ':handle([a-z0-9_]{3,25})'
+
+/**
+ * The public API answers the canonical (lower-case) handle only, and one spelling keeps the
+ * edge cache to one copy: `/@Carlic` becomes `/@carlic`.
+ */
+const lowerCaseHandle: NavigationGuardWithThis<undefined> = (to) => {
+  const value = to.params.handle
+  if (typeof value !== 'string' || value === value.toLowerCase()) return true
+  const lower = value.toLowerCase()
+  if (to.name) {
+    return {
+      name: to.name,
+      params: { ...to.params, handle: lower },
+      query: to.query,
+      hash: to.hash,
+      replace: true,
+    }
+  }
+  return {
+    path: to.path.replace(`/@${value}`, `/@${lower}`),
+    query: to.query,
+    hash: to.hash,
+    replace: true,
+  }
+}
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -21,6 +49,27 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('@/features/moderation/ModeratorView.vue'),
     props: true,
     meta: { requiresAuth: true },
+  },
+  {
+    // M5-05: a moderator with View amounts sees the streamer's dashboard (`?streamer=`).
+    path: '/mod/:handle/dashboard',
+    name: 'moderator-dashboard',
+    component: () => import('@/features/dashboard/DashboardView.vue'),
+    props: true,
+    meta: { requiresAuth: true },
+  },
+  {
+    path: '/dashboard',
+    name: 'dashboard',
+    component: () => import('@/features/dashboard/DashboardView.vue'),
+    meta: { requiresStreamer: true },
+  },
+  {
+    path: '/dashboard/viewers/:participantId',
+    name: 'dashboard-viewer',
+    component: () => import('@/features/dashboard/ViewerProfileView.vue'),
+    props: true,
+    meta: { requiresStreamer: true },
   },
   {
     path: '/wheel',
@@ -64,6 +113,44 @@ export const routes: RouteRecordRaw[] = [
     path: '/invite',
     name: 'invite',
     component: () => import('@/features/moderators/InviteView.vue'),
+  },
+  // M5 public pages (m5-design §9.1): anonymous, never call /api/v1 (PD5-4).
+  {
+    path: `/@${handle}`,
+    name: 'public-history',
+    component: () => import('@/features/public/PublicHistoryView.vue'),
+    props: true,
+    beforeEnter: lowerCaseHandle,
+    meta: { public: true },
+  },
+  {
+    path: `/@${handle}/auctions/:id`,
+    name: 'public-auction',
+    component: () => import('@/features/public/PublicAuctionView.vue'),
+    props: true,
+    beforeEnter: lowerCaseHandle,
+    meta: { public: true },
+  },
+  {
+    path: `/@${handle}/live`,
+    name: 'public-live',
+    component: () => import('@/features/public/PublicLiveView.vue'),
+    props: true,
+    beforeEnter: lowerCaseHandle,
+    meta: { public: true },
+  },
+  {
+    // M5-09: anyone may ask for their data; a session is needed only for "prove it with Twitch".
+    path: '/privacy',
+    name: 'privacy',
+    component: () => import('@/features/privacy/PrivacyRequestView.vue'),
+    meta: { public: true },
+  },
+  {
+    path: '/privacy/status',
+    name: 'privacy-status',
+    component: () => import('@/features/privacy/PrivacyStatusView.vue'),
+    meta: { public: true },
   },
   {
     path: '/login',

@@ -15,6 +15,8 @@ import { auctionTypeLabel, chipType, lotTypeLabel } from '@/features/auction/auc
 import { chanceOf, sumEffective, tableOf, visibleLots } from '@/features/auction/derive'
 import { downloadText, lotsFileName, toLotsFile } from '@/features/auction/lotsFile'
 import { winnerChances } from './winnerFacts'
+import PublicNicknames from './PublicNicknames.vue'
+import { useAuthStore } from '@/features/auth/store'
 import { getRealtimeClient, onRealtimeOpen, onRedemptions } from '@/shared/api/ws'
 import { createReloader } from '@/shared/lib/reloader'
 import { redemptionsApi } from '@/features/redemptions/api'
@@ -60,6 +62,9 @@ const bidCount = computed(() =>
     : 0,
 )
 const total = computed(() => lots.value.reduce((s, lot) => s + lot.total, 0))
+/** M5-04: the streamer's handle for "View on public page" (ended auctions only). */
+const auth = useAuthStore()
+const handle = computed(() => auth.me?.streamer?.handle ?? '')
 
 let request: AbortController | undefined
 
@@ -239,6 +244,15 @@ function chanceText(lot: Lot): string {
               })
             }}
           </p>
+          <a
+            v-if="meta.status === 'ended' && handle"
+            :href="`/@${handle}/auctions/${meta.id}`"
+            target="_blank"
+            rel="noopener"
+            class="result__public"
+            data-test="result-public-link"
+            >{{ t('history.viewPublic') }}</a
+          >
         </header>
 
         <ABanner v-if="meta.status !== 'ended'" tone="info">
@@ -346,6 +360,8 @@ function chanceText(lot: Lot): string {
             </tbody>
           </ATable>
         </section>
+
+        <PublicNicknames v-if="meta.status === 'ended'" :lots="state.lots" />
       </template>
     </div>
   </AppShell>
@@ -378,6 +394,12 @@ function chanceText(lot: Lot): string {
   gap: var(--space-2);
   color: var(--color-text-2);
   font-size: var(--font-size-md);
+}
+
+.result__public {
+  align-self: flex-start;
+  color: var(--color-accent-fg);
+  font-weight: var(--font-weight-medium);
 }
 
 .result__card {

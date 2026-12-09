@@ -237,6 +237,21 @@ describe('ModeratorView on a phone', () => {
     expect(wrapper.findAll('[data-test="phone-lot-total"]').map((d) => d.text())).toContain('7,000')
   })
 
+  it('offers the Dashboard tab only with View amounts (M5-05)', async () => {
+    const { wrapper } = await open()
+    expect(wrapper.get('[data-test="mod-tab-dashboard"]').attributes('href')).toBe(
+      '/mod/alice/dashboard',
+    )
+    expect(wrapper.get('[data-test="mod-tab-board"]').attributes('aria-current')).toBe('page')
+    wrapper.unmount()
+    const without = presetPermissions.helper.filter((p) => p !== 'viewAmounts')
+    const second = await open({
+      permissions: without,
+      state: stateFor(without, maskedState(sampleState())),
+    })
+    expect(second.wrapper.find('[data-test="mod-tabs"]').exists()).toBe(false)
+  })
+
   it('Show chances off hides the chance column', async () => {
     const { wrapper } = await open({
       item: { display: { hideAmounts: false, showChances: false, pinning: true } },

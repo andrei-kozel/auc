@@ -12,12 +12,17 @@ const wsUrl = apiUrl.replace(/^http/, 'ws')
  * Content Security Policy for production builds (m2-design §8.3, security.md). `img-src https:`
  * lets the streamer's centre image come from any https host; `frame-ancestors` needs the HTTP
  * header (Caddy). Not in dev: Vite's client needs inline scripts and HMR sockets there.
+ * Cloudflare Turnstile (report and privacy forms, m5-design §6.1) needs its script and frame
+ * from `challenges.cloudflare.com`; the script is loaded only when such a form opens.
  */
+const turnstileOrigin = 'https://challenges.cloudflare.com'
+
 export const contentSecurityPolicy = [
   "default-src 'self'",
   "img-src 'self' data: https:",
   "connect-src 'self'",
-  "script-src 'self'",
+  `script-src 'self' ${turnstileOrigin}`,
+  `frame-src ${turnstileOrigin}`,
   "style-src 'self'",
   "font-src 'self'",
   "object-src 'none'",
@@ -52,6 +57,27 @@ export default defineConfig({
     __VUE_I18N_FULL_INSTALL__: true,
     __VUE_I18N_LEGACY_API__: false,
     __INTLIFY_PROD_DEVTOOLS__: false,
+  },
+  build: {
+    // dist/.vite/manifest.json: read by scripts/check-public-budget.mjs (m5-design §10.1).
+    manifest: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // The public pages (/@handle…) in one route-level chunk, so their weight is known
+            // and budgeted (m5-design §9.2): entry + public + CSS ≤ 150 KB gzip. Only the
+            // feature's own modules: with their dependencies the group would swallow Vue and
+            // the entry would load it on every page.
+            {
+              name: 'public',
+              test: /[\\/]src[\\/]features[\\/]public[\\/]/,
+              includeDependenciesRecursively: false,
+            },
+          ],
+        },
+      },
+    },
   },
   server: {
     proxy: {

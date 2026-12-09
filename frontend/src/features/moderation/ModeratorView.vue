@@ -6,6 +6,7 @@ import { ABadge, ABanner, AButton, AEmptyState, AIcon, ASkeleton, useToast } fro
 import { isApiError } from '@/shared/api/http'
 import { getRealtimeClient } from '@/shared/api/ws'
 import { CodeAuctionNotFound, type DisplayView } from '@/shared/api/contract'
+import { PermissionNameViewAmounts } from '@/shared/api/generated/commands'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '@/features/auction/store'
@@ -14,6 +15,7 @@ import ModerationFrame from './components/ModerationFrame.vue'
 import ModeratorDesktopBoard from './components/ModeratorDesktopBoard.vue'
 import PhoneBoard from './components/PhoneBoard.vue'
 import LeaveDialog from './components/LeaveDialog.vue'
+import ModTabs from './components/ModTabs.vue'
 import { useModerationStore } from './store'
 import { useWideLayout } from './useWideLayout'
 
@@ -41,6 +43,10 @@ const unknownDisplay: DisplayView = { hideAmounts: true, showChances: false, pin
 const display = computed(() => item.value?.display ?? unknownDisplay)
 const hideAmounts = computed(() => settings.effectiveHideAmounts)
 const streamerName = computed(() => item.value?.streamerName ?? `@${props.handle}`)
+/** The dashboard is all amounts: its tab needs View amounts (M5-05). */
+const canSeeDashboard = computed(
+  () => item.value?.permissions.includes(PermissionNameViewAmounts) ?? false,
+)
 const presetLabel = computed(() => {
   const preset = item.value?.preset
   return preset && te(`moderators.presets.${preset}`) ? t(`moderators.presets.${preset}`) : ''
@@ -198,6 +204,12 @@ onBeforeUnmount(() => {
           {{ t('moderating.leave') }}
         </AButton>
       </div>
+
+      <ModTabs
+        v-if="canSeeDashboard && view !== 'leaving' && view !== 'accessEnded'"
+        :handle="handleKey"
+        current="board"
+      />
 
       <ConnectionBanner
         v-if="view === 'board'"
