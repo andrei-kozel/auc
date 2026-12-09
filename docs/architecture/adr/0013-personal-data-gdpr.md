@@ -136,3 +136,27 @@ PITR, ≤ 30 days logical dumps). The privacy policy states this. The restore ru
   auctions, which the history UI must handle ("message expired").
 - The legal bases, the controller/processor split between auc and each streamer for viewer data,
   Paddle's role and the transfer bases are assumptions until the M8 lawyer review.
+
+## Revised 2026-12-09 (M5)
+
+Made concrete for M5 ([`m5-design.md`](../m5-design.md) §2, §6, §8; product decisions PD5-13…18
+pending the product owner):
+
+- **Read models hold ids only** (`history_lots`, `history_bids`, `history_participants`); nicknames
+  are joined from `participants` at read time, so the redaction pass of §2 step 3 has nothing to do
+  for them. The pass covers `inbox.raw` and the live actors' in-memory names
+  (`engine.ParticipantsErased`); River job args carry ids only.
+- **Participant keys:** erasure rewrites typed-name keys (`name:<lower nickname>`, which contain
+  the name) to `erased:<participant id>`; Twitch keys (provider user ids) are kept, so later bids
+  from that account stay "Anonymous" — the suppression question of §2 is answered this way until
+  the M8 review.
+- **Requests** are `POST /api/v1/privacy-requests` (not `/api/public`, whose edge rule allows only
+  GET); a status token is shown once (stored hashed); Twitch identity can be proven by logging in.
+  Personal fields of a request are nulled 30 days after it closes; `erasure_log` keeps ids.
+- **Reports** are `POST /api/v1/reports` behind Turnstile; "personal data" goes to the privacy
+  form instead of `reports`.
+- **Retention job** `privacy.retention` (daily): `bid_texts` past `expires_at`, closed reports after
+  12 months, request fields after 30 days, `admin_audit` after 2 years (a trigger keeps the table
+  append-only otherwise).
+- **Profanity filter:** lists seeded from LDNOOBW (CC BY 4.0) plus Russian root patterns and an
+  allow-list, applied in public DTO builders only; masking keeps the first letter.

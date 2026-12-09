@@ -103,3 +103,18 @@ front of everything (Free/Pro to start), UpCloud Helsinki origin that only accep
 the Russia throttling risk accepted with a test before M5. Added plan-specific Cloudflare limits
 found while verifying (1–2 rate rules, Bot Fight Mode not skippable on Free, JSON not cached
 without a Cache Rule).
+
+## Revised 2026-12-09 (M5)
+
+Made concrete for M5 ([`m5-design.md`](../m5-design.md) §4, §10):
+
+- **Purge by tag**, not by prefix: public responses carry `Cache-Tag: s:{handle}` (and `live` on
+  the live board); writers queue tags in a `cdn_purges` table in their transaction, and one River
+  job sends at most one purge call per 15 s with up to 100 tags. Checked 2026-12-09: tag, prefix,
+  host and purge-everything calls are limited to 5 per minute on Free (5 per second on Pro), bucket
+  25, 100 operations per call ([purge](https://developers.cloudflare.com/cache/how-to/purge-cache/)).
+- **HTML of public routes** (`/@…`, `/privacy…`) is edge-cached too (a second Cache Rule;
+  `Cloudflare-CDN-Cache-Control: max-age=86400`, browser `no-cache`, `Cache-Tag: html`), purged by
+  the deploy job. Was: `index.html` with `max-age=60` only.
+- The Russia check (Q11) is scripted in the repo (`scripts/ru-probe.sh`, a public bundle budget
+  in CI); the measurement from Russian networks is a manual step.

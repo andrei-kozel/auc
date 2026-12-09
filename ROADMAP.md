@@ -175,6 +175,8 @@ Design: [`docs/architecture/m4-design.md`](docs/architecture/m4-design.md) (acce
 
 **Done when:** repeat visits to public pages are served from Cloudflare with no backend hit, and dashboard figures reconcile with the raw bid records.
 
+Design: [`docs/architecture/m5-design.md`](docs/architecture/m5-design.md) (draft, 2026-12-09; §13 product decisions pending the product owner).
+
 ## M9 — Billing
 
 - [ ] M9-01 Register the enskild firma; Paddle seller account approved
