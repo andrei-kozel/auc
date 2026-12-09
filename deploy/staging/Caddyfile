@@ -44,6 +44,14 @@
 		header @hashed Cache-Control "public, max-age=31536000, immutable"
 		@html not path /assets/*
 		header @html Cache-Control "no-cache"
+		# Public pages (M5, m5-design §4.4): with Cloudflare in front, its edge keeps their HTML
+		# for a day and a deploy purges tag "html" (staging.yml). Browsers still revalidate.
+		# Without Cloudflare nothing reads these headers.
+		@public_html path /@* /privacy*
+		header @public_html {
+			Cloudflare-CDN-Cache-Control "max-age=86400"
+			Cache-Tag "html"
+		}
 		try_files {path} /index.html
 		file_server
 	}

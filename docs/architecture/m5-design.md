@@ -1345,6 +1345,28 @@ read-model rows, `PublicSettings` and the text filter), handlers in
   rightly reads `history_lots` and `history_participants` in full, so "index scans" is
   asserted only for `history_bids`. `AUC_EXPLAIN_SMALL=1` builds a tenth for quick runs.
 
+**As built (M5 PR 19).** M5-11 automation (§10.1):
+
+- `scripts/cf-cache-check.sh <base-url> <handle> [auctionId]`: the HTML of `/@handle` (and the
+  auction page), every `/assets/*` that HTML references, and the history JSON (profile,
+  auctions, auctions by `TYPE` (default `games`), participants, lots by `TYPE`, config,
+  detail). `METRICS_URL` must be reachable from where the script runs (staging's `/metrics` is
+  not public); it requests every URL once first so the counter compares only the checked
+  round. Only GET requests.
+- `scripts/ru-probe.sh <base-url> <handle>`: the same HTML, assets and JSON plus `/live`; the
+  table also has the status and `cf-cache-status`; exit 1 when a row is flagged.
+- Response sizes: `dto/size_test.go`, 50 lots with links on half, 20 contributors each and
+  every switch on (the largest form): detail 22.5 KB raw, **10 KB gzip** (budget 16 KB); with
+  the defaults 1.8 KB gzip; list of 20, participants 50 and popular lots 50 each ≤ 1.2 KB gzip.
+- `deploy/staging/Caddyfile`: the `@public_html` lines of §4.4 (`caddy validate` passes with the
+  pinned image).
+- `.github/workflows/staging.yml`: a last deploy step, after the smoke check, purges tag `html`
+  when both `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` secrets are set (secrets cannot be
+  read in `if:`, so the shell checks them) and otherwise prints that there is nothing to purge.
+  A failed purge fails the run (the new revision is already live; old HTML could stay at the
+  edge up to a day), so somebody notices.
+- Roadmap Stage 1 notes carry the production Caddyfile lines and the deploy purge.
+
 ### 11.3 Starting before M4 PR 11
 
 M4 PR 11 changes `internal/engine` (rollback preparation, preview, `state?atSeq`, `/verify`) and
