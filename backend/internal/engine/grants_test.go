@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"auc/backend/internal/auction"
+	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/moderators"
 	"auc/backend/internal/realtime"
 )
@@ -46,7 +49,17 @@ func (f *fakeGrants) Active(_ context.Context, streamerID string) (map[string]mo
 	return out, nil
 }
 
+// set grants userID p on streamerID's auctions, keeping the name setNamed gave them.
 func (f *fakeGrants) set(streamerID, userID string, p auction.Permission) {
+	f.mu.Lock()
+	name := f.by[streamerID][userID].Name
+	f.mu.Unlock()
+	f.setNamed(streamerID, userID, name, p)
+}
+
+// setNamed is set with the user's name, as moderators.Store.Active returns it; with userID ==
+// streamerID it is the streamer's own row.
+func (f *fakeGrants) setNamed(streamerID, userID, name string, p auction.Permission) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.by == nil {
@@ -55,7 +68,7 @@ func (f *fakeGrants) set(streamerID, userID string, p auction.Permission) {
 	if f.by[streamerID] == nil {
 		f.by[streamerID] = map[string]moderators.Grant{}
 	}
-	f.by[streamerID][userID] = moderators.Grant{UserID: userID, Permissions: p, Version: 1}
+	f.by[streamerID][userID] = moderators.Grant{UserID: userID, Name: name, Permissions: p, Version: 1}
 }
 
 func (f *fakeGrants) remove(streamerID, userID string) {
@@ -736,7 +749,8 @@ func TestRevokedUserBucketsAreDropped(t *testing.T) {
 	}
 }
 
-// subscribeBoth subscribes a Cohost moderator and the streamer to a fresh auction.
+// subscribeBoth subscribes a Cohost moderator (named "Cohost") and the streamer (named
+// "Streamer") to a fresh auction.
 func subscribeBoth(t *testing.T, mods ...func(*Options)) (h *harness, e *Engine, fg *fakeGrants, id, mod string, modSink, streamerSink *sink) {
 	t.Helper()
 	h = newHarness(t)
@@ -749,7 +763,9 @@ func subscribeBoth(t *testing.T, mods ...func(*Options)) (h *harness, e *Engine,
 	})
 	id = h.create(e, "Subs", "games")
 	mod = h.newStreamer("")
-	fg.set(h.user, mod, auction.Presets[auction.PresetCohost])
+	// The streamer's own row, as moderators.Store.Active returns it, names the streamer.
+	fg.setNamed(h.user, h.user, "Streamer", auction.AllPermissions)
+	fg.setNamed(h.user, mod, "Cohost", auction.Presets[auction.PresetCohost])
 	ctx := context.Background()
 	modSink, streamerSink = newSink(), newSink()
 	for who, s := range map[string]*sink{mod: modSink, h.user: streamerSink} {
@@ -1011,5 +1027,194 @@ func TestModeratorsCannotReadEndedAuctions(t *testing.T) {
 	}
 	if f := s.waitFor(t, "final snapshot", func(f []realtime.ServerMessage) bool { return len(f) > 0 }); f[0].Type != realtime.MsgSnapshot {
 		t.Fatalf("streamer frames = %+v, want the final snapshot", f)
+	}
+}
+
+// --- viewer and team (m4-design §6.2, §7.3) ---------------------------------------------
+
+func streamerViewer() dto.Viewer {
+	return dto.Viewer{Role: dto.RoleStreamer, Permissions: auction.AllPermissions.Names()}
+}
+
+func cohostViewer() dto.Viewer {
+	return dto.Viewer{Role: dto.RoleModerator, Permissions: auction.Presets[auction.PresetCohost].Names()}
+}
+
+// bothTeam is subscribeBoth's team: the streamer first, then the moderator.
+func bothTeam(h *harness, mod string) []dto.TeamMember {
+	return []dto.TeamMember{
+		{UserID: h.user, Name: "Streamer", Role: dto.RoleStreamer},
+		{UserID: mod, Name: "Cohost", Role: dto.RoleModerator},
+	}
+}
+
+func assertViewerTeam(t *testing.T, what string, st *dto.AuctionState, viewer dto.Viewer, team []dto.TeamMember) {
+	t.Helper()
+	if st == nil {
+		t.Fatalf("%s: no state", what)
+	}
+	if !reflect.DeepEqual(st.Viewer, viewer) {
+		t.Errorf("%s: viewer = %+v, want %+v", what, st.Viewer, viewer)
+	}
+	if !reflect.DeepEqual(st.Team, team) {
+		t.Errorf("%s: team = %+v, want %+v", what, st.Team, team)
+	}
+}
+
+func teamFrames(frames []realtime.ServerMessage) []realtime.ServerMessage {
+	var out []realtime.ServerMessage
+	for _, f := range frames {
+		if f.Type == realtime.MsgTeam {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func TestSnapshotCarriesViewerAndTeam(t *testing.T) {
+	h, e, _, id, mod, modSink, streamerSink := subscribeBoth(t)
+	team := bothTeam(h, mod)
+	assertViewerTeam(t, "moderator snapshot", modSink.all()[0].State, cohostViewer(), team)
+	assertViewerTeam(t, "streamer snapshot", streamerSink.all()[0].State, streamerViewer(), team)
+
+	ctx := context.Background()
+	for who, viewer := range map[string]dto.Viewer{mod: cohostViewer(), h.user: streamerViewer()} {
+		st, err := e.State(ctx, who, id)
+		if err != nil {
+			t.Fatalf("state as %s: %v", viewer.Role, err)
+		}
+		assertViewerTeam(t, viewer.Role+" State", &st, viewer, team)
+	}
+}
+
+// Without Options.Grants the team is the streamer alone, without a name.
+func TestViewerAndTeamWithoutGrants(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine("inst-1")
+	id := h.create(e, "Solo", "games")
+	team := []dto.TeamMember{{UserID: h.user, Role: dto.RoleStreamer}}
+	st := h.state(e, id)
+	assertViewerTeam(t, "State", &st, streamerViewer(), team)
+	s := newSink()
+	cancel, err := e.Subscribe(context.Background(), realtime.Principal{UserID: h.user}, id, 0, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cancel)
+	f := s.waitFor(t, "snapshot", func(f []realtime.ServerMessage) bool { return len(f) > 0 })
+	assertViewerTeam(t, "snapshot", f[0].State, streamerViewer(), team)
+}
+
+// An ended auction's state and final snapshot (the streamer's only, PD-16) carry them too.
+func TestEndedStateCarriesViewerAndTeam(t *testing.T) {
+	h, e, _, id, mod, _, _ := subscribeBoth(t)
+	h.submit(e, id, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{}))
+	team := bothTeam(h, mod)
+	st := h.state(e, id)
+	if st.Auction.Status != string(auction.StatusEnded) {
+		t.Fatalf("status = %s, want ended", st.Auction.Status)
+	}
+	assertViewerTeam(t, "ended State", &st, streamerViewer(), team)
+	s := newSink()
+	if _, err := e.Subscribe(context.Background(), realtime.Principal{UserID: h.user}, id, 0, s); err != nil {
+		t.Fatal(err)
+	}
+	f := s.waitFor(t, "final snapshot", func(f []realtime.ServerMessage) bool { return len(f) > 0 })
+	assertViewerTeam(t, "final snapshot", f[0].State, streamerViewer(), team)
+}
+
+func TestTeamMessageOnGrantChange(t *testing.T) {
+	h, e, fg, id, mod, modSink, streamerSink := subscribeBoth(t)
+	helper := h.newStreamer("")
+	// "Alpha" sorts before "Cohost": moderators are ordered by name, after the streamer.
+	fg.setNamed(h.user, helper, "Alpha", auction.Presets[auction.PresetHelper])
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	want := []dto.TeamMember{
+		{UserID: h.user, Name: "Streamer", Role: dto.RoleStreamer},
+		{UserID: helper, Name: "Alpha", Role: dto.RoleModerator},
+		{UserID: mod, Name: "Cohost", Role: dto.RoleModerator},
+	}
+	check := func(when string) {
+		t.Helper()
+		for name, s := range map[string]*sink{"moderator": modSink, "streamer": streamerSink} {
+			got := teamFrames(s.all())
+			if len(got) != 1 {
+				t.Fatalf("%s: %s got %d team frames, want 1: %+v", when, name, len(got), s.all())
+			}
+			if got[0].AuctionID != id || !reflect.DeepEqual(got[0].Team, want) {
+				t.Fatalf("%s: %s team frame = %+v, want auction %s team %+v", when, name, got[0], id, want)
+			}
+		}
+	}
+	check("after the grant")
+
+	// A reload that finds the same team publishes nothing.
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	check("after an unchanged reload")
+
+	// Nor does a permission change of a member: the team is who, not what they may do.
+	fg.set(h.user, helper, auction.Presets[auction.PresetModerator])
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	check("after a permission change")
+}
+
+// A revoked reader is dropped first; the team message goes to those who remain.
+func TestTeamMessageSkipsDroppedReaders(t *testing.T) {
+	h, e, fg, id, mod, modSink, streamerSink := subscribeBoth(t)
+	fg.remove(h.user, mod)
+	e.GrantsChanged(h.user)
+	grantsApplied(t, e, id, h.user)
+	if got := teamFrames(modSink.all()); len(got) != 0 {
+		t.Fatalf("the dropped moderator got team frames %+v", got)
+	}
+	got := teamFrames(streamerSink.all())
+	want := []dto.TeamMember{{UserID: h.user, Name: "Streamer", Role: dto.RoleStreamer}}
+	if len(got) != 1 || !reflect.DeepEqual(got[0].Team, want) {
+		t.Fatalf("streamer team frames = %+v, want one with %+v", got, want)
+	}
+}
+
+func TestResyncIsPerSubscriber(t *testing.T) {
+	h, e, _, id, mod, modSink, streamerSink := subscribeBoth(t)
+	a, _, _, err := e.get(context.Background(), id, h.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.query(context.Background(), func(a *actor) { a.resyncSubscribers() }); err != nil {
+		t.Fatal(err)
+	}
+	team := bothTeam(h, mod)
+	for name, c := range map[string]struct {
+		s      *sink
+		viewer dto.Viewer
+	}{"moderator": {modSink, cohostViewer()}, "streamer": {streamerSink, streamerViewer()}} {
+		f := c.s.all()
+		if len(f) != 2 || f[1].Type != realtime.MsgSnapshot {
+			t.Fatalf("%s frames = %+v, want two snapshots", name, f)
+		}
+		assertViewerTeam(t, name+" resync", f[1].State, c.viewer, team)
+	}
+}
+
+// The reset op is shared by every subscriber in one events frame: no viewer, no team (the
+// client keeps the ones it has).
+func TestResetOpCarriesNoViewer(t *testing.T) {
+	h, e, _, id, _, _, streamerSink := subscribeBoth(t)
+	lots := make([]auction.SavedLot, maxOps+20)
+	for i := range lots {
+		lots[i] = auction.SavedLot{Name: fmt.Sprintf("Lot %d", i)}
+	}
+	h.submit(e, id, cmdReq(auction.CmdLotsReplace, auction.ReplaceLots{Mode: auction.ReplaceModeAppend, Reason: auction.ReplaceReasonImport, Lots: lots}))
+	frames := streamerSink.waitFor(t, "events", func(f []realtime.ServerMessage) bool { return len(f) >= 2 })
+	ev := frames[1]
+	if ev.Type != realtime.MsgEvents || len(ev.Events) != 1 || len(ev.Events[0].Ops) != 1 || ev.Events[0].Ops[0].Op != dto.OpReset {
+		t.Fatalf("frame = %+v, want one event with one reset op", ev)
+	}
+	st := ev.Events[0].Ops[0].State
+	if st == nil || !reflect.DeepEqual(st.Viewer, dto.Viewer{}) || st.Team != nil {
+		t.Fatalf("reset state %+v, want no viewer and no team", st)
 	}
 }

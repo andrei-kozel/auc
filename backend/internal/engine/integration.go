@@ -227,7 +227,7 @@ func (e *Engine) RedemptionGroups(ctx context.Context, userID, auctionID string)
 		groups map[string]auction.SettleFlags
 		winner *auction.Winner
 	)
-	err := e.withState(ctx, userID, auctionID, isStreamer, func(s *auction.Auction, _ *view) {
+	err := e.withState(ctx, userID, auctionID, isStreamer, func(s *auction.Auction, _ *view, _ reader) {
 		groups = auction.SettleGroups(*s)
 		if s.Winner != nil {
 			w := *s.Winner

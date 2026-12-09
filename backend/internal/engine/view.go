@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"cmp"
 	"reflect"
 	"slices"
 	"sync"
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
+	"auc/backend/internal/moderators"
 )
 
 // view turns domain state into privileged DTOs, joining nicknames and messages. In M1 the
@@ -47,6 +49,36 @@ func (v *view) state(s *auction.Auction) dto.AuctionState {
 }
 
 func (v *view) bid(b auction.Bid) dto.Bid { return dto.NewBid(b, v.privileged()) }
+
+// viewerOf is the AuctionState's viewer for who: their role and permissions as wire names,
+// every permission for the streamer. Zero for anyone else (m4-design §6.2).
+func viewerOf(who auction.Actor) dto.Viewer {
+	switch who.Kind {
+	case auction.ActorStreamer:
+		return dto.Viewer{Role: dto.RoleStreamer, Permissions: auction.AllPermissions.Names()}
+	case auction.ActorModerator:
+		return dto.Viewer{Role: dto.RoleModerator, Permissions: who.Permissions.Names()}
+	}
+	return dto.Viewer{}
+}
+
+// teamOf is the team of streamerID's auctions given their active grants (moderators.Store.
+// Active, which holds the streamer's own row with their name): the streamer first, then the
+// moderators by name, then user id. With no grants (Options.Grants nil) the streamer alone,
+// without a name.
+func teamOf(streamerID string, grants map[string]moderators.Grant) []dto.TeamMember {
+	out := make([]dto.TeamMember, 0, len(grants)+1)
+	out = append(out, dto.TeamMember{UserID: streamerID, Name: grants[streamerID].Name, Role: dto.RoleStreamer})
+	for id, g := range grants {
+		if id != streamerID {
+			out = append(out, dto.TeamMember{UserID: id, Name: g.Name, Role: dto.RoleModerator})
+		}
+	}
+	slices.SortFunc(out[1:], func(a, b dto.TeamMember) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.UserID, b.UserID))
+	})
+	return out
+}
 
 // spinDTO is the auction wheel's latest spin as clients see it, or nil. eff is
 // auction.Effective(s.Lots).

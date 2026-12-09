@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -134,6 +135,9 @@ type actor struct {
 	grantsGen      int64
 	grantsDirty    atomic.Bool
 	grantsLoadedAt time.Time
+	// lastTeam is the team the subscribers know: set at activation, and published as a `team`
+	// message by a reload that changes it (m4-design §7.3).
+	lastTeam []dto.TeamMember
 }
 
 // grantsLoadTimeout bounds a reload of the grants in the actor goroutine.
@@ -209,7 +213,15 @@ func (a *actor) onGrantsReloaded() {
 		}
 		delete(a.subs, sub)
 	}
+	// Those who remain hear of a change of the team: who is on it, not what they may do.
+	if team := a.team(); !slices.Equal(team, a.lastTeam) {
+		a.lastTeam = team
+		a.publish(teamFrame(a.id, team))
+	}
 }
+
+// team is the team of the actor's streamer by its grants (teamOf).
+func (a *actor) team() []dto.TeamMember { return teamOf(a.streamerID, a.grants) }
 
 // mayRead reports whether userID may read this auction by the actor's grants. An empty user
 // never may (internal callers do not subscribe).
@@ -296,6 +308,7 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		a.releaseLease()
 		return nil, err
 	}
+	a.lastTeam = a.team() // nobody subscribed yet: nothing to publish
 	sett, err := e.settings.Get(ctx, row.StreamerID)
 	if err != nil {
 		a.releaseLease()
@@ -1009,9 +1022,38 @@ func (a *actor) publish(frame []byte) {
 	}
 }
 
+// resyncSubscribers sends every subscriber a snapshot with their own viewer; subscribers
+// who may do the same share one encoded frame.
 func (a *actor) resyncSubscribers() {
 	st := a.view.state(&a.state)
-	a.publish(snapshotFrame(a.id, &st))
+	st.Team = a.lastTeam
+	type viewerKey struct {
+		kind  auction.ActorKind
+		perms auction.Permission
+	}
+	frames := map[viewerKey][]byte{}
+	for sub := range a.subs {
+		if sub.cancelled.Load() {
+			delete(a.subs, sub)
+			continue
+		}
+		who, _ := a.actorFor(sub.userID) // every subscriber is admitted (subscribe, onGrantsReloaded)
+		k := viewerKey{who.Kind, who.Permissions}
+		f, ok := frames[k]
+		if !ok {
+			st.Viewer = viewerOf(who)
+			f = snapshotFrame(a.id, &st)
+			frames[k] = f
+		}
+		sub.s.Enqueue(f)
+	}
+}
+
+// stateFor is the state as who sees it: with their viewer and the team.
+func (a *actor) stateFor(who auction.Actor) dto.AuctionState {
+	st := a.view.state(&a.state)
+	st.Viewer, st.Team = viewerOf(who), a.lastTeam
+	return st
 }
 
 // subscribe sends the first frame (§6.2) and adds the subscriber; runs between batches.
@@ -1027,7 +1069,8 @@ func (a *actor) subscribe(sub *subscription, afterSeq int64) error {
 	if a.grantsStale() && !a.reloadGrants() {
 		return errGrantsStale
 	}
-	if !a.mayRead(sub.userID) {
+	who, ok := a.actorFor(sub.userID)
+	if !ok || !canRead(who) {
 		if !sub.cancelled.Swap(true) {
 			sub.s.Enqueue(errorFrame(a.id, realtime.ErrCodeForbidden, "not allowed"))
 			a.e.m.forbidden.WithLabelValues(forbiddenRead).Inc()
@@ -1041,7 +1084,7 @@ func (a *actor) subscribe(sub *subscription, afterSeq int64) error {
 			return nil
 		}
 	}
-	st := a.view.state(&a.state)
+	st := a.stateFor(who)
 	sub.s.Enqueue(snapshotFrame(a.id, &st))
 	a.subs[sub] = struct{}{}
 	return nil
