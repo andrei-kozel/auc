@@ -1441,6 +1441,26 @@ const en = {
     undone: 'Undid {n} event | Undid {n} events',
     more: 'and {n} more change | and {n} more changes',
     unknown: '{type}',
+    undo: {
+      action: 'Undo',
+      actionLabel: 'Undo action #{seq}',
+      done: 'Undone.',
+      dependentsTitle: 'Undo later changes too?',
+      dependentsIntro:
+        'A later change depends on this action. Undoing it also undoes that change: | Later changes depend on this action. Undoing it also undoes them:',
+      dependentsAgain: 'Someone changed the auction meanwhile. Now these changes depend on it:',
+      suggestRollback: 'The auction keeps changing. Rolling back to before #{seq} may be simpler.',
+      confirm: 'Undo {n} change | Undo {n} changes',
+      cancel: 'Cancel',
+      close: 'Close',
+      loading: 'Loading the changes',
+      missing: 'Change #{seq}',
+      tooManyTitle: 'Too many changes to undo',
+      tooMany:
+        'Undoing this would take back more than {max} changes. Roll back to before #{seq} instead.',
+      rolledBackTitle: 'Already rolled back',
+      rolledBack: 'A rollback (#{seq}) already reverted this change. Undo the rollback instead.',
+    },
   },
   count: {
     items: '{n} entry | {n} entries',
