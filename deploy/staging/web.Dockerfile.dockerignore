@@ -1,0 +1,9 @@
+# Build context is the repo root; only the frontend sources and the Caddyfile are needed.
+*
+!frontend/
+!deploy/staging/Caddyfile
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/test-results/
+frontend/playwright-report/
