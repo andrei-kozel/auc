@@ -290,6 +290,80 @@ describe('ModeratorsSection', () => {
     })
   })
 
+  describe('editing and removing', () => {
+    const rowButton = (index: number, test: string) =>
+      wrapper.findAll('[data-test="moderator-row"]')[index]!.get(`[data-test="${test}"]`)
+
+    it('opens the editor from a row, saves, and shows the returned row', async () => {
+      await open()
+      const updated = { ...list.items[0]!, preset: 'custom', permissions: ['refunds'], version: 2 }
+      api.updateModerator.mockResolvedValue(updated)
+      await rowButton(0, 'moderator-edit').trigger('click')
+      await flushPromises()
+      expect(q('[data-test="permission-editor"]')).not.toBeNull()
+      q<HTMLButtonElement>('[data-test="editor-save"]')!.click()
+      await flushPromises()
+      expect(api.updateModerator).toHaveBeenCalledTimes(1)
+      expect(q('[data-test="permission-editor"]')).toBeNull()
+      expect(wrapper.findAll('[data-test="moderator-row"]')[0]!.text()).toContain('Custom')
+    })
+
+    it('pending rows, even over the plan limit, can be edited and removed', async () => {
+      await open()
+      const row = wrapper.findAll('[data-test="moderator-row"]')[2]!
+      expect(row.find('[data-test="moderator-edit"]').exists()).toBe(true)
+      expect(row.find('[data-test="moderator-remove"]').exists()).toBe(true)
+    })
+
+    it('after a conflict the editor closes and the list is reloaded', async () => {
+      await open()
+      api.updateModerator.mockRejectedValue(new ApiError(409, 'conflict', 'stale'))
+      await rowButton(0, 'moderator-edit').trigger('click')
+      await flushPromises()
+      q<HTMLButtonElement>('[data-test="editor-save"]')!.click()
+      await flushPromises()
+      expect(api.listModerators).toHaveBeenCalledTimes(2)
+      expect(q('[data-test="permission-editor"]')).toBeNull()
+    })
+
+    it('asks before removing, and Cancel removes nothing', async () => {
+      await open()
+      await rowButton(1, 'moderator-remove').trigger('click')
+      await flushPromises()
+      expect(body()).toContain('Remove this moderator?')
+      q<HTMLButtonElement>('[data-test="remove-cancel"]')!.click()
+      await flushPromises()
+      expect(api.removeModerator).not.toHaveBeenCalled()
+      expect(wrapper.findAll('[data-test="moderator-row"]')).toHaveLength(3)
+    })
+
+    it('removes the row on confirm', async () => {
+      await open()
+      api.removeModerator.mockResolvedValue()
+      await rowButton(1, 'moderator-remove').trigger('click')
+      await flushPromises()
+      q<HTMLButtonElement>('[data-test="remove-confirm"]')!.click()
+      await flushPromises()
+      expect(api.removeModerator).toHaveBeenCalledWith('g2')
+      expect(q('[data-test="remove-dialog"]')).toBeNull()
+      const rows = wrapper.findAll('[data-test="moderator-row"]')
+      expect(rows).toHaveLength(2)
+      expect(rows.map((r) => r.text()).join()).not.toContain('bob_tw')
+    })
+
+    it('keeps the dialog open and says so when removing fails', async () => {
+      await open()
+      api.removeModerator.mockRejectedValue(new ApiError(503, 'unavailable', 'x'))
+      await rowButton(0, 'moderator-remove').trigger('click')
+      await flushPromises()
+      q<HTMLButtonElement>('[data-test="remove-confirm"]')!.click()
+      await flushPromises()
+      expect(q('[data-test="remove-dialog"]')).not.toBeNull()
+      expect(useToast().toasts[0]?.tone).toBe('danger')
+      expect(wrapper.findAll('[data-test="moderator-row"]')).toHaveLength(3)
+    })
+  })
+
   it('explains the open-invite limit', async () => {
     await open()
     api.createInvite.mockRejectedValue(

@@ -48,5 +48,22 @@ export const useModeratorsStore = defineStore('moderators', () => {
     )
   }
 
-  return { status, items, invites, limit, openInvites, load, create, revoke }
+  /** Replaces the row with the server's answer; a failure leaves the list as it was. */
+  async function update(
+    id: string,
+    version: number,
+    preset: string,
+    permissions: string[],
+  ): Promise<Moderator> {
+    const updated = await moderatorsApi.updateModerator(id, { version, preset, permissions })
+    items.value = items.value.map((item) => (item.id === id ? updated : item))
+    return updated
+  }
+
+  async function remove(id: string): Promise<void> {
+    await moderatorsApi.removeModerator(id)
+    items.value = items.value.filter((item) => item.id !== id)
+  }
+
+  return { status, items, invites, limit, openInvites, load, create, revoke, update, remove }
 })
