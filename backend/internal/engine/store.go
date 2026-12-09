@@ -144,25 +144,53 @@ func (s *store) events(ctx context.Context, id string, afterSeq, upTo int64) ([]
 	return out, err
 }
 
-// eventPageSize bounds the memory of eachEvent while closing each row cursor before the
-// callback runs, so callbacks that query the database (such as Verify's verifyRollback)
-// never hold two pool connections at once.
-const eventPageSize = 500
-
 // eachEvent streams the events with afterSeq < seq ≤ upTo (upTo 0 = no upper bound) in
-// order, in bounded pages so memory stays small and no cursor is held during fn.
+// order, without holding them all in memory. Callers whose fn queries the database must use
+// eachEventPaged so the row cursor does not hold a second pool connection.
 func (s *store) eachEvent(ctx context.Context, id string, afterSeq, upTo int64, fn func(storedEvent) error) error {
 	if upTo <= 0 {
 		upTo = 1<<63 - 1
 	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT data, COALESCE(client_cmd_id, ''), COALESCE(client_user_id::text, '') FROM auction_events
+		 WHERE auction_id = $1 AND seq > $2 AND seq <= $3 ORDER BY seq`, id, afterSeq, upTo)
+	if err != nil {
+		return fmt.Errorf("engine: load events: %w", err)
+	}
+	var (
+		raw           []byte
+		cmdID, userID string
+	)
+	_, err = pgx.ForEachRow(rows, []any{&raw, &cmdID, &userID}, func() error {
+		var e auction.Event
+		if err := json.Unmarshal(raw, &e); err != nil {
+			return fmt.Errorf("decode event: %w", err)
+		}
+		return fn(storedEvent{Event: e, ClientCmdID: cmdID, UserID: userID, size: len(raw)})
+	})
+	if err != nil {
+		return fmt.Errorf("engine: load events: %w", err)
+	}
+	return nil
+}
+
+const verifyEventPageSize = 1000
+
+// eachEventPaged reads events in bounded pages and closes each row cursor before calling fn,
+// so callbacks that query the database (such as Verify's verifyRollback) never hold two pool
+// connections at once.
+func (s *store) eachEventPaged(ctx context.Context, id string, afterSeq, upTo int64, fn func(storedEvent) error) error {
+	if upTo <= 0 {
+		upTo = 1<<63 - 1
+	}
 	cursor := afterSeq
-	page := make([]storedEvent, 0, eventPageSize)
+	page := make([]storedEvent, 0, verifyEventPageSize)
 	for cursor < upTo {
 		page = page[:0]
 		rows, err := s.pool.Query(ctx, `
 			SELECT data, COALESCE(client_cmd_id, ''), COALESCE(client_user_id::text, '') FROM auction_events
 			 WHERE auction_id = $1 AND seq > $2 AND seq <= $3 ORDER BY seq LIMIT $4`,
-			id, cursor, upTo, eventPageSize)
+			id, cursor, upTo, verifyEventPageSize)
 		if err != nil {
 			return fmt.Errorf("engine: load events: %w", err)
 		}
@@ -190,7 +218,7 @@ func (s *store) eachEvent(ctx context.Context, id string, afterSeq, upTo int64, 
 			}
 			cursor = se.Event.Seq
 		}
-		if len(page) < eventPageSize {
+		if len(page) < verifyEventPageSize {
 			return nil
 		}
 	}

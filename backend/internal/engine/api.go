@@ -528,7 +528,7 @@ func (e *Engine) Verify(ctx context.Context, userID, auctionID string) (dto.Veri
 		return dto.VerifyResult{}, err
 	}
 	errStop := errors.New("stop")
-	err = e.st.eachEvent(ctx, auctionID, 0, s.Seq, func(se storedEvent) error {
+	err = e.st.eachEventPaged(ctx, auctionID, 0, s.Seq, func(se storedEvent) error {
 		var before auction.Auction
 		check := se.Event.Type == auction.EventRolledBack && undone[se.Event.Seq] == 0
 		if check {
