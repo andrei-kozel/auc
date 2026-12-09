@@ -980,8 +980,10 @@ func (a *actor) reload() bool {
 	err := a.load(ctx)
 	if errors.Is(err, errEnded) {
 		a.e.logger.Warn("engine: the auction ended in a commit reported as failed", "auction", a.id)
-		a.resyncSubscribers()
+		// Announce before the final snapshot, as an ordinary end does: whoever sees the ended
+		// state can rely on the end having been announced.
 		a.e.auctionChanged(a.streamerID, a.id, auction.StatusEnded)
+		a.resyncSubscribers()
 		a.signalOpen(false) // closed: the reward binding must not stay open after the end
 		a.stop = stopEnded
 		return false
