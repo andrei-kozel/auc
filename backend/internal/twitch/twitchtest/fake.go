@@ -143,6 +143,7 @@ type Fake struct {
 
 	mu          sync.Mutex
 	users       map[string]*User
+	moderators  map[string][]User // broadcaster id → moderators, in Twitch order
 	userOrder   []string
 	loginUser   string
 	channelUser string   // authorised on connect; "" = loginUser
@@ -205,7 +206,7 @@ func NewFake(base string, opts Options) (*Fake, error) {
 	f := &Fake{
 		ClientID: p.ClientID, ClientSecret: p.ClientSecret, base: base, oidc: p,
 		hc:    &http.Client{Timeout: 10 * time.Second},
-		users: map[string]*User{}, codes: map[string]grant{}, tokens: map[string]*tokenInfo{},
+		users: map[string]*User{}, moderators: map[string][]User{}, codes: map[string]grant{}, tokens: map[string]*tokenInfo{},
 		refresh: map[string]*tokenInfo{}, rewards: map[string]*Reward{}, redemptions: map[string]*Redemption{},
 		subs: map[string]*Subscription{}, lastMsg: map[string]sentMessage{}, fail: map[string]*failure{},
 		autoVerify: opts.AutoVerify, tokenTTL: opts.TokenTTL,
@@ -254,6 +255,13 @@ func (f *Fake) addUser(u User) {
 
 // AddUser adds or replaces a Twitch account.
 func (f *Fake) AddUser(u User) { f.addUser(u) }
+
+// SetModerators sets a channel's moderators, in the order Get Moderators lists them.
+func (f *Fake) SetModerators(broadcasterID string, mods []User) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.moderators[broadcasterID] = slices.Clone(mods)
+}
 
 // SetLoginUser sets the account that logs in (OIDC sub = id) and, unless SetChannelUser
 // says otherwise, authorises the connect flow.

@@ -27,6 +27,9 @@ const (
 const (
 	ScopeReadRedemptions   = "channel:read:redemptions"
 	ScopeManageRedemptions = "channel:manage:redemptions"
+	// ScopeModerationRead lets Get Moderators list the channel's moderators (asked by the
+	// moderator import, not by the connect flow).
+	ScopeModerationRead = "moderation:read"
 )
 
 // ConnectScopes are both scopes, in the order they are requested.

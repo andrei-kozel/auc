@@ -11,7 +11,15 @@
 //
 //	go run ./cmd/devtwitch -addr 127.0.0.1:5556
 //
-// then start the backend with the variables it prints (`make dev-login` / `make dev-twitch`).
+// Moderators of a channel (for trying the moderator import) are seeded with -moderators
+// "<channel id>=<login>,<login>;<channel id>=<login>", e.g.
+//
+//	go run ./cmd/devtwitch -moderators "12345=alice,bob;67890=carol"
+//
+// each moderator gets the id "mod-<login>" and the display name <login>; the connected channel
+// needs the moderation:read scope (-scopes) for Get Moderators to answer.
+//
+// Then start the backend with the variables it prints (`make dev-login` / `make dev-twitch`).
 package main
 
 import (
@@ -34,6 +42,27 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// parseModerators reads "<channel id>=<login>,<login>;<channel id>=<login>".
+func parseModerators(s string) (map[string][]twitchtest.User, error) {
+	out := map[string][]twitchtest.User{}
+	for _, part := range strings.Split(s, ";") {
+		if strings.TrimSpace(part) == "" {
+			continue
+		}
+		channel, logins, ok := strings.Cut(part, "=")
+		channel = strings.TrimSpace(channel)
+		if !ok || channel == "" {
+			return nil, fmt.Errorf("%q: want <channel id>=<login>,<login>", part)
+		}
+		for _, l := range strings.Split(logins, ",") {
+			if l = strings.TrimSpace(l); l != "" {
+				out[channel] = append(out[channel], twitchtest.User{ID: "mod-" + strings.ToLower(l), Login: strings.ToLower(l), DisplayName: l})
+			}
+		}
+	}
+	return out, nil
+}
+
 // devEventSubSecret matches the backend's development default of TWITCH_EVENTSUB_SECRET.
 const devEventSubSecret = "auc-dev-eventsub-secret"
 
@@ -44,6 +73,7 @@ func main() {
 	channel := flag.String("channel", "", "Twitch user id authorised on connect (default: the login account; "+twitchtest.OtherUserID+" is a second channel)")
 	affiliate := flag.Bool("affiliate", true, "whether the connected channel is Affiliate/Partner")
 	scopes := flag.String("scopes", "", "comma-separated scopes to grant on connect (default: what is asked)")
+	moderators := flag.String("moderators", "", `moderators per channel: "<channel id>=<login>,<login>;<channel id>=<login>" (ids are "mod-<login>")`)
 	backend := flag.String("backend", "http://localhost:8080", "backend base URL, for the printed EventSub callback")
 	allowRemote := flag.Bool("allow-remote", false, "listen on a non-loopback address (the fake has no authentication)")
 	flag.Parse()
@@ -70,6 +100,14 @@ func main() {
 	f.SetAffiliate(ch, *affiliate)
 	if *scopes != "" {
 		f.SetGrantScopes(strings.Split(*scopes, ","))
+	}
+
+	mods, err := parseModerators(*moderators)
+	if err != nil {
+		log.Fatalf("devtwitch: -moderators: %v", err)
+	}
+	for channel, list := range mods {
+		f.SetModerators(channel, list)
 	}
 
 	base := "http://" + *addr

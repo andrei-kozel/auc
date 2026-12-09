@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -116,6 +117,46 @@ func (u *User) broadcaster(ctx context.Context) (string, error) {
 	}
 	_, b, err := u.c.cfg.Users.AccessToken(ctx, u.a.connID)
 	return b, err
+}
+
+// Moderator is a channel moderator as Get Moderators returns it.
+type Moderator struct {
+	UserID string `json:"user_id"`
+	Login  string `json:"user_login"`
+	Name   string `json:"user_name"`
+}
+
+const moderatorsPageSize = 100
+
+// GetModerators lists the broadcaster's moderators in Twitch's order, at most max of them.
+// truncated is true when Twitch has more than max. Needs moderation:read (or
+// channel:manage:moderators); a token without it answers ErrNeedsReauth.
+func (u *User) GetModerators(ctx context.Context, max int) (mods []Moderator, truncated bool, err error) {
+	b, err := u.broadcaster(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	after := ""
+	for range max/moderatorsPageSize + 2 {
+		q := url.Values{"broadcaster_id": {b}, "first": {strconv.Itoa(moderatorsPageSize)}}
+		if after != "" {
+			q.Set("after", after)
+		}
+		var out dataResp[Moderator]
+		if _, err := u.c.helix(ctx, u.a, helixReq{endpoint: "moderators", method: http.MethodGet,
+			path: "/moderation/moderators", query: q}, &out); err != nil {
+			return nil, false, err
+		}
+		mods = append(mods, out.Data...)
+		if len(mods) > max {
+			return mods[:max], true, nil
+		}
+		if out.Pagination.Cursor == "" || len(out.Data) == 0 {
+			return mods, false, nil
+		}
+		after = out.Pagination.Cursor
+	}
+	return mods, false, nil
 }
 
 // GetCustomRewards lists the channel's custom rewards (all, or only those this client may
