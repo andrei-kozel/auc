@@ -17,6 +17,7 @@ import SavesDialog from './SavesDialog.vue'
 import ImportLotsDialog from './ImportLotsDialog.vue'
 
 /** Table tools (M1-10): saves, import, export and clear all with an undo toast. */
+const props = defineProps<{ hideExport?: boolean }>()
 const { t } = useI18n()
 const toast = useToast()
 const fmt = useFormat()
@@ -36,6 +37,10 @@ const canImport = computed(
       mayRemove('lots.replace', 'replace', { replaceMode: 'replace' })),
 )
 const canClear = computed(() => store.isLive && mayRemove('lots.clear', 'clear'))
+const canExport = computed(() => !props.hideExport)
+const anyTool = computed(
+  () => canSaves.value || canImport.value || canExport.value || canClear.value,
+)
 
 // The viewer lost the permission (an `access` message, M4-03) or the auction ended: close.
 watch(canImport, (on) => {
@@ -213,7 +218,7 @@ function waitThenOfferUndo(auctionId: string, seqs: number[], seconds: number) {
 </script>
 
 <template>
-  <div class="tools" role="group" :aria-label="t('tableTools.label')">
+  <div v-if="anyTool" class="tools" role="group" :aria-label="t('tableTools.label')">
     <!-- An ended board is read-only: no saves (load) or import; export stays. -->
     <AButton
       v-if="canSaves"
@@ -236,6 +241,7 @@ function waitThenOfferUndo(auctionId: string, seqs: number[], seconds: number) {
       {{ t('tableTools.import') }}
     </AButton>
     <AButton
+      v-if="canExport"
       variant="ghost"
       size="sm"
       icon-start="external-link"

@@ -8,7 +8,7 @@ import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { api, isApiError } from '@/shared/api/http'
 import { CodeConflict } from '@/shared/api/generated/dto'
 import { onSettingsChanged } from '@/shared/api/ws'
-import type { Settings } from '@/shared/api/contract'
+import type { DisplayView, Settings } from '@/shared/api/contract'
 
 export function defaultSettings(): Settings {
   return {
@@ -99,12 +99,21 @@ export const useSettingsStore = defineStore('settings', () => {
   const status = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const saving = ref(false)
   /**
+   * The display settings of the streamer whose board this user moderates right now (M4-08,
+   * PD-15: their Hide amounts and Show chances apply on moderators' screens too); null on the
+   * user's own pages. Set by the moderator view, never saved.
+   */
+  const moderatedDisplay = shallowRef<DisplayView | null>(null)
+  /**
    * Whether amounts and chances are hidden right now: the setting, and also while the settings are
    * not known (still loading, or failed to load), so a blind auction never shows its numbers by
-   * accident. Every screen reads this, never `display.hideAmounts` directly.
+   * accident. On a moderated board the streamer's setting decides (PD-15). Every screen reads
+   * this, never `display.hideAmounts` directly.
    */
-  const effectiveHideAmounts = computed(
-    () => status.value !== 'ready' || settings.value.display.hideAmounts,
+  const effectiveHideAmounts = computed(() =>
+    moderatedDisplay.value
+      ? moderatedDisplay.value.hideAmounts
+      : status.value !== 'ready' || settings.value.display.hideAmounts,
   )
   let pending: Promise<void> | null = null
   /** Saves run one after another, so each starts from the version the previous one produced. */
@@ -215,6 +224,12 @@ export const useSettingsStore = defineStore('settings', () => {
     pending = null
     settings.value = defaultSettings()
     status.value = 'idle'
+    moderatedDisplay.value = null
+  }
+
+  /** The moderator view shows `display` (a streamer's, PD-15) until called with null. */
+  function setModeratedDisplay(display: DisplayView | null): void {
+    moderatedDisplay.value = display
   }
 
   const stopListening = onSettingsChanged((version) => {
@@ -227,6 +242,8 @@ export const useSettingsStore = defineStore('settings', () => {
     status,
     saving,
     effectiveHideAmounts,
+    moderatedDisplay,
+    setModeratedDisplay,
     load,
     ensureLoaded,
     update,

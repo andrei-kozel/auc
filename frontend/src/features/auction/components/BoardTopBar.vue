@@ -27,9 +27,17 @@ import BoardTeam from './BoardTeam.vue'
 import TeamChangeAnnouncer from './TeamChangeAnnouncer.vue'
 
 /** Board header (design 1): name, type, status, connection and the auction-level actions. */
-const props = withDefaults(defineProps<{ customTypes?: CustomAuctionType[] }>(), {
-  customTypes: () => [],
-})
+const props = withDefaults(
+  defineProps<{
+    customTypes?: CustomAuctionType[]
+    /**
+     * Another streamer's auction, opened from the moderator view (M4-08): the user's own Twitch
+     * status and the wheel page (which spins the user's own auction) do not belong here.
+     */
+    moderated?: boolean
+  }>(),
+  { customTypes: () => [], moderated: false },
+)
 const emit = defineEmits<{ newAuction: []; endAuction: []; log: [] }>()
 
 const { t } = useI18n()
@@ -42,7 +50,7 @@ const caps = useCapabilities()
 // What this viewer may do (M4-03). A new auction is the streamer's whatever the grant (§3.3).
 const canRename = computed(() => store.isLive && caps.canCommand('auction.rename'))
 const canRetype = computed(() => store.isLive && caps.canCommand('auction.setType'))
-const canSpin = computed(() => caps.canCommand('wheel.spin'))
+const canSpin = computed(() => !props.moderated && caps.canCommand('wheel.spin'))
 const canEnd = computed(() => store.isLive && caps.canCommand('auction.end'))
 
 /** The wheel spins this auction's lots (M2-01); a normal link for new tabs, routed in place. */
@@ -246,7 +254,7 @@ async function applyType(close: () => void) {
     >
       {{ connection.text }}
     </AStatusPill>
-    <TwitchStatusPill />
+    <TwitchStatusPill v-if="!moderated" />
     <BoardTeam />
     <TeamChangeAnnouncer />
 

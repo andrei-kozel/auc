@@ -346,6 +346,7 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
               icon="x"
               variant="ghost"
               size="sm"
+              class="split__remove"
               :label="t('split.removeRow', { n: i + 1 })"
               @click="removeRow(r.key)"
             />
@@ -564,5 +565,18 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
 
 .split__why--ok {
   color: var(--color-success);
+}
+
+@media (max-width: 1023px) {
+  .split__rows {
+    gap: var(--space-3);
+  }
+
+  .split__remove {
+    width: var(--control-height-lg, 44px);
+    height: var(--control-height-lg, 44px);
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 </style>

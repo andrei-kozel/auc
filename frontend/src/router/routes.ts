@@ -5,7 +5,22 @@ export const routes: RouteRecordRaw[] = [
     path: '/',
     name: 'board',
     component: () => import('@/features/auction/views/AuctionBoardView.vue'),
-    meta: { requiresStreamer: true },
+    // A user without a handle who moderates someone lands on their list (M4-08).
+    meta: { requiresStreamer: true, moderatorHome: true },
+  },
+  {
+    // M4-08: the streamers this user moderates. No handle needed: moderators need not stream.
+    path: '/mod',
+    name: 'moderating',
+    component: () => import('@/features/moderation/ModeratingListView.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
+    path: '/mod/:handle',
+    name: 'moderator',
+    component: () => import('@/features/moderation/ModeratorView.vue'),
+    props: true,
+    meta: { requiresAuth: true },
   },
   {
     path: '/wheel',

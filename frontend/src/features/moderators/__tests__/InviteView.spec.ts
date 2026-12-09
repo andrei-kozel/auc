@@ -117,15 +117,19 @@ describe('InviteView', () => {
   it.each([
     [true, { id: 'u1', name: 'Mod', streamer: { handle: 'mod' } }],
     [false, me],
-  ])('success shows the continue link only with a handle (%s)', async (linked, user) => {
-    api.previewInvite.mockResolvedValue(preview)
-    api.acceptInvite.mockResolvedValue(moderating)
-    const { wrapper } = await open({ me: user as unknown as Me })
-    await wrapper.get('[data-test="invite-accept"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.text()).toContain('You are now a moderator of Streamy')
-    expect(wrapper.find('[data-test="invite-continue"]').exists()).toBe(linked)
-  })
+  ])(
+    'success links to the streamer’s moderator view, with or without a handle (%s)',
+    async (_withHandle, user) => {
+      api.previewInvite.mockResolvedValue(preview)
+      api.acceptInvite.mockResolvedValue(moderating)
+      const { wrapper } = await open({ me: user as unknown as Me })
+      await wrapper.get('[data-test="invite-accept"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('You are now a moderator of Streamy')
+      const link = wrapper.get('[data-test="invite-continue"]')
+      expect(link.attributes('href')).toBe(`/mod/${preview.streamerHandle}`)
+    },
+  )
 
   it('shows invalid and clears the token on 404 invite_invalid at preview', async () => {
     api.previewInvite.mockRejectedValue(err(404, 'invite_invalid'))
