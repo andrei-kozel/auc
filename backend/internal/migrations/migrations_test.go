@@ -613,3 +613,155 @@ func TestModeratorSchema(t *testing.T) {
 		t.Fatalf("re-apply 00011: %v", err)
 	}
 }
+
+// M5 (00013, m5-design §2.4): read models cascade with their auction, redactions and reports
+// have one shape each, privacy status tokens are SHA-256 hashes, overrides end after they
+// start, and admin_audit is append-only except for rows older than two years.
+func TestPublicAdminSchema(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	exec := func(q string, args ...any) error { _, err := pool.Exec(ctx, q, args...); return err }
+	must := func(q string, args ...any) {
+		t.Helper()
+		if err := exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	id := func() uuid.UUID { return uuid.Must(uuid.NewV7()) }
+	streamer, admin := id(), id()
+	must(`INSERT INTO users (id) VALUES ($1), ($2)`, streamer, admin)
+	must(`INSERT INTO streamers (user_id, handle) VALUES ($1, 'm5_schema')`, streamer)
+	auctionID, lotID, bidID, pid := id(), id(), id(), id()
+	must(`INSERT INTO auctions (id, streamer_id, name, type, created_at) VALUES ($1, $2, 'A', 'games', now())`, auctionID, streamer)
+	must(`INSERT INTO participants (id, streamer_id, source, source_user_key, nickname) VALUES ($1, $2, 'twitch', '42', 'viewer')`, pid, streamer)
+
+	// New columns and their defaults.
+	var kind string
+	var hidden bool
+	must(`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '1 day')`, make([]byte, 32), streamer)
+	if err := pool.QueryRow(ctx, `SELECT kind FROM sessions WHERE user_id = $1`, streamer).Scan(&kind); err != nil || kind != "app" {
+		t.Fatalf("sessions.kind default = %q (err %v), want app", kind, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT public_hidden FROM auctions WHERE id = $1`, auctionID).Scan(&hidden); err != nil || hidden {
+		t.Fatalf("auctions.public_hidden default = %v (err %v), want false", hidden, err)
+	}
+	historyLot := `INSERT INTO history_lots (auction_id, lot_id, streamer_id, ended_at, number, name, type, lot_key, total, effective, place, won, bid_count, bidder_count)
+		VALUES ($1, $2, $3, now(), 1, 'x', 'games', $4, 10, 10, $5, true, 1, 1)`
+	bad := map[string]error{
+		"unknown session kind":           exec(`INSERT INTO sessions (token_hash, user_id, expires_at, kind) VALUES ($1, $2, now(), 'root')`, append(make([]byte, 31), 1), streamer),
+		"501-character block reason":     exec(`UPDATE users SET blocked_at = now(), blocked_reason = $2 WHERE id = $1`, admin, strings.Repeat("x", 501)),
+		"public settings version 0":      exec(`INSERT INTO public_settings (streamer_id, version) VALUES ($1, 0)`, streamer),
+		"participant redaction, no id":   exec(`INSERT INTO public_redactions (id, streamer_id, kind) VALUES ($1, $2, 'participant')`, id(), streamer),
+		"lot redaction without a lot":    exec(`INSERT INTO public_redactions (id, streamer_id, kind, auction_id) VALUES ($1, $2, 'lot', $3)`, id(), streamer, auctionID),
+		"redaction, unknown participant": exec(`INSERT INTO public_redactions (id, streamer_id, kind, participant_id) VALUES ($1, $2, 'participant', $3)`, id(), streamer, id()),
+		"history lot place 0":            exec(historyLot, auctionID, lotID, streamer, "name:x", 0),
+		"history lot key of 301 bytes":   exec(historyLot, auctionID, lotID, streamer, strings.Repeat("k", 301), 1),
+		"history of another's auction":   exec(historyLot, auctionID, lotID, admin, "name:x", 1),
+		"empty purge tag":                exec(`INSERT INTO cdn_purges (tag) VALUES ('')`),
+		"unknown override plan":          exec(`INSERT INTO plan_overrides (id, user_id, kind, plan, reason) VALUES ($1, $2, 'grant', 'enterprise', 'r')`, id(), streamer),
+		"override without a reason":      exec(`INSERT INTO plan_overrides (id, user_id, kind, plan, reason) VALUES ($1, $2, 'grant', 'pro', '')`, id(), streamer),
+		"override ending before start":   exec(`INSERT INTO plan_overrides (id, user_id, kind, plan, reason, starts_at, expires_at) VALUES ($1, $2, 'trial', 'pro', 'r', now(), now() - interval '1 day')`, id(), streamer),
+		"personal-data report category":  exec(`INSERT INTO reports (id, streamer_id, target_kind, category) VALUES ($1, $2, 'lot', 'personal_data')`, id(), streamer),
+		"open report with resolved_at":   exec(`INSERT INTO reports (id, streamer_id, target_kind, category, resolved_at) VALUES ($1, $2, 'lot', 'other', now())`, id(), streamer),
+		"closed report without time":     exec(`INSERT INTO reports (id, streamer_id, target_kind, category, status) VALUES ($1, $2, 'lot', 'other', 'dismissed')`, id(), streamer),
+		"report locale de":               exec(`INSERT INTO reports (id, streamer_id, target_kind, category, locale) VALUES ($1, $2, 'page', 'other', 'de')`, id(), streamer),
+		"31-byte privacy token hash":     exec(`INSERT INTO privacy_requests (id, kind, status_token_hash) VALUES ($1, 'erasure', $2)`, id(), make([]byte, 31)),
+		"unknown privacy request kind":   exec(`INSERT INTO privacy_requests (id, kind, status_token_hash) VALUES ($1, 'rectify', $2)`, id(), make([]byte, 32)),
+	}
+	for name, err := range bad {
+		if err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+
+	// Valid rows, and the public_settings defaults (ADR-0013 §6, PD5-2).
+	must(`INSERT INTO public_settings (streamer_id, version) VALUES ($1, 1)`, streamer)
+	var private, nicknames, liveTotals, historyTotals, profanity bool
+	if err := pool.QueryRow(ctx, `SELECT private, show_nicknames, show_live_totals, show_history_totals, profanity_filter FROM public_settings WHERE streamer_id = $1`, streamer).
+		Scan(&private, &nicknames, &liveTotals, &historyTotals, &profanity); err != nil || private || nicknames || !liveTotals || historyTotals || !profanity {
+		t.Fatalf("public_settings defaults: private %v, nicknames %v, live totals %v, history totals %v, profanity %v (err %v)",
+			private, nicknames, liveTotals, historyTotals, profanity, err)
+	}
+	must(`INSERT INTO public_redactions (id, streamer_id, kind, participant_id) VALUES ($1, $2, 'participant', $3)`, id(), streamer, pid)
+	if err := exec(`INSERT INTO public_redactions (id, streamer_id, kind, participant_id) VALUES ($1, $2, 'participant', $3)`, id(), streamer, pid); !db.IsUniqueViolation(err, "public_redactions_participant_key") {
+		t.Errorf("second redaction of a participant: %v", err)
+	}
+	must(`INSERT INTO public_redactions (id, streamer_id, kind, auction_id, lot_id, by_admin) VALUES ($1, $2, 'lot', $3, $4, true)`, id(), streamer, auctionID, lotID)
+	must(historyLot, auctionID, lotID, streamer, "steam:1030300", 1)
+	// Amounts may be negative (manual set-amount correction).
+	must(`INSERT INTO history_bids (auction_id, bid_id, streamer_id, lot_id, participant_id, text_key, source, amount, staff, created_at, ended_at)
+		VALUES ($1, $2, $3, $4, $5, $2, 'manual', -5, false, now(), now())`, auctionID, bidID, streamer, lotID, pid)
+	must(`INSERT INTO history_participants (auction_id, participant_id, streamer_id, ended_at, auction_type, bids, amount, lots, won, staff)
+		VALUES ($1, $2, $3, now(), 'games', 1, -5, 1, true, false)`, auctionID, pid, streamer)
+	must(`INSERT INTO cdn_purges (tag) VALUES ('s:m5_schema') ON CONFLICT DO NOTHING`)
+	must(`INSERT INTO cdn_purges (tag) VALUES ('s:m5_schema') ON CONFLICT DO NOTHING`)
+	must(`INSERT INTO plan_overrides (id, user_id, kind, plan, reason, expires_at, created_by) VALUES ($1, $2, 'trial', 'pro', 'QA', now() + interval '14 days', $3)`, id(), streamer, admin)
+	must(`INSERT INTO reports (id, streamer_id, target_kind, auction_id, lot_number, category, status, resolution, resolved_at)
+		VALUES ($1, $2, 'lot', $3, 1, 'offensive', 'actioned', 'hide_lot_name', now())`, id(), streamer, auctionID)
+	reqID := id()
+	must(`INSERT INTO privacy_requests (id, kind, status_token_hash, handles, nicknames) VALUES ($1, 'erasure', $2, '{m5_schema}', '{viewer}')`, reqID, make([]byte, 32))
+	must(`INSERT INTO erasure_log (id, request_id, participant_id, streamer_id, messages_deleted) VALUES ($1, $2, $3, $4, 0)`, id(), reqID, pid, streamer)
+
+	// admin_audit: inserts only; the retention job may delete rows older than two years.
+	var recent, old int64
+	if err := pool.QueryRow(ctx, `INSERT INTO admin_audit (admin_id, action, target_kind, target_id) VALUES ($1, 'user.view', 'user', $2) RETURNING id`, admin, streamer.String()).Scan(&recent); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO admin_audit (action, target_kind, at) VALUES ('admin.grant', 'user', now() - interval '2 years 1 day') RETURNING id`).Scan(&old); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec(`UPDATE admin_audit SET reason = 'edited' WHERE id = $1`, recent); err == nil || !strings.Contains(err.Error(), "append-only") {
+		t.Errorf("update of an audit row: %v", err)
+	}
+	if err := exec(`UPDATE admin_audit SET reason = 'edited' WHERE id = $1`, old); err == nil {
+		t.Error("update of an old audit row accepted")
+	}
+	if err := exec(`DELETE FROM admin_audit WHERE id = $1`, recent); err == nil || !strings.Contains(err.Error(), "append-only") {
+		t.Errorf("delete of a recent audit row: %v", err)
+	}
+	if err := exec(`DELETE FROM admin_audit WHERE at < now() - interval '2 years'`); err != nil {
+		t.Errorf("retention delete: %v", err)
+	}
+	var auditRows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM admin_audit`).Scan(&auditRows); err != nil || auditRows != 1 {
+		t.Errorf("audit rows after retention: %d (err %v), want 1", auditRows, err)
+	}
+
+	// Deleting the auction removes its read models and lot redaction; the report and the
+	// erasure log stay. Deleting the participant removes its redaction.
+	must(`DELETE FROM auctions WHERE id = $1`, auctionID)
+	var lots, bids, parts, redactions, reports, erasures int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM history_lots), (SELECT count(*) FROM history_bids), (SELECT count(*) FROM history_participants),
+		(SELECT count(*) FROM public_redactions WHERE kind = 'lot'), (SELECT count(*) FROM reports), (SELECT count(*) FROM erasure_log)`).
+		Scan(&lots, &bids, &parts, &redactions, &reports, &erasures); err != nil {
+		t.Fatal(err)
+	}
+	if lots+bids+parts+redactions != 0 || reports != 1 || erasures != 1 {
+		t.Errorf("after deleting the auction: %d lots, %d bids, %d participants, %d lot redactions, %d reports, %d erasures; want 0 0 0 0 1 1",
+			lots, bids, parts, redactions, reports, erasures)
+	}
+	must(`DELETE FROM participants WHERE id = $1`, pid)
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM public_redactions`).Scan(&redactions); err != nil || redactions != 0 {
+		t.Errorf("redactions after deleting the participant: %d (err %v)", redactions, err)
+	}
+
+	// 00013 rolls back alone and re-applies.
+	if err := migrations.DownTo(ctx, pool, quiet, 12); err != nil {
+		t.Fatalf("roll back 00013: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('public_settings', 'public_redactions',
+		'history_lots', 'history_bids', 'history_participants', 'cdn_purges', 'plan_overrides', 'reports', 'privacy_requests', 'erasure_log', 'admin_audit')`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("M5 tables after rollback: %d (err %v)", n, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND (table_name, column_name) IN
+		(('users', 'blocked_at'), ('users', 'blocked_reason'), ('sessions', 'kind'), ('auctions', 'public_hidden'), ('auctions', 'history_version'), ('auctions', 'participant_count'))`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("M5 columns after rollback: %d (err %v)", n, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_proc WHERE proname = 'admin_audit_append_only'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("audit trigger function after rollback: %d (err %v)", n, err)
+	}
+	if err := migrations.Up(ctx, pool, quiet); err != nil {
+		t.Fatalf("re-apply 00013: %v", err)
+	}
+}

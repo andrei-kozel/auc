@@ -128,12 +128,12 @@ func TestDTOFieldAllowlists(t *testing.T) {
 	}{
 		// redemptionId (M3) is the inbox id, the same as the bid id or split group id; it lets
 		// the client compute which bids a removal takes out (m3-design §7.2).
-		"Bid":       {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId redemptionId"},
+		"Bid":       {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId redemptionId staff"},
 		"LotHeader": {LotHeader{}, "id number name type links pinned lockedBp total effective"},
 		"Lot":       {Lot{}, "LotHeader bids"},
 		// viewer and team (M4): the receiving user's own role and permissions, and the names
 		// of the streamer and the active moderators; no viewer data.
-		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits spin viewer team"},
+		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits spin viewer team hidden"},
 		"Viewer":       {Viewer{}, "role permissions"},
 		"TeamMember":   {TeamMember{}, "userId name role"},
 		"AuctionMeta":  {AuctionMeta{}, "id name type typeLabel status createdAt endedAt winner"},
@@ -152,7 +152,7 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"OwnSpinRequest": {OwnSpinRequest{}, "version clientSpinId"},
 		"WheelSettings":  {WheelSettings{}, "duration dividing centerImage"},
 		"CenterImage":    {CenterImage{}, "kind builtin url"},
-		"PublicLot":      {PublicLot{}, "number name type links total contributors"},
+		"PublicLot":      {PublicLot{}, "number name type links total contributors chanceBp"},
 		"SaveSummary":    {SaveSummary{}, "id kind name auctionType typeLabel lotCount total createdAt updatedAt"},
 		// M3, account audience (the streamer only).
 		"BidsSettings":       {BidsSettings{}, "autoAdd nameFrom"},

@@ -90,6 +90,15 @@ const (
 	CodeRolledBack        = "rolled_back"         // 409, with Seq: undo of an event a rollback reverted; undo that RolledBack instead
 	CodeTooManyDependents = "too_many_dependents" // 409, with Seq: the undo would take too many events; roll back to before Seq instead
 
+	// Public pages, dashboard, reports, privacy requests and admin (docs/architecture/m5-design.md).
+	CodePrivate             = "private"              // 404: the streamer made the public page private (the profile answers 200 private: true)
+	CodeNicknamesHidden     = "nicknames_hidden"     // 404: a nickname filter while the streamer hides nicknames
+	CodeStreamerUnavailable = "streamer_unavailable" // 404: the streamer is blocked (public pages and the live board)
+	CodePlanRequired        = "plan_required"        // 403: the dashboard needs Pro (entitlements, m5-design §5.4)
+	CodeTurnstileFailed     = "turnstile_failed"     // 400: the Turnstile token of a report or privacy request did not verify
+	CodeReauthRequired      = "reauth_required"      // 401: admin action that needs a login within the last 10 minutes
+	CodeBlocked             = "blocked"              // 403: the streamer is blocked (moderators acting on their auction)
+
 	// CodeNotImplemented answers routes registered ahead of their handlers (M4 stubs).
 	CodeNotImplemented = "not_implemented" // 501
 )

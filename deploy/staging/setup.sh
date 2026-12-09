@@ -190,6 +190,8 @@ properties:
           - { name: TWITCH_CLIENT_ID, value: "$TWITCH_CLIENT_ID" }
           - { name: TWITCH_CLIENT_SECRET, secretRef: twitch-client-secret }
           - { name: TWITCH_EVENTSUB_SECRET, secretRef: twitch-eventsub-secret }
+          # Every user is Pro until billing (M9, m5-design PD5-5); prod refuses to start without it.
+          - { name: PLAN_DEFAULT, value: pro }
         probes:
           - type: Startup
             httpGet: { path: /healthz, port: 8080 }

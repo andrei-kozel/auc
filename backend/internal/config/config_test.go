@@ -82,7 +82,7 @@ func TestProdRefusesDevDefaults(t *testing.T) {
 	if err == nil {
 		t.Fatal("prod started with development defaults")
 	}
-	for _, key := range []string{"DATABASE_URL", "ENCRYPTION_KEY", "PUBLIC_BASE_URL", "TWITCH_CLIENT_ID", "TWITCH_EVENTSUB_SECRET"} {
+	for _, key := range []string{"DATABASE_URL", "ENCRYPTION_KEY", "PUBLIC_BASE_URL", "TWITCH_CLIENT_ID", "TWITCH_EVENTSUB_SECRET", "PLAN_DEFAULT"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("prod error does not mention %s: %v", key, err)
 		}
@@ -98,6 +98,7 @@ func TestProdAcceptsCompleteConfig(t *testing.T) {
 		"TWITCH_CLIENT_ID":       "id",
 		"TWITCH_CLIENT_SECRET":   "secret",
 		"TWITCH_EVENTSUB_SECRET": "prod-eventsub-secret-1",
+		"PLAN_DEFAULT":           "pro",
 	}))
 	if err != nil {
 		t.Fatalf("load: %v", err)
@@ -190,6 +191,7 @@ func prodEnv(over map[string]string) map[string]string {
 		"TWITCH_CLIENT_ID":       "id",
 		"TWITCH_CLIENT_SECRET":   "secret",
 		"TWITCH_EVENTSUB_SECRET": "prod-eventsub-secret-1",
+		"PLAN_DEFAULT":           "pro",
 	}
 	for k, v := range over {
 		m[k] = v
@@ -371,6 +373,125 @@ func TestTwitchChannelPointsConfig(t *testing.T) {
 	for _, bad := range []string{"http://127.0.0.1:5556/helix?", "https:api.twitch.tv/helix"} {
 		if _, err := load(lookupFrom(map[string]string{"TWITCH_API_URL": bad})); err == nil || !strings.Contains(err.Error(), "TWITCH_API_URL") {
 			t.Errorf("TWITCH_API_URL %q accepted: %v", bad, err)
+		}
+	}
+}
+
+// M5 (m5-design §4.3, §5.4, §6.1, §7.2): plan default, admin host, Cloudflare Access and
+// purge, Turnstile.
+func TestM5Settings(t *testing.T) {
+	cfg, err := load(lookupFrom(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PlanDefault != PlanPro || cfg.AdminEnabled() || cfg.AdminOrigin() != "" || cfg.CFAccessEnabled() || cfg.CloudflarePurgeEnabled() {
+		t.Errorf("dev defaults: plan %q, admin %v, access %v, purge %v", cfg.PlanDefault, cfg.AdminEnabled(), cfg.CFAccessEnabled(), cfg.CloudflarePurgeEnabled())
+	}
+	if cfg.TurnstileSiteKey != TurnstileTestSiteKey || cfg.TurnstileSecret != TurnstileTestSecret || !cfg.TurnstileEnabled() {
+		t.Errorf("dev Turnstile = %q / %q, want the test keys", cfg.TurnstileSiteKey, cfg.TurnstileSecret)
+	}
+
+	cfg, err = load(lookupFrom(map[string]string{
+		"PLAN_DEFAULT":          "free",
+		"ADMIN_BASE_URL":        "http://Admin.localhost:5173/",
+		"CF_ACCESS_TEAM_DOMAIN": "MyTeam.cloudflareaccess.com",
+		"CF_ACCESS_AUD":         "4714c1358e65fe4b408ad6d432a5f878f08194bdb4752441fd56faefa9b2b6f2",
+		"CLOUDFLARE_API_TOKEN":  "token-with-purge-only",
+		"CLOUDFLARE_ZONE_ID":    "0123456789ABCDEF0123456789abcdef",
+		"TURNSTILE_SITE_KEY":    "2x00000000000000000000AB",
+		"TURNSTILE_SECRET":      "2x0000000000000000000000000000000AA",
+	}))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.PlanDefault != PlanFree || cfg.AdminOrigin() != "http://admin.localhost:5173" || cfg.AdminBaseURL.Hostname() != "admin.localhost" {
+		t.Errorf("plan %q, admin origin %q", cfg.PlanDefault, cfg.AdminOrigin())
+	}
+	if !cfg.CFAccessEnabled() || cfg.CFAccessTeamDomain != "myteam.cloudflareaccess.com" || !cfg.CloudflarePurgeEnabled() ||
+		cfg.CloudflareZoneID != "0123456789abcdef0123456789abcdef" || cfg.TurnstileSiteKey != "2x00000000000000000000AB" {
+		t.Errorf("parsed: %+v", cfg)
+	}
+
+	for name, c := range map[string]struct {
+		env map[string]string
+		key string
+	}{
+		"unknown plan":              {map[string]string{"PLAN_DEFAULT": "enterprise"}, "PLAN_DEFAULT"},
+		"admin URL with a path":     {map[string]string{"ADMIN_BASE_URL": "https://admin.example.com/admin"}, "ADMIN_BASE_URL"},
+		"admin URL with a query":    {map[string]string{"ADMIN_BASE_URL": "https://admin.example.com?x=1"}, "ADMIN_BASE_URL"},
+		"admin URL not http":        {map[string]string{"ADMIN_BASE_URL": "ftp://admin.example.com"}, "ADMIN_BASE_URL"},
+		"admin on the app host":     {map[string]string{"ADMIN_BASE_URL": "http://LOCALHOST:8081"}, "ADMIN_BASE_URL"},
+		"Access team without aud":   {map[string]string{"ADMIN_BASE_URL": "http://admin.localhost:5173", "CF_ACCESS_TEAM_DOMAIN": "t.cloudflareaccess.com"}, "CF_ACCESS_TEAM_DOMAIN"},
+		"Access aud without team":   {map[string]string{"ADMIN_BASE_URL": "http://admin.localhost:5173", "CF_ACCESS_AUD": "abc"}, "CF_ACCESS_TEAM_DOMAIN"},
+		"Access team with scheme":   {map[string]string{"ADMIN_BASE_URL": "http://admin.localhost:5173", "CF_ACCESS_TEAM_DOMAIN": "https://t.cloudflareaccess.com", "CF_ACCESS_AUD": "abc"}, "CF_ACCESS_TEAM_DOMAIN"},
+		"Access without admin host": {map[string]string{"CF_ACCESS_TEAM_DOMAIN": "t.cloudflareaccess.com", "CF_ACCESS_AUD": "abc"}, "CF_ACCESS_TEAM_DOMAIN"},
+		"Access aud with a space":   {map[string]string{"ADMIN_BASE_URL": "http://admin.localhost:5173", "CF_ACCESS_TEAM_DOMAIN": "t.cloudflareaccess.com", "CF_ACCESS_AUD": "a b"}, "CF_ACCESS_AUD"},
+		"token without zone":        {map[string]string{"CLOUDFLARE_API_TOKEN": "t"}, "CLOUDFLARE_API_TOKEN"},
+		"zone without token":        {map[string]string{"CLOUDFLARE_ZONE_ID": "0123456789abcdef0123456789abcdef"}, "CLOUDFLARE_API_TOKEN"},
+		"short zone id":             {map[string]string{"CLOUDFLARE_API_TOKEN": "t", "CLOUDFLARE_ZONE_ID": "0123"}, "CLOUDFLARE_ZONE_ID"},
+		"site key without secret":   {map[string]string{"TURNSTILE_SITE_KEY": "0x4AAAAAAA"}, "TURNSTILE_SECRET"},
+		"secret without site key":   {map[string]string{"TURNSTILE_SECRET": "0x4AAAAAAA"}, "TURNSTILE_SECRET"},
+	} {
+		if _, err := load(lookupFrom(c.env)); err == nil || !strings.Contains(err.Error(), c.key) {
+			t.Errorf("%s: err = %v, want a %s error", name, err, c.key)
+		}
+	}
+	// The secret value never appears in an error.
+	if _, err := load(lookupFrom(map[string]string{"TURNSTILE_SECRET": "secret value"})); err == nil || strings.Contains(err.Error(), "secret value") {
+		t.Errorf("bad Turnstile secret: err = %v", err)
+	}
+}
+
+func TestM5ProdSettings(t *testing.T) {
+	// Prod: PLAN_DEFAULT explicit, no Turnstile default (the forms are off), no test keys,
+	// an https admin host.
+	cfg, err := load(lookupFrom(prodEnv(nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TurnstileEnabled() || cfg.TurnstileSiteKey != "" || cfg.AdminEnabled() {
+		t.Errorf("prod defaults: Turnstile %q, admin %v", cfg.TurnstileSiteKey, cfg.AdminEnabled())
+	}
+	noPlan := prodEnv(nil)
+	delete(noPlan, "PLAN_DEFAULT")
+	if _, err := load(lookupFrom(noPlan)); err == nil || !strings.Contains(err.Error(), "PLAN_DEFAULT") {
+		t.Errorf("prod without PLAN_DEFAULT: err = %v", err)
+	}
+	for key, over := range map[string]map[string]string{
+		"ADMIN_BASE_URL":   {"ADMIN_BASE_URL": "http://admin.auc.example"},
+		"TURNSTILE_SECRET": {"TURNSTILE_SITE_KEY": TurnstileTestSiteKey, "TURNSTILE_SECRET": "0x4AAAAAAAreal-secret"},
+	} {
+		if _, err := load(lookupFrom(prodEnv(over))); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%v: err = %v, want a %s error", over, err, key)
+		}
+	}
+	cfg, err = load(lookupFrom(prodEnv(map[string]string{
+		"PLAN_DEFAULT":          "free",
+		"ADMIN_BASE_URL":        "https://admin.auc.example",
+		"CF_ACCESS_TEAM_DOMAIN": "auc.cloudflareaccess.com",
+		"CF_ACCESS_AUD":         "aud-tag",
+		"CLOUDFLARE_API_TOKEN":  "token",
+		"CLOUDFLARE_ZONE_ID":    "0123456789abcdef0123456789abcdef",
+		"TURNSTILE_SITE_KEY":    "0x4AAAAAAAsite",
+		"TURNSTILE_SECRET":      "0x4AAAAAAAsecret",
+	})))
+	if err != nil {
+		t.Fatalf("complete prod M5 config: %v", err)
+	}
+	if cfg.AdminOrigin() != "https://admin.auc.example" || !cfg.TurnstileEnabled() || cfg.PlanDefault != PlanFree {
+		t.Errorf("prod M5 config: %+v", cfg)
+	}
+}
+
+func TestTurnstileTestKeys(t *testing.T) {
+	for _, k := range []string{TurnstileTestSiteKey, TurnstileTestSecret, "2x00000000000000000000AB", "3x00000000000000000000FF", "2x0000000000000000000000000000000AA"} {
+		if !isTurnstileTestKey(k) {
+			t.Errorf("%s is a test key", k)
+		}
+	}
+	for _, k := range []string{"0x4AAAAAAABkMYinukE8nzY", "1x", "1x0000000000000000000001AA", "4x00000000000000000000AA"} {
+		if isTurnstileTestKey(k) {
+			t.Errorf("%s is not a test key", k)
 		}
 	}
 }

@@ -1216,6 +1216,168 @@ owns; D's admin-entry PR touches only `rollupOptions.input`, the dev middleware 
 **Interfaces first:** PRs 1 and 2 on day 1–2 (B and A); 3 by day 3 (D). C works from fixtures
 generated from the DTOs of PR 1 until the real endpoints land.
 
+**As built (M5 PR 1).** Migration `00013_public_admin.sql` is §2.4 verbatim (13 was free).
+Where this document was open, PR 1 chose:
+
+- *Handler interfaces* (`internal/httpapi`): `PublicHandlers` (history: `Auctions`, `Auction`,
+  `Participants`, `Lots`; B, PR 7), `Deps.PublicLive http.Handler` (A's `/live`, PR 14, so B and
+  A do not share one interface), `PublicPageHandlers` (settings, visibility, redactions; B, PR 6),
+  `DashboardHandlers` (A, PR 9), `ReportHandlers` and `PrivacyHandlers` (D, PR 10),
+  `AdminHandlers` (D, PRs 11/16/17). A nil handler mounts `notImplementedM5` (501
+  `not_implemented`) behind the real route's authentication. The profile
+  `GET /api/public/s/{handle}` stays on `auth.Handler` until PR 6.
+- *Admin authentication seam:* `Deps.AdminAuth` (an `httpx.Middleware`, D's PR 11) attaches the
+  admin session's user; the router adds `requireAdmin` (user with role admin, else 401) on every
+  admin route except `auth/login`, `auth/callback` and **`POST /admin/api/auth/logout`** (added:
+  the SPA needs a logout; not in §7.3). Without `AdminAuth` every guarded route answers 401. The
+  host check compares the host name case-insensitively, ignoring the port; `ADMIN_BASE_URL` must
+  have another host name than `PUBLIC_BASE_URL`. App sessions are never attached on `/admin/api`.
+- *Limits* in `RouteLimits`: `Dashboard` 4/s burst 8 per user, `Admin` 10/s burst 10 per admin
+  user (§7.3 says "per admin session"; keyed by user id). Metrics group `admin` for `/admin/api`.
+- *DTO files:* the streamer's page settings (`PublicSettings`, `PublicRedaction`,
+  `AuctionVisibility`, …) are in `dto/publicpage.go`, not `dto/public.go`, because
+  `PublicRedaction` carries `participantId` and V1's reflection test covers every type in
+  `public.go`. List responses are objects with `items` (`AdminUserList`, `ViewerSearch`), never
+  bare arrays. `GET /api/v1/auctions?status=ended` items gain `hidden` (omitted when false).
+  `AdminReport.message` is set only with `?reveal=1`; `hasMessage` says one exists.
+  `DashboardActivity.weekdays` is a 7-entry array, Monday first.
+- *Turnstile site key:* the forms read it from **`GET /api/public/config`** →
+  `{turnstileSiteKey}` (public group, `max-age=300`, edge 1 h, tag `html` so a deploy purges it).
+  Dev defaults both Turnstile values to Cloudflare's always-pass test keys; prod has no default
+  (empty = forms off, the handlers answer 503) and refuses the test keys. Both values, both
+  `CF_ACCESS_*` and both `CLOUDFLARE_*` are set together or not at all; `CF_ACCESS_*` needs
+  `ADMIN_BASE_URL`. The prod warning for a missing Access config is logged only when the admin
+  area is on.
+- *Staging:* `PLAN_DEFAULT` is required with `ENV=prod`, and staging runs `ENV=prod`, so
+  `deploy/staging/setup.sh` sets `PLAN_DEFAULT=pro` and the deploy job sets it too (an app
+  created by an older `setup.sh` would otherwise stop starting). A QA run with `free` on
+  staging must change the deploy step as well.
+
+**As built (M5 PR 6).** Where this document was open, PR 6 chose:
+
+- *Packages:* `internal/cdn` (`Queue`, `QueueStreamer`, `StreamerTag`, the `cdn.purge` job,
+  `Cloudflare` client), `internal/publicpage` (`Resolver` with the 5 s cache, `Store`,
+  `Handler` implementing `PublicPageHandlers`). The profile handler and the shared handle
+  check (`httpapi.PublicResolve.Page`) live in `httpapi/public.go`; `Deps.PublicPages`
+  carries the resolver. `auth.Handler.PublicStreamer` is no longer routed (left in place for
+  D to delete with the `auth` changes of PR 11, to avoid a conflict).
+- *Resolution* also returns the board's `hideAmounts`/`showChances` and
+  `streamer_settings.version` (PR 14 needs them for `PublicRules`). Writes through
+  `publicpage` drop the local cache entry after commit; other instances follow within 5 s.
+- *Headers:* `httpx.PublicCache(w, class, handle)` with classes `CacheHistory`, `CacheLive`,
+  `CacheLiveNone` and a fourth, **`CacheMissing`** (`public, max-age=30`, edge `max-age=60`,
+  no tag) for a well-formed handle nobody holds: no write ever purges a handle that does not
+  exist, so a newly claimed handle would otherwise stay 404 at the edge for an hour.
+  Malformed or non-canonical handles keep the history class without a tag (they can never
+  exist). A 503 is never cached (`httpx.NoStoreHeaders`). A private page's 404 on `/live`
+  uses `CacheLiveNone` (§4.2 row 3).
+- *Profile* of a private page: `private: true` with `showNicknames` and `showTotals` false.
+- *Purge job:* `DELETE … FOR UPDATE SKIP LOCKED`, `MaxAttempts: 3`, unique per 15 s period;
+  metrics `auc_cdn_purge_requests_total{result=ok|error|skipped}`, `auc_cdn_purge_queue`
+  and `auc_cdn_purge_oldest_seconds` (the alert "oldest row older than 5 min" reads this).
+  Without `CLOUDFLARE_API_TOKEN` the job deletes the rows and counts `skipped`.
+- *Not in PR 6:* filling `AuctionSummary.hidden` in `GET /api/v1/auctions?status=ended`
+  needs the list query in `internal/engine` (A's file); A adds `public_hidden` to it.
+
+**As built (M5 PR 5).** `internal/history/project.go` and `jobs.go`:
+
+- `Projector.Project(ctx, auctionID)` locks the auction row (`FOR UPDATE`), loads the
+  snapshot at `final_seq` and the streamer's staff ids, calls `Build`, and in the same
+  transaction deletes and `COPY`s the three tables, sets `history_version`/`participant_count`
+  and queues `s:{handle}`; after commit it drops the local resolution cache
+  (`OnProjected`). A live or missing auction is skipped. A missing snapshot
+  (`ErrSnapshotMissing`) or `ErrNotProjectable` cancels the job (`river.JobCancel`, no
+  retries); the sweep tries again every 5 min and `auc_history_projections_total{result=
+  "failed"}` counts it. Other errors retry (10 attempts).
+- Jobs: `history.project{auctionId}` (unique by args for 1 h, 1 min timeout),
+  `history.sweep` (every 5 min, ≤ 500, `RunOnStart`; uses the River client from the job
+  context), `history.reconcile` (every 24 h, unique per 20 h, `RunOnStart`, 30 min timeout).
+  The reconcile also flags a lot set that differs from the snapshot's and re-projects
+  directly (not through a job, which the 1 h uniqueness could swallow). A mismatch in
+  `auctions.total` cannot be repaired by a re-projection and is reported on every run.
+- The end hook inserts the job from a goroutine with a 5 s timeout (`app.queueProjection`);
+  the cdn writer helper of this step is `cdn.Queue`/`QueueStreamer` from PR 6.
+
+**As built (M5 PR 7).** Public history: queries in `internal/history/public.go`
+(`PublicQueries`), builders at the end of `dto/public.go` (`NewPublicAuctionList`,
+`NewPublicAuctionDetail`, `NewPublicParticipantList`, `NewPublicPopularLots`; they take the
+read-model rows, `PublicSettings` and the text filter), handlers in
+`httpapi/public_history.go` (`NewPublicHistory`, wired in `app.go`). Choices:
+
+- *Only projected auctions are public:* every list and detail also requires
+  `history_version IS NOT NULL`. An ended auction appears once projected (the projection
+  purges the page), never as a row with zero lots and participants.
+- *Canonical query:* checked before the handle is resolved, so a 400 touches no database
+  (tested by counting pool acquires); cached like history and tagged `s:{handle}` when the
+  handle is well-formed. Values are compared after percent-decoding: two encodings of one
+  value are two edge cache entries with the same answer (the per-IP limit bounds that); the
+  frontend's `publicUrl()` encoding is not imposed. `to − from` is counted in days of the
+  dates as given (`2025-01-01…2026-01-02` = 366 is allowed). The profile and the detail take
+  no parameters (any → 400). A malformed cursor → 400; an auction id that is not a UUID → 404
+  `auction_not_found` without a query.
+- *Profanity* (`profanity.Default().Clean`) on auction names, type labels, winner and lot
+  names, contributors, participant nicknames and popular-lot names while
+  `profanity_filter` is on.
+- *Admin-hidden lot names:* the detail and the winner say `nameHidden` with `""`; popular
+  lots take the name and links of the latest lot whose name is not hidden, and leave out a
+  group whose every name is hidden. Name and links of a group follow `ended_at DESC,
+  auction_id DESC, number` (A's §11.5 note).
+- *Participants ranking:* ties after `bids, auctions, nickname` break on participant id.
+  Contributors: the first 20 per lot by first bid.
+- *Winner chance and lot chances:* `dashboard.ChanceBp`; lot chance = effective / Σ effective of
+  the auction's lots, only with history totals.
+- **Popular lots missed the budget** on the §12.2 fixture (430 ms: distinct bidders per lot key
+  from 333,000 `history_bids` rows). As §3.4 foresaw, the projection now stores each lot's
+  distinct non-staff bidders in **`history_lots.bidder_ids uuid[]`** (migration **`00014_history_lot_bidders.sql`**, written by
+  the projector from `Build`'s bid rows, so `Build` is unchanged), and the query counts
+  distinct `(lot_key, bidder)` pairs from those arrays with `SET LOCAL work_mem = '32MB'`
+  (the ~300,000 pairs of a busy year are hashed in memory instead of spilling to disk):
+  ~120 ms. The participants ranking aggregates `history_participants` per participant before
+  joining `participants` and checking redactions (5,000 rows instead of 116,000): ~35 ms.
+  `history.Version` is not bumped: no projection has shipped; a development database
+  re-projects with `UPDATE auctions SET history_version = NULL`.
+- *EXPLAIN fixture* (`history/public_explain_test.go`, always on, ~15 s): one streamer, 500
+  auctions (every 10th hidden), 10,000 lots, 500,000 bids, 5,000 viewers; every query, best of
+  three `EXPLAIN (ANALYZE, TIMING OFF)` runs, under 200 ms (popular lots ~120 ms,
+  participants ~35 ms, the rest < 3 ms when run alone; under the full parallel test suite on
+  one shared Postgres expect up to about 1.6×), and
+  `history_bids` never scanned sequentially. With one streamer owning every row the planner
+  rightly reads `history_lots` and `history_participants` in full, so "index scans" is
+  asserted only for `history_bids`. `AUC_EXPLAIN_SMALL=1` builds a tenth for quick runs.
+
+**As built (M5 PR 19).** M5-11 automation (§10.1):
+
+- `scripts/cf-cache-check.sh <base-url> <handle> [auctionId]`: the HTML of `/@handle` (and the
+  auction page), every `/assets/*` that HTML references, and the history JSON (profile,
+  auctions, auctions by `TYPE` (default `games`), participants, lots by `TYPE`, config,
+  detail). `METRICS_URL` must be reachable from where the script runs (staging's `/metrics` is
+  not public); it requests every URL once first so the counter compares only the checked
+  round. Only GET requests.
+- `scripts/ru-probe.sh <base-url> <handle>`: the same HTML, assets and JSON plus `/live`; the
+  table also has the status and `cf-cache-status`; exit 1 when a row is flagged.
+- Response sizes: `dto/size_test.go`, 50 lots with links on half, 20 contributors each and
+  every switch on (the largest form): detail 22.5 KB raw, **10 KB gzip** (budget 16 KB); with
+  the defaults 1.8 KB gzip; list of 20, participants 50 and popular lots 50 each ≤ 1.2 KB gzip.
+- `deploy/staging/Caddyfile`: the `@public_html` lines of §4.4 (`caddy validate` passes with the
+  pinned image).
+- `.github/workflows/staging.yml`: a last deploy step, after the smoke check, purges tag `html`
+  when both `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` secrets are set (secrets cannot be
+  read in `if:`, so the shell checks them) and otherwise prints that there is nothing to purge.
+  A failed purge fails the run (the new revision is already live; old HTML could stay at the
+  edge up to a day), so somebody notices.
+- Roadmap Stage 1 notes carry the production Caddyfile lines and the deploy purge.
+- *For C (second commit of this step):* the CI step `npm run check:budget` (C's
+  `check-public-budget.mjs`) lands with C's frontend PR, which adds the script. DTO gaps C found:
+  - `AuctionState.hidden` (omitted when false) on `GET /api/v1/auctions/{id}` only, read from
+    `auctions.public_hidden` in the httpapi handler after `engine.State` checked access (503 if
+    that read fails, rather than a wrong "visible"). Not on `AuctionMeta`: the engine builds
+    that and the `auction` op replaces it, and visibility is not an auction event.
+  - `Bid.staff` (omitted when false): the bid's participant is `user:<id>` (§2.2). **A fills it**
+    in the engine's view (the names map is loaded from `participants`; `source_user_key LIKE
+    'user:%'`); until then it is always absent.
+  - `TypeCount.typeLabel` and `WinnerRow.typeLabel` (omitted for built-in types, as
+    `AuctionSummary.typeLabel`). **A fills them** in the dashboard queries (step 9).
+
 ### 11.3 Starting before M4 PR 11
 
 M4 PR 11 changes `internal/engine` (rollback preparation, preview, `state?atSeq`, `/verify`) and

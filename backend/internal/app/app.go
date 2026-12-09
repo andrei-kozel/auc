@@ -22,8 +22,10 @@ import (
 
 	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
+	"auc/backend/internal/cdn"
 	"auc/backend/internal/config"
 	"auc/backend/internal/engine"
+	"auc/backend/internal/history"
 	"auc/backend/internal/httpapi"
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/ingest"
@@ -35,6 +37,7 @@ import (
 	"auc/backend/internal/platform/db"
 	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/platform/obs"
+	"auc/backend/internal/publicpage"
 	"auc/backend/internal/realtime"
 	"auc/backend/internal/saves"
 	"auc/backend/internal/settings"
@@ -62,7 +65,9 @@ type App struct {
 
 	integrations *integrations.Service
 	moderators   *moderators.Store
-	ingest       *ingest.Service
+	// pages resolves public handles; the projection drops its entries (local purge hook).
+	pages  *publicpage.Resolver
+	ingest *ingest.Service
 	// startWorker starts the worker (worker.Start); a seam for tests.
 	startWorker func(context.Context) error
 	servers     []*namedServer
@@ -131,18 +136,22 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	}
 
 	a.moderators = moderators.NewStore(pool, moderators.Options{InviteTTL: cfg.InviteTTL})
+	a.pages = publicpage.NewResolver(pool)
 
 	// The River client exists before the API: handlers insert jobs in their own transactions
 	// (the webhook's inbox insert, m3-design §6.3). Workers start only in Serve, after the
 	// API has filled in what they need.
 	if cfg.Has(config.RoleWorker) {
+		purge := a.cdnPurgeJob()
+		projector := a.historyProjector()
 		w, err := jobs.NewWorkerClient(jobs.Deps{Pool: pool, Logger: logger, AuthStore: authStore,
 			WheelStore: wheel.NewStore(pool, wheel.Options{}),
 			// Inbox delivery needs the engine, which only the api role builds.
 			Inbox: cfg.Has(config.RoleAPI),
 			Register: []func(*river.Workers){a.ingest.AddWorkers, a.integrations.AddWorkers,
-				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }},
-			Periodic: slices.Concat(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs(), moderators.PeriodicJobs()),
+				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }, purge.AddWorkers, projector.AddWorkers},
+			Periodic: slices.Concat(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs(), moderators.PeriodicJobs(),
+				cdn.PeriodicJobs(), history.PeriodicJobs()),
 		})
 		if err != nil {
 			a.closeAll()
@@ -182,6 +191,40 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	return a, nil
 }
 
+// cdnPurgeJob is cdn.purge (m5-design §4.3): it sends queued purge tags to Cloudflare, or
+// only deletes them when CLOUDFLARE_API_TOKEN is not set (dev, staging without Cloudflare).
+func (a *App) cdnPurgeJob() *cdn.Job {
+	m := cdn.NewMetrics()
+	a.metrics.Registry.MustRegister(m.Collectors()...)
+	job := &cdn.Job{Pool: a.pool, Logger: a.logger, Metrics: m}
+	if a.cfg.CloudflarePurgeEnabled() {
+		job.Purger = &cdn.Cloudflare{Token: a.cfg.CloudflareAPIToken, ZoneID: a.cfg.CloudflareZoneID}
+		job.MinAge = cdn.PurgeSettleDelay
+	}
+	return job
+}
+
+// historyProjector is history.project, history.sweep and history.reconcile (m5-design §2.2).
+func (a *App) historyProjector() *history.Projector {
+	m := history.NewMetrics()
+	a.metrics.Registry.MustRegister(m.Collectors()...)
+	return &history.Projector{Pool: a.pool, Logger: a.logger, Metrics: m, OnProjected: a.pages.Invalidate}
+}
+
+// queueProjectionTimeout bounds the insert of history.project when an auction ends.
+const queueProjectionTimeout = 5 * time.Second
+
+// queueProjection inserts history.project for an auction that just ended. It runs in its
+// own goroutine (the engine hook must not block); a failure is logged and the sweep queues
+// the projection within 5 minutes.
+func (a *App) queueProjection(bgCtx context.Context, auctionID string) {
+	ctx, cancel := context.WithTimeout(bgCtx, queueProjectionTimeout)
+	defer cancel()
+	if _, err := a.river.Insert(ctx, history.ProjectArgs{AuctionID: auctionID}, nil); err != nil && bgCtx.Err() == nil {
+		a.logger.Warn("history: queue projection", "auction", auctionID, "err", err)
+	}
+}
+
 func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto.Keyring) error {
 	cfg := a.cfg
 	sessions := auth.NewSessions(store, auth.SessionOptions{Secure: cfg.SecureCookies(), Logger: a.logger})
@@ -193,6 +236,11 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	} else {
 		a.logger.Warn("TWITCH_CLIENT_ID/TWITCH_CLIENT_SECRET not set: login is unavailable")
 	}
+	// m5-design §7.2: Cloudflare Access in front of the admin host is required before launch
+	// (M8); until then the admin login alone protects it.
+	if cfg.IsProd() && cfg.AdminEnabled() && !cfg.CFAccessEnabled() {
+		a.logger.Warn("ADMIN_BASE_URL is set without CF_ACCESS_TEAM_DOMAIN/CF_ACCESS_AUD: the admin host is not behind Cloudflare Access")
+	}
 
 	newID := func() string { return uuid.Must(uuid.NewV7()).String() }
 	eng := engine.New(a.pool, a.logger, a.metrics, engine.Options{
@@ -202,6 +250,9 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		NewID:           newID,
 		OnAuctionChange: func(streamerID, auctionID, status string) {
 			a.publishTeam(bgCtx, streamerID, realtime.ServerMessage{Type: realtime.MsgAuction, AuctionID: auctionID, Status: status})
+			if status == "ended" {
+				go a.queueProjection(bgCtx, auctionID)
+			}
 		},
 		// Reward binding (m3-design §5.5) and redemption statuses wanted by a commit (§4.3);
 		// neither blocks.
@@ -328,6 +379,11 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	})
 	go webhook.Run(bgCtx)
 
+	// Public page (M5): handle resolution for /api/public and the streamer's page settings.
+	pages := a.pages
+	pageStore := publicpage.NewStore(a.pool, newID)
+	pageHandler := &publicpage.Handler{Logger: a.logger, Store: pageStore, Resolver: pages}
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Logger: a.logger, Config: cfg, Pool: a.pool, Auth: authHandler, Sessions: sessions,
 		WS: hub, Metrics: a.metrics, Draining: a.draining.Load,
@@ -335,6 +391,8 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		Engine: eng, Saves: saves.NewStore(a.pool, newID), Settings: settingsHandler, Wheel: wheelHandler,
 		Integrations: a.integrations.Handler(), Redemptions: a.ingest.Handlers(), TwitchWebhook: webhook,
 		RouteLimits: routeLimits, Moderators: modHandler,
+		PublicPages: pages, PublicPage: pageHandler, AuctionHidden: pageStore.AuctionHidden,
+		Public: httpapi.NewPublicHistory(&httpapi.PublicResolve{Logger: a.logger, Pages: pages}, &history.PublicQueries{Pool: a.pool}, nil),
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {
