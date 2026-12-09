@@ -423,6 +423,27 @@ func TestUndoRollbackConflictsWithANewQueue(t *testing.T) {
 	}
 }
 
+// A dependent covered by a rollback that does not touch the target's footprint refuses with
+// rolled_back immediately instead of asking to confirm dependents that would fail with rolled_back.
+func TestUndoDependentCoveredByRollbackRefusesImmediately(t *testing.T) {
+	h := newHarness(t)
+	lot := h.addLot("A", 0)
+	r1 := h.do(streamer, RenameLot{LotID: lot.ID, Name: "B"})[0].Seq
+	h.do(streamer, RenameLot{LotID: lot.ID, Name: "C"})
+	h.do(streamer, RenameLot{LotID: lot.ID, Name: "B"})
+	h.do(streamer, RenameAuction{Name: "Other"})
+	rb := h.do(streamer, Rollback{ToSeq: r1, SeenSeq: h.state.Seq})[0].Seq
+
+	_, err := h.undo(streamer, r1)
+	if CodeOf(err) != CodeRolledBack {
+		t.Fatalf("err = %v, want rolled_back", err)
+	}
+	var ae *Error
+	if !errors.As(err, &ae) || ae.Seq != rb {
+		t.Fatalf("err seq = %v, want %d", err, rb)
+	}
+}
+
 func TestPrepareRollback(t *testing.T) {
 	h := newHarness(t)
 	h.addLot("A", 10)

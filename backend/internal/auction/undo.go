@@ -192,7 +192,13 @@ func DecideUndo(s Auction, log []Event, targets []int64, ctx DecideContext) ([]E
 	// The dependents are checked like targets before the client is asked to confirm them:
 	// confirming would only meet the same refusal. A PaidBidsRemoved among them makes the undo
 	// not_invertible: a refunded or removed paid bid never comes back (m4-design §4.3).
+	// Check rollback coverage against the proposed union so a covering rollback already in
+	// missing is still allowed through.
+	proposed := append(slices.Clone(targets), missing...)
 	for _, d := range missing {
+		if err := checkNotRolledBack(log, undone, proposed, d); err != nil {
+			return nil, err
+		}
 		if _, err := Invert(bySeq[d]); err != nil {
 			return nil, err
 		}

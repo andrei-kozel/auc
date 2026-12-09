@@ -359,6 +359,7 @@ func checkPaidCarveOuts(t testing.TB, cur, target, r Auction, rb RolledBack, log
 		observeArrival(arrivals, e)
 	}
 	requeued, kept := toSet(rb.Requeued), toSet(rb.KeptRemoved)
+	wantRequeued, wantKept := map[string]bool{}, map[string]bool{}
 	listed := rb.FromSeq != 0 // a no-op rollback has no event, so no lists
 	for k := range union(sumC, sumT) {
 		_, inT := sumT[k]
@@ -366,31 +367,52 @@ func checkPaidCarveOuts(t testing.TB, cur, target, r Auction, rb RolledBack, log
 		arr, arrived := arrivals[k]
 		switch {
 		case inT && sumC[k] == sumT[k]: // 1. exact, at the target's places
-			if !reflect.DeepEqual(pr[k], pt[k]) || requeued[k] || kept[k] {
-				t.Fatalf("rollback to %d: redemption %s should be exactly as at %d: %v, want %v (requeued %v, kept %v)", n, k, n, pr[k], pt[k], requeued[k], kept[k])
+			if !reflect.DeepEqual(pr[k], pt[k]) {
+				t.Fatalf("rollback to %d: redemption %s should be exactly as at %d: %v, want %v", n, k, n, pr[k], pt[k])
 			}
 		case !inC: // 2. removed since: stays removed
-			if len(pr[k]) != 0 || (listed && inT && !kept[k]) || requeued[k] {
-				t.Fatalf("rollback to %d: removed redemption %s: %v, kept %v", n, k, pr[k], kept[k])
+			if len(pr[k]) != 0 {
+				t.Fatalf("rollback to %d: removed redemption %s: %v", n, k, pr[k])
+			}
+			if inT {
+				wantKept[k] = true
 			}
 		case !inT && arrived && sumC[k] == arr.Amount: // 3. arrived since: the arrival record, queued
 			want := map[string]string{arr.ID: pendingWhere}
-			if !reflect.DeepEqual(pr[k], want) || (listed && !requeued[k]) || kept[k] {
-				t.Fatalf("rollback to %d: arrived redemption %s: %v, requeued %v", n, k, pr[k], requeued[k])
+			if !reflect.DeepEqual(pr[k], want) {
+				t.Fatalf("rollback to %d: arrived redemption %s: %v, want %v", n, k, pr[k], want)
 			}
 			i := r.PendingIndex(arr.ID)
 			if !bidEqual(r.Pending[i], arr) {
 				t.Fatalf("rollback to %d: requeued %+v, want the arrival %+v", n, r.Pending[i], arr)
 			}
+			wantRequeued[k] = true
 		default: // 4. partly removed: what is left, at its target place or queued
 			partial++
+			queued := false
 			for id, where := range pr[k] {
 				if tw, ok := pt[k][id]; ok && tw != where {
 					t.Fatalf("rollback to %d: partial %s record %s at %s, want %s", n, k, id, where, tw)
 				} else if !ok && where != pendingWhere {
 					t.Fatalf("rollback to %d: partial %s record %s at %s, want the queue", n, k, id, where)
+				} else if !ok {
+					queued = true
 				}
 			}
+			if queued {
+				wantRequeued[k] = true
+			}
+			if inT || arrived {
+				wantKept[k] = true
+			}
+		}
+	}
+	if listed {
+		if len(rb.Requeued) != len(requeued) || !reflect.DeepEqual(requeued, wantRequeued) {
+			t.Fatalf("rollback to %d: Requeued = %v, want %v", n, rb.Requeued, wantRequeued)
+		}
+		if len(rb.KeptRemoved) != len(kept) || !reflect.DeepEqual(kept, wantKept) {
+			t.Fatalf("rollback to %d: KeptRemoved = %v, want %v", n, rb.KeptRemoved, wantKept)
 		}
 	}
 	return partial
