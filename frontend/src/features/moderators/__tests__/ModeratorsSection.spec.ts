@@ -177,6 +177,39 @@ describe('ModeratorsSection', () => {
     expect(body()).toContain('Refund redemptions')
   })
 
+  it('describes each preset by the permissions it grants (m4-design §3.2)', async () => {
+    await open()
+    await openDialog()
+    const desc = () => q('.invite-dialog__desc')!.textContent!.trim()
+    // Helper: placeBids, editLots, groupLots only; no split, no AI queue.
+    expect(desc()).toBe('Moves bids into lots, edits and groups lots. Never sees amounts.')
+    const radios = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+    radios[1]!.click()
+    await flushPromises()
+    // Moderator: no changeAmounts or viewAmounts either.
+    expect(desc()).toBe(
+      'Runs the board and timer. Never sees or changes amounts, can’t pick a winner or refund.',
+    )
+    radios[2]!.click()
+    await flushPromises()
+    expect(desc()).toBe('Everything except settings. For a trusted second streamer.')
+  })
+
+  it('describes the presets in Russian', async () => {
+    api.listModerators.mockResolvedValue(structuredClone(list))
+    wrapper = (await mountView(ModeratorsSection, '/settings', { attach: true, locale: 'ru' }))
+      .wrapper
+    await flushPromises()
+    await openDialog()
+    const desc = () => q('.invite-dialog__desc')!.textContent!.trim()
+    expect(desc()).toBe('Переносит ставки в лоты, редактирует и группирует лоты. Не видит суммы.')
+    document.querySelectorAll<HTMLButtonElement>('[role="radio"]')[1]!.click()
+    await flushPromises()
+    expect(desc()).toBe(
+      'Ведёт доску и таймер. Не видит и не меняет суммы, не выбирает победителя и не делает возвраты.',
+    )
+  })
+
   it('forgets the link when the dialog is closed and reopened', async () => {
     await open()
     api.createInvite.mockResolvedValue({ invite: invite('i9', 'open'), url })
