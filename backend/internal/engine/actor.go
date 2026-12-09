@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -148,6 +149,17 @@ type actor struct {
 	grantsGen      int64
 	grantsDirty    atomic.Bool
 	grantsLoadedAt time.Time
+	// The public live board (m5-design §3.3, public.go): pubSeq is state.Seq as of the last
+	// loop iteration, pub the latest built snapshot, pubRead the engine-clock time (Unix ns)
+	// of the last public read, which keeps the actor from idling out while the board is
+	// watched. pubMu guards pubCall, the build in flight that concurrent misses share.
+	pubSeq  atomic.Int64
+	pub     atomic.Pointer[publicCache]
+	pubRead atomic.Int64
+	pubMu   sync.Mutex
+	pubCall *publicCall
+	pubGen  int64 // bumped by dropPublic; a build stores only if unchanged (guarded by pubMu)
+
 	// lastTeam is the team the subscribers know: set at activation, and published as a `team`
 	// message by a reload that changes it (m4-design §7.3).
 	lastTeam []dto.TeamMember
@@ -499,6 +511,10 @@ func (a *actor) load(ctx context.Context) error {
 		return err
 	}
 	a.state, a.view, a.diff, a.tail, a.idem, a.inbox = state, v, d, t, m, consumed
+	// A reload may return to a seq the dropped state also had: never serve a board built
+	// from state that did not commit.
+	a.dropPublic()
+	a.pubSeq.Store(state.Seq)
 	if state.Status != auction.StatusLive {
 		return errEnded // the state is set: a reload publishes the final one
 	}
@@ -551,6 +567,7 @@ func (a *actor) run() {
 		case r := <-a.stopc:
 			a.stop = r
 		}
+		a.pubSeq.Store(a.state.Seq)
 		a.checkRules()
 	}
 }
@@ -565,8 +582,9 @@ func (a *actor) checkRules() {
 
 func (a *actor) idle() bool {
 	a.pruneSubs()
+	now := a.e.opts.Now()
 	return len(a.subs) == 0 && len(a.mailbox) == 0 && a.state.Timer.State != auction.TimerRunning &&
-		a.e.opts.Now().Sub(a.lastCommand) >= a.e.opts.IdleAfter
+		now.Sub(a.lastCommand) >= a.e.opts.IdleAfter && now.Sub(time.Unix(0, a.pubRead.Load())) >= a.e.opts.IdleAfter
 }
 
 // pruneSubs drops cancelled subscriptions (their cancel may not have reached ctl).

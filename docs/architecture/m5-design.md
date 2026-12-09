@@ -1659,7 +1659,53 @@ Where §2.2, §2.3, §5.2, §6.2 and §3.3 left a choice open:
   `Anonymous`, forgets the messages that are gone, and, when anything changed, sends every
   subscriber a fresh snapshot (`resyncSubscribers`, not the `names` op, which no client
   handles yet). Failures are logged; actors that are not running read the erased rows when
-  they activate. The public snapshot cache is dropped here once PR 14 adds it.
+  they activate. It also drops the actor's public snapshot cache (PR 14, §11.8).
+
+### 11.8 As built (M5 PR 14: public live board)
+
+Built on B's PR 6 (merged into this branch): `httpapi.PublicResolve.Page` and
+`httpx.PublicCache`. The handler is `httpapi.PublicLive` (`httpapi/public_live.go`,
+`NewPublicLive(logger, resolver, engine)` into `Deps.PublicLive`); the engine side is
+`engine/public_live.go`. Where §3.3 was open or did not work as written:
+
+- **Rules** (`httpapi.PublicRulesOf`): as §3.3, from the resolved page; `Version =
+  public_settings.version << 20 + streamer_settings.version`.
+- **Handler.** No live auction or `public_hidden` → `state: "none"` (`CacheLiveNone`), without
+  asking the engine. Engine `ErrNotFound` (ended since the 5 s resolution) → `none`;
+  `ErrBlocked` (blocked since the resolution) → 404 `streamer_unavailable` with the live class;
+  any other error → 503 `no-store`. `If-None-Match` is compared weakly (a list, `W/`, `*`).
+- **serverTimeMs and the ETag (changed).** The cached body may be seconds old, and a 304
+  revalidation at the edge resets `Age`, so a body frozen at build time makes the client's
+  `endsAtMs − (serverTimeMs + Age)` wrong by the body's age. The body is therefore encoded once
+  with `serverTimeMs` 0 and split around it: **while the timer runs** every response gets the
+  time it is served and **no ETag** (no two bodies are equal, so no 304); otherwise the body is
+  fixed at build time and gets the weak ETag `W/"{auctionId}-{seq}-{rulesVersion}-{fnv64a}"`,
+  the hash over the body without `serverTimeMs` (unused when the timer is not running), so a
+  rebuild that changed nothing still answers 304.
+- **Freshness.** Hit when the cached board's seq equals the actor's (`pubSeq`, stored after each
+  loop iteration), the rules version matches **and it is younger than 5 s**; else stale when
+  younger than 500 ms; else rebuilt. The 5 s bound is new: redactions (B's writes) and erasures
+  made on another instance do not reach the actor, so the board re-reads them at most every
+  5 s, the resolver's own lag. `ParticipantsErased` and a reload drop the cache at once (a
+  generation counter keeps a build that read older state from storing it).
+- **Build** copies the top 100 lots (effective desc, number asc), Σ max(0, effective) over all
+  lots, the timer and each shown lot's distinct bidders by first bid out of the actor in one
+  `query`; then, outside the actor, one query returns which of those bidders are erased, staff
+  (`manual`/`user:` keys) or redacted, and which lots of the auction an admin hid (name `""`; the
+  live `PublicLot` has no `nameHidden`). Contributors: first 20 that are not left out. Chances:
+  half up over the whole pool, so the board's chances sum to less than 10000 when lots are cut.
+  Profanity (`profanity.Default().Clean`) on the auction name, type label, lot names and
+  nicknames. Concurrent misses with the same rules share one build (a per-actor in-flight call,
+  not `x/sync/singleflight`, to keep `go.mod` unchanged), with its own 3 s timeout so one
+  cancelled request does not fail the others.
+- **Activation and idling.** `PublicLive` activates as `State` does (no access check). A public
+  read stamps `pubRead`; the actor does not idle out until `IdleAfter` after the last read, so a
+  watched board does not reload every `IdleAfter`.
+- **Metrics:** `auc_public_live_builds_total`, `auc_public_live_requests_total{result=hit|stale|build}`
+  (`build` counts every request answered by a build, its own or a shared one).
+- **Known limit:** with two instances (blue/green) the actor lives on one; a public request on the
+  other waits `AcquireRetry` and answers 503, as commands do. Cloudflare's `stale-if-error=60`
+  covers the switch.
 
 ---
 

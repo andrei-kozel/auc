@@ -30,15 +30,10 @@ type PublicRules struct {
 // PublicSnapshot is a built public live board (dto.PublicLive as JSON).
 type PublicSnapshot struct {
 	Body []byte // JSON of dto.PublicLive, not compressed (Cloudflare compresses)
-	ETag string // `"{auctionId}-{seq}-{rulesVersion}"`
+	// ETag is `"{auctionId}-{seq}-{rulesVersion}-{hash}"` (hash: FNV-1a of Body), or "" while
+	// the timer runs: then serverTimeMs is the time of the request, so no two bodies match.
+	ETag string
 	Seq  int64
-}
-
-// PublicLive returns the public snapshot of a live auction, served from the actor's cache
-// (rebuilt at most twice a second per auction). Not implemented until M5 PR 14: always
-// ErrUnavailable.
-func (e *Engine) PublicLive(ctx context.Context, auctionID string, r PublicRules) (PublicSnapshot, error) {
-	return PublicSnapshot{}, ErrUnavailable
 }
 
 // ParticipantsErased tells the running actors of the streamer that these participants were
@@ -101,9 +96,11 @@ func (e *Engine) eraseIn(ctx context.Context, a *actor, erased map[string]bool) 
 	})
 }
 
-// erased runs in the actor after an erasure changed its view: subscribers get a new
-// snapshot (their bids show "Anonymous" and no message).
+// erased runs in the actor after an erasure: the public board is rebuilt on its next read
+// (it reads erased_at), and when the view changed subscribers get a new snapshot (their
+// bids show "Anonymous" and no message).
 func (a *actor) erased(changed bool) {
+	a.dropPublic()
 	if changed {
 		a.resyncSubscribers()
 	}
