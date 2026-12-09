@@ -105,8 +105,9 @@ func TestReferenceFixture(t *testing.T) {
 	}
 	want := Figures{
 		Auctions: AuctionCounts{
-			Total:  3,
-			ByType: map[string]int{"games": 2, "movies": 1},
+			Total:      3,
+			ByType:     map[string]int{"games": 2, "movies": 1},
+			TypeLabels: map[string]string{},
 			Series: []SeriesBucket{
 				{Start: "2026-11-02", Count: 1, ByType: map[string]int{"games": 1}},  // a1: Tue 3 Nov 00:30 MSK
 				{Start: "2026-11-09", Count: 1, ByType: map[string]int{"movies": 1}}, // a2: Tue 10 Nov
@@ -310,36 +311,34 @@ func TestReferencePopularLotsLatestName(t *testing.T) {
 	}
 }
 
-func TestChanceBp(t *testing.T) {
-	tests := []struct {
-		e, pool int64
-		want    *int
-	}{
-		{1, 3, ptr(3333)},
-		{2, 3, ptr(6667)},
-		{1, 8, ptr(1250)},
-		{1, 20_000, ptr(1)}, // 0.5 bp rounds up
-		{1, 40_000, ptr(0)},
-		{5, 5, ptr(10_000)},
-		{0, 5, ptr(0)},
-		{1, 0, nil},
-		{10_000_000_000_000, 10_000_000_000_000, ptr(10_000)},
-		{999_900_000_000_000, 1_000_000_000_000_000, ptr(9_999)},
-		{1_000_000_000_000_000, 1_000_000_000_000_000, ptr(10_000)},
+// TestReferenceTypeLabels: a custom type is named by the label of its latest auction in F;
+// built-in types have no label; a winner row carries its auction's label.
+func TestReferenceTypeLabels(t *testing.T) {
+	custom := func(id, label, endedAt string, l auction.Lot) auction.Auction {
+		a := ended(id, "custom:k1", "Custom "+id, endedAt, top(l, l.Total), l)
+		a.TypeLabel = label
+		return a
 	}
-	for _, tc := range tests {
-		got := ChanceBp(tc.e, tc.pool)
-		if !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("ChanceBp(%d, %d) = %v, want %v", tc.e, tc.pool, deref(got), deref(tc.want))
-		}
+	snaps := []auction.Auction{
+		custom("c2", "Speed runs", "2026-11-20T20:00:00Z", lot("c2l1", 1, "B", "", bid("cb2", "v1", 20, auction.SourceTwitch, "2026-11-20T19:00:00Z"))),
+		custom("c1", "Speedruns", "2026-11-03T20:00:00Z", lot("c1l1", 1, "A", "", bid("cb1", "v1", 10, auction.SourceTwitch, "2026-11-03T19:00:00Z"))),
+		ended("g1", "games", "Games", "2026-11-10T20:00:00Z", nil),
 	}
-}
-
-func deref(p *int) any {
-	if p == nil {
-		return nil
+	got, err := Reference(snaps, nil, Filter{From: at("2026-11-01T00:00:00Z"), To: at("2026-12-01T00:00:00Z")})
+	if err != nil {
+		t.Fatal(err)
 	}
-	return *p
+	if want := map[string]string{"custom:k1": "Speed runs"}; !reflect.DeepEqual(got.Auctions.TypeLabels, want) {
+		t.Errorf("labels = %v, want %v", got.Auctions.TypeLabels, want)
+	}
+	if len(got.Winners) != 2 || got.Winners[0].TypeLabel != "Speed runs" || got.Winners[1].TypeLabel != "Speedruns" {
+		t.Errorf("winners = %+v", got.Winners)
+	}
+	// Up to the first auction only: its label.
+	got, _ = Reference(snaps, nil, Filter{From: at("2026-11-01T00:00:00Z"), To: at("2026-11-15T00:00:00Z")})
+	if want := map[string]string{"custom:k1": "Speedruns"}; !reflect.DeepEqual(got.Auctions.TypeLabels, want) {
+		t.Errorf("labels before the rename = %v, want %v", got.Auctions.TypeLabels, want)
+	}
 }
 
 func TestBucketStart(t *testing.T) {

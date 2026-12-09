@@ -169,8 +169,10 @@ type Engine struct {
 	mu          sync.Mutex
 	actors      map[string]*actor
 	loading     map[string]*activation
-	draining    bool           // guarded by mu, so no activation starts after Drain begins
-	activations sync.WaitGroup // in-flight activations; Drain waits for them
+	draining    bool             // guarded by mu, so no activation starts after Drain begins
+	blocked     map[string]bool  // streamers blocked on this instance (Block), guarded by mu
+	erasedGen   map[string]int64 // per-streamer erasure generation, guarded by mu
+	activations sync.WaitGroup   // in-flight activations; Drain waits for them
 
 	drainFlag    atomic.Bool // lock-free copy of draining for hot paths
 	quit         chan struct{}
@@ -253,7 +255,7 @@ func New(pool *pgxpool.Pool, logger *slog.Logger, metrics *obs.Metrics, opts Opt
 	e := &Engine{
 		st: &store{pool: pool}, settings: settings.NewStore(pool), logger: logger,
 		m: newEngineMetrics(metrics), opts: opts.withDefaults(),
-		actors: map[string]*actor{}, loading: map[string]*activation{}, quit: make(chan struct{}),
+		actors: map[string]*actor{}, loading: map[string]*activation{}, blocked: map[string]bool{}, erasedGen: map[string]int64{}, quit: make(chan struct{}),
 		rules: map[string]versionedRules{}, prep: newRollbackPrep(), readLimits: map[string]*readLimiter{},
 	}
 	e.quitCtx, e.quitCancel = context.WithCancel(context.Background())
@@ -280,15 +282,18 @@ func (e *Engine) isSpin(typ string) bool { return slices.Contains(e.opts.SpinCom
 
 func isRollback(typ string) bool { return typ == auction.CmdRollback }
 
-// Start runs the batched lease renewal until ctx is done or Drain is called.
+// Start runs the batched lease renewal and cross-instance notification listener until ctx
+// is done or Drain is called.
 func (e *Engine) Start(ctx context.Context) {
 	go e.renewLoop(ctx)
+	go e.listenLoop(ctx)
 }
 
 func (e *Engine) renewLoop(ctx context.Context) {
 	t := time.NewTicker(e.opts.RenewEvery)
 	defer t.Stop()
 	lastOK := time.Now()
+	lastEraseAt := time.Now().UTC().Add(-time.Second)
 	unhealthyAfter := e.unhealthyAfter()
 	for {
 		select {
@@ -307,12 +312,19 @@ func (e *Engine) renewLoop(ctx context.Context) {
 		}
 		ids := make([]string, len(actors))
 		epochs := make([]int64, len(actors))
+		streamerSet := map[string]struct{}{}
+		streamerIDs := make([]string, 0, len(actors))
 		for i, a := range actors {
 			ids[i], epochs[i] = a.id, a.epoch
+			if _, ok := streamerSet[a.streamerID]; !ok {
+				streamerSet[a.streamerID] = struct{}{}
+				streamerIDs = append(streamerIDs, a.streamerID)
+			}
 		}
 		var (
-			held map[string]int64
-			err  error
+			held    map[string]int64
+			blocked map[string]bool
+			err     error
 		)
 		// The new expiry is counted from when the query runs, never before it starts: health
 		// is measured from the start, so a slow answer cannot stretch it past the leases
@@ -323,7 +335,7 @@ func (e *Engine) renewLoop(ctx context.Context) {
 			err = e.hooks.renew(rctx)
 		}
 		if err == nil {
-			held, err = e.st.renewLeases(rctx, e.opts.InstanceID, ids, epochs, e.opts.LeaseTTL)
+			held, blocked, err = e.st.renewLeases(rctx, e.opts.InstanceID, ids, epochs, e.opts.LeaseTTL)
 		}
 		cancel()
 		if err != nil {
@@ -337,6 +349,10 @@ func (e *Engine) renewLoop(ctx context.Context) {
 		lastOK = started
 		e.leaseHealthy.Store(true)
 		for _, a := range actors {
+			if blocked[a.id] {
+				a.requestStop(stopBlocked)
+				continue
+			}
 			if epoch, ok := held[a.id]; !ok || epoch != a.epoch {
 				if a.exiting.Load() {
 					continue // released on purpose a moment ago
@@ -346,6 +362,16 @@ func (e *Engine) renewLoop(ctx context.Context) {
 				a.requestStop(stopFenced)
 			}
 		}
+		// Fallback for cross-instance erasures in case a LISTEN/NOTIFY message was missed.
+		ectx, ecancel := context.WithTimeout(ctx, 2*time.Second)
+		erasedByStreamer, latest, eerr := e.st.recentErasures(ectx, streamerIDs, lastEraseAt)
+		if eerr == nil {
+			lastEraseAt = latest
+			for sid, pids := range erasedByStreamer {
+				e.applyErased(ectx, sid, pids)
+			}
+		}
+		ecancel()
 	}
 }
 
@@ -505,6 +531,15 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 			if err != nil {
 				return nil, row, auction.Actor{}, err
 			}
+			if e.isBlocked(a.streamerID) {
+				return nil, row, who, ErrBlocked
+			}
+			if blocked, err := e.st.isUserBlocked(ctx, a.streamerID); err != nil {
+				return nil, row, auction.Actor{}, err
+			} else if blocked {
+				a.requestStop(stopBlocked)
+				return nil, row, who, ErrBlocked
+			}
 			if !e.leaseHealthy.Load() {
 				// The leases may have passed to another instance: no stale reads either
 				// (M1 review H5; commands are refused in the batch as before).
@@ -520,6 +555,11 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 		who, err := check(row.StreamerID)
 		if err != nil {
 			return nil, row, auction.Actor{}, err
+		}
+		// Blocked in the database (any instance) or on this one since Block: no reads, no
+		// commands, no activation (m5-design §7.5).
+		if row.Blocked || e.isBlocked(row.StreamerID) {
+			return nil, row, who, ErrBlocked
 		}
 		if row.Status == auction.StatusEnded {
 			return nil, row, who, errEnded
@@ -558,9 +598,19 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 		// load never registers an actor whose lease already expired (H5).
 		lctx, cancel := context.WithTimeout(e.quitCtx, activateTimeout)
 		l.a, l.err = e.activate(lctx, row)
-		cancel()
 
 		e.mu.Lock()
+		for l.err == nil && !e.draining && !e.blocked[l.a.streamerID] && e.erasedGen[l.a.streamerID] != l.a.erasedGen {
+			gen := e.erasedGen[l.a.streamerID]
+			e.mu.Unlock()
+			if err := l.a.refreshViewAfterErasure(lctx); err != nil {
+				l.err = err
+			} else {
+				l.a.erasedGen = gen
+			}
+			e.mu.Lock()
+		}
+		cancel()
 		delete(e.loading, id)
 		if l.err != nil && e.draining {
 			l.err = ErrUnavailable // cancelled by the drain
@@ -568,6 +618,8 @@ func (e *Engine) get(ctx context.Context, id, userID string) (*actor, auctionRow
 		if l.err == nil {
 			if e.draining {
 				l.err = ErrUnavailable
+			} else if e.blocked[l.a.streamerID] {
+				l.err = ErrBlocked // Block ran while this activation loaded
 			} else {
 				e.actors[id] = l.a
 				// A grant change committed after the activation load found no actor to tell:

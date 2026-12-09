@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -86,16 +87,17 @@ func audienceOf(who auction.Actor) audience {
 type stopReason int
 
 const (
-	stopNone   stopReason = iota
-	stopDrain             // snapshot, release, exit
-	stopIdle              // same as drain
-	stopEnded             // final snapshot and release happened in the commit
-	stopFenced            // lost the lease: exit without writing
-	stopBroken            // invariant violated or reload failed: exit without a snapshot
+	stopNone    stopReason = iota
+	stopDrain              // snapshot, release, exit
+	stopIdle               // same as drain
+	stopEnded              // final snapshot and release happened in the commit
+	stopFenced             // lost the lease: exit without writing
+	stopBroken             // invariant violated or reload failed: exit without a snapshot
+	stopBlocked            // the streamer was blocked (m5-design §7.5): as drain, and closes the reward binding
 )
 
 func (r stopReason) String() string {
-	return [...]string{"none", "drain", "idle", "ended", "fenced", "broken"}[r]
+	return [...]string{"none", "drain", "idle", "ended", "fenced", "broken", "blocked"}[r]
 }
 
 // actor owns one live auction: its state, log tail, subscribers and timer (m1-design §4.4).
@@ -147,6 +149,22 @@ type actor struct {
 	grantsGen      int64
 	grantsDirty    atomic.Bool
 	grantsLoadedAt time.Time
+	// The public live board (m5-design §3.3, public.go): pubSeq is state.Seq as of the last
+	// loop iteration, pub the latest built snapshot, pubRead the engine-clock time (Unix ns)
+	// of the last public read, which keeps the actor from idling out while the board is
+	// watched. pubMu guards pubCalls (in-flight builds keyed by rules version) and pubGen.
+	pubSeq   atomic.Int64
+	pub      atomic.Pointer[publicCache]
+	pubRead  atomic.Int64
+	pubMu    sync.Mutex
+	pubCalls map[int64]*publicCall
+	pubGen   int64 // bumped by dropPublic; a build stores/joins only if unchanged (guarded by pubMu)
+
+	// erasedGen is the engine's erasure generation captured before load(): if an erasure ran
+	// while the actor was activating in e.loading, registration refreshes the view before
+	// serving any reads or subscribers.
+	erasedGen int64
+
 	// lastTeam is the team the subscribers know: set at activation, and published as a `team`
 	// message by a reload that changes it (m4-design §7.3).
 	lastTeam []dto.TeamMember
@@ -323,16 +341,18 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 	defer e.renewWhileLoading(ctx, id, epoch)()
 	a := &actor{
 		e: e, id: id, streamerID: row.StreamerID, epoch: epoch,
-		subs:    map[*subscription]struct{}{},
-		mailbox: make(chan *envelope, e.opts.Mailbox),
-		ctl:     make(chan func(*actor), e.opts.Control),
-		stopc:   make(chan stopReason, 1),
-		done:    make(chan struct{}),
-		timer:   time.NewTimer(time.Hour),
-		users:   map[string]*buckets{},
-		ceiling: newBuckets(&e.opts, ceilingScale),
+		subs:     map[*subscription]struct{}{},
+		mailbox:  make(chan *envelope, e.opts.Mailbox),
+		ctl:      make(chan func(*actor), e.opts.Control),
+		stopc:    make(chan stopReason, 1),
+		done:     make(chan struct{}),
+		timer:    time.NewTimer(time.Hour),
+		users:    map[string]*buckets{},
+		ceiling:  newBuckets(&e.opts, ceilingScale),
+		pubCalls: map[int64]*publicCall{},
 	}
 	a.timer.Stop()
+	a.erasedGen = e.erasureGen(row.StreamerID)
 	if err := a.load(ctx); err != nil {
 		a.releaseLease()
 		return nil, err
@@ -349,11 +369,15 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		return nil, err
 	}
 	// The load may have taken longer than the lease (it is not renewed before the actor
-	// registers): renew it now, and give up if it is gone (M1 review H5.2).
-	held, err := e.st.renewLeases(ctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL)
+	// registers): renew it now, and give up if it is gone or the streamer was blocked (M1 review H5.2).
+	held, blocked, err := e.st.renewLeases(ctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL)
 	if err != nil {
 		a.releaseLease()
 		return nil, err
+	}
+	if blocked[id] {
+		a.releaseLease()
+		return nil, ErrBlocked
 	}
 	if held[id] != epoch {
 		e.logger.Warn("engine: lease expired while loading", "auction", id, "epoch", epoch)
@@ -389,7 +413,7 @@ func (e *Engine) renewWhileLoading(ctx context.Context, id string, epoch int64) 
 					err = e.hooks.renewLoading(rctx)
 				}
 				if err == nil {
-					_, err = e.st.renewLeases(rctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL)
+					_, _, err = e.st.renewLeases(rctx, e.opts.InstanceID, []string{id}, []int64{epoch}, e.opts.LeaseTTL)
 				}
 				if err != nil {
 					if loopCtx.Err() == nil {
@@ -498,6 +522,10 @@ func (a *actor) load(ctx context.Context) error {
 		return err
 	}
 	a.state, a.view, a.diff, a.tail, a.idem, a.inbox = state, v, d, t, m, consumed
+	// A reload may return to a seq the dropped state also had: never serve a board built
+	// from state that did not commit.
+	a.dropPublic()
+	a.pubSeq.Store(state.Seq)
 	if state.Status != auction.StatusLive {
 		return errEnded // the state is set: a reload publishes the final one
 	}
@@ -550,6 +578,7 @@ func (a *actor) run() {
 		case r := <-a.stopc:
 			a.stop = r
 		}
+		a.pubSeq.Store(a.state.Seq)
 		a.checkRules()
 	}
 }
@@ -564,8 +593,9 @@ func (a *actor) checkRules() {
 
 func (a *actor) idle() bool {
 	a.pruneSubs()
+	now := a.e.opts.Now()
 	return len(a.subs) == 0 && len(a.mailbox) == 0 && a.state.Timer.State != auction.TimerRunning &&
-		a.e.opts.Now().Sub(a.lastCommand) >= a.e.opts.IdleAfter
+		now.Sub(a.lastCommand) >= a.e.opts.IdleAfter && now.Sub(time.Unix(0, a.pubRead.Load())) >= a.e.opts.IdleAfter
 }
 
 // pruneSubs drops cancelled subscriptions (their cancel may not have reached ctl).
@@ -587,14 +617,14 @@ func (a *actor) pruneSubs() {
 func (a *actor) exit() {
 	a.exiting.Store(true)
 	a.timer.Stop()
-	if (a.stop == stopEnded || a.stop == stopBroken) && a.open {
+	if (a.stop == stopEnded || a.stop == stopBroken || a.stop == stopBlocked) && a.open {
 		// Nobody serves the auction any more (or it ended): close the reward binding. A
 		// drained or fenced actor leaves it as is; the next owner tells it on activation.
 		a.open = false
 		a.e.notify.open(a.streamerID, a.id, false)
 	}
 	switch a.stop {
-	case stopDrain, stopIdle:
+	case stopDrain, stopIdle, stopBlocked:
 		if !a.dirty && a.state.Seq > a.lastSnapshotSeq.Load() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			if err := a.e.st.writeSnapshot(ctx, a.id, a.e.opts.InstanceID, a.epoch, a.state); err != nil {
@@ -772,6 +802,13 @@ fill:
 			if _, known := a.view.names[id]; !known {
 				a.view.names[id] = nick
 			}
+		}
+		// The acting user's own participant (`user:<id>`) is staff (Bid.Staff).
+		if env.actorParticipantID != "" {
+			if a.view.staff == nil {
+				a.view.staff = map[string]bool{}
+			}
+			a.view.staff[env.actorParticipantID] = true
 		}
 		if env.expectSeq != 0 && env.expectSeq != a.state.Seq {
 			env.res = reply{err: &ConflictError{Seq: a.state.Seq}}
@@ -1229,6 +1266,11 @@ func (a *actor) pruneView() {
 	for id := range a.view.names {
 		if !keepID[id] {
 			delete(a.view.names, id)
+		}
+	}
+	for id := range a.view.staff {
+		if !keepID[id] {
+			delete(a.view.staff, id)
 		}
 	}
 	for k := range a.view.texts {

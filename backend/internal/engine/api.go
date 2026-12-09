@@ -588,7 +588,7 @@ func (e *Engine) Subscribe(ctx context.Context, p realtime.Principal, auctionID 
 			return func() {}, nil
 		case errors.Is(err, ErrNotFound):
 			return nil, realtime.ErrNotFound
-		case errors.Is(err, ErrForbidden):
+		case errors.Is(err, ErrForbidden), errors.Is(err, ErrBlocked):
 			return nil, realtime.ErrForbidden
 		case errors.Is(err, ErrBusy):
 			return nil, realtime.ErrBusy
@@ -641,7 +641,7 @@ func (e *Engine) ended(ctx context.Context, row auctionRow) (auction.Auction, *v
 // tail's events, which undo can restore).
 func (e *Engine) newView(ctx context.Context, s *auction.Auction, extra []auction.Bid) (*view, error) {
 	ids, keys := viewKeys(s, extra)
-	names, err := e.st.names(ctx, onlyUUIDs(ids))
+	names, staff, err := e.st.participants(ctx, onlyUUIDs(ids))
 	if err != nil {
 		return nil, err
 	}
@@ -649,7 +649,7 @@ func (e *Engine) newView(ctx context.Context, s *auction.Auction, extra []auctio
 	if err != nil {
 		return nil, err
 	}
-	return &view{names: names, texts: texts, limits: dto.Limits{
+	return &view{names: names, staff: staff, texts: texts, limits: dto.Limits{
 		MaxBids: e.opts.Entitlements.MaxBids, MaxLots: e.opts.Entitlements.MaxLots,
 	}}, nil
 }

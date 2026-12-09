@@ -448,3 +448,37 @@ func mustCheck(a auction.Auction) {
 		panic(fmt.Sprintf("fixture fails auction.Check: %v", err))
 	}
 }
+
+func TestChanceBp(t *testing.T) {
+	tests := []struct {
+		e, pool int64
+		want    *int
+	}{
+		{1, 3, intp(3333)},
+		{2, 3, intp(6667)},
+		{1, 8, intp(1250)},
+		{1, 20_000, intp(1)}, // 0.5 bp rounds up
+		{1, 40_000, intp(0)},
+		{5, 5, intp(10_000)},
+		{0, 5, intp(0)},
+		{1, 0, nil},
+		{10_000_000_000_000, 10_000_000_000_000, intp(10_000)},
+		{999_900_000_000_000, 1_000_000_000_000_000, intp(9_999)},
+		{1_000_000_000_000_000, 1_000_000_000_000_000, intp(10_000)},
+	}
+	for _, tc := range tests {
+		got := ChanceBp(tc.e, tc.pool)
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("ChanceBp(%d, %d) = %v, want %v", tc.e, tc.pool, deref(got), deref(tc.want))
+		}
+	}
+}
+
+func deref(p *int) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+func intp(v int) *int { return &v }

@@ -1428,7 +1428,7 @@ read-model rows, `PublicSettings` and the text filter), handlers in
   auction_id DESC, number` (A's §11.5 note).
 - *Participants ranking:* ties after `bids, auctions, nickname` break on participant id.
   Contributors: the first 20 per lot by first bid.
-- *Winner chance and lot chances:* `dashboard.ChanceBp`; lot chance = effective / Σ effective of
+- *Winner chance and lot chances:* `history.ChanceBp` (was `dashboard.ChanceBp`, see §11.6); lot chance = effective / Σ effective of
   the auction's lots, only with history totals.
 - **Popular lots missed the budget** on the §12.2 fixture (430 ms: distinct bidders per lot key
   from 333,000 `history_bids` rows). As §3.4 foresaw, the projection now stores each lot's
@@ -1552,13 +1552,184 @@ Where §2.2, §2.3, §5.2, §6.2 and §3.3 left a choice open:
   - Popular lots apply `type` too when given (the route sends none). Name and links come from
     the latest lot by `ended_at DESC, auction_id DESC, number ASC`; the SQL's `array_agg` must
     order the same way (§3.4 orders by `ended_at` only).
-  - `dashboard.ChanceBp(effective, pool)` is the §2.2 winner chance (half up, nil for pool 0),
+  - `dashboard.ChanceBp(effective, pool)` (now `history.ChanceBp`, see §11.6) is the §2.2 winner chance (half up, nil for pool 0),
     for the public builders too.
 - **`engine/public.go`** (stubs until PRs 14/15): `PublicLive(ctx, auctionID, PublicRules)
   (PublicSnapshot, error)` answers `ErrUnavailable`; `ParticipantsErased(ctx, streamerID,
   participantIDs)` and `Unblock(streamerID)` do nothing; `Block(ctx, streamerID) error` returns
   nil. `ErrBlocked` is declared now so handlers can map it (403 `blocked`, public 404
   `streamer_unavailable`).
+
+### 11.6 As built (M5 PR 9: dashboard and viewer profile)
+
+`internal/dashboard`: `Handler` (implements `httpapi.DashboardHandlers`; wired in `app.go` in one
+`Deps.Dashboard` line), `Store` (the SQL), `Plans`. Where §5 left a choice open:
+
+- **Gating seam.** The handlers depend on `dashboard.Plans{Dashboard(ctx, streamerID) (bool,
+  error)}`, the streamer's `Entitlements.Dashboard`, not on `internal/billing/plan` (built in
+  parallel). `app.go` wires `dashboard.DefaultPlan(cfg.PlanDefault)` (pro → allowed, no
+  overrides). **When PR 3 and PR 9 meet**, replace it with
+  `dashboard.PlansFunc(func(ctx, id) (bool, error) { e, err := a.plans.For(ctx, id); return
+  e.Dashboard, err })`; until then an admin grant does not open the dashboard under
+  `PLAN_DEFAULT=free` (QA step M5-05 needs both PRs).
+- **F requires `history_version IS NOT NULL`.** An auction that ended seconds ago and is not
+  projected yet is left out of every figure (counts, winners and bid figures alike) until its
+  rows exist, so the figures always describe one set of auctions. Each figure query joins its
+  read-model rows to the CTE of F; the summary and the profile run their queries in one
+  read-only repeatable-read transaction.
+- **Access.** No `streamer` parameter means "my own dashboard"; a user without a handle (a
+  moderator who forgot `?streamer=`) gets 403 `handle_required`. `streamer` naming one's own
+  handle (any case) is the streamer. A moderator of a **blocked** streamer gets 403 `blocked`
+  (after the role check). Search and profile accept `streamer` too but refuse moderators (403
+  `forbidden`), as §12.2 expects. The plan is checked before any parameter (a free plan with a
+  bad `from` is 403 `plan_required`).
+- **Parameters.** `to` defaults to now and `from` to `to − 90 days`; `from < to ≤ from + 366
+  days`; RFC 3339 only. `tz` defaults to `UTC`; `Local` and zones Go cannot load are 400, a
+  zone PostgreSQL does not know is 400 too. `type`/`lotType` must be a built-in type or
+  `custom:<id>`. Unknown parameters are ignored (these routes are private and `no-store`; V2 is
+  for public routes only). `GET /dashboard/lots` takes no `type`: popular lots group the lots
+  of every auction of the range by lot type.
+- **Sort orders** (ties): viewers by the figure descending, then amount descending, then
+  participant id; lots by the figure descending, then auctions descending, then key (byte
+  order, `COLLATE "C"`). The reconciliation test sorts the reference the same way.
+- **Viewer rows.** Nickname is `Anonymous` for an erased participant; `source` is the
+  participant's source. Moderators get no `participantId`.
+- **Search** (`q`, 1–64 runes): `lower(nickname) LIKE lower(q) || '%'` with `%`, `_` and `\`
+  escaped (index `participants_nickname_idx`); erased and staff participants are not listed;
+  ordered by lower-cased nickname, then id.
+- **Profile.** Any participant of the streamer (404 otherwise, and for a malformed id). Totals
+  (amount, bids, auctions, wins, first/last bid) are all-time and on every page; bids are 50 per
+  page, newest first, cursor `created_at|bid_id` (base64url, like the auction list's). A message
+  is shown while its `bid_texts` row exists and has not passed `expires_at`;
+  `messageExpired` is true when the row passed `expires_at`, or is gone and the bid is older
+  than 12 months. Winners page by `ended_at|id` in the same format.
+- **Errors.** A statement timeout or the 5 s request budget → 503 `unavailable` with
+  `Retry-After: 5`; other database errors → 500 `internal` (logged).
+- **Reconciliation test** (`dashboard/reconcile_test.go`): the generator (`gen_test.go`) plays
+  40 auctions over 120 days through the real engine with random commands (Twitch and donation
+  bids with a currency, typed names, the streamer's own bids, splits, merges, removals, deletes,
+  locks, undo, rollback, type changes, loads with store links; ends by top bid, wheel and
+  none), erases one viewer and hides one auction. **B's projection worker is not on this
+  branch:** a test helper `projectForTest` writes `history.Build`'s rows the way §2.2 describes
+  (delete, `COPY` × 3, `history_version`, `participant_count`). Ten filters (two full-range,
+  eight random instants; zones UTC, Moscow, Los Angeles, Tokyo; both buckets; with and without
+  `type`) compare every figure of every endpoint and sort with `dashboard.Reference` by
+  `reflect.DeepEqual`, winners across pages; the test also checks points = Σ `auctions.total`
+  and the split of points, and fails if the random fixture misses a case (each end method, lot
+  type ≠ auction type, a locked lot, a split, a negative correction, a staff bid, a currency,
+  each source, one Steam key in ≥ 2 auctions).
+- **EXPLAIN** (`TestExplain`, only with `AUC_DASHBOARD_EXPLAIN=1`): two streamers, each 500
+  auctions over a year, 1,000 bids per auction (500,000 each, 1,000,000 rows), 20 lots, 5,000
+  viewers with a skew; PostgreSQL 17, warm cache. 90-day range: series, winners and the
+  auction CTE use `auctions_ended_idx`; activity uses `history_bids_time_idx`; active viewers
+  and viewers use `history_participants_time_idx`; lots use `history_lots_key_idx` and
+  `history_bids_time_idx`; totals and money take a parallel seq scan of `history_bids` (the
+  planner's choice at ~12 % of the table; 30–45 ms). 366-day range (half of the table): seq
+  scans, as expected. Search uses `participants_nickname_idx`; the profile uses
+  `history_participants_streamer_idx` and `history_bids_participant_idx` (the page is cut in a
+  CTE before the joins). Times: summary ≈ 0.25 s (90 d) / 0.8 s (366 d) for its five queries,
+  viewers 0.13 / 0.64 s, lots 0.07 / 0.33 s, winners and profile < 1 ms — inside the 5 s
+  budget, above the public pages' 200 ms target (which does not apply to the dashboard).
+- **On B's platform base.** `dto/public.go` (B's PR 7) called `dashboard.ChanceBp`, and the
+  dashboard's handlers import `dto`: an import cycle once both are in one tree. `ChanceBp`
+  moved to `history` (`build.go`, pure; its table test with it), and `dashboard` and `dto` call
+  `history.ChanceBp`. B's projection worker is in the base now; the reconciliation test keeps
+  `projectForTest` (no River client needed), which writes the same rows except
+  `history_lots.bidder_ids` (PR 7's column, not read by the dashboard).
+
+### 11.7 As built (M5 PR 15: erasure and blocking in the engine)
+
+- **`Block(ctx, streamerID)`** marks the streamer blocked on this instance, asks each of its
+  running actors to stop with the new reason `blocked` (as a drain: final snapshot when the
+  state moved, lease released; it also closes the reward binding like an end) and waits for
+  them until `ctx` ends. **`get()` refuses with `ErrBlocked`** when the streamer is blocked
+  on this instance *or* `users.blocked_at` is set (the auction-row query joins `users`), after
+  the access check and before the ended check, so other instances and restarts refuse too and
+  a refused request never activates an actor; an activation that finishes after `Block` is
+  dropped. `Unblock` clears the in-memory mark only: the row decides once the admin's
+  transaction cleared `blocked_at`. The live auction stays live and unchanged.
+- **Mapping.** `ErrBlocked` → 403 `blocked` (`engine.ErrorResponse`); a WebSocket subscribe
+  gets the existing `forbidden` error (no new realtime code); `Deliver` and
+  `SubmitIntegration` return `ErrBlocked` as an error, so an inbox row delivered while the
+  streamer is blocked stays pending and is retried by ingest until unblock (listening is off
+  meanwhile, so few rows reach this; D decides in PR 16 whether to drop and refund them).
+- **`ParticipantsErased(ctx, streamerID, ids)`**, for each running actor of the streamer:
+  reads the message keys the actor holds, checks them against `bid_texts` outside the actor
+  goroutine, then in one step between batches sets the erased participants' names to
+  `Anonymous`, forgets the messages that are gone, and, when anything changed, sends every
+  subscriber a fresh snapshot (`resyncSubscribers`, not the `names` op, which no client
+  handles yet). Failures are logged; actors that are not running read the erased rows when
+  they activate. It also drops the actor's public snapshot cache (PR 14, §11.8).
+
+### 11.8 As built (M5 PR 14: public live board)
+
+Built on B's PR 6 (merged into this branch): `httpapi.PublicResolve.Page` and
+`httpx.PublicCache`. The handler is `httpapi.PublicLive` (`httpapi/public_live.go`,
+`NewPublicLive(logger, resolver, engine)` into `Deps.PublicLive`); the engine side is
+`engine/public_live.go`. Where §3.3 was open or did not work as written:
+
+- **Rules** (`httpapi.PublicRulesOf`): as §3.3, from the resolved page; `Version =
+  public_settings.version << 20 + streamer_settings.version`.
+- **Handler.** No live auction or `public_hidden` → `state: "none"` (`CacheLiveNone`), without
+  asking the engine. Engine `ErrNotFound` (ended since the 5 s resolution) → `none`;
+  `ErrBlocked` (blocked since the resolution) → 404 `streamer_unavailable` with the live class;
+  any other error → 503 `no-store`. `If-None-Match` is compared weakly (a list, `W/`, `*`).
+- **serverTimeMs and the ETag (changed).** The cached body may be seconds old, and a 304
+  revalidation at the edge resets `Age`, so a body frozen at build time makes the client's
+  `endsAtMs − (serverTimeMs + Age)` wrong by the body's age. The body is therefore encoded once
+  with `serverTimeMs` 0 and split around it: **while the timer runs** every response gets the
+  time it is served and **no ETag** (no two bodies are equal, so no 304); otherwise the body is
+  fixed at build time and gets the weak ETag `W/"{auctionId}-{seq}-{rulesVersion}-{fnv64a}"`,
+  the hash over the body without `serverTimeMs` (unused when the timer is not running), so a
+  rebuild that changed nothing still answers 304.
+- **Freshness.** Hit when the cached board's seq equals the actor's (`pubSeq`, stored after each
+  loop iteration), the rules version matches **and it is younger than 5 s**; else stale when
+  younger than 500 ms; else rebuilt. The 5 s bound is new: redactions (B's writes) and erasures
+  made on another instance do not reach the actor, so the board re-reads them at most every
+  5 s, the resolver's own lag. `ParticipantsErased` and a reload drop the cache at once (a
+  generation counter keeps a build that read older state from storing it).
+- **Build** copies the top 100 lots (effective desc, number asc), Σ max(0, effective) over all
+  lots, the timer and each shown lot's distinct bidders by first bid out of the actor in one
+  `query`; then, outside the actor, one query returns which of those bidders are erased, staff
+  (`manual`/`user:` keys) or redacted, and which lots of the auction an admin hid (name `""`; the
+  live `PublicLot` has no `nameHidden`). Contributors: first 20 that are not left out. Chances:
+  half up over the whole pool, so the board's chances sum to less than 10000 when lots are cut.
+  Profanity (`profanity.Default().Clean`) on the auction name, type label, lot names and
+  nicknames. Concurrent misses with the same rules share one build (a per-actor in-flight call,
+  not `x/sync/singleflight`, to keep `go.mod` unchanged), with its own 3 s timeout so one
+  cancelled request does not fail the others.
+- **Activation and idling.** `PublicLive` activates as `State` does (no access check). A public
+  read stamps `pubRead`; the actor does not idle out until `IdleAfter` after the last read, so a
+  watched board does not reload every `IdleAfter`.
+- **Metrics:** `auc_public_live_builds_total`, `auc_public_live_requests_total{result=hit|stale|build}`
+  (`build` counts every request answered by a build, its own or a shared one).
+- **Known limit:** with two instances (blue/green) the actor lives on one; a public request on the
+  other waits `AcquireRetry` and answers 503, as commands do. Cloudflare's `stale-if-error=60`
+  covers the switch.
+
+### 11.9 As built (A: the DTO fields B added for C, M5 PR 19)
+
+- **`Bid.staff`.** The engine's view keeps a `staff` set beside its names: loaded with the
+  names from `participants` (`source = 'manual' AND source_user_key LIKE 'user:%'`, the same
+  test as the projection and the live board), and the acting user's own participant joins it
+  when one of their commands resolves it. `dto.PrivilegedView.Staff` feeds `NewBid`, so
+  snapshots, ops, ended auctions and both audiences (amounts masked or not) carry it. A typed
+  queue nickname is always `name:…`, never staff. Pruned with the names.
+- **`typeLabel`** on `TypeCount` (summary `byType` and every series bucket) and `WinnerRow`:
+  from `auctions.type_label`. A custom type is named by the label of its **latest auction in
+  F** (`ended_at DESC, id DESC`; the series uses the same name in every bucket, so a chart
+  legend has one name per type); a winner row carries its own auction's label. Built-in types
+  have none (omitted). `dashboard.Reference` computes the same (`AuctionCounts.TypeLabels`,
+  `WinnerRow.TypeLabel`), and the reconciliation fixture switches every fourth auction to a
+  custom type with one of two labels in turn (the coverage check requires a custom-type
+  winner and two labels).
+- **`AuctionSummary.hidden`:** `public_hidden` is one of the engine's summary columns, so
+  `GET /api/v1/auctions?status=ended` items (and `GET /api/v1/auctions/current`) carry it.
+- **Still open on this branch:** the dashboard gates through `dashboard.DefaultPlan`
+  (`PLAN_DEFAULT`), not `plan.Service`: D's `internal/billing/plan` is in D's PR. When both are
+  in, wire `dashboard.PlansFunc` over `a.plans.For` as §11.6 says. Likewise D's admin passes
+  no-op engine hooks for `Block`/`Unblock`/`ParticipantsErased` until this branch's engine is
+  in the same tree.
 
 ---
 

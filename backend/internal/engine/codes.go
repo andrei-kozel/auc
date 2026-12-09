@@ -32,6 +32,8 @@ func ErrorCode(err error) string {
 		return dto.CodeForbidden
 	case errors.Is(err, ErrHandleRequired):
 		return dto.CodeHandleRequired
+	case errors.Is(err, ErrBlocked):
+		return dto.CodeBlocked
 	case errors.Is(err, ErrBusy):
 		return dto.CodeBusy
 	case errors.Is(err, ErrRateLimited):
@@ -119,7 +121,7 @@ func ErrorResponse(err error) (int, dto.ErrorBody) {
 		status = http.StatusBadRequest
 	case dto.CodeAuctionNotFound:
 		status = http.StatusNotFound
-	case dto.CodeForbidden, dto.CodeHandleRequired:
+	case dto.CodeForbidden, dto.CodeHandleRequired, dto.CodeBlocked:
 		status = http.StatusForbidden
 	case dto.CodeNotFound, dto.CodeLimit, dto.CodeEnded, dto.CodeNotInvertible, dto.CodeLiveAuctionExists, dto.CodeQueueNotEmpty,
 		dto.CodeWheelEmpty, dto.CodeSpinInProgress, dto.CodeSpinStale, dto.CodeTimerRunning, dto.CodePaidChoiceRequired,
@@ -159,6 +161,7 @@ var genericMessage = map[string]string{
 	dto.CodeAuctionNotFound:   "no such auction",
 	dto.CodeForbidden:         "not allowed",
 	dto.CodeHandleRequired:    "pick a handle first",
+	dto.CodeBlocked:           "this streamer is blocked",
 	dto.CodeConflict:          "the auction changed; reload it",
 	dto.CodeLiveAuctionExists: "you already have a live auction",
 	dto.CodeBusy:              "try again",

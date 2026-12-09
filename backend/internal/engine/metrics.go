@@ -30,6 +30,9 @@ type engineMetrics struct {
 	rollbackPrepare prometheus.Histogram   // auc_rollback_prepare_seconds
 	rollbackCache   *prometheus.CounterVec // auc_rollback_prepare_cache_total{result="hit"|"miss"}
 	rollbacks       *prometheus.CounterVec // auc_rollbacks_total{result}
+	// Public live board (m5-design §3.3).
+	publicBuilds   prometheus.Counter     // auc_public_live_builds_total
+	publicRequests *prometheus.CounterVec // auc_public_live_requests_total{result="hit|stale|build"}
 }
 
 func newEngineMetrics(m *obs.Metrics) *engineMetrics {
@@ -90,11 +93,17 @@ func newEngineMetrics(m *obs.Metrics) *engineMetrics {
 		rollbacks: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "auc_rollbacks_total", Help: "Rollback commands by result code (ok or an error code).",
 		}, []string{"result"}),
+		publicBuilds: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "auc_public_live_builds_total", Help: "Public live snapshots built.",
+		}),
+		publicRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "auc_public_live_requests_total", Help: "Public live snapshot reads by result (hit: fresh cache, stale: cache under 500 ms old, build).",
+		}, []string{"result"}),
 	}
 	em.spins = m.WheelSpin(obs.WheelAuction) // m nil: a private counter
 	reg.MustRegister(em.actorsLive, em.mailboxDepth, em.batchSize, em.commitSeconds, em.commands,
 		em.leaseLost, em.snapshots, em.reloads, em.brokenLoads, em.deliveries, em.inboxConflicts, em.grantsReloads, em.forbidden,
-		em.rollbackPrepare, em.rollbackCache, em.rollbacks)
+		em.rollbackPrepare, em.rollbackCache, em.rollbacks, em.publicBuilds, em.publicRequests)
 	return em
 }
 

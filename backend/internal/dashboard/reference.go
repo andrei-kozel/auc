@@ -12,7 +12,6 @@ package dashboard
 import (
 	"cmp"
 	"fmt"
-	"math/bits"
 	"slices"
 	"time"
 
@@ -56,6 +55,10 @@ type Figures struct {
 type AuctionCounts struct {
 	Total  int
 	ByType map[string]int
+	// TypeLabels names the custom types of ByType: the type label of the type's latest
+	// auction in F (ended_at desc, id desc). Built-in types have no entry. The series uses
+	// the same names.
+	TypeLabels map[string]string
 	// Series has one entry per bucket that holds at least one auction, oldest first. A
 	// bucket is date_trunc('week'|'month', ended_at AT TIME ZONE tz), named by its local
 	// start date "YYYY-MM-DD".
@@ -127,6 +130,7 @@ type WinnerRow struct {
 	AuctionID   string
 	AuctionName string
 	Type        string
+	TypeLabel   string // the auction's custom type label, "" for built-ins
 	LotName     string // Winner.LotName, the name at the end
 	Method      auction.EndMethod
 	ChanceBp    *int  // Winner.Effective / Winner.PoolTotal in basis points, half up; nil when PoolTotal = 0
@@ -137,11 +141,7 @@ type WinnerRow struct {
 // IsChannelPoints reports whether bids of the source count as channel points (§5.2:
 // twitch; kick and vkvideo when those integrations exist). The SQL uses the same list.
 func IsChannelPoints(s auction.Source) bool {
-	switch s {
-	case auction.SourceTwitch, "kick", "vkvideo":
-		return true
-	}
-	return false
+	return slices.Contains(ChannelPointSources, string(s))
 }
 
 // Reference computes every figure of §5.2 from the final snapshots of one streamer's
@@ -179,7 +179,7 @@ func Reference(snapshots []auction.Auction, staff func(participantID string) boo
 	})
 
 	out := Figures{
-		Auctions: AuctionCounts{ByType: map[string]int{}},
+		Auctions: AuctionCounts{ByType: map[string]int{}, TypeLabels: map[string]string{}},
 		Totals:   Totals{Money: map[string]int64{}},
 	}
 	series := map[string]*SeriesBucket{}
@@ -194,6 +194,11 @@ func Reference(snapshots []auction.Auction, staff func(participantID string) boo
 	for pos, a := range inF {
 		out.Auctions.Total++
 		out.Auctions.ByType[a.Type]++
+		if a.TypeLabel != "" {
+			out.Auctions.TypeLabels[a.Type] = a.TypeLabel // inF is oldest first: the latest wins
+		} else {
+			delete(out.Auctions.TypeLabels, a.Type)
+		}
 		start := bucketStart(a.EndedAt.In(f.Loc), f.Bucket)
 		b := series[start]
 		if b == nil {
@@ -376,25 +381,9 @@ func winnerLotID(a *auction.Auction) string {
 func winnerRow(a *auction.Auction) WinnerRow {
 	w := a.Winner
 	return WinnerRow{
-		AuctionID: a.ID, AuctionName: a.Name, Type: a.Type, LotName: w.LotName, Method: w.Method,
-		ChanceBp: ChanceBp(w.Effective, w.PoolTotal), Total: w.Total, EndedAt: a.EndedAt,
+		AuctionID: a.ID, AuctionName: a.Name, Type: a.Type, TypeLabel: a.TypeLabel, LotName: w.LotName, Method: w.Method,
+		ChanceBp: history.ChanceBp(w.Effective, w.PoolTotal), Total: w.Total, EndedAt: a.EndedAt,
 	}
-}
-
-// ChanceBp is effective/pool in basis points rounded half up (§2.2 "winner chance"); nil
-// when pool ≤ 0. Uses 128-bit arithmetic so 9999 bp locked pools up to math.MaxInt64 never
-// overflow.
-func ChanceBp(effective, pool int64) *int {
-	if pool <= 0 || effective < 0 {
-		return nil
-	}
-	q, r := effective/pool, effective%pool
-	hi, lo := bits.Mul64(uint64(r), 20_000)
-	lo, carry := bits.Add64(lo, uint64(pool), 0)
-	hi += carry
-	remBp, _ := bits.Div64(hi, lo, 2*uint64(pool))
-	bp := int(uint64(q)*10_000 + remBp)
-	return &bp
 }
 
 // bucketStart is date_trunc('week'|'month', local) as a local date.

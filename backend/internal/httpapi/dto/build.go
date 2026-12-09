@@ -44,6 +44,9 @@ type PrivilegedView struct {
 	ViewAmounts bool
 	Names       Names                   // nil = every participant is Anonymous
 	Messages    func(key string) string // by MessageKey; nil = no messages loaded
+	// Staff reports whether a participant is the streamer's or a moderator's own (Bid.Staff);
+	// nil = nobody is.
+	Staff func(participantID string) bool
 }
 
 // NewLot builds the privileged lot DTO. effective is the lot's effective amount
@@ -85,6 +88,7 @@ func NewBid(b auction.Bid, v PrivilegedView) Bid {
 		PlacedBy:      b.PlacedBy,
 		SplitGroupID:  b.SplitGroupID,
 		RedemptionID:  b.InboxID,
+		Staff:         v.Staff != nil && v.Staff(b.ParticipantID),
 	}
 	if v.Messages != nil {
 		out.Message = v.Messages(MessageKey(b))

@@ -20,6 +20,7 @@ type tail struct {
 	size, minKeep int
 	budget        int
 	bytes         int
+	minResumeSeq  int64       // resumes with afterSeq <= minResumeSeq must receive a fresh snapshot
 	entries       []tailEntry // ascending seq, consecutive
 }
 
@@ -59,9 +60,28 @@ func (t *tail) events() []auction.Event {
 	return out
 }
 
+// invalidateLive drops encoded LiveEvents through seq (keeping domain events for undo)
+// and forces a fresh snapshot for any reconnect with afterSeq <= seq (for example after
+// erasure, so pre-erasure nicknames or messages are neither replayed nor retained).
+func (t *tail) invalidateLive(throughSeq int64) {
+	if throughSeq > t.minResumeSeq {
+		t.minResumeSeq = throughSeq
+	}
+	for i := range t.entries {
+		if t.entries[i].event.Seq <= throughSeq && len(t.entries[i].live) > 0 {
+			t.bytes -= len(t.entries[i].live)
+			t.entries[i].size -= len(t.entries[i].live)
+			t.entries[i].live = nil
+		}
+	}
+}
+
 // liveFrom returns the serialised events with seq > afterSeq, or ok=false when one of them
 // has no LiveEvent (the caller then sends a snapshot). seq is the current seq.
 func (t *tail) liveFrom(afterSeq, seq int64) ([]json.RawMessage, bool) {
+	if afterSeq <= t.minResumeSeq {
+		return nil, false
+	}
 	if afterSeq == seq {
 		return nil, true
 	}
