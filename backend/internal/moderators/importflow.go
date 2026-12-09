@@ -218,7 +218,9 @@ func (h *Handler) ImportCallback(w http.ResponseWriter, r *http.Request) {
 	if truncated {
 		params += "&truncated=1"
 	}
-	if n := len(res.NotModerators); n > 0 {
+	// A truncated list misses everyone past MaxImport, so earlier Twitch-sourced grants of
+	// people there would wrongly count as no longer moderators: no gone then.
+	if n := len(res.NotModerators); n > 0 && !truncated {
 		params += "&gone=" + strconv.Itoa(n)
 	}
 	redirectImport(w, r, returnTo, params)
@@ -246,35 +248,20 @@ func (h *Handler) readImportState(r *http.Request, userID string) (importState, 
 	return st, nil
 }
 
-// completeImport exchanges the code, checks the grant, reads the channel's moderators,
-// revokes the grant and stores the import, then tells the engine and the newly active
+// completeImport reads the channel's moderators from Twitch (the grant is revoked before
+// anything is stored), stores the import, then tells the engine and the newly active
 // moderators. On failure it returns the import error code and the metric result.
 func (h *Handler) completeImport(ctx context.Context, userID, code, verifier string) (res ImportResult, truncated bool, errCode, result string) {
 	fail := func(code string) (ImportResult, bool, string, string) { return ImportResult{}, false, code, code }
-	if !h.o.PKCE {
-		verifier = ""
-	}
-	tc := h.o.Twitch
-	tok, err := tc.ExchangeCode(ctx, code, h.importRedirectURI(), verifier)
-	if err != nil {
-		if errors.Is(err, twitch.ErrNeedsReauth) {
-			h.o.Logger.WarnContext(ctx, "moderator import: code refused", "user_id", userID)
-			return fail(ImportFailed)
-		}
-		h.o.Logger.WarnContext(ctx, "moderator import: exchange", "user_id", userID, "err", err)
-		return fail(ImportTwitchUnavailable)
-	}
-	mods, truncated, refusal := h.fetchModerators(ctx, userID, tok)
-	h.revoke(ctx, tok) // nothing is kept about the grant (PD-10)
+	mods, truncated, refusal := h.twitchModerators(ctx, userID, code, verifier)
 	if refusal != "" {
-		h.o.Logger.InfoContext(ctx, "moderator import refused", "user_id", userID, "code", refusal)
 		return fail(refusal)
 	}
 	in := make([]TwitchModerator, 0, len(mods))
 	for _, m := range mods {
 		in = append(in, TwitchModerator{UserID: m.UserID, Login: m.Login, Name: m.Name})
 	}
-	res, err = h.o.Store.Import(ctx, userID, in, h.o.MaxModerators)
+	res, err := h.o.Store.Import(ctx, userID, in, h.o.MaxModerators)
 	switch {
 	case errors.Is(err, ErrNotStreamer):
 		return ImportResult{}, false, ImportHandleRequired, resultNotStreamer
@@ -284,6 +271,30 @@ func (h *Handler) completeImport(ctx context.Context, userID, code, verifier str
 	}
 	h.notifyImported(ctx, userID, res)
 	return res, truncated, "", ""
+}
+
+// twitchModerators exchanges the code and fetches the moderators; refusal is "" on success.
+// Once the exchange succeeded the grant is revoked on every path, a panic included, before
+// this returns: nothing is kept about it (PD-10).
+func (h *Handler) twitchModerators(ctx context.Context, userID, code, verifier string) (mods []twitch.Moderator, truncated bool, refusal string) {
+	if !h.o.PKCE {
+		verifier = ""
+	}
+	tok, err := h.o.Twitch.ExchangeCode(ctx, code, h.importRedirectURI(), verifier)
+	if err != nil {
+		if errors.Is(err, twitch.ErrNeedsReauth) {
+			h.o.Logger.WarnContext(ctx, "moderator import: code refused", "user_id", userID)
+			return nil, false, ImportFailed
+		}
+		h.o.Logger.WarnContext(ctx, "moderator import: exchange", "user_id", userID, "err", err)
+		return nil, false, ImportTwitchUnavailable
+	}
+	defer h.revoke(ctx, tok)
+	mods, truncated, refusal = h.fetchModerators(ctx, userID, tok)
+	if refusal != "" {
+		h.o.Logger.InfoContext(ctx, "moderator import refused", "user_id", userID, "code", refusal)
+	}
+	return mods, truncated, refusal
 }
 
 // fetchModerators validates the token (one of the streamer's Twitch logins, moderation:read)

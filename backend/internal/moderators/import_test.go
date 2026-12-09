@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,6 +56,8 @@ type ienv struct {
 	logs     *syncBuffer
 	metrics  *Metrics
 	streamer string
+	// failValidate makes Twitch's /validate answer 500.
+	failValidate atomic.Bool
 }
 
 func newImportEnv(t *testing.T) *ienv {
@@ -73,12 +76,21 @@ func newImportEnv(t *testing.T) *ienv {
 		mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(e.srv.Close)
+	// Twitch is reached through a proxy to the fake that can fail /validate.
+	tw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/validate" && e.failValidate.Load() {
+			http.Error(w, "injected failure", http.StatusInternalServerError)
+			return
+		}
+		e.fake.Handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(tw.Close)
 	base, _ := url.Parse(e.srv.URL)
 	e.h = NewHandler(HandlerOptions{
 		Store: f.store, PublicBaseURL: base, Notifier: e.notes, PublishUser: e.notes.publish, Now: f.now,
 		Logger: slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Twitch: twitch.New(twitch.Config{ClientID: e.fake.ClientID, ClientSecret: e.fake.ClientSecret,
-			Issuer: e.fake.Issuer(), APIURL: e.fake.APIURL()}),
+			Issuer: tw.URL, APIURL: tw.URL + "/helix"}),
 		Keyring: crypto.NewEphemeralKeyring(), PKCE: true, Metrics: e.metrics,
 	})
 	mux.HandleFunc("GET /api/v1/moderators/twitch/import", e.h.ImportStart)
@@ -237,6 +249,8 @@ func TestImportRefusals(t *testing.T) {
 		{"helix 500", ImportTwitchUnavailable, "twitch_unavailable", func(e *ienv) {
 			e.fake.FailNext("GET", "/helix/moderation/moderators", http.StatusInternalServerError, 1)
 		}},
+		// A failure right after the exchange: the issued grant is still revoked.
+		{"validate 500", ImportTwitchUnavailable, "twitch_unavailable", func(e *ienv) { e.failValidate.Store(true) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -294,6 +308,10 @@ func TestImportStateChecks(t *testing.T) {
 	b, _ = consent()
 	wantErr("state mismatch", e.get(b, callback+"?code=x&state=forged"), ImportFailed)
 
+	// ?error= from a link elsewhere (no matching state) never says "cancelled".
+	b, _ = consent()
+	wantErr("forged error", e.get(b, callback+"?error=access_denied&state=forged"), ImportFailed)
+
 	b, back = consent()
 	e.advance(importStateTTL + time.Minute)
 	wantErr("expired cookie", e.get(b, back), ImportExpired)
@@ -304,7 +322,7 @@ func TestImportStateChecks(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM moderator_grants`); n != 0 {
 		t.Fatalf("%d grants", n)
 	}
-	if e.metric("expired") != 3 || e.metric("failed") != 1 {
+	if e.metric("expired") != 3 || e.metric("failed") != 2 || e.metric("cancelled") != 0 {
 		t.Fatalf("expired = %v, failed = %v", e.metric("expired"), e.metric("failed"))
 	}
 }
@@ -315,16 +333,23 @@ func TestImportTruncates(t *testing.T) {
 	for i := range ids {
 		ids[i] = strconv.Itoa(100000 + i)
 	}
+	// The 1,001st was imported earlier: the truncated list misses them, which must not count
+	// as no longer a moderator.
+	last := ids[MaxImport]
+	e.fake.SetModerators(twitchtest.DefaultUserID, twitchUsers(last))
+	if u, _ := e.importFlow(); u.Query().Get("pending") != "1" {
+		t.Fatalf("first import = %s", u)
+	}
 	e.fake.SetModerators(twitchtest.DefaultUserID, twitchUsers(ids...))
 	u, _ := e.importFlow()
 	q := u.Query()
 	imported, _ := strconv.Atoi(q.Get("imported"))
 	pending, _ := strconv.Atoi(q.Get("pending"))
-	if imported+pending != MaxImport || q.Get("truncated") != "1" {
+	if imported+pending != MaxImport || q.Get("truncated") != "1" || q.Has("gone") || q.Get("skipped") != "0" {
 		t.Fatalf("redirect = %s", u)
 	}
-	if n := e.count(`SELECT count(*) FROM moderator_grants WHERE twitch_user_id = $1`, ids[MaxImport]); n != 0 {
-		t.Fatal("the 1,001st moderator was imported")
+	if n := e.count(`SELECT count(*) FROM moderator_grants`); n != MaxImport+1 {
+		t.Fatalf("%d grants, want the 1,000 imported and the earlier one", n)
 	}
 }
 
@@ -370,7 +395,7 @@ func TestImportStart(t *testing.T) {
 		t.Fatalf("Referrer-Policy %q", resp.Header.Get("Referrer-Policy"))
 	}
 	authz, err := url.Parse(resp.Header.Get("Location"))
-	if err != nil || authz.Scheme+"://"+authz.Host != e.fake.Issuer() || authz.Path != "/authorize" {
+	if err != nil || authz.Scheme+"://"+authz.Host != e.h.o.Twitch.Issuer() || authz.Path != "/authorize" {
 		t.Fatalf("authorize URL %s", resp.Header.Get("Location"))
 	}
 	q := authz.Query()
