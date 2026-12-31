@@ -3,7 +3,11 @@
  * thing, and what matters above the fold.
  */
 import { expect, test, type Page } from '@playwright/test'
-import { dashboardSummary } from '@/features/dashboard/__fixtures__/dashboard'
+import {
+  dashboardSummary,
+  viewerBid,
+  viewerProfile,
+} from '@/features/dashboard/__fixtures__/dashboard'
 import type { AuctionSummary, Redemption } from '@/shared/api/contract'
 import {
   boardAuctionId,
@@ -354,4 +358,34 @@ test.describe('dashboard: the numbers first, no empty cards (DT-11)', () => {
     expect(Math.abs(chart.height - activity.height)).toBeLessThanOrEqual(1)
     expect((await page.locator(byData('winner-row')).nth(1).boundingBox())!.height).toBeLessThan(50)
   })
+})
+
+test('one viewer: a bid is one line, with a message under it at most (DT-16)', async ({
+  page,
+}, testInfo) => {
+  const items = [
+    ...Array.from({ length: 12 }, () => viewerBid({ message: 'Disco Elysium' })),
+    viewerBid(),
+    viewerBid({
+      auctionName: longName,
+      lotName: longName,
+      amount: 1_000_000_000,
+      source: 'manual',
+    }),
+  ]
+  const profile = viewerProfile({ participantId: viewerId, items })
+  const path = `GET /api/v1/dashboard/viewers/${viewerId}`
+  const screen = { ...viewer, routes: { ...signedInRoutes, [path]: profile } }
+  for (const width of [900, 1024, 1360, 1920]) {
+    await open(page, screen, width, 850)
+    await page.screenshot({ path: testInfo.outputPath(`viewer-${width}.png`), fullPage: true })
+    const heights = await page
+      .locator(byData('viewer-bid'))
+      .evaluateAll((all) => all.map((el) => el.getBoundingClientRect().height))
+    expect(Math.max(...heights.slice(0, 12)), `${width} px`).toBeLessThanOrEqual(40)
+    expect(heights[12]).toBeLessThanOrEqual(62)
+    const report = await measureLayout(page, width)
+    expect(report.scrollWidth).toBeLessThanOrEqual(width)
+    expect(report.clipped).toEqual([])
+  }
 })
