@@ -121,6 +121,17 @@ func TestBlockingAStreamerStopsTheRunningAuction(t *testing.T) {
 		t.Fatalf("auction status %q, %v; want live (frozen)", status, err)
 	}
 
+	// A viewer's access request is still answered in full: the frozen auction is readable for
+	// the admin area.
+	ctx, req, viewer := context.Background(), uuid.Must(uuid.NewV7()).String(), uuid.Must(uuid.NewV7()).String()
+	if _, err := pool.Exec(ctx, `INSERT INTO participants (id, streamer_id, source, source_user_key, nickname) VALUES ($1, $2, 'twitch', '9', 'Vera')`, viewer, me.User.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO privacy_requests (id, kind, handles, nicknames, details, status_token_hash) VALUES ($1, 'access', '{block_alice}', '{Vera}', '', decode(repeat('ab', 32), 'hex'))`, req); err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, adminDo(t, adm, "GET", "/admin/api/privacy-requests/"+req+"/export?participantIds="+viewer, nil), http.StatusOK)
+
 	wantStatus(t, adminDo(t, adm, "POST", "/admin/api/users/"+me.User.ID+"/unblock", dto.AdminReason{Reason: "appeal"}), http.StatusNoContent)
 	resp = bob.do("GET", path, nil, false)
 	wantStatus(t, resp, http.StatusOK)

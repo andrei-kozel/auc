@@ -79,8 +79,26 @@ func TestBlockStopsAndRefuses(t *testing.T) {
 		t.Fatal("a refused request activated the actor")
 	}
 
-	// Another instance (or a restart) refuses from users.blocked_at alone.
+	// The admin area still reads the frozen auction (reports, access export), on any instance,
+	// also past the last snapshot, without activating it.
+	if _, err := h.pool.Exec(ctx, `DELETE FROM auction_snapshots WHERE auction_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
 	e2 := h.engine("i2")
+	for _, x := range []*Engine{e, e2} {
+		st, err := x.AdminState(ctx, h.user, id)
+		if err != nil || st.Seq != seq || len(st.Lots) != 1 || st.Lots[0].Total != 100 || len(st.Lots[0].Bids) != 1 {
+			t.Fatalf("admin state: %+v, %v", st, err)
+		}
+		if h.running(x, id) {
+			t.Fatal("an admin read activated the actor")
+		}
+	}
+	if _, err := e.AdminState(ctx, "0193b000-0000-7000-8000-0000000000ff", id); err == nil || errors.Is(err, ErrBlocked) {
+		t.Fatalf("admin state as another streamer: %v", err)
+	}
+
+	// Another instance (or a restart) refuses from users.blocked_at alone.
 	if _, err := e2.State(ctx, h.user, id); !errors.Is(err, ErrBlocked) {
 		t.Fatalf("other instance: %v", err)
 	}

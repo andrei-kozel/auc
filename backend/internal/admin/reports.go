@@ -397,7 +397,7 @@ func (h *Handlers) findLot(ctx context.Context, tx pgx.Tx, streamerID, auctionID
 	if h.live == nil {
 		return "", errNoLot
 	}
-	st, err := h.live.State(ctx, streamerID, auctionID)
+	st, err := h.live.AdminState(ctx, streamerID, auctionID)
 	if err != nil {
 		return "", err
 	}

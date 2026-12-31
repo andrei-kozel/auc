@@ -29,7 +29,7 @@ func (l *fakeLive) Current(_ context.Context, userID string) (*dto.AuctionSummar
 	return nil, nil
 }
 
-func (l *fakeLive) State(_ context.Context, _, auctionID string) (dto.AuctionState, error) {
+func (l *fakeLive) AdminState(_ context.Context, _, auctionID string) (dto.AuctionState, error) {
 	return l.states[auctionID], nil
 }
 

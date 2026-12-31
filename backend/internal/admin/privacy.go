@@ -29,11 +29,12 @@ type Jobs interface {
 	InsertTx(ctx context.Context, tx pgx.Tx, args river.JobArgs, opts *river.InsertOpts) (*rivertype.JobInsertResult, error)
 }
 
-// LiveState reads a streamer's live auction as the streamer (engine.Current, engine.State),
-// for the access export (m5-design §8.3).
+// LiveState reads a streamer's live auction as the streamer (engine.Current,
+// engine.AdminState), also of a blocked one: for the access export (m5-design §8.3) and for
+// hiding a lot's name.
 type LiveState interface {
 	Current(ctx context.Context, userID string) (*dto.AuctionSummary, error)
-	State(ctx context.Context, userID, auctionID string) (dto.AuctionState, error)
+	AdminState(ctx context.Context, streamerID, auctionID string) (dto.AuctionState, error)
 }
 
 const (
@@ -710,7 +711,7 @@ func (h *Handlers) liveBids(ctx context.Context, ps []*exportParticipant, byID m
 		if sum == nil {
 			continue
 		}
-		st, err := h.live.State(ctx, p.streamerID, sum.ID)
+		st, err := h.live.AdminState(ctx, p.streamerID, sum.ID)
 		if err != nil {
 			return err
 		}
