@@ -40,7 +40,7 @@ if (q.value) void search()
       <AInput
         v-model="q"
         label="Handle (exact or prefix of 3+), Twitch login or id, user id"
-        variant="search"
+        icon-start="search"
         type="search"
       />
       <AButton type="submit" :loading="busy">Search</AButton>

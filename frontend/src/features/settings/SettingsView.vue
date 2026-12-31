@@ -160,6 +160,12 @@ const { phone, section, linked, listed, shown, open, toList } = usePhoneSections
   toc.value.map((item) => item.id),
 )
 
+/** On a phone the keyboard shortcuts come last: it has no keyboard (PG-17). */
+const phoneList = computed(() => [
+  ...toc.value.filter((item) => item.id !== 'hotkeys'),
+  ...toc.value.filter((item) => item.id === 'hotkeys'),
+])
+
 /** The sections of the settings draft: the ones the save bar is for. */
 const draftSections = ['timer', 'display', 'types', 'wheel', 'bids']
 const drafting = computed(() => !section.value || draftSections.includes(section.value))
@@ -369,7 +375,8 @@ onBeforeUnmount(() => {
                     :description="t('settings.timer.extendHint')"
                     :data-test="`settings-${rule.key}`"
                   />
-                  <div class="settings__extend-ms">
+                  <!-- Only for a rule that is on (PG-17); hidden, not removed: a half-typed time stays. -->
+                  <div v-show="draft.timer[rule.key].enabled" class="settings__extend-ms">
                     <!-- The field keeps the full name for screen readers; on screen the row title says it. -->
                     <span class="settings__extend-label a-text-small" aria-hidden="true">{{
                       t('settings.timer.extendBy')
@@ -517,7 +524,7 @@ onBeforeUnmount(() => {
 
           <!-- Not part of the settings draft: the connection and rewards save on their own. -->
           <template v-if="settled">
-            <SettingsList v-if="listed" :items="toc" :unsaved="unsaved" />
+            <SettingsList v-if="listed" :items="phoneList" :unsaved="unsaved" />
             <section
               v-show="shown('twitch')"
               id="twitch"

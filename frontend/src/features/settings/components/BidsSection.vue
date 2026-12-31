@@ -57,9 +57,16 @@ const nameFromOptions = computed(() => [
 
 <template>
   <div class="bids-section">
-    <fieldset class="bids-section__group" data-test="bids-auto-add">
-      <legend class="bids-section__legend">{{ t('bidsSettings.autoAdd') }}</legend>
-      <p class="bids-section__hint">{{ t('bidsSettings.autoAddHint') }}</p>
+    <!-- Not a fieldset: browsers place a legend each in its own way (PG-19). -->
+    <div
+      class="bids-section__group"
+      role="radiogroup"
+      :aria-labelledby="`${uid}-title`"
+      :aria-describedby="`${uid}-hint`"
+      data-test="bids-auto-add"
+    >
+      <h3 :id="`${uid}-title`" class="bids-section__title">{{ t('bidsSettings.autoAdd') }}</h3>
+      <p :id="`${uid}-hint`" class="bids-section__hint">{{ t('bidsSettings.autoAddHint') }}</p>
       <div class="bids-section__options">
         <label
           v-for="option in autoAddOptions"
@@ -84,7 +91,7 @@ const nameFromOptions = computed(() => [
           </span>
         </label>
       </div>
-    </fieldset>
+    </div>
 
     <SettingRow :title="t('bidsSettings.nameFrom')" :description="t('bidsSettings.nameFromHint')">
       <ASegmented
@@ -114,20 +121,16 @@ const nameFromOptions = computed(() => [
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  margin: 0;
-  padding: var(--space-4) 0 0;
-  border: 0;
+  padding-top: var(--space-4);
   border-top: var(--border-width) solid var(--color-border);
 }
 
-.bids-section__legend {
-  float: left;
-  width: 100%;
+.bids-section__title {
+  font-size: var(--font-size-base);
   font-weight: var(--font-weight-medium);
 }
 
 .bids-section__hint {
-  clear: both;
   color: var(--color-text-2);
   font-size: var(--font-size-md);
 }
@@ -156,7 +159,6 @@ const nameFromOptions = computed(() => [
 .bids-section__radio {
   flex: none;
   margin-top: var(--space-0-5);
-  accent-color: var(--color-accent);
 }
 
 .bids-section__option-text {

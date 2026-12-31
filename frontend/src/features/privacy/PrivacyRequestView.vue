@@ -375,7 +375,6 @@ async function copy() {
   width: var(--space-4);
   height: var(--space-4);
   margin-top: var(--space-0-5);
-  accent-color: var(--color-accent);
 }
 
 .privacy__kind-title {

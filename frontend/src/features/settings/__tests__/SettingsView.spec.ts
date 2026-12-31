@@ -264,8 +264,14 @@ describe('SettingsView', () => {
     const { wrapper } = await mountView(SettingsView, '/settings', { me })
     await flushPromises()
     const rule = wrapper.get('[data-test="settings-extendOnBid"] button')
+    const field = wrapper
+      .get('[data-test="settings-extendOnBid"]')
+      .element.closest('.settings__extend')!
+      .querySelector<HTMLElement>('.settings__extend-ms')!
+    expect(field.style.display).toBe('none') // PG-17: no time for a rule that is off
     await rule.trigger('click') // on
     await flushPromises()
+    expect(field.style.display).toBe('')
     const ms = wrapper
       .get('[data-test="settings-extendOnBid"]')
       .element.closest('.settings__extend')!
