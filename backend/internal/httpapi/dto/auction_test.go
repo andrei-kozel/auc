@@ -131,9 +131,9 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"Bid": {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId redemptionId staff check"},
 		// The AI check (M6): catalogue titles, the streamer's rules and scores; no viewer data.
 		"BidCheck":     {BidCheck{}, "state reason route score override item candidates verdicts rulesHash"},
-		"CheckItem":    {CheckItem{}, "id title type year links"},
+		"CheckItem":    {CheckItem{}, "id title type year links exclusive"},
 		"CheckVerdict": {CheckVerdict{}, "ruleId text hard result estimate value"},
-		"LotHeader":    {LotHeader{}, "id number name type links pinned lockedBp total effective"},
+		"LotHeader":    {LotHeader{}, "id number name type links exclusive pinned lockedBp total effective"},
 		"Lot":          {Lot{}, "LotHeader bids"},
 		// viewer and team (M4): the receiving user's own role and permissions, and the names
 		// of the streamer and the active moderators; no viewer data.
@@ -156,7 +156,7 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"OwnSpinRequest": {OwnSpinRequest{}, "version clientSpinId"},
 		"WheelSettings":  {WheelSettings{}, "duration dividing centerImage"},
 		"CenterImage":    {CenterImage{}, "kind builtin url"},
-		"PublicLot":      {PublicLot{}, "number name nameHidden type links total contributors chanceBp"},
+		"PublicLot":      {PublicLot{}, "number name nameHidden type links exclusive total contributors chanceBp"},
 		"SaveSummary":    {SaveSummary{}, "id kind name auctionType typeLabel lotCount total createdAt updatedAt"},
 		// M3, account audience (the streamer only).
 		"BidsSettings":       {BidsSettings{}, "autoAdd nameFrom"},

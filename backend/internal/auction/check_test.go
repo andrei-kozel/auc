@@ -143,6 +143,23 @@ func TestCheckRoutes(t *testing.T) {
 	}
 }
 
+func TestLotOfAnExclusiveCarriesTheConsole(t *testing.T) {
+	h := aiHarness(t)
+	bloodborne := CheckItem{ID: "Q2", Title: "Bloodborne", Type: "games", Exclusive: ExclusivePlayStation}
+	h.finish("in-1", h.receiveChecked("in-1", "бладборн"), result(RouteAdd, 9, bloodborne))
+	if got := h.state.Lots[0].Exclusive; got != ExclusivePlayStation {
+		t.Errorf("exclusive = %q", got)
+	}
+	for _, bad := range []CheckItem{
+		{ID: "Q3", Title: "X", Type: "games", Exclusive: "sega"},
+		{ID: "Q3", Title: "X", Type: "movies", Exclusive: ExclusiveXbox},
+	} {
+		if err := result(RouteAdd, 9, bad).validate(); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}
+
 func TestCheckedLotIsTheCatalogueTitle(t *testing.T) {
 	h := aiHarness(t)
 	h.finish("in-1", h.receiveChecked("in-1", "хадес"), result(RouteAdd, 9, hades))

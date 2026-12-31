@@ -153,16 +153,18 @@ func (t Timer) Equal(o Timer) bool {
 
 // Lot is one option in an auction. Its total is always the sum of its bids.
 type Lot struct {
-	ID       string `json:"id"`
-	Number   int    `json:"number"`
-	Name     string `json:"name"`
-	Type     string `json:"type,omitempty"`
-	ItemID   string `json:"itemId,omitempty"` // the catalogue title it is, when AI or a person set it (M6)
-	Links    []Link `json:"links,omitempty"`
-	Pinned   bool   `json:"pinned,omitempty"`
-	LockedBP *int   `json:"lockedBp,omitempty"` // basis points 1..9999 (25.5 % = 2550); nil = unlocked
-	Bids     []Bid  `json:"bids"`
-	Total    int64  `json:"total"` // cached sum of Bids, maintained by Apply
+	ID     string `json:"id"`
+	Number int    `json:"number"`
+	Name   string `json:"name"`
+	Type   string `json:"type,omitempty"`
+	ItemID string `json:"itemId,omitempty"` // the catalogue title it is, when AI or a person set it (M6)
+	Links  []Link `json:"links,omitempty"`
+	// Exclusive is the console family a game came out on only; "" = none or unknown.
+	Exclusive string `json:"exclusive,omitempty"`
+	Pinned    bool   `json:"pinned,omitempty"`
+	LockedBP  *int   `json:"lockedBp,omitempty"` // basis points 1..9999 (25.5 % = 2550); nil = unlocked
+	Bids      []Bid  `json:"bids"`
+	Total     int64  `json:"total"` // cached sum of Bids, maintained by Apply
 }
 
 // Sum recomputes the total from the bid records. Apply keeps Total equal to it. Sum wraps

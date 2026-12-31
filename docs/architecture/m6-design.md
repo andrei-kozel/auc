@@ -147,8 +147,13 @@ titles with all their facts in 4 s, so the first fill takes an hour or two. The 
 `catalog.steam` (daily) reads apps changed since the last run. Neither runs while the previous one
 is active, and an unreachable source leaves the old copy in use.
 
-**Facts** use fixed keys: `genres`, `year`, `runtimeMin`, `episodes`, `seasons`, `modes`, `stores`.
-`stores` is complete only for stores we hold ids for; a missing id is "unknown", not "not sold there".
+**Facts** use fixed keys: `genres`, `year`, `runtimeMin`, `episodes`, `seasons`, `modes`, `stores`,
+`exclusive`. `stores` is complete only for stores we hold ids for; a missing id is "unknown", not "not sold there".
+
+**Console exclusives** (asked for by the owner, 2026-12-31). `exclusive` is `playstation` or `xbox` when every
+platform Wikidata lists for a game belongs to that one family and no PC store id is known. A lot takes it
+from its title, and the board, the bid card and the public pages show the console's logo. Video games
+without any store id are therefore in the catalogue too, when they have a page on some Wikimedia site.
 
 ## 5. AI providers (`internal/enrich`)
 

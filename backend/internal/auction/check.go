@@ -56,7 +56,15 @@ type CheckItem struct {
 	Type  string `json:"type"` // games | movies | series | anime
 	Year  int    `json:"year,omitempty"`
 	Links []Link `json:"links,omitempty"`
+	// Exclusive is ExclusivePlayStation, ExclusiveXbox or "" (other platforms too, or unknown).
+	Exclusive string `json:"exclusive,omitempty"`
 }
+
+// Console families a game can be exclusive to; the board shows their logo.
+const (
+	ExclusivePlayStation = "playstation"
+	ExclusiveXbox        = "xbox"
+)
 
 // CheckVerdict is the answer to one of the streamer's rules.
 type CheckVerdict struct {
@@ -186,6 +194,9 @@ func (c BidCheck) validate() error {
 	for _, it := range items {
 		if it.ID == "" || !CheckSupported(it.Type) {
 			return bad("title %q of type %q", it.ID, it.Type)
+		}
+		if it.Exclusive != "" && (it.Type != "games" || it.Exclusive != ExclusivePlayStation && it.Exclusive != ExclusiveXbox) {
+			return bad("%s of type %q is exclusive to %q", it.ID, it.Type, it.Exclusive)
 		}
 		if name, err := CleanText("title", it.Title, MaxLotNameLength); err != nil || name != it.Title {
 			return bad("title of %s", it.ID)
@@ -421,7 +432,7 @@ func decideApplyCheck(s *Auction, c applyCheck, ctx DecideContext) ([]Payload, e
 
 // setItem makes l the lot of a catalogue title, keeping its name.
 func (l *Lot) setItem(it CheckItem) {
-	l.ItemID, l.Type, l.Links = it.ID, it.Type, slices.Clone(it.Links)
+	l.ItemID, l.Type, l.Links, l.Exclusive = it.ID, it.Type, slices.Clone(it.Links), it.Exclusive
 }
 
 // lotOf finds the lot of a title: the same item, else a shared link, else the same name.

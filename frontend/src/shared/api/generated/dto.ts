@@ -455,6 +455,7 @@ export interface PublicLot {
   nameHidden?: boolean;
   type?: string;
   links: Link[];
+  exclusive?: string; // playstation | xbox
   /**
    * Total is omitted when the streamer hides totals.
    */
@@ -1184,6 +1185,10 @@ export interface LotHeader {
   name: string;
   type?: string;
   links: Link[];
+  /**
+   * Exclusive is the console family a game came out on only: playstation | xbox.
+   */
+  exclusive?: string;
   pinned: boolean;
   lockedBp?: number /* int */; // basis points 1..9999 (25.5 % = 2550); absent = unlocked
   total: number /* int64 */; // always the sum of the lot's bids
@@ -1270,6 +1275,7 @@ export interface CheckItem {
   type: string;
   year?: number /* int */;
   links: Link[];
+  exclusive?: string; // playstation | xbox
 }
 /**
  * CheckVerdict is the answer to one rule. An estimate is the model's guess, not a fact.

@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"auc/backend/internal/auction"
 )
 
 const (
@@ -58,14 +60,42 @@ var classKinds = map[string]Kind{
 	"Q113671041": KindAnime, // original net animation series
 }
 
-const filmClass = "Q11424"
+// consoles maps the platforms (P400) of one family. A platform that is not here, such as
+// Windows or a console of another maker, means the game is no exclusive.
+var consoles = map[string]string{
+	"Q10677":     auction.ExclusivePlayStation, // PlayStation
+	"Q10680":     auction.ExclusivePlayStation, // PlayStation 2
+	"Q10683":     auction.ExclusivePlayStation, // PlayStation 3
+	"Q5014725":   auction.ExclusivePlayStation, // PlayStation 4
+	"Q26906780":  auction.ExclusivePlayStation, // PlayStation 4 Pro
+	"Q63184502":  auction.ExclusivePlayStation, // PlayStation 5
+	"Q170325":    auction.ExclusivePlayStation, // PlayStation Portable
+	"Q188808":    auction.ExclusivePlayStation, // PlayStation Vita
+	"Q16011703":  auction.ExclusivePlayStation, // PlayStation VR
+	"Q107944338": auction.ExclusivePlayStation, // PlayStation VR2
+
+	"Q132020":   auction.ExclusiveXbox, // Xbox
+	"Q48263":    auction.ExclusiveXbox, // Xbox 360
+	"Q13361286": auction.ExclusiveXbox, // Xbox One
+	"Q66712869": auction.ExclusiveXbox, // Xbox One S
+	"Q30700179": auction.ExclusiveXbox, // Xbox One X
+	"Q98973368": auction.ExclusiveXbox, // Xbox Series X and Series S
+	"Q64513817": auction.ExclusiveXbox, // Xbox Series X
+	"Q98967383": auction.ExclusiveXbox, // Xbox Series S
+}
+
+const (
+	filmClass = "Q11424"
+	gameClass = "Q7889" // video game
+)
 
 // listPatterns select the items to import: everything with an id of a store, Kinopoisk or
 // MyAnimeList, and films and series with an IMDb id. IMDb ids are asked for by class, because
 // most belong to people and a query over all of them runs out of time. Films get their own
-// query: they alone took 24 s of the service's 60 on 2026-12-31.
+// query: they alone took 24 s of the service's 60 on 2026-12-31. Video games with a page on any
+// Wikimedia site come too, without a store id: console exclusives (35,312 on 2026-12-31).
 func listPatterns() []string {
-	out := []string{"?i wdt:P1733 ?v", "?i wdt:P6278 ?v", "?i wdt:P2725 ?v", "?i wdt:P2603 ?v", "?i wdt:P4086 ?v",
+	out := []string{"?i wdt:P31 wd:" + gameClass + " ; wikibase:sitelinks ?v FILTER(?v > 0)", "?i wdt:P1733 ?v", "?i wdt:P6278 ?v", "?i wdt:P2725 ?v", "?i wdt:P2603 ?v", "?i wdt:P4086 ?v",
 		"?i wdt:P31 wd:" + filmClass + " ; wdt:P345 ?v"}
 	var classes strings.Builder
 	for _, c := range slices.Sorted(maps.Keys(classKinds)) {
@@ -100,6 +130,7 @@ func batchQuery(ids []uint64) string {
  { VALUES (?p ?prop) { ("steam" wdt:P1733) ("epic" wdt:P6278) ("gog" wdt:P2725) ("imdb" wdt:P345) ("kinopoisk" wdt:P2603) ("mal" wdt:P4086)
    ("orig" wdt:P1476) ("date" wdt:P577) ("start" wdt:P580) ("episodes" wdt:P1113) ("seasons" wdt:P2437) ("links" wikibase:sitelinks) } ?i ?prop ?v }
  UNION { ?i wdt:P31 ?c BIND("class" AS ?p) BIND(STRAFTER(STR(?c),"/entity/") AS ?v) }
+ UNION { ?i wdt:P400 ?c BIND("platform" AS ?p) BIND(STRAFTER(STR(?c),"/entity/") AS ?v) }
  UNION { VALUES (?p ?l) { ("label.en" "en") ("label.ru" "ru") ("label.mul" "mul") } ?i rdfs:label ?v FILTER(LANG(?v)=?l) }
  UNION { ?i skos:altLabel ?v FILTER(LANG(?v) IN ("en","ru","mul")) BIND("alias" AS ?p) }
  UNION { ?i wdt:P136 ?g . ?g rdfs:label ?v FILTER(LANG(?v)="en") BIND("genre" AS ?p) }
@@ -112,7 +143,7 @@ func batchQuery(ids []uint64) string {
 // batchKeys are the values of ?p in batchQuery.
 var batchKeys = map[string]bool{
 	storeSteam: true, storeEpic: true, storeGOG: true, storeIMDb: true, storeKinopoisk: true, storeMAL: true,
-	"orig": true, "date": true, "start": true, "episodes": true, "seasons": true, "links": true, "class": true,
+	"orig": true, "date": true, "start": true, "episodes": true, "seasons": true, "links": true, "class": true, "platform": true,
 	"label.en": true, "label.ru": true, "label.mul": true, "alias": true, "genre": true, "mode": true, "seconds": true,
 }
 
@@ -287,7 +318,8 @@ func parseEntity(s string) (uint64, bool) {
 	return parseQID(id)
 }
 
-// itemFrom maps an item; false when it is not a title we keep: no title, no usable id, or a
+// itemFrom maps an item; false when it is not a title we keep: no title, no usable id (but a
+// video game needs none), or a
 // person, season, episode and the like.
 func itemFrom(id string, e entity) (NamedItem, bool) {
 	ids, more := idsFrom(e)
@@ -318,12 +350,32 @@ func itemFrom(id string, e entity) (NamedItem, bool) {
 			it.Facts.Stores = append(it.Facts.Stores, s)
 		}
 	}
+	if kind == KindGames && len(it.Facts.Stores) == 0 {
+		it.Facts.Exclusive = exclusiveOf(e["platform"])
+	}
 	return it, true
+}
+
+// exclusiveOf is the console family all platforms belong to; "" when there is none. A page at
+// a PC store counts as another platform (itemFrom), because the platform list can lag behind.
+func exclusiveOf(platforms []string) string {
+	family := ""
+	for i, p := range platforms {
+		f := consoles[p]
+		if f == "" || i > 0 && f != family {
+			return ""
+		}
+		family = f
+	}
+	return family
 }
 
 func kindFrom(e entity, ids IDs) Kind {
 	switch {
 	case ids == (IDs{}):
+		if slices.Contains(e["class"], gameClass) {
+			return KindGames // a console exclusive: no page we could link to
+		}
 		return ""
 	case ids.Steam != "" || ids.Epic != "" || ids.GOG != "":
 		return KindGames

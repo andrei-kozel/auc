@@ -189,6 +189,7 @@ const ru: MessageSchema = {
     roleModerator: 'Модератор',
   },
   lots: {
+    exclusive: { playstation: 'Эксклюзив PlayStation', xbox: 'Эксклюзив Xbox' },
     amountNotNegative: 'Сумма не может быть отрицательной.',
     setAmountNegative: 'Сумма не может быть меньше того, что вложили зрители. Удалите их ставки.',
     adding: 'Отправляем…',

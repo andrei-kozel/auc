@@ -252,7 +252,7 @@ func lotOrder(lots []Lot) []string {
 
 // lotEqual reports whether two lots hold the same values, bids included.
 func lotEqual(a, b Lot) bool {
-	return a.ID == b.ID && a.Number == b.Number && a.Name == b.Name && a.Type == b.Type && a.ItemID == b.ItemID &&
+	return a.ID == b.ID && a.Number == b.Number && a.Name == b.Name && a.Type == b.Type && a.ItemID == b.ItemID && a.Exclusive == b.Exclusive &&
 		slices.Equal(a.Links, b.Links) && a.Pinned == b.Pinned && intPtrEqual(a.LockedBP, b.LockedBP) &&
 		a.Total == b.Total && bidsEqual(a.Bids, b.Bids)
 }

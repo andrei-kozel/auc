@@ -71,7 +71,7 @@ const maxSafeInteger = 1<<53 - 1
 func NewLotHeader(l auction.Lot, effective int64) LotHeader {
 	return LotHeader{
 		ID: l.ID, Number: l.Number, Name: l.Name, Type: l.Type,
-		Links: links(l.Links), Pinned: l.Pinned, LockedBP: clone(l.LockedBP),
+		Links: links(l.Links), Exclusive: l.Exclusive, Pinned: l.Pinned, LockedBP: clone(l.LockedBP),
 		Total: l.Total, Effective: effective,
 	}
 }
@@ -119,7 +119,7 @@ func NewBidCheck(c *auction.BidCheck) *BidCheck {
 		Score: c.Score, Override: c.Override, RulesHash: c.RulesHash,
 	}
 	item := func(it auction.CheckItem) CheckItem {
-		return CheckItem{ID: it.ID, Title: it.Title, Type: it.Type, Year: it.Year, Links: links(it.Links)}
+		return CheckItem{ID: it.ID, Title: it.Title, Type: it.Type, Year: it.Year, Links: links(it.Links), Exclusive: it.Exclusive}
 	}
 	if c.Item != nil {
 		it := item(*c.Item)
@@ -149,7 +149,7 @@ type PublicView struct {
 
 // NewPublicLot builds the public lot DTO.
 func NewPublicLot(l auction.Lot, v PublicView) PublicLot {
-	out := PublicLot{Number: l.Number, Name: l.Name, Type: l.Type, Links: links(l.Links)}
+	out := PublicLot{Number: l.Number, Name: l.Name, Type: l.Type, Links: links(l.Links), Exclusive: l.Exclusive}
 	if v.ShowTotals {
 		total := l.Total
 		out.Total = &total

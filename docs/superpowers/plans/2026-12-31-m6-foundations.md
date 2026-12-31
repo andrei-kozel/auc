@@ -99,7 +99,7 @@ films and series included (their two list queries took 24 s and 21 s of the 60 s
 random items 1,142 were kept; the rest mostly had no English, Russian or original title. One item
 takes about 1.0 KB with indexes: roughly 550 MB. In one week 7,342 of the Steam and 34,776 of the
 Kinopoisk items changed. 35,312 video games with a page on some Wikimedia site have none of the ids we list by
-(mostly console games), so they are not in the catalogue.
+(mostly console games); they were added afterwards for the console logos (design §4).
 
 ### Task 3: The model interface and both providers
 

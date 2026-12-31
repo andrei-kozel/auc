@@ -190,6 +190,7 @@ const en = {
     roleModerator: 'Moderator',
   },
   lots: {
+    exclusive: { playstation: 'PlayStation exclusive', xbox: 'Xbox exclusive' },
     amountNotNegative: 'Amount can’t be negative.',
     setAmountNegative:
       'The total can’t go below what viewers paid into this lot. Remove their bids instead.',

@@ -34,6 +34,9 @@ type Facts struct {
 	Seasons    int      `json:"seasons,omitempty"`
 	Modes      []string `json:"modes,omitempty"`  // e.g. "single-player video game"
 	Stores     []string `json:"stores,omitempty"` // stores with a known id; a missing one is unknown
+	// Exclusive is auction.ExclusivePlayStation or ExclusiveXbox for a game that came out on
+	// that family of consoles only. Empty when it is on anything else, or we do not know.
+	Exclusive string `json:"exclusive,omitempty"`
 }
 
 // IDs are a title's ids at stores and databases; links are built from them (A4).

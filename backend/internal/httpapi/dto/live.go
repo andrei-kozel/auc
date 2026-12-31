@@ -76,14 +76,16 @@ type Limits struct {
 
 // LotHeader is a lot without its bids (the `lot.update` op replaces it).
 type LotHeader struct {
-	ID       string `json:"id"`
-	Number   int    `json:"number"`
-	Name     string `json:"name"`
-	Type     string `json:"type,omitempty"`
-	Links    []Link `json:"links"`
-	Pinned   bool   `json:"pinned"`
-	LockedBP *int   `json:"lockedBp,omitempty"` // basis points 1..9999 (25.5 % = 2550); absent = unlocked
-	Total    int64  `json:"total"`              // always the sum of the lot's bids
+	ID     string `json:"id"`
+	Number int    `json:"number"`
+	Name   string `json:"name"`
+	Type   string `json:"type,omitempty"`
+	Links  []Link `json:"links"`
+	// Exclusive is the console family a game came out on only: playstation | xbox.
+	Exclusive string `json:"exclusive,omitempty"`
+	Pinned    bool   `json:"pinned"`
+	LockedBP  *int   `json:"lockedBp,omitempty"` // basis points 1..9999 (25.5 % = 2550); absent = unlocked
+	Total     int64  `json:"total"`              // always the sum of the lot's bids
 	// Effective drives chance, leader and the wheel: Total for an unlocked lot, the locked
 	// share of the unlocked totals for a locked one. chance = effective / Σeffective.
 	Effective int64 `json:"effective"`
@@ -148,11 +150,12 @@ type BidCheck struct {
 
 // CheckItem is a catalogue title.
 type CheckItem struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	Type  string `json:"type"`
-	Year  int    `json:"year,omitempty"`
-	Links []Link `json:"links"`
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Type      string `json:"type"`
+	Year      int    `json:"year,omitempty"`
+	Links     []Link `json:"links"`
+	Exclusive string `json:"exclusive,omitempty"` // playstation | xbox
 }
 
 // CheckVerdict is the answer to one rule. An estimate is the model's guess, not a fact.

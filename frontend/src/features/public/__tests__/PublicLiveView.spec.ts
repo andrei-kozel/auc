@@ -99,7 +99,7 @@ describe('PublicLiveView (/@handle/live)', () => {
         publicLive({
           totalsHidden: true,
           chancesHidden: true,
-          lots: [{ number: 1, name: 'Elden Ring', links: [] }],
+          lots: [{ number: 1, name: 'Elden Ring', links: [], exclusive: 'xbox' }],
         }),
       ),
     )
@@ -107,6 +107,9 @@ describe('PublicLiveView (/@handle/live)', () => {
     expect(wrapper.find('[data-test="live-total"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="live-chance"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('doesn’t show totals')
+    expect(wrapper.get('[data-test="console-logo"] svg').attributes('aria-label')).toBe(
+      'Xbox exclusive',
+    )
     wrapper.unmount()
   })
 

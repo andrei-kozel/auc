@@ -23,6 +23,23 @@ describe('auction board', () => {
     expect(chances[0]).toBe('27.91%')
   })
 
+  it('marks games exclusive to one console with its logo', async () => {
+    const { wrapper } = await mountBoard({
+      state: state({
+        lots: [
+          lot('l1', 1, 'Bloodborne', [], { exclusive: 'playstation' }),
+          lot('l2', 2, 'Halo 5: Guardians', [], { exclusive: 'xbox' }),
+          lot('l3', 3, 'Hades'),
+        ],
+      }),
+    })
+    const labels = wrapper
+      .findAll('[data-test="lot-row"]')
+      .map((row) => row.find('[data-test="console-logo"]'))
+      .map((logo) => (logo.exists() ? logo.get('svg').attributes('aria-label') : ''))
+    expect([...labels].sort()).toEqual(['', 'PlayStation exclusive', 'Xbox exclusive'])
+  })
+
   it('filters by name and #number', async () => {
     const { wrapper } = await mountBoard()
     await wrapper.get('input[data-test="lot-search"]').setValue('#3')

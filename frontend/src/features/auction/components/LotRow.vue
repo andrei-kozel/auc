@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AChip, AIcon, AIconButton, AInput, ATd, ATr } from '@/shared/ui'
+import { AChip, AConsoleLogo, AIcon, AIconButton, AInput, ATd, ATr } from '@/shared/ui'
 import { MaxLotNameLength, type Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { contributorsOf } from '../derive'
@@ -198,6 +198,11 @@ function onDrop(event: DragEvent) {
           @dblclick="startRename"
           >{{ lot.name }}</span
         >
+        <AConsoleLogo
+          v-if="lot.exclusive"
+          :console="lot.exclusive"
+          :label="t(`lots.exclusive.${lot.exclusive}`)"
+        />
         <span
           v-if="hasPaid"
           class="lot-row__paid"

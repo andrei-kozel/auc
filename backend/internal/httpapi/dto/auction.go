@@ -82,6 +82,7 @@ type PublicLot struct {
 	NameHidden bool   `json:"nameHidden,omitempty"`
 	Type       string `json:"type,omitempty"`
 	Links      []Link `json:"links"`
+	Exclusive  string `json:"exclusive,omitempty"` // playstation | xbox
 	// Total is omitted when the streamer hides totals.
 	Total *int64 `json:"total,omitempty"`
 	// Contributors lists nicknames only when the streamer opted in (off by default).

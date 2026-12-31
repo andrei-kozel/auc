@@ -6,6 +6,7 @@ import {
   ABanner,
   AButton,
   AChip,
+  AConsoleLogo,
   AEmptyState,
   AIconButton,
   AProgress,
@@ -167,6 +168,11 @@ usePageMeta({
                   data-testid="truncation-check"
                   >{{ lotName(lot) }}</span
                 >
+                <AConsoleLogo
+                  v-if="lot.exclusive"
+                  :console="lot.exclusive"
+                  :label="t(`lots.exclusive.${lot.exclusive}`)"
+                />
                 <LotLinks :links="lot.links" :name="lot.name" />
                 <AIconButton
                   icon="flag"

@@ -87,16 +87,17 @@ func TestEntityToItem(t *testing.T) {
 		in   entity
 		kind Kind // "" = left out
 	}{
-		"steam wins over class":    {entity{"label.en": {"X"}, "steam": {"1"}, "class": {"Q11424"}}, KindGames},
-		"gog only":                 {entity{"label.en": {"X"}, "gog": {"game/x"}}, KindGames},
-		"malformed steam id":       {entity{"label.en": {"X"}, "steam": {"x1"}}, ""},
-		"anime film":               {entity{"label.en": {"X"}, "mal": {"1"}, "class": {"Q11424"}}, KindAnime},
-		"anime series without MAL": {entity{"label.en": {"X"}, "kinopoisk": {"1"}, "class": {"Q63952888"}}, KindAnime},
-		"film":                     {entity{"label.en": {"X"}, "kinopoisk": {"1"}, "class": {"Q1", "Q11424"}}, KindMovies},
-		"series":                   {entity{"label.en": {"X"}, "imdb": {"tt1"}, "class": {"Q1259759"}}, KindSeries},
-		"episode":                  {entity{"label.en": {"X"}, "imdb": {"tt1"}, "class": {"Q21191270"}}, ""},
-		"film without an id":       {entity{"label.en": {"X"}, "class": {"Q11424"}}, ""},
-		"no title":                 {entity{"steam": {"1"}}, ""},
+		"steam wins over class":      {entity{"label.en": {"X"}, "steam": {"1"}, "class": {"Q11424"}}, KindGames},
+		"gog only":                   {entity{"label.en": {"X"}, "gog": {"game/x"}}, KindGames},
+		"malformed steam id":         {entity{"label.en": {"X"}, "steam": {"x1"}}, ""},
+		"anime film":                 {entity{"label.en": {"X"}, "mal": {"1"}, "class": {"Q11424"}}, KindAnime},
+		"anime series without MAL":   {entity{"label.en": {"X"}, "kinopoisk": {"1"}, "class": {"Q63952888"}}, KindAnime},
+		"film":                       {entity{"label.en": {"X"}, "kinopoisk": {"1"}, "class": {"Q1", "Q11424"}}, KindMovies},
+		"series":                     {entity{"label.en": {"X"}, "imdb": {"tt1"}, "class": {"Q1259759"}}, KindSeries},
+		"episode":                    {entity{"label.en": {"X"}, "imdb": {"tt1"}, "class": {"Q21191270"}}, ""},
+		"console game without an id": {entity{"label.en": {"X"}, "class": {"Q7889"}}, KindGames},
+		"film without an id":         {entity{"label.en": {"X"}, "class": {"Q11424"}}, ""},
+		"no title":                   {entity{"steam": {"1"}}, ""},
 	} {
 		got, ok := itemFrom("Q5", tc.in)
 		if ok != (tc.kind != "") || ok && got.Kind != tc.kind {
@@ -115,6 +116,36 @@ func TestEntityToItem(t *testing.T) {
 	}
 	if got.Title() != "Икс" {
 		t.Errorf("title = %q", got.Title())
+	}
+}
+
+func TestExclusives(t *testing.T) {
+	game := func(platforms ...string) entity {
+		return entity{"label.en": {"X"}, "class": {"Q7889"}, "platform": platforms}
+	}
+	with := func(e entity, key, value string) entity { e[key] = []string{value}; return e }
+	for name, tc := range map[string]struct {
+		in   entity
+		want string
+	}{
+		"Bloodborne":                {game("Q5014725"), "playstation"},
+		"The Last of Us, PS3 + PS4": {game("Q10683", "Q5014725"), "playstation"},
+		"Forza Horizon 2":           {game("Q48263", "Q13361286"), "xbox"},
+		"both families":             {game("Q5014725", "Q13361286"), ""},
+		"God of War, with Windows":  {game("Q5014725", "Q1406"), ""},
+		"Windows first":             {game("Q1406", "Q5014725"), ""},
+		"a platform left unsaid":    {game("Q5014725", ""), ""},
+		"Nintendo Switch":           {game("Q19610114"), ""},
+		"unknown platforms":         {game(), ""},
+		"on Steam all the same":     {with(game("Q5014725"), "steam", "1"), ""},
+		"a film":                    {entity{"label.en": {"X"}, "imdb": {"tt1"}, "class": {"Q11424"}, "platform": {"Q5014725"}}, ""},
+	} {
+		if got, ok := itemFrom("Q5", tc.in); !ok || got.Facts.Exclusive != tc.want {
+			t.Errorf("%s: exclusive %q, %v, want %q", name, got.Facts.Exclusive, ok, tc.want)
+		}
+	}
+	if q := batchQuery([]uint64{1}); !strings.Contains(q, "wdt:P400") {
+		t.Error("the platforms are not asked for")
 	}
 }
 

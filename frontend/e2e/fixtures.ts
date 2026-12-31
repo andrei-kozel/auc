@@ -79,8 +79,15 @@ export const publicAuctionId = 'a-1'
 
 const live: PublicLive = publicLive({
   lots: [
-    { number: 1203, name: longName, links: steam, ...chances },
-    { number: 1, name: longWord, links: [], total: 4600, chanceBp: 1 },
+    { number: 1203, name: longName, links: steam, exclusive: 'xbox', ...chances },
+    {
+      number: 1,
+      name: longWord,
+      links: [],
+      exclusive: 'playstation',
+      total: 4600,
+      chanceBp: 1,
+    },
     { number: 2, name: russianName, links: [], total: 12, chanceBp: 4600 },
   ],
   moreLots: 1_900,
@@ -244,9 +251,12 @@ export const auctionState: AuctionState = {
   ...sample,
   auction: meta({ name: russianName }),
   lots: [
-    lot('lot-9', 1203, longWord, [bid('b-90', big, { nickname: longNick })], { pinned: true }),
+    lot('lot-9', 1203, longWord, [bid('b-90', big, { nickname: longNick })], {
+      pinned: true,
+      exclusive: 'playstation',
+    }),
     ...sample.lots,
-    lot('lot-10', 10, longName, [bid('b-91', 77)]),
+    lot('lot-10', 10, longName, [bid('b-91', 77)], { exclusive: 'xbox' }),
   ],
   pending: [
     bid('q-9', big, {
