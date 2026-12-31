@@ -7,6 +7,7 @@ import type { PublicStreamer } from '@/shared/api/generated/dto'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { publicApi } from './api'
 import { publicFailure, type PublicFailure } from './errors'
+import { useLiveNow } from './useLiveNow'
 import { usePageMeta } from './usePageMeta'
 import PublicLayout from './components/PublicLayout.vue'
 import PublicFailureState from './components/PublicFailureState.vue'
@@ -17,7 +18,8 @@ import PopularLotsPanel from './components/PopularLotsPanel.vue'
 /**
  * `/@handle` (M5-01, M5-03, M5-04; m5-design §9.1): the streamer's public history. Anonymous and
  * cookie-free; tabs Auctions · Participants (only when the streamer shows nicknames) · Popular
- * lots.
+ * lots. On a phone the name and the link to the live page are one row, so that the auctions start
+ * near the top (PG-04).
  */
 const props = defineProps<{ handle: string }>()
 
@@ -44,6 +46,8 @@ const tabs = computed(() => [
     : []),
   { id: 'lots' as const, label: t('public.tabs.lots') },
 ])
+
+const { live, ask: askLive, forget: forgetLive } = useLiveNow(() => props.handle)
 
 let request: AbortController | undefined
 
@@ -72,6 +76,7 @@ watch(
   () => {
     tab.value = 'auctions'
     visited.value = new Set(['auctions'])
+    forgetLive()
     void load()
   },
   { immediate: true },
@@ -103,7 +108,7 @@ usePageMeta({
 
     <template v-else-if="profile">
       <section class="hero" :aria-label="t('public.streamer')">
-        <AAvatar :name="name" size="lg" decorative />
+        <AAvatar class="hero__avatar" :name="name" size="lg" decorative />
         <div class="hero__text">
           <h1 class="hero__name" data-testid="truncation-check" data-test="public-name">
             {{ name }}
@@ -113,16 +118,31 @@ usePageMeta({
         <RouterLink
           :to="{ name: 'public-live', params: { handle } }"
           class="hero__live"
+          :class="{ 'hero__live--on': live }"
           data-test="public-live-link"
         >
           <AIcon name="tv" :size="16" />
-          {{ t('public.liveLink') }}
+          <!-- Both texts keep their room, so nothing moves when the answer comes. -->
+          <span class="hero__live-text">
+            <span class="hero__live-on" data-test="public-live-on"
+              ><span class="hero__full">{{ t('public.liveLink') }}</span
+              ><span class="hero__short">{{ t('public.liveShort') }}</span></span
+            >
+            <span class="hero__live-off" data-test="public-live-off"
+              ><span class="hero__full">{{ t('public.livePage') }}</span
+              ><span class="hero__short">{{ t('public.livePageShort') }}</span></span
+            >
+          </span>
         </RouterLink>
       </section>
 
       <ATabs v-model="tab" :tabs="tabs" :label="t('public.tabs.label')">
         <template #auctions>
-          <AuctionsPanel :handle="handle" :show-nicknames="profile.showNicknames" />
+          <AuctionsPanel
+            :handle="handle"
+            :show-nicknames="profile.showNicknames"
+            @shown="askLive"
+          />
         </template>
         <template v-if="profile.showNicknames" #participants>
           <ParticipantsPanel v-if="visited.has('participants')" :handle="handle" />
@@ -167,28 +187,84 @@ usePageMeta({
 
 .hero__live {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: var(--space-2);
   min-height: var(--control-height-md);
   padding: 0 var(--space-4);
+  border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-control);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
+  background: var(--color-surface-2);
+  color: var(--color-text);
   font-weight: var(--font-weight-semibold);
   text-decoration: none;
 }
 
 .hero__live:hover {
+  background: var(--color-surface-3);
+}
+
+.hero__live--on {
+  border-color: transparent;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.hero__live--on:hover {
   background: var(--color-accent-2);
 }
 
-@media (max-width: 480px) {
+.hero__live-text {
+  display: grid;
+  justify-items: center;
+}
+
+.hero__live-text > * {
+  grid-area: 1 / 1;
+}
+
+.hero__live:not(.hero__live--on) .hero__live-on,
+.hero__live--on .hero__live-off {
+  visibility: hidden;
+}
+
+.hero__short {
+  display: none;
+}
+
+@media (max-width: 640px) {
   .hero {
-    padding: var(--space-4);
+    flex-wrap: nowrap;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-lg);
+  }
+
+  .hero__avatar {
+    width: 36px;
+    height: 36px;
+    font-size: var(--font-size-md);
+  }
+
+  .hero__text {
+    flex-basis: 0;
   }
 
   .hero__name {
-    font-size: var(--font-size-6xl);
+    font-size: var(--font-size-3xl);
+  }
+
+  .hero__live {
+    padding: 0 var(--space-3);
+  }
+
+  .hero__lead,
+  .hero__full {
+    display: none;
+  }
+
+  .hero__short {
+    display: inline;
   }
 }
 </style>
