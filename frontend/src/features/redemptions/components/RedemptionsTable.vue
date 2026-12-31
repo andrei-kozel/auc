@@ -520,9 +520,12 @@ function amountText(row: Redemption): string {
   }
 }
 
-/* The box alone is 20 px high: less than a mouse target needs (UX-22). */
-.redemptions-table__check {
-  min-height: var(--space-6);
+/* The box alone is 20 px high: less than a mouse target needs (UX-22).
+   Touch screens have their own, larger size. */
+@media not (pointer: coarse) {
+  .redemptions-table__check {
+    min-height: var(--space-6);
+  }
 }
 
 .redemptions-table__selected {
