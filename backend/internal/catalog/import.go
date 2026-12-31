@@ -107,11 +107,13 @@ func (im *Importer) run(ctx context.Context, source string, fn func(context.Cont
 	if err != nil {
 		return 0, fmt.Errorf("catalog: %w", err)
 	}
-	// Taken out of the pool: an import can take hours. Closing it releases the lock.
+	// Taken out of the pool: an import can take hours. Closing it releases the lock too, but the
+	// server does that a moment after Close returns, so the next import could still be refused.
 	conn := c.Hijack()
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
+		_, _ = conn.Exec(cctx, `SELECT pg_advisory_unlock_all()`)
 		_ = conn.Close(cctx)
 	}()
 	var locked bool
