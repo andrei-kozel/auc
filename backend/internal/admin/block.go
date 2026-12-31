@@ -16,9 +16,9 @@ import (
 	"auc/backend/internal/platform/httpx"
 )
 
-// Engine is the auction engine's blocking surface (m5-design §7.5; engineer A, M5 PR 15):
+// Engine is the auction engine's blocking surface (m5-design §7.5):
 // Block stops the streamer's actors after their snapshot and makes later use fail with
-// ErrBlocked; Unblock lifts it. app.go passes a no-op until PR 15 lands, then the engine.
+// ErrBlocked; Unblock lifts it.
 type Engine interface {
 	Block(ctx context.Context, streamerID string) error
 	Unblock(streamerID string)
@@ -37,6 +37,8 @@ type BlockEffects struct {
 	Listening  Listening
 	ForgetUser func(userID string) // auth.Sessions.ForgetUser
 	CloseUser  func(userID string) // hub.CloseUser(userID, 4401)
+	// PageChange drops this process's cached resolution of the streamer's public page.
+	PageChange func(streamerID string)
 }
 
 var (
@@ -103,6 +105,9 @@ func (h *Handlers) afterBlock(ctx context.Context, userID string, res blockResul
 	}
 	if !res.Streamer {
 		return
+	}
+	if e.PageChange != nil {
+		e.PageChange(userID)
 	}
 	if e.Engine != nil {
 		if err := e.Engine.Block(ctx, userID); err != nil {
@@ -219,6 +224,9 @@ func (h *Handlers) Unblock(w http.ResponseWriter, r *http.Request) {
 	}
 	if streamer && h.effects.Engine != nil {
 		h.effects.Engine.Unblock(userID)
+	}
+	if streamer && h.effects.PageChange != nil {
+		h.effects.PageChange(userID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

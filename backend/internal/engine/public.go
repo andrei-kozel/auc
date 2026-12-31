@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"auc/backend/internal/httpapi/dto"
 )
@@ -65,11 +67,18 @@ func (e *Engine) ParticipantsErased(ctx context.Context, streamerID string, part
 	}
 	e.applyErased(ctx, streamerID, participantIDs)
 	// Broadcast to any peer instance owning the streamer's actor (blue/green deploy).
+	NotifyErased(ctx, e.st.pool, e.logger, streamerID, participantIDs)
+}
+
+// NotifyErased tells every instance with an engine about an erasure. ParticipantsErased calls
+// it for the peers; a process without an engine (the worker role alone) calls it directly.
+func NotifyErased(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger, streamerID string, participantIDs []string) {
+	st := &store{pool: pool}
 	for start := 0; start < len(participantIDs); start += eraseNotifyBatch {
 		chunk := participantIDs[start:min(start+eraseNotifyBatch, len(participantIDs))]
 		payload := "erase:" + streamerID + ":" + strings.Join(chunk, ",")
-		if err := e.st.notifyEngine(ctx, payload); err != nil {
-			e.logger.Warn("engine: notify erasure failed", "streamer", streamerID, "err", err)
+		if err := st.notifyEngine(ctx, payload); err != nil {
+			logger.Warn("engine: notify erasure failed", "streamer", streamerID, "err", err)
 		}
 	}
 }

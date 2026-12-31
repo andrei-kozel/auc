@@ -304,9 +304,19 @@ func TestErasureEndToEnd(t *testing.T) {
 	if v := decode[dto.VerifyResult](t, alice.do("GET", "/api/v1/auctions/"+ended.ID+"/verify", nil, false)); !v.OK {
 		t.Errorf("verify after erasure: %+v", v)
 	}
-	// The live auction keeps its totals. Its running actor still shows the old names until
-	// engine.ParticipantsErased lands (M5 PR 15, engineer A): that assertion belongs to 15.
-	st = decode[dto.AuctionState](t, bob.do("GET", "/api/v1/auctions/"+live.ID, nil, false))
+	// The live auction keeps its totals; its running actor forgot the names and messages at
+	// once (engine.ParticipantsErased).
+	resp = bob.do("GET", "/api/v1/auctions/"+live.ID, nil, false)
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsFold(string(raw), erasedName) || strings.Contains(string(raw), "secret words") {
+		t.Errorf("the running auction still shows the erased viewer: %s", raw)
+	}
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatal(err)
+	}
 	total := 0
 	for _, b := range st.Pending {
 		total += int(*b.Amount)
