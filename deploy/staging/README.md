@@ -49,6 +49,22 @@ A test environment that sleeps when nobody uses it. Not the production setup (th
 From then on every green push to main deploys. Run the workflow by hand from the Actions tab
 (`staging` → Run workflow) to redeploy.
 
+## AI checks (M6)
+
+Set `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` for `setup.sh`. The checks stay off until the switch is
+on. The admin host is not enabled here yet, so use the command line; the app must be awake (open it
+in a browser first):
+
+```sh
+run() { az containerapp exec -n auc-staging -g auc-staging --container api --command "/api $1"; }
+run "catalog starter"          # about 1,000 well-known titles, no import
+run "features set ai on"       # or off; a running server follows within 30 seconds
+run "features"                 # show the switches
+```
+
+Only the streamer's own test bids until both providers are in the privacy text
+([m6-design](../../docs/architecture/m6-design.md)).
+
 ## Cost
 
 With nothing running, the app costs nothing; while a replica is up it uses 0.5 vCPU and 1 GiB,

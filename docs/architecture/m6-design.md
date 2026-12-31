@@ -74,7 +74,7 @@ flowchart LR
   E -- no --> O[today's auto-add setting]
   E -- yes --> N{exact name match<br/>with a lot?}
   N -- yes --> P[placed, as today]
-  N -- no --> J[job enrich.check]
+  N -- no --> J[job ai.check]
   J --> I[identify: cache or model]
   I --> C[find in catalogue]
   C --> S[judge rules: cache or model]
@@ -86,7 +86,7 @@ flowchart LR
    type is supported, the bid reaches the minimum points and lots are named from the message. If it
    doesn't apply, the bid follows today's `autoAdd` setting exactly. If it does, `autoAdd` only does
    the exact-name match and the rest is left to AI. In the transaction that commits `BidQueued`, the
-   engine inserts the job `enrich.check{inboxId, auctionId}`, so a crash loses neither.
+   engine inserts the job `ai.check{inboxId, auctionId}`, so a crash loses neither.
 2. The job runs on the new queue `enrich` (16 workers per process, no engine needed until step 6).
 3. **Identify.** Look up the hash of the normalised message in `ai_identify_cache`. On a miss,
    reserve one check from the allowance and ask the model for up to three candidates: title,
@@ -100,7 +100,7 @@ flowchart LR
    refunded, the result is dropped.
 7. **Deadline 20 s** from delivery for steps 3–5. After it, or on any failure, the result is
    `unavailable` with a reason and the bid stays in the queue. A late answer is dropped.
-   `enrich.sweep` (every 30 s) ends checks whose job was lost.
+   `ai.sweep` (every 30 s) ends checks whose job was lost.
 
 **Routes**
 
@@ -109,7 +109,7 @@ flowchart LR
 | `add` | confident match and score ≥ *add from* (7) | Joins the lot of the same item, else creates a lot with the catalogue title and links |
 | `review` | score between the thresholds, or low confidence, or several candidates | Waits in the queue with candidates and reasons |
 | `rejected` | score ≤ *reject up to* (3) | Waits in the queue marked "Rejected by AI"; one click refunds it |
-| `links` | no rules for this type | No score. The match is shown and the streamer's normal auto-add setting applies |
+| `links` | no rules for this type, and a sure title of the auction's type | No score. The match is shown and the streamer's normal auto-add setting applies |
 | `unavailable` | failure, timeout, allowance used up, nothing recognised | Waits in the queue with the reason, also with auto-add *Always*: an unchecked bid must not slip past the rules |
 
 **A different type.** The item's own type chooses the rules and the lot's type. A film asked for in a
@@ -140,7 +140,9 @@ model turns such messages into proper titles before the lookup.
 popularity, source, updated_at)` and `catalog_names(kind, norm, item_id)`. `norm` is
 `history.NormalizeLotName`, moved to a shared package. Exact lookup by `norm`; no `pg_trgm`.
 
-**Filling.** `api catalog import` lists ids with SPARQL, reads titles in batches of 400 and stores a
+**Filling.** Nothing imports by itself: the owner starts and stops each source on the admin Features
+page, or runs `api catalog import`. `api catalog starter` adds about 1,000 well-known titles that ship
+with the program, without any request, enough to try the checks. An import lists ids with SPARQL, reads titles in batches of 400 and stores a
 cursor, so it can stop and continue. It honours `Retry-After` and sends a `User-Agent` with
 `CATALOG_CONTACT_URL`, which Wikimedia's policy asks for. Measured: 133,000 ids in 2 s and a batch of 400
 titles with all their facts in 4 s, so the first fill takes an hour or two. A later run
@@ -273,7 +275,7 @@ cost_micros)`. No column holds a message or a title taken from one.
 
 **HTTP.** `GET/PUT /api/v1/ai/settings` (on/off, thresholds, minimum points, automatic refunds) and
 `GET/PUT /api/v1/ai/rules/{kind}`, both versioned like settings. A moderator with *Edit AI rules and
-settings* may edit rules; the settings stay the streamer's. `GET /api/v1/ai/usage` returns used and
+settings* may edit rules; the settings stay the streamer's. `GET /api/v1/ai/status` returns used and
 total checks. `Entitlements` gains `AI bool` and `AIChecks int`.
 
 **Automatic refunds (PD6-4).** Off by default. It applies only when a hard rule

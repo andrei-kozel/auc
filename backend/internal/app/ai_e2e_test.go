@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -128,6 +129,22 @@ func TestAICheckFromTheSwitchToTheBoard(t *testing.T) {
 	until("the second bid on the lot", func(st dto.AuctionState) bool { return len(st.Lots) == 1 && st.Lots[0].Total == 200 })
 	if s := decode[dto.AIStatus](t, e.do("GET", "/api/v1/ai/status", nil, false)); s.Used != 1 {
 		t.Errorf("used %d checks, want 1", s.Used)
+	}
+
+	// What the checks keep holds neither the viewer nor the message (ADR-0013).
+	wantStatus(t, e.postWebhook("m-r-9", eventsub.MessageNotification, config.DevEventSubSecret,
+		redemptionFrom(t, "b-1", "cool_streamer", "reward-1", "r-9", "tw-zq9", "ZqViewer", "silksong zqwords")), http.StatusNoContent)
+	until("the third bid on the lot", func(st dto.AuctionState) bool { return len(st.Lots) == 1 && st.Lots[0].Total > 200 })
+	for _, needle := range []string{"ZqViewer", "tw-zq9", "zqwords"} {
+		hits := nicknameScan(t, pool, needle)
+		if len(hits) == 0 {
+			t.Errorf("%s is nowhere, so the scan shows nothing", needle)
+		}
+		for _, h := range hits {
+			if strings.HasPrefix(h, "ai_") || strings.HasPrefix(h, "catalog_") || strings.HasPrefix(h, "river_") {
+				t.Errorf("%s is in %s", needle, h)
+			}
+		}
 	}
 
 	// Off again: at once, without a restart.
