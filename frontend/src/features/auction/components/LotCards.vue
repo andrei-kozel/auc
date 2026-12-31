@@ -210,6 +210,7 @@ async function remove(target: Lot) {
         :title="t('lock.open', { name: named.name })"
         :close-label="t('tableTools.close')"
         size="sm"
+        initial-focus="input"
       >
         <LockForm :lot="named" :hide-amounts="hideAmounts" @done="locking = false" />
       </AModal>
