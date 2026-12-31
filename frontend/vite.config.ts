@@ -94,6 +94,13 @@ export default defineConfig({
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         admin: fileURLToPath(new URL('./admin.html', import.meta.url)),
       },
+      // The list of shared components only passes them on. Told so, a page loads the ones it uses;
+      // otherwise every viewer of a public page loads the board's as well.
+      treeshake: {
+        moduleSideEffects: [
+          { test: /[\\/]src[\\/]shared[\\/]ui[\\/]index\.ts$/, sideEffects: false },
+        ],
+      },
       output: {
         codeSplitting: {
           groups: [
@@ -104,6 +111,18 @@ export default defineConfig({
             {
               name: 'public',
               test: /[\\/]src[\\/]features[\\/]public[\\/]/,
+              includeDependenciesRecursively: false,
+            },
+            // Shared components in two files: what only the signed-in pages use, and the rest,
+            // which the public pages load too.
+            {
+              name: 'ui-app',
+              test: /[\\/]src[\\/]shared[\\/]ui[\\/]components[\\/]A(ButtonRow|Card|Checkbox|FilePicker|Menu|Score|Segmented|Slider|StatusPill|Stepper|Switch|Table|Tooltip)[\\/]/,
+              includeDependenciesRecursively: false,
+            },
+            {
+              name: 'ui',
+              test: /[\\/]src[\\/]shared[\\/]ui[\\/]components[\\/]/,
               includeDependenciesRecursively: false,
             },
           ],
