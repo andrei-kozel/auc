@@ -8,11 +8,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
-
-	"golang.org/x/text/unicode/norm"
 
 	"auc/backend/internal/auction"
+	"auc/backend/internal/platform/textnorm"
 )
 
 // MaxLotKeyBytes bounds a lot key (history_lots_key_len). A longer key is replaced by
@@ -40,28 +38,8 @@ func LotKey(l auction.Lot) string {
 	return capKey("lot:" + l.ID)
 }
 
-// NormalizeLotName is the name part of a lot key: lower case (Unicode), NFKC, "ё" → "е",
-// every run of characters that are not letters, digits or combining marks replaced by one
-// space, trimmed.
-func NormalizeLotName(name string) string {
-	s := strings.ToLower(norm.NFKC.String(strings.ToLower(name)))
-	s = strings.NewReplacer("ё", "е").Replace(s)
-	var b strings.Builder
-	b.Grow(len(s))
-	space := false
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) {
-			if space && b.Len() > 0 {
-				b.WriteByte(' ')
-			}
-			space = false
-			b.WriteRune(r)
-			continue
-		}
-		space = true
-	}
-	return b.String()
-}
+// NormalizeLotName is the name part of a lot key (textnorm.Title).
+func NormalizeLotName(name string) string { return textnorm.Title(name) }
 
 func capKey(k string) string {
 	if len(k) <= MaxLotKeyBytes {
