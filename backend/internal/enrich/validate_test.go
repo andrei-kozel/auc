@@ -45,12 +45,12 @@ func TestParseIdentification(t *testing.T) {
 func TestParseVerdicts(t *testing.T) {
 	rules := []Rule{{ID: "a", Text: "x", Hard: true}, {ID: "b", Text: "y", Weight: 5}, {ID: "c", Text: "z", Weight: 5}, {ID: "d", Text: "w", Weight: 1}}
 	facts := catalog.Facts{Genres: []string{"horror"}, Stores: []string{"epic"}}
-	got, err := parseVerdicts(`{"verdicts":[
-		{"rule":3,"result":"fail","factKey":"runtimeMin","value":"about 40 h"},
-		{"rule":1,"result":"fail","factKey":"genres","value":"horror"},
-		{"rule":1,"result":"pass","factKey":"genres","value":"again"},
-		{"rule":2,"result":"fail","factKey":"stores","value":"not on Steam"},
-		{"rule":9,"result":"pass","factKey":"","value":"no such rule"}]}`, rules, facts)
+	got, err := parseVerdicts(`{
+		"r3":{"factKey":"runtimeMin","value":"about 40 h","compare":"none","amount":0,"limit":0,"result":"fail"},
+		"r1":{"factKey":"genres","value":"horror","compare":"none","amount":0,"limit":0,"result":"fail"},
+		"r2":{"factKey":"stores","value":"not on Steam","compare":"none","amount":0,"limit":0,"result":"fail"},
+		"r4":{"factKey":"","value":"","compare":"none","amount":0,"limit":0,"result":"unknown"},
+		"r9":{"factKey":"","value":"no such rule","compare":"none","amount":0,"limit":0,"result":"pass"}}`, rules, facts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,13 +65,58 @@ func TestParseVerdicts(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("verdicts = %+v\nwant %+v", got, want)
 	}
-	long, err := parseVerdicts(`{"verdicts":[{"rule":1,"result":"pass","factKey":"","value":"`+strings.Repeat("я", 60)+`"}]}`, rules[:1], facts)
+	long, err := parseVerdicts(`{"r1":{"result":"pass","factKey":"","value":"`+strings.Repeat("я", 60)+`"}}`, rules[:1], facts)
 	if err != nil || len([]rune(long[0].Value)) != MaxValueLength {
 		t.Errorf("long value: %+v, %v", long, err)
 	}
-	for _, raw := range []string{``, `{}`, `{"verdicts":[{"rule":1,"result":"maybe","factKey":"","value":""}]}`} {
+	for _, raw := range []string{``, `{}`, `[]`, `{"r1":{"result":"pass"},"r2":{"result":"pass"},"r3":null,"r4":{"result":"pass"}}`,
+		`{"r1":{"result":"pass"},"r2":{"result":"pass"},"r3":{"result":"pass"}}`, // the last rule is left out
+		`{"r1":{"result":"maybe"},"r2":{"result":"pass"},"r3":{"result":"pass"},"r4":{"result":"pass"}}`} {
 		if _, err := parseVerdicts(raw, rules, facts); !errors.Is(err, ErrInvalidOutput) {
 			t.Errorf("%q: err = %v, want ErrInvalidOutput", raw, err)
 		}
+	}
+}
+
+// The server compares numbers itself (QA: "201 min" passed "not longer than 3 hours").
+func TestNumberRules(t *testing.T) {
+	facts := catalog.Facts{Year: 2004, RuntimeMin: 201}
+	for name, tc := range map[string]struct {
+		answer string
+		want   Result
+		key    string
+	}{
+		"a fact beats the model":     {`"factKey":"runtimeMin","compare":"atMost","amount":201,"limit":180,"result":"pass"`, ResultFail, "runtimeMin"},
+		"also when it was unsure":    {`"factKey":"year","compare":"atLeast","amount":2004,"limit":2005,"result":"unknown"`, ResultFail, "year"},
+		"the limit itself":           {`"factKey":"year","compare":"atLeast","amount":2004,"limit":2004,"result":"fail"`, ResultPass, "year"},
+		"over":                       {`"factKey":"year","compare":"over","amount":2004,"limit":2004,"result":"pass"`, ResultFail, "year"},
+		"under":                      {`"factKey":"year","compare":"under","amount":2004,"limit":2005,"result":"fail"`, ResultPass, "year"},
+		"an estimate":                {`"factKey":"","compare":"atMost","amount":10,"limit":5,"result":"pass"`, ResultFail, ""},
+		"an estimate that is unsure": {`"factKey":"","compare":"atMost","amount":10,"limit":5,"result":"partly"`, ResultPartly, ""},
+		"not the number of the fact": {`"factKey":"runtimeMin","compare":"atMost","amount":50,"limit":60,"result":"pass"`, ResultPass, ""},
+		"no number":                  {`"factKey":"year","compare":"none","amount":0,"limit":0,"result":"fail"`, ResultFail, "year"},
+		"no limit":                   {`"factKey":"year","compare":"atMost","amount":2004,"limit":0,"result":"pass"`, ResultPass, "year"},
+	} {
+		got, err := parseVerdicts(`{"r1":{"value":"",`+tc.answer+`}}`, []Rule{{ID: "a"}}, facts)
+		if err != nil || got[0].Result != tc.want || got[0].FactKey != tc.key {
+			t.Errorf("%s: %+v, %v; want %s from %q", name, got, err, tc.want, tc.key)
+		}
+	}
+}
+
+// Models answer in the order of the schema, so the result comes after what it rests on.
+func TestJudgeSchema(t *testing.T) {
+	raw := toJSON(judgeSchema(11))
+	last := -1
+	for _, name := range []string{`"r1":`, `"r2":`, `"r10":`, `"r11":`} {
+		at := strings.Index(raw, name)
+		if at <= last {
+			t.Fatalf("%s is missing or out of order: %s", name, raw)
+		}
+		last = at
+	}
+	if !strings.Contains(raw, `"required":["r1","r2","r3","r4","r5","r6","r7","r8","r9","r10","r11"]`) ||
+		strings.Index(raw, `"result":{`) < strings.Index(raw, `"amount":{`) || strings.Index(raw, `"amount":{`) < strings.Index(raw, `"value":{`) {
+		t.Fatalf("schema = %s", raw)
 	}
 }

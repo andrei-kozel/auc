@@ -13,6 +13,12 @@ import (
 // into the 20 s a check may take (m6-design §5).
 const DefaultCallTimeout = 7 * time.Second
 
+// Every rule adds to the answer: 20 rules took up to 11 s (measured 2026-12-31).
+const (
+	freeRules = 4
+	perRule   = 300 * time.Millisecond
+)
+
 // ErrUnavailable: every configured provider is skipped after too many failures.
 var ErrUnavailable = errors.New("enrich: no AI provider is available")
 
@@ -56,21 +62,21 @@ func NewRouter(o RouterOptions) *Router {
 
 // Identify implements Model.
 func (r *Router) Identify(ctx context.Context, message string, kind catalog.Kind) (Identification, Usage, error) {
-	return route(ctx, r, "identify", func(ctx context.Context, m Model) (Identification, Usage, error) {
+	return route(ctx, r, "identify", r.timeout, func(ctx context.Context, m Model) (Identification, Usage, error) {
 		return m.Identify(ctx, message, kind)
 	})
 }
 
 // Judge implements Model.
 func (r *Router) Judge(ctx context.Context, rules []Rule, item catalog.Item) ([]Verdict, Usage, error) {
-	return route(ctx, r, "judge", func(ctx context.Context, m Model) ([]Verdict, Usage, error) {
+	return route(ctx, r, "judge", r.timeout+time.Duration(max(0, len(rules)-freeRules))*perRule, func(ctx context.Context, m Model) ([]Verdict, Usage, error) {
 		return m.Judge(ctx, rules, item)
 	})
 }
 
 // route tries the providers in order. The usage names the last provider asked and holds the
 // tokens and cost of every call made.
-func route[T any](ctx context.Context, r *Router, op string, call func(context.Context, Model) (T, Usage, error)) (T, Usage, error) {
+func route[T any](ctx context.Context, r *Router, op string, timeout time.Duration, call func(context.Context, Model) (T, Usage, error)) (T, Usage, error) {
 	var (
 		zero  T
 		total Usage
@@ -81,7 +87,7 @@ func route[T any](ctx context.Context, r *Router, op string, call func(context.C
 			r.metrics.calls.WithLabelValues(t.role, op, "skipped").Inc()
 			continue
 		}
-		callCtx, cancel := context.WithTimeout(ctx, r.timeout)
+		callCtx, cancel := context.WithTimeout(ctx, timeout)
 		start := time.Now()
 		out, usage, callErr := call(callCtx, t.model)
 		cancel()

@@ -144,7 +144,7 @@ func TestJudgeRequest(t *testing.T) {
 	rules := []Rule{{ID: "r-secret-id", Text: "No horror games", Hard: true}}
 	each(t, func(t *testing.T, p provider) {
 		var raw string
-		m, _ := p.serve(t, 200, p.answer(`{"verdicts":[{"rule":1,"result":"pass","factKey":"genres","value":"roguelike"}]}`),
+		m, _ := p.serve(t, 200, p.answer(`{"r1":{"factKey":"genres","value":"roguelike","compare":"none","amount":0,"limit":0,"result":"pass"}}`),
 			func(_ *http.Request, b []byte) { raw = string(b) })
 		got, _, err := m.Judge(context.Background(), rules, item)
 		if err != nil {

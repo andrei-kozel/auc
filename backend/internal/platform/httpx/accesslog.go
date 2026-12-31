@@ -11,6 +11,10 @@ import (
 	"time"
 )
 
+// StatusClientClosedRequest is logged and counted when a request fails because the browser
+// went away (the number nginx uses). It is never sent.
+const StatusClientClosedRequest = 499
+
 // AccessLogOptions tune AccessLog.
 type AccessLogOptions struct {
 	// SampleEvery logs one in N successful requests (errors are always logged). 0 or 1 logs
@@ -53,6 +57,9 @@ func AccessLog(logger *slog.Logger, opts AccessLogOptions) Middleware {
 			next.ServeHTTP(rec, r)
 			d := time.Since(start)
 			status := rec.statusCode()
+			if status >= 500 && errors.Is(r.Context().Err(), context.Canceled) {
+				status = StatusClientClosedRequest // nobody was there to answer: not our failure
+			}
 			if opts.OnDone != nil {
 				opts.OnDone(r, status, d)
 			}

@@ -244,8 +244,13 @@ func (r *running) match(ctx context.Context, candidates []enrich.Candidate) (ite
 // judge returns the verdicts of the rules about item.
 func (r *running) judge(ctx context.Context, rules RuleSet, item catalog.Item) ([]enrich.Verdict, error) {
 	verdicts, ok, err := r.store.verdicts(ctx, rules.Hash, item)
-	if err != nil || ok {
-		return verdicts, err
+	if err != nil {
+		return nil, err
+	}
+	// A person who checks again wants what was left open to be asked again.
+	open := slices.ContainsFunc(verdicts, func(v enrich.Verdict) bool { return v.Result == enrich.ResultUnknown })
+	if ok && !(r.c.again && open) {
+		return verdicts, nil
 	}
 	if err := r.ask(ctx, func() (u enrich.Usage, err error) {
 		verdicts, u, err = r.opts.Model.Judge(ctx, rules.Rules, item)

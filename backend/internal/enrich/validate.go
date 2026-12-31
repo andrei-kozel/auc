@@ -68,61 +68,80 @@ func parseIdentification(text string) (Identification, error) {
 	return id, nil
 }
 
-// parseVerdicts returns one verdict per rule, in rule order. The first verdict for a rule
-// counts, one for a rule that does not exist is dropped and a missing one is unknown.
+// parseVerdicts returns one verdict per rule, in rule order. An answer without a verdict for
+// every rule is not usable: a rule left out would count as unknown.
 func parseVerdicts(text string, rules []Rule, facts catalog.Facts) ([]Verdict, error) {
-	var out struct {
-		Verdicts *[]struct {
-			Rule    int    `json:"rule"`
-			Result  Result `json:"result"`
-			FactKey string `json:"factKey"`
-			Value   string `json:"value"`
-		} `json:"verdicts"`
+	var out map[string]*struct {
+		FactKey string  `json:"factKey"`
+		Value   string  `json:"value"`
+		Compare string  `json:"compare"`
+		Amount  float64 `json:"amount"`
+		Limit   float64 `json:"limit"`
+		Result  Result  `json:"result"`
 	}
 	if err := decodeOne(text, &out); err != nil {
 		return nil, err
 	}
-	if out.Verdicts == nil {
-		return nil, ErrInvalidOutput
-	}
 	sent := sentFacts(facts)
 	verdicts := make([]Verdict, len(rules))
 	for i, r := range rules {
-		verdicts[i] = Verdict{RuleID: r.ID, Result: ResultUnknown}
-	}
-	seen := map[int]bool{}
-	for _, v := range *out.Verdicts {
+		v := out[ruleKey(i)]
+		if v == nil {
+			return nil, ErrInvalidOutput
+		}
 		switch v.Result {
 		case ResultPass, ResultPartly, ResultFail, ResultUnknown:
 		default:
 			return nil, ErrInvalidOutput
 		}
-		if v.Rule < 1 || v.Rule > len(rules) || seen[v.Rule] {
-			continue
-		}
-		seen[v.Rule] = true
-		value := []rune(cleanLine(v.Value))
 		key := v.FactKey
+		fact, known := sent[key]
+		if number, ok := fact.(float64); ok && v.Compare != "none" && v.Amount != number {
+			known = false // it compared another number than the fact
+		}
+		result := compared(v.Compare, v.Amount, v.Limit, v.Result, known)
 		// A fact we did not send is no basis. Nor does a store missing from our list prove
 		// that the title is not sold there.
-		if !sent[key] || (key == "stores" && v.Result == ResultFail) {
+		if !known || (key == "stores" && result == ResultFail) {
 			key = ""
 		}
-		verdicts[v.Rule-1] = Verdict{
-			RuleID: rules[v.Rule-1].ID, Result: v.Result, FactKey: key,
+		value := []rune(cleanLine(v.Value))
+		verdicts[i] = Verdict{
+			RuleID: r.ID, Result: result, FactKey: key,
 			Value: strings.TrimSpace(string(value[:min(len(value), MaxValueLength)])),
 		}
 	}
 	return verdicts, nil
 }
 
-// sentFacts are the keys of facts that have a value.
-func sentFacts(facts catalog.Facts) map[string]bool {
+// compared decides a rule about a number: models read numbers well and compare them badly.
+// "Partly" stays for an estimate, which is often a range, and so does "unknown".
+func compared(op string, amount, limit float64, said Result, fact bool) Result {
+	if limit <= 0 || amount <= 0 || (!fact && said != ResultPass && said != ResultFail) {
+		return said
+	}
+	var met bool
+	switch op {
+	case "atLeast":
+		met = amount >= limit
+	case "atMost":
+		met = amount <= limit
+	case "over":
+		met = amount > limit
+	case "under":
+		met = amount < limit
+	default:
+		return said
+	}
+	if met {
+		return ResultPass
+	}
+	return ResultFail
+}
+
+// sentFacts are the facts that have a value, by key.
+func sentFacts(facts catalog.Facts) map[string]any {
 	var m map[string]any
 	_ = json.Unmarshal([]byte(toJSON(facts)), &m)
-	out := map[string]bool{}
-	for k := range m {
-		out[k] = true
-	}
-	return out
+	return m
 }
