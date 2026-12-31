@@ -229,11 +229,11 @@ func writeRows(ctx context.Context, tx pgx.Tx, auctionID, streamerID string, row
 			ids = []string{}
 		}
 		lots[i] = []any{l.AuctionID, l.LotID, streamerID, l.EndedAt, l.Number, l.Name, l.Type, raw, l.LotKey,
-			l.Total, l.Effective, l.Place, l.Won, l.BidCount, l.BidderCount, ids}
+			l.Total, l.Effective, l.Place, l.Won, l.BidCount, l.BidderCount, ids, l.Exclusive}
 	}
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"history_lots"},
 		[]string{"auction_id", "lot_id", "streamer_id", "ended_at", "number", "name", "type", "links", "lot_key",
-			"total", "effective", "place", "won", "bid_count", "bidder_count", "bidder_ids"},
+			"total", "effective", "place", "won", "bid_count", "bidder_count", "bidder_ids", "exclusive"},
 		pgx.CopyFromRows(lots)); err != nil {
 		return fmt.Errorf("history: copy lots: %w", err)
 	}

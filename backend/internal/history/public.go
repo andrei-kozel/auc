@@ -200,6 +200,7 @@ type LotRowPublic struct {
 	NameHidden  bool
 	Type        string
 	Links       []auction.Link
+	Exclusive   string // auction.Lot.Exclusive
 	Total       int64
 	Effective   int64
 	Place       int
@@ -239,7 +240,7 @@ func (q *PublicQueries) Auction(ctx context.Context, streamerID, auctionID strin
 		lots, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (LotRowPublic, error) {
 			var l LotRowPublic
 			var links []byte
-			if err := row.Scan(&l.ID, &l.Number, &l.Name, &l.NameHidden, &l.Type, &links, &l.Total, &l.Effective,
+			if err := row.Scan(&l.ID, &l.Number, &l.Name, &l.NameHidden, &l.Type, &links, &l.Exclusive, &l.Total, &l.Effective,
 				&l.Place, &l.Won, &l.BidderCount); err != nil {
 				return l, err
 			}
@@ -301,12 +302,13 @@ func (q *PublicQueries) Participants(ctx context.Context, streamerID, typ string
 
 // PopularLot is one "same lot" group.
 type PopularLot struct {
-	Key      string
-	Name     string
-	Links    []auction.Link
-	Auctions int
-	Bidders  int
-	Wins     int
+	Key       string
+	Name      string
+	Links     []auction.Link
+	Exclusive string
+	Auctions  int
+	Bidders   int
+	Wins      int
 }
 
 // PopularLots groups the streamer's public lots of one lot type over the last 366 days by
@@ -342,7 +344,7 @@ func scanPopularLot(row pgx.CollectableRow) (PopularLot, error) {
 		p     PopularLot
 		links []byte
 	)
-	if err := row.Scan(&p.Key, &p.Name, &links, &p.Auctions, &p.Wins, &p.Bidders); err != nil {
+	if err := row.Scan(&p.Key, &p.Name, &links, &p.Exclusive, &p.Auctions, &p.Wins, &p.Bidders); err != nil {
 		return p, err
 	}
 	return p, json.Unmarshal(links, &p.Links)
@@ -360,7 +362,7 @@ const (
 	detailLotsSQL = `
 			SELECT hl.lot_id::text, hl.number, hl.name,
 			       EXISTS (SELECT 1 FROM public_redactions r WHERE r.kind = 'lot' AND r.auction_id = hl.auction_id AND r.lot_id = hl.lot_id),
-			       hl.type, hl.links, hl.total, hl.effective, hl.place, hl.won, hl.bidder_count
+			       hl.type, hl.links, hl.exclusive, hl.total, hl.effective, hl.place, hl.won, hl.bidder_count
 			  FROM history_lots hl WHERE hl.auction_id = $1 ORDER BY hl.place`
 	contributorsSQL = `
 			WITH first_bid AS (
@@ -387,7 +389,7 @@ const (
 		 ORDER BY t.bids DESC, t.auctions DESC, p.nickname, t.participant_id LIMIT $3`
 	popularLotsSQL = `
 		WITH lots AS (
-		  SELECT hl.auction_id, hl.lot_id, hl.number, hl.lot_key, hl.name, hl.links, hl.won, hl.ended_at, hl.bidder_ids,
+		  SELECT hl.auction_id, hl.lot_id, hl.number, hl.lot_key, hl.name, hl.links, hl.exclusive, hl.won, hl.ended_at, hl.bidder_ids,
 		         EXISTS (SELECT 1 FROM public_redactions r WHERE r.kind = 'lot' AND r.auction_id = hl.auction_id AND r.lot_id = hl.lot_id) AS hidden
 		    FROM history_lots hl JOIN auctions a ON a.id = hl.auction_id AND NOT a.public_hidden
 		   WHERE hl.streamer_id = $1 AND hl.type = $2 AND hl.ended_at >= now() - interval '` + publicWindow + `'),
@@ -398,6 +400,7 @@ const (
 		SELECT l.lot_key,
 		       (array_agg(l.name ORDER BY l.ended_at DESC, l.auction_id DESC, l.number) FILTER (WHERE NOT l.hidden))[1],
 		       (array_agg(l.links ORDER BY l.ended_at DESC, l.auction_id DESC, l.number) FILTER (WHERE NOT l.hidden))[1],
+		       (array_agg(l.exclusive ORDER BY l.ended_at DESC, l.auction_id DESC, l.number) FILTER (WHERE NOT l.hidden))[1],
 		       count(DISTINCT l.auction_id)::int AS auctions, (count(*) FILTER (WHERE l.won))::int AS wins,
 		       COALESCE(max(b.bidders), 0)::int AS bidders
 		  FROM lots l LEFT JOIN bidders b USING (lot_key)

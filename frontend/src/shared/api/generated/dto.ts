@@ -1997,6 +1997,10 @@ export interface PublicPopularLot {
   name: string; // of the latest auction it was in
   type: string;
   links: Link[];
+  /**
+   * Exclusive is the console family a game is exclusive to: playstation | xbox.
+   */
+  exclusive?: string;
   auctions: number /* int */;
   bidders: number /* int */;
   wins: number /* int */;

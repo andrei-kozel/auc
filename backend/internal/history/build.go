@@ -43,6 +43,7 @@ type LotRow struct {
 	Name        string
 	Type        string // lot.Type, else the auction's type
 	Links       []auction.Link
+	Exclusive   string // the console a game is exclusive to
 	LotKey      string
 	Total       int64
 	Effective   int64 // auction.Effective at the end (≠ Total for locked lots)
@@ -164,7 +165,7 @@ func Build(a auction.Auction, staff func(participantID string) bool) (Rows, erro
 		}
 		rows.Lots = append(rows.Lots, LotRow{
 			AuctionID: a.ID, LotID: l.ID, StreamerID: a.StreamerID, EndedAt: a.EndedAt,
-			Number: l.Number, Name: l.Name, Type: typ, Links: slices.Clone(l.Links), LotKey: LotKey(l),
+			Number: l.Number, Name: l.Name, Type: typ, Links: slices.Clone(l.Links), Exclusive: l.Exclusive, LotKey: LotKey(l),
 			Total: l.Total, Effective: eff[i], Place: place + 1, Won: l.ID == winnerLot,
 			BidCount: len(texts), BidderCount: len(bidders),
 		})

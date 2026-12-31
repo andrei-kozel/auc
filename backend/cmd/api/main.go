@@ -7,6 +7,9 @@
 //	api privacy replay <path>    replay an external erasure log after a database restore
 //	api catalog import [wikidata|steam]
 //	                             fill or refresh the title catalogue; both sources by default
+//	api catalog starter          add about 1,000 well-known titles, without any request
+//	api features [set <name> on|off]
+//	                             show or change the operator's switches (ai, aiAutoRefund)
 //	api keygen [kid]             print a new ENCRYPTION_KEY entry
 //	api version                  print the build version
 package main
@@ -19,13 +22,19 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	adminapi "auc/backend/internal/admin"
 	"auc/backend/internal/app"
 	"auc/backend/internal/auth"
 	"auc/backend/internal/catalog"
 	"auc/backend/internal/config"
+	"auc/backend/internal/features"
 	"auc/backend/internal/migrations"
 	"auc/backend/internal/platform/crypto"
 	"auc/backend/internal/platform/db"
@@ -85,13 +94,18 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return errors.New("usage: api privacy replay <erasure-log-path>")
 		}
 	case "catalog":
-		if len(args) < 1 || len(args) > 2 || args[0] != "import" ||
-			(len(args) == 2 && args[1] != catalog.SourceWikidata && args[1] != catalog.SourceSteam) {
-			return errors.New("usage: api catalog import [wikidata|steam]")
+		starter := len(args) == 1 && args[0] == "starter"
+		if !starter && (len(args) < 1 || len(args) > 2 || args[0] != "import" ||
+			(len(args) == 2 && args[1] != catalog.SourceWikidata && args[1] != catalog.SourceSteam)) {
+			return errors.New("usage: api catalog import [wikidata|steam] | api catalog starter")
+		}
+	case "features":
+		if len(args) != 0 && (len(args) != 3 || args[0] != "set" || !slices.Contains(features.Names, args[1]) || (args[2] != "on" && args[2] != "off")) {
+			return fmt.Errorf("usage: api features [set %s on|off]", strings.Join(features.Names, "|"))
 		}
 	default:
 		// Checked before config.Load, so a typo does not print configuration errors.
-		return fmt.Errorf("unknown command %q (want serve, migrate, admin, privacy, catalog, keygen, version)", cmd)
+		return fmt.Errorf("unknown command %q (want serve, migrate, admin, privacy, catalog, features, keygen, version)", cmd)
 	}
 
 	cfg, err := config.Load()
@@ -120,7 +134,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return admin(ctx, cfg, audit, args, stdout)
 	case "privacy":
 		return privacyReplay(ctx, cfg, logger, args[1], stdout)
+	case "features":
+		return setFeature(ctx, cfg, args, stdout)
 	case "catalog":
+		if args[0] == "starter" {
+			return catalogStarter(ctx, cfg, stdout)
+		}
 		return catalogImport(ctx, cfg, logger, args[1:], stdout)
 	default:
 		return app.Run(ctx, cfg, logger)
@@ -155,6 +174,32 @@ func migrate(ctx context.Context, cfg config.Config, logger *slog.Logger, args [
 
 // admin runs `api admin grant|revoke`; audit is a logger that always writes info records.
 // Both also write an admin_audit row (admin_id NULL) in the same transaction as the change.
+// setFeature changes an operator's switch where the admin area is not reachable, and prints
+// them all. A running server follows within about 30 seconds.
+func setFeature(ctx context.Context, cfg config.Config, args []string, stdout io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, cfg.DatabaseURL, db.Options{MaxConns: 1, ApplicationName: "auc/features"})
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if len(args) > 0 {
+		inTx := func(ctx context.Context, fn func(pgx.Tx) error) error { return db.InTx(ctx, pool, fn) }
+		if _, err := adminapi.SetSwitch(ctx, inTx, args[1], args[2] == "on", ""); err != nil {
+			return err
+		}
+	}
+	list, err := features.NewStore(pool).List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, f := range list {
+		fmt.Fprintf(stdout, "%s: %s\n", f.Name, map[bool]string{true: "on", false: "off"}[f.On])
+	}
+	return nil
+}
+
 func admin(ctx context.Context, cfg config.Config, audit *slog.Logger, args []string, stdout io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -200,6 +245,20 @@ func privacyReplay(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 
 // catalogImport runs `api catalog import [wikidata|steam]` (m6-design §4). Without a source it
 // reads Wikidata, then Steam when a key is set. It can be stopped and run again: it continues.
+func catalogStarter(ctx context.Context, cfg config.Config, stdout io.Writer) error {
+	pool, err := db.Open(ctx, cfg.DatabaseURL, db.Options{MaxConns: 2, ApplicationName: "auc/catalog-starter"})
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	n, err := catalog.NewStore(pool).AddStarter(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%d titles added\n", n)
+	return nil
+}
+
 func catalogImport(ctx context.Context, cfg config.Config, logger *slog.Logger, sources []string, stdout io.Writer) error {
 	if len(sources) == 0 {
 		sources = []string{catalog.SourceWikidata}

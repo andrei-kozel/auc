@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -516,5 +518,27 @@ func TestIntake(t *testing.T) {
 	f.switches[features.AI], f.s.opts.Model = true, nil
 	if get() != (auction.AIIntake{}) {
 		t.Error("on without a provider")
+	}
+}
+
+func TestParallelChecksStayWithinTheAllowance(t *testing.T) {
+	f := newFixture(t)
+	p := periodOf(f.plans.e, f.now)
+	var got atomic.Int64
+	var wg sync.WaitGroup
+	for range 100 {
+		wg.Go(func() {
+			ok, err := f.s.store.reserve(context.Background(), f.streamer, p, 10, capMicros)
+			if err != nil {
+				t.Error(err)
+			}
+			if ok {
+				got.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if got.Load() != 10 || f.used() != 10 {
+		t.Errorf("%d of 100 got a check, %d counted, want 10", got.Load(), f.used())
 	}
 }

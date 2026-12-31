@@ -29,6 +29,8 @@ func TestRunValidatesCommandBeforeConfig(t *testing.T) {
 		{[]string{"serve", "extra"}, "usage: api [serve]"},
 		{[]string{"keygen", "k1", "extra"}, "usage: api keygen"},
 		{[]string{"version", "extra"}, "usage: api version"},
+		{[]string{"features", "set", "nope", "on"}, "usage: api features [set ai|aiAutoRefund on|off]"},
+		{[]string{"features", "set", "ai"}, "usage: api features"},
 		{[]string{"catalog"}, "usage: api catalog import [wikidata|steam]"},
 		{[]string{"catalog", "drop"}, "usage: api catalog import"},
 		{[]string{"catalog", "import", "imdb"}, "usage: api catalog import"},

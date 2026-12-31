@@ -75,7 +75,8 @@ func (f *pjFixture) ended(endedAt time.Time) auction.Auction {
 		with(func(l *auction.Lot) {
 			l.Links = []auction.Link{{Kind: "steam", URL: "https://store.steampowered.com/app/1030300/"}}
 		})
-	b.lot(lotB, "Hades", bfBid(uuid.NewString(), f.typed, 100, auction.SourceManual, 3))
+	b.lot(lotB, "Hades", bfBid(uuid.NewString(), f.typed, 100, auction.SourceManual, 3)).
+		with(func(l *auction.Lot) { l.Exclusive = auction.ExclusivePlayStation })
 	b.lot(lotC, "Nothing")
 	a := b.endTop(lotA)
 	a.EndedAt = endedAt
@@ -150,6 +151,20 @@ func TestProjectIdempotent(t *testing.T) {
 	}
 	if n := f.count(`SELECT count(*) FROM history_bids WHERE auction_id = $1 AND staff AND participant_id = $2`, a.ID, f.staff); n != 1 {
 		t.Fatal("staff bid not marked")
+	}
+	q := &PublicQueries{Pool: f.pool}
+	_, lots, err := q.Auction(ctx, f.streamer, a.ID, false)
+	if err != nil || len(lots) != 3 || lots[0].Exclusive != "" || lots[1].Exclusive != "playstation" {
+		t.Fatalf("lots of the ended auction = %+v, %v", lots, err)
+	}
+	popular, err := q.PopularLots(ctx, f.streamer, "games")
+	if err != nil || len(popular) != 3 {
+		t.Fatalf("popular lots = %+v, %v", popular, err)
+	}
+	for _, l := range popular {
+		if (l.Exclusive == "playstation") != (l.Name == "Hades") {
+			t.Errorf("popular lot %s: exclusive %q", l.Name, l.Exclusive)
+		}
 	}
 	if tags := f.tags(); !slices.Equal(tags, []string{"s:pj_streamer"}) {
 		t.Fatalf("tags = %v", tags)

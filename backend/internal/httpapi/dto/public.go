@@ -96,12 +96,14 @@ type PublicParticipantList struct {
 
 // PublicPopularLot is one "same lot" group (matched by link, else by name; m5-design §2.3).
 type PublicPopularLot struct {
-	Name     string `json:"name"` // of the latest auction it was in
-	Type     string `json:"type"`
-	Links    []Link `json:"links"`
-	Auctions int    `json:"auctions"`
-	Bidders  int    `json:"bidders"`
-	Wins     int    `json:"wins"`
+	Name  string `json:"name"` // of the latest auction it was in
+	Type  string `json:"type"`
+	Links []Link `json:"links"`
+	// Exclusive is the console family a game is exclusive to: playstation | xbox.
+	Exclusive string `json:"exclusive,omitempty"`
+	Auctions  int    `json:"auctions"`
+	Bidders   int    `json:"bidders"`
+	Wins      int    `json:"wins"`
 }
 
 // PublicPopularLots answers GET /api/public/s/{handle}/lots?type= (top 50, last 366 days).
@@ -204,7 +206,7 @@ func NewPublicAuctionDetail(a history.AuctionRow, lots []history.LotRowPublic, s
 		pool += l.Effective
 	}
 	for i, l := range lots {
-		pl := PublicLot{Number: l.Number, Type: l.Type, Links: links(l.Links)}
+		pl := PublicLot{Number: l.Number, Type: l.Type, Links: links(l.Links), Exclusive: l.Exclusive}
 		h := PublicHistoryLot{Place: l.Place, Won: l.Won, BidderCount: l.BidderCount}
 		if l.NameHidden {
 			pl.NameHidden = true
@@ -245,7 +247,7 @@ func NewPublicParticipantList(rows []history.ParticipantRank, s PublicSettings, 
 func NewPublicPopularLots(lotType string, rows []history.PopularLot, clean func(string) string) PublicPopularLots {
 	out := PublicPopularLots{Type: lotType, Items: make([]PublicPopularLot, len(rows))}
 	for i, r := range rows {
-		out.Items[i] = PublicPopularLot{Name: publicText(clean, r.Name), Type: lotType, Links: links(r.Links),
+		out.Items[i] = PublicPopularLot{Name: publicText(clean, r.Name), Type: lotType, Links: links(r.Links), Exclusive: r.Exclusive,
 			Auctions: r.Auctions, Bidders: r.Bidders, Wins: r.Wins}
 	}
 	return out

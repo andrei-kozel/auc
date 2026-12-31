@@ -38,7 +38,7 @@ func TestM5DTOFieldAllowlists(t *testing.T) {
 		"PublicAuctionDetail":   {PublicAuctionDetail{}, "PublicAuctionSummary lots totalsHidden nicknamesHidden"},
 		"PublicParticipant":     {PublicParticipant{}, "nickname bids auctions wins"},
 		"PublicParticipantList": {PublicParticipantList{}, "hidden items"},
-		"PublicPopularLot":      {PublicPopularLot{}, "name type links auctions bidders wins"},
+		"PublicPopularLot":      {PublicPopularLot{}, "name type links exclusive auctions bidders wins"},
 		"PublicPopularLots":     {PublicPopularLots{}, "type items"},
 		"PublicLiveAuction":     {PublicLiveAuction{}, "id name type typeLabel createdAt"},
 		"PublicLive":            {PublicLive{}, "state serverTimeMs seq auction timer lots moreLots totalsHidden chancesHidden"},
