@@ -21,9 +21,6 @@ defineProps<{
   reasonId: string
   /** Beside the text: the ticket of the next spin or of the one that is on. */
   seal?: Seal | null
-  /** Name of the chosen format; none when it cannot be chosen (a game, a turning wheel). */
-  format?: string
-  formatLocked?: boolean
   /** Rounds play by themselves; undefined outside a running game. */
   auto?: boolean
   spinLabel: string
@@ -40,7 +37,6 @@ defineProps<{
 const emit = defineEmits<{
   spin: []
   way: [id: string]
-  format: []
   toggleAuto: []
   respin: []
   confirm: []
@@ -142,20 +138,6 @@ function closeResult() {
           @click="emit('toggleAuto')"
         >
           {{ auto ? t('wheelGame.autoPause') : t('wheelGame.bar.auto') }}
-        </AButton>
-        <AButton
-          v-else-if="format"
-          size="lg"
-          variant="secondary"
-          class="bar__second"
-          icon-end="chevron-down"
-          :soft-disabled="formatLocked"
-          :aria-label="`${t('wheelGame.format.label')}: ${format}`"
-          aria-haspopup="dialog"
-          data-test="wheel-format"
-          @click="emit('format')"
-        >
-          {{ format }}
         </AButton>
         <SpinButton
           bar
