@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"auc/backend/internal/auction"
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/moderators"
@@ -47,10 +49,16 @@ type envelope struct {
 	refused  bool // the sender has no grant: answered forbidden, never stored (ledger R2)
 }
 
+// internalActor: the integration's and the AI's commands come from our own code, not from a
+// user whose grant or limits apply.
+func (env *envelope) internalActor() bool {
+	return env.actor.Kind == auction.ActorIntegration || env.actor.Kind == auction.ActorAI
+}
+
 // metered reports whether the envelope counts in auc_commands_total: client commands, not
 // the system's timer or the integration's deliveries and cancellations (m3-design §4.4).
 func (env *envelope) metered() bool {
-	return !env.system && env.actor.Kind != auction.ActorIntegration
+	return !env.system && !env.internalActor()
 }
 
 type reply struct {
@@ -123,8 +131,10 @@ type actor struct {
 	// admitted. ceiling is shared by the moderators (m4-design §6.5).
 	users   map[string]*buckets
 	ceiling buckets
-	inbox   map[string]int64 // inbox rows this auction consumed → seq of their BidQueued
-	open    bool             // live with a running timer, as last told to OnAuctionOpen
+	// rechecks bounds the AI checks people start on this auction (Options.RecheckBurst).
+	rechecks *rate.Limiter
+	inbox    map[string]int64 // inbox rows this auction consumed → seq of their BidQueued
+	open     bool             // live with a running timer, as last told to OnAuctionOpen
 
 	mailbox chan *envelope
 	ctl     chan func(*actor)
@@ -352,6 +362,7 @@ func (e *Engine) activate(ctx context.Context, row auctionRow) (*actor, error) {
 		timer:    time.NewTimer(time.Hour),
 		users:    map[string]*buckets{},
 		ceiling:  newBuckets(&e.opts, ceilingScale),
+		rechecks: rate.NewLimiter(rate.Every(e.opts.RecheckEvery), e.opts.RecheckBurst),
 		pubCalls: map[int64]*publicCall{},
 	}
 	a.timer.Stop()
@@ -756,6 +767,7 @@ fill:
 		ended    bool
 		consumed []consumedRow
 		settle   []redemptionWrite
+		checks   []auction.CheckRequest
 	)
 	inBatch := map[idemKey]*envelope{}
 	inboxInBatch := map[string]int64{} // inbox rows delivered earlier in this batch
@@ -764,7 +776,7 @@ fill:
 		// the batch began (m4-design §6.1), whatever admitted it on its way to the mailbox.
 		// Without a grant it is refused before the idempotency map, so a revoked user replays
 		// nothing and a re-granted one retrying the same clientCmdId is decided afresh.
-		if !env.system && env.actor.Kind != auction.ActorIntegration {
+		if !env.system && !env.internalActor() {
 			who, ok := a.actorFor(env.userID)
 			if !ok {
 				env.res = reply{err: ErrForbidden}
@@ -896,6 +908,7 @@ fill:
 		for _, r := range d.Redemptions {
 			settle = append(settle, redemptionWrite{InboxID: r.InboxID, Status: r.Status, UserID: env.userID, env: env})
 		}
+		checks = append(checks, d.Checks...)
 		env.res = reply{res: dto.CommandResult{Seq: a.state.Seq}}
 		if len(d.Events) > 0 {
 			env.res.res.FirstSeq = d.Events[0].Seq
@@ -916,7 +929,7 @@ fill:
 	if len(stored) > 0 || len(settle) > 0 {
 		cb := commitBatch{
 			AuctionID: a.id, StreamerID: a.streamerID, Instance: e.opts.InstanceID, Epoch: a.epoch,
-			Events: stored, Texts: texts, Consumed: consumed, Redemptions: settle,
+			Events: stored, Texts: texts, Consumed: consumed, Redemptions: settle, Checks: checks,
 			Result: &commitResult{},
 		}
 		if after := auction.SummaryOf(a.state); !after.Equal(summaryBefore) {
@@ -1329,6 +1342,13 @@ func (a *actor) allow(env *envelope) (wait time.Duration, ok, needCredit bool) {
 	case isRollback(env.typ):
 		wait, ok = a.limitsOf(env).take(rollbackBucket)
 		return wait, ok, false
+	case isRecheck(env.typ): // one bucket for everybody: it bounds what the auction spends
+		now := time.Now()
+		r := a.rechecks.ReserveN(now, 1)
+		if wait = r.DelayFrom(now); wait > 0 {
+			r.CancelAt(now)
+			return wait, false, false
+		}
 	}
 	return 0, true, false
 }

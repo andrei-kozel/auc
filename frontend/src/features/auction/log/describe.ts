@@ -6,6 +6,7 @@
 import type {
   Change,
   ChangeBid,
+  ChangeCheck,
   ChangeLot,
   ChangeTimer,
   ChangeWinner,
@@ -28,9 +29,10 @@ export interface DescribeContext {
   displayHidden?: boolean
 }
 
-/** Who did it: a person's name, "Twitch" for the integration, "System" otherwise. */
+/** Who did it: a person's name, "Twitch" for the integration, "AI" for AI checks, "System" otherwise. */
 export function actorName(actor: EventActor, ctx: DescribeContext): string {
   if (actor.kind === 'integration') return ctx.t('log.twitch')
+  if (actor.kind === 'ai') return ctx.t('log.ai')
   if (actor.kind === 'system' || !actor.id) return ctx.t('log.system')
   return ctx.people[actor.id] ?? ctx.t('log.deletedUser')
 }
@@ -61,6 +63,21 @@ function amountOf(changes: Change[], i: number, id: string | undefined, ctx: Des
   if (ctx.amountsHidden) return null // consumed, not shown
   const v = (next.to ?? next.from) as number
   return ctx.num(v)
+}
+
+/** The AI check of a bid after a change: its result, a person's score, or none. */
+function checkText(check: ChangeCheck | null | undefined, ctx: DescribeContext): string {
+  const { t } = ctx
+  if (!check) return t('log.check.none')
+  if (check.state === 'checking')
+    return check.title ? t('log.check.startedFor', { title: check.title }) : t('log.check.started')
+  if (check.state === 'unavailable') return t('log.check.unavailable')
+  const title = check.title ?? ''
+  if (check.score) {
+    const key = check.person ? 'log.check.personScore' : 'log.check.score'
+    return t(key, { title, score: ctx.num(check.score) })
+  }
+  return title ? t('log.check.found', { title }) : t('log.check.unsure')
 }
 
 /** The lines of one entry, in change order. */
@@ -160,6 +177,12 @@ export function describeEntry(entry: LogEntry, ctx: DescribeContext): string[] {
         break
       case 'bid.outcome':
         lines.push(t(`log.paid.${String(c.to)}`))
+        break
+      case 'bid.check':
+        lines.push(checkText(c.to as ChangeCheck | null | undefined, ctx))
+        break
+      case 'bid.autoRefund':
+        lines.push(t('log.autoRefund'))
         break
       case 'timer.reason':
         lines.push(t(`log.timerReason.${String(c.to)}`))

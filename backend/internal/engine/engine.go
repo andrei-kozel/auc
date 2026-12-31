@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"auc/backend/internal/auction"
@@ -88,6 +89,14 @@ type Options struct {
 	// OnRedemptions is told after a commit that asked for redemption statuses
 	// (Decision.Redemptions), so the redemptions job can run. It must not block.
 	OnRedemptions func(streamerID string)
+	// OnChecks writes the jobs of the AI checks a batch started (Decision.Checks), in the
+	// batch's own transaction: a bid is never marked as being checked without its job
+	// (m6-design §3). An error rolls the batch back. nil drops them (AI off).
+	OnChecks func(ctx context.Context, tx pgx.Tx, streamerID, auctionID string, reqs []auction.CheckRequest) error
+	// Rechecks (ai.recheck and ai.choose, which cost a model call) share one bucket per
+	// auction: RecheckBurst at once, then one per RecheckEvery.
+	RecheckEvery time.Duration // 6 s
+	RecheckBurst int           // 10
 	// Grants loads the streamer's moderators (m4-design §6.1). nil admits only the streamer.
 	Grants Grants
 	NewID  func() string
@@ -123,6 +132,8 @@ func (o Options) withDefaults() Options {
 	defInt(&o.SpinBurst, 3)
 	def(&o.RollbackEvery, 10*time.Second)
 	defInt(&o.RollbackBurst, 2)
+	def(&o.RecheckEvery, 6*time.Second)
+	defInt(&o.RecheckBurst, 10)
 	def(&o.RollbackPrepareTimeout, 10*time.Second)
 	defInt(&o.UndoBurst, 20)
 	defInt(&o.Mailbox, 256)
@@ -257,7 +268,7 @@ type activation struct {
 // registry.
 func New(pool *pgxpool.Pool, logger *slog.Logger, metrics *obs.Metrics, opts Options) *Engine {
 	e := &Engine{
-		st: &store{pool: pool}, settings: settings.NewStore(pool), logger: logger,
+		st: &store{pool: pool, onChecks: opts.OnChecks}, settings: settings.NewStore(pool), logger: logger,
 		m: newEngineMetrics(metrics), opts: opts.withDefaults(),
 		actors: map[string]*actor{}, loading: map[string]*activation{}, blocked: map[string]bool{}, erasedGen: map[string]int64{}, quit: make(chan struct{}),
 		rules: map[string]versionedRules{}, prep: newRollbackPrep(), readLimits: map[string]*readLimiter{},
@@ -283,6 +294,8 @@ func (e *Engine) isHeavy(typ string) bool { return slices.Contains(e.opts.HeavyC
 func (e *Engine) isUndo(typ string) bool { return slices.Contains(e.opts.UndoCommands, typ) }
 
 func (e *Engine) isSpin(typ string) bool { return slices.Contains(e.opts.SpinCommands, typ) }
+
+func isRecheck(typ string) bool { return typ == auction.CmdAIRecheck || typ == auction.CmdAIChoose }
 
 func isRollback(typ string) bool { return typ == auction.CmdRollback }
 

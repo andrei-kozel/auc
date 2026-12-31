@@ -58,7 +58,7 @@ func parseLogQuery(q LogQuery) (logFilter, error) {
 	}
 	switch kind, id, _ := strings.Cut(q.Actor, ":"); auction.ActorKind(kind) {
 	case "":
-	case auction.ActorIntegration, auction.ActorSystem:
+	case auction.ActorIntegration, auction.ActorSystem, auction.ActorAI:
 		if id != "" {
 			return f, badRequest("actor %s takes no id", kind)
 		}

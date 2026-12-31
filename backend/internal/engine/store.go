@@ -19,6 +19,8 @@ import (
 // store holds every SQL statement of the engine (m1-design §3, §4).
 type store struct {
 	pool *pgxpool.Pool
+	// onChecks is Options.OnChecks.
+	onChecks func(ctx context.Context, tx pgx.Tx, streamerID, auctionID string, reqs []auction.CheckRequest) error
 }
 
 // auctionRow is the part of an auctions row the engine needs before loading.
@@ -566,7 +568,8 @@ type commitBatch struct {
 	Final                           *auction.Auction // set when the batch ended the auction
 	Consumed                        []consumedRow    // inbox rows this batch delivered (I1)
 	Redemptions                     []redemptionWrite
-	Result                          *commitResult // filled by a successful commit
+	Checks                          []auction.CheckRequest // AI checks these events start
+	Result                          *commitResult          // filled by a successful commit
 }
 
 // commitResult is what a commit reports back besides success.
@@ -674,6 +677,11 @@ func (s *store) commit(ctx context.Context, b commitBatch) error {
 		}
 		if b.Result != nil {
 			b.Result.Skipped = skipped
+		}
+		if len(b.Checks) > 0 && s.onChecks != nil {
+			if err := s.onChecks(ctx, tx, b.StreamerID, b.AuctionID, b.Checks); err != nil {
+				return fmt.Errorf("start AI checks: %w", err)
+			}
 		}
 		if b.Summary != nil {
 			if err := updateSummary(ctx, tx, *b.Summary); err != nil {

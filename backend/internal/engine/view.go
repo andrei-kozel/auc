@@ -48,7 +48,7 @@ func (v *view) state(s *auction.Auction) dto.AuctionState {
 		out.Lots[i] = dto.NewLot(l, eff[i], pv)
 	}
 	for i, b := range s.Pending {
-		out.Pending[i] = dto.NewBid(b, pv)
+		out.Pending[i] = dto.NewQueuedBid(b, checkOf(s, b), pv)
 	}
 	return out
 }
@@ -63,6 +63,21 @@ func (v *view) stateIn(s *auction.Auction, aud audience) dto.AuctionState {
 }
 
 func (v *view) bid(b auction.Bid) dto.Bid { return dto.NewBid(b, v.privileged()) }
+
+func (v *view) queuedBid(s *auction.Auction, b auction.Bid) dto.Bid {
+	return dto.NewQueuedBid(b, checkOf(s, b), v.privileged())
+}
+
+// checkOf is the AI check of a bid's payment, or nil.
+func checkOf(s *auction.Auction, b auction.Bid) *auction.BidCheck {
+	if b.InboxID == "" {
+		return nil
+	}
+	if c, ok := s.Checks[b.InboxID]; ok {
+		return &c
+	}
+	return nil
+}
 
 // viewerOf is the AuctionState's viewer for who: their role and permissions as wire names,
 // every permission for the streamer. Zero for anyone else (m4-design §6.2).

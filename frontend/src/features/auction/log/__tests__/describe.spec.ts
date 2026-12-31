@@ -94,6 +94,29 @@ describe('event log text (M4-04)', () => {
     ])
   })
 
+  it('describes AI checks, a person’s score and an automatic refund', () => {
+    const check = (to: unknown) => entry([{ entity: 'bid', id: 'in-1', field: 'check', to }])
+    const line = (to: unknown) => describeEntry(check(to), ctx())
+    expect(line({ state: 'checking' })).toEqual(['AI check started'])
+    expect(line({ state: 'checking', title: 'Hades' })).toEqual(['AI check started for “Hades”'])
+    expect(line({ state: 'unavailable', reason: 'timeout' })).toEqual(['AI check gave no result'])
+    expect(line({ state: 'done', route: 'review' })).toEqual([
+      'AI could not tell which title it is',
+    ])
+    expect(line({ state: 'done', route: 'links', title: 'Hades' })).toEqual([
+      'AI recognised “Hades”',
+    ])
+    const scored = { state: 'done', route: 'review', score: 6, title: 'Hades' }
+    expect(line(scored)).toEqual(['AI score 6 of 10: “Hades”'])
+    expect(line({ ...scored, score: 9, person: true })).toEqual(['Score set to 9 of 10: “Hades”'])
+    expect(line(undefined)).toEqual(['AI check removed'])
+    const refund = entry([{ entity: 'bid', field: 'autoRefund', to: true }])
+    expect(describeEntry(refund, ctx())).toEqual([
+      'Points refunded automatically, by your AI settings',
+    ])
+    expect(actorName({ kind: 'ai' }, ctx())).toBe('AI')
+  })
+
   it('falls back for people and lots it cannot name', () => {
     expect(actorName({ kind: 'moderator', id: 'gone' }, ctx())).toBe('Deleted user')
     expect(actorName({ kind: 'integration', id: 'c' }, ctx())).toBe('Twitch')

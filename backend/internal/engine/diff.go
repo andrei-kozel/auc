@@ -186,6 +186,7 @@ func (d *differ) ops(s *auction.Auction, touches []auction.EntityRef, before, af
 	// bid.remove for every bid that left a surviving list or changed in place.
 	removed := map[string]bool{}
 	var adds [][]dto.Op
+	added := map[string]bool{} // queued bids sent whole, with their check
 	for _, li := range lists {
 		afterSet := make(map[string]bool, len(li.after))
 		for _, b := range li.after {
@@ -220,6 +221,10 @@ func (d *differ) ops(s *auction.Auction, touches []auction.EntityRef, before, af
 			}
 			idx := i
 			bid := d.v.bid(b)
+			if li.where == dto.WherePending {
+				bid = d.v.queuedBid(s, b)
+				added[b.ID] = true
+			}
 			listAdds = append(listAdds, dto.Op{Op: dto.OpBidAdd, Where: li.where, Index: &idx, Bid: &bid})
 			sim = slices.Insert(sim, min(idx, len(sim)), b.ID)
 		}
@@ -244,6 +249,18 @@ func (d *differ) ops(s *auction.Auction, touches []auction.EntityRef, before, af
 	}
 	for _, a := range adds {
 		ops = append(ops, a...)
+	}
+
+	// bid.check for queued bids whose AI check changed and that were not sent whole.
+	for _, r := range touches {
+		if r.Kind != auction.EntityCheck {
+			continue
+		}
+		for _, b := range s.Pending {
+			if b.InboxID == r.ID && !added[b.ID] {
+				ops = append(ops, dto.Op{Op: dto.OpBidCheck, BidID: b.ID, Check: dto.NewBidCheck(checkOf(s, b))})
+			}
+		}
 	}
 
 	// lot.update for surviving lots whose header changed (incl. effective of untouched lots).

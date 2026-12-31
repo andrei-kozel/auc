@@ -102,6 +102,40 @@ func NewBid(b auction.Bid, v PrivilegedView) Bid {
 	return out
 }
 
+// NewQueuedBid builds the DTO of a bid in the queue, with its AI check (nil = none).
+func NewQueuedBid(b auction.Bid, c *auction.BidCheck, v PrivilegedView) Bid {
+	out := NewBid(b, v)
+	out.Check = NewBidCheck(c)
+	return out
+}
+
+// NewBidCheck builds the DTO of an AI check; nil stays nil.
+func NewBidCheck(c *auction.BidCheck) *BidCheck {
+	if c == nil {
+		return nil
+	}
+	out := &BidCheck{
+		State: string(c.State), Reason: string(c.Reason), Route: string(c.Route),
+		Score: c.Score, Override: c.Override, RulesHash: c.RulesHash,
+	}
+	item := func(it auction.CheckItem) CheckItem {
+		return CheckItem{ID: it.ID, Title: it.Title, Type: it.Type, Year: it.Year, Links: links(it.Links)}
+	}
+	if c.Item != nil {
+		it := item(*c.Item)
+		out.Item = &it
+	}
+	for _, it := range c.Candidates {
+		out.Candidates = append(out.Candidates, item(it))
+	}
+	for _, v := range c.Verdicts {
+		out.Verdicts = append(out.Verdicts, CheckVerdict{
+			RuleID: v.RuleID, Text: v.Text, Hard: v.Hard, Result: v.Result, Estimate: v.Estimate, Value: v.Value,
+		})
+	}
+	return out
+}
+
 // MessageKey is the bid_texts key of a bid's message: split parts share the original's text
 // (docs/architecture/m1-design.md §2.3).
 func MessageKey(b auction.Bid) string { return b.TextKey() }

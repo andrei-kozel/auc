@@ -144,7 +144,63 @@ var paidScenarios = []opsScenario{
 		}},
 }
 
-var opsScenarios = append(slices.Clone(paidScenarios), []opsScenario{
+// checked is a paid bid whose AI check waits for its result.
+func checked(m *mem) {
+	m.intake = auction.IntakeRules{AutoAdd: auction.AutoAddAlways, NameFrom: auction.NameFromMessage, AI: auction.AIIntake{On: true}}
+	m.mustRun(auction.CmdLotAdd, auction.AddLot{Name: "Silksong", Amount: 100})
+	m.receive("inbox-1", "twitch_viewer", "хадес", 500)
+}
+
+func (m *mem) finishCheck(id string, c auction.BidCheck) []dto.LiveEvent {
+	m.t.Helper()
+	m.actor = &auction.Actor{Kind: auction.ActorAI}
+	defer func() { m.actor = nil }()
+	evs, err := m.runCmd(auction.ApplyCheckCommand(id, m.state.Checks[id].Run, c))
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return evs
+}
+
+func checkResult(route auction.CheckRoute, score int) auction.BidCheck {
+	hades := auction.CheckItem{ID: "wd-Q1", Title: "Hades", Type: "games", Year: 2020,
+		Links: []auction.Link{{Kind: "steam", URL: "https://store.steampowered.com/app/1145360"}}}
+	return auction.BidCheck{
+		State: auction.CheckDone, Route: route, Score: score, Item: &hades, RulesHash: "h1",
+		Candidates: []auction.CheckItem{hades, {ID: "wd-Q2", Title: "Hades II", Type: "games", Year: 2025}},
+		Verdicts: []auction.CheckVerdict{{RuleID: "r1", Text: "Not a horror game", Hard: true, Result: "pass"},
+			{RuleID: "r2", Text: "Shorter than 30 hours", Result: "partly", Estimate: true, Value: "about 25 h"}},
+	}
+}
+
+var checkScenarios = []opsScenario{
+	{"check_starts", "a redemption arrives and AI checks it (bid.add with its check)",
+		func(m *mem) {
+			m.intake = auction.IntakeRules{NameFrom: auction.NameFromMessage, AI: auction.AIIntake{On: true}}
+		},
+		func(m *mem) []dto.LiveEvent { return m.receive("inbox-1", "twitch_viewer", "хадес", 500) }},
+	{"check_review", "a result for review (bid.check)", checked,
+		func(m *mem) []dto.LiveEvent { return m.finishCheck("inbox-1", checkResult(auction.RouteReview, 6)) }},
+	{"check_adds", "a high score creates the lot", checked,
+		func(m *mem) []dto.LiveEvent { return m.finishCheck("inbox-1", checkResult(auction.RouteAdd, 9)) }},
+	{"check_override_undo", "a person's score, then its undo",
+		func(m *mem) { checked(m); m.finishCheck("inbox-1", checkResult(auction.RouteReview, 6)) },
+		func(m *mem) []dto.LiveEvent {
+			a := m.mustRun(auction.CmdAIOverride, auction.OverrideCheck{BidID: "inbox-1", Score: 9})
+			return seqs(a, m.mustRun(auction.CmdUndo, auction.Undo{Seqs: []int64{m.state.Seq}}))
+		}},
+	{"check_recheck_undo", "the first check of an unchecked bid, undone (check absent)",
+		func(m *mem) {
+			m.receive("inbox-1", "twitch_viewer", "хадес", 500)
+			m.intake.AI.On = true
+		},
+		func(m *mem) []dto.LiveEvent {
+			a := m.mustRun(auction.CmdAIRecheck, auction.RecheckBid{BidID: "inbox-1"})
+			return seqs(a, m.mustRun(auction.CmdUndo, auction.Undo{Seqs: []int64{m.state.Seq}}))
+		}},
+}
+
+var opsScenarios = append(append(slices.Clone(paidScenarios), checkScenarios...), []opsScenario{
 	{"add_lot_with_amount", "add lot with amount",
 		func(m *mem) { m.mustRun(auction.CmdLotAdd, auction.AddLot{Name: "Silksong", Amount: 100}) },
 		func(m *mem) []dto.LiveEvent {

@@ -1,0 +1,121 @@
+{
+  "name": "the first check of an unchecked bid, undone (check absent)",
+  "before": {
+    "seq": 2,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [],
+    "pending": [
+      {
+        "id": "inbox-1",
+        "participantId": "p-twitch-twitch_viewer",
+        "nickname": "twitch_viewer",
+        "message": "хадес",
+        "amount": 500,
+        "source": "twitch",
+        "fromQueue": true,
+        "createdAt": "2026-11-21T12:00:00Z",
+        "placedBy": "",
+        "redemptionId": "inbox-1"
+      }
+    ],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    },
+    "spin": null
+  },
+  "events": [
+    {
+      "seq": 3,
+      "type": "CheckStarted",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": [
+        {
+          "op": "bid.check",
+          "bidId": "inbox-1",
+          "check": {
+            "state": "checking"
+          }
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "type": "CheckChanged",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "causation": 3,
+      "ops": [
+        {
+          "op": "bid.check",
+          "bidId": "inbox-1"
+        }
+      ]
+    },
+    {
+      "seq": 5,
+      "type": "UndoApplied",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "streamer",
+        "id": "0193a000-0000-7000-8000-000000000001"
+      },
+      "ops": []
+    }
+  ],
+  "after": {
+    "seq": 5,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [],
+    "pending": [
+      {
+        "id": "inbox-1",
+        "participantId": "p-twitch-twitch_viewer",
+        "nickname": "twitch_viewer",
+        "message": "хадес",
+        "amount": 500,
+        "source": "twitch",
+        "fromQueue": true,
+        "createdAt": "2026-11-21T12:00:00Z",
+        "placedBy": "",
+        "redemptionId": "inbox-1"
+      }
+    ],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    },
+    "spin": null
+  }
+}

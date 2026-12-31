@@ -47,10 +47,10 @@ func result(route CheckRoute, score int, item CheckItem) BidCheck {
 
 func (h *harness) finish(id string, run int64, c BidCheck) []Event {
 	h.t.Helper()
-	return h.do(integrationAI, ApplyCheckCommand(id, run, c))
+	return h.do(aiActor, ApplyCheckCommand(id, run, c))
 }
 
-var integrationAI = Actor{Kind: ActorIntegration, ID: "ai"}
+var aiActor = Actor{Kind: ActorAI}
 
 func pendingIDs(s Auction) []string { return bidIDs(s.Pending) }
 
@@ -419,7 +419,7 @@ func TestApplyCheckRefusesNonsense(t *testing.T) {
 		"unsafe link":         result(RouteAdd, 9, badURL),
 		"too many candidates": {State: CheckDone, Route: RouteReview, Candidates: []CheckItem{hades, stray, hades, stray}},
 	} {
-		if _, err := h.try(integrationAI, ApplyCheckCommand("in-1", run, c)); CodeOf(err) != CodeInvalid {
+		if _, err := h.try(aiActor, ApplyCheckCommand("in-1", run, c)); CodeOf(err) != CodeInvalid {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -470,7 +470,7 @@ func TestPropertyChecks(t *testing.T) {
 						// Any check, also of a bid that has moved on; now and then for another run.
 						if ids := slices.Sorted(maps.Keys(h.state.Checks)); len(ids) > 0 {
 							id := ids[r.IntN(len(ids))]
-							h.do(integrationAI, ApplyCheckCommand(id, h.state.Checks[id].Run-int64(r.IntN(6)/5), g.checkResult()))
+							h.do(aiActor, ApplyCheckCommand(id, h.state.Checks[id].Run-int64(r.IntN(6)/5), g.checkResult()))
 						}
 					case k < 8:
 						if actor, cmd, ok := g.checkCommand(); ok {

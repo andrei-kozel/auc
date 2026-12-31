@@ -220,6 +220,42 @@ func (e *Engine) SubmitIntegration(ctx context.Context, streamerID, connectionID
 	return dto.CommandResult{}, ErrUnavailable
 }
 
+// ApplyCheck hands in the result of an AI check (m6-design §3): the check that run started of
+// the payment inboxID. applied is false when nothing was waiting for it: the auction ended,
+// the payment is gone, or the check finished or was replaced meanwhile. An error is temporary
+// (the caller retries) or CodeInvalid.
+func (e *Engine) ApplyCheck(ctx context.Context, auctionID, inboxID string, run int64, c auction.BidCheck) (applied bool, err error) {
+	cmd := auction.ApplyCheckCommand(inboxID, run, c)
+	for range attempts {
+		if e.drainFlag.Load() {
+			return false, ErrUnavailable
+		}
+		a, _, _, err := e.getRetry(ctx, auctionID, "")
+		if errors.Is(err, errEnded) || errors.Is(err, ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		env := &envelope{
+			typ: auction.CommandName(cmd), actor: auction.Actor{Kind: auction.ActorAI},
+			cmd: cmd, reply: make(chan reply, 1), names: map[string]string{},
+		}
+		r, retry, err := e.send(ctx, a, env)
+		if retry {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if auction.CodeOf(r.err) == auction.CodeEnded {
+			return false, nil
+		}
+		return r.err == nil && r.res.FirstSeq > 0, r.err
+	}
+	return false, ErrUnavailable
+}
+
 // SettleAccess is what a user may settle of an auction (Engine.SettleAccess).
 type SettleAccess struct {
 	StreamerID  string // whose redemptions they are

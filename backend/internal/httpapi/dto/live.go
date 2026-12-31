@@ -124,6 +124,45 @@ type Bid struct {
 	// cost; m5-design §2.2). Never shown publicly, so never offered for "hide publicly".
 	// Omitted when false. Filled by the engine's view (A).
 	Staff bool `json:"staff,omitempty"`
+	// Check is the AI check of a paid bid in the queue (M6); absent when there was none, and
+	// on bids in lots.
+	Check *BidCheck `json:"check,omitempty"`
+}
+
+// BidCheck is an AI result as the streamer and moderators see it. Titles come from the
+// catalogue, rule texts from the streamer; nothing here comes from the viewer or, except an
+// estimate's short value, from a model. Never public.
+type BidCheck struct {
+	State  string `json:"state" tstype:"'checking' | 'done' | 'unavailable'"`
+	Reason string `json:"reason,omitempty" tstype:"'timeout' | 'provider' | 'allowance' | 'notFound' | 'refused' | 'off'"`
+	// Route is what the result means: added at once, for review, suggested for a refund, or
+	// (without rules) only the title and its links.
+	Route      string         `json:"route,omitempty" tstype:"'add' | 'review' | 'rejected' | 'links'"`
+	Score      int            `json:"score,omitempty"`    // 1..10, the AI's
+	Override   int            `json:"override,omitempty"` // 1..10, a person's
+	Item       *CheckItem     `json:"item,omitempty"`
+	Candidates []CheckItem    `json:"candidates,omitempty"` // at most 3, to choose from
+	Verdicts   []CheckVerdict `json:"verdicts,omitempty"`
+	RulesHash  string         `json:"rulesHash,omitempty"` // differs from the current rules' = older rules
+}
+
+// CheckItem is a catalogue title.
+type CheckItem struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Type  string `json:"type"`
+	Year  int    `json:"year,omitempty"`
+	Links []Link `json:"links"`
+}
+
+// CheckVerdict is the answer to one rule. An estimate is the model's guess, not a fact.
+type CheckVerdict struct {
+	RuleID   string `json:"ruleId"`
+	Text     string `json:"text"`
+	Hard     bool   `json:"hard,omitempty"`
+	Result   string `json:"result" tstype:"'pass' | 'partly' | 'fail' | 'unknown'"`
+	Estimate bool   `json:"estimate,omitempty"`
+	Value    string `json:"value,omitempty"`
 }
 
 // LiveEvent is one committed event as ops. A WebSocket `events` frame carries the events of
@@ -153,6 +192,7 @@ const (
 	OpLotOrder    = "lot.order"    // lotIds: replace the lot order (a permutation of existing ids)
 	OpBidAdd      = "bid.add"      // where, index, bid: insert into a lot's bids or the pending list
 	OpBidRemove   = "bid.remove"   // bidId: remove the bid wherever it is; unknown id → ignore
+	OpBidCheck    = "bid.check"    // bidId, check: replace the check of a queued bid; check absent = none
 	OpNames       = "names"        // names: set nickname of every bid whose participantId is a key
 	OpSpin        = "spin"         // spin: replace spin (a new spin; spin absent = null)
 	OpSpinCurrent = "spin.current" // current: set spin.current (lot weights changed or were restored)
@@ -174,7 +214,8 @@ type Op struct {
 	Where   string            `json:"where,omitempty"`   // bid.add: lot id or "pending"
 	Index   *int              `json:"index,omitempty"`   // lot.add, bid.add
 	Bid     *Bid              `json:"bid,omitempty"`     // bid.add
-	BidID   string            `json:"bidId,omitempty"`   // bid.remove
+	BidID   string            `json:"bidId,omitempty"`   // bid.remove, bid.check
+	Check   *BidCheck         `json:"check,omitempty"`   // bid.check
 	Names   map[string]string `json:"names,omitempty"`   // names
 	State   *AuctionState     `json:"state,omitempty"`   // reset
 	Spin    *Spin             `json:"spin,omitempty"`    // spin

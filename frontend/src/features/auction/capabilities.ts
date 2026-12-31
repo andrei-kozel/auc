@@ -25,6 +25,9 @@ export interface CommandRule {
  * (its own events, or `undoOthers`).
  */
 export const commandPermissions: Record<CommandType | 'rollback', CommandRule> = {
+  'ai.choose': { always: ['reviewAI'] },
+  'ai.override': { always: ['reviewAI'] },
+  'ai.recheck': { always: ['reviewAI'] },
   'auction.end': { always: ['pickWinner'] },
   'auction.rename': { always: ['editSettings'] },
   'auction.setType': { always: ['editSettings'] },

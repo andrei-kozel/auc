@@ -128,9 +128,13 @@ func TestDTOFieldAllowlists(t *testing.T) {
 	}{
 		// redemptionId (M3) is the inbox id, the same as the bid id or split group id; it lets
 		// the client compute which bids a removal takes out (m3-design §7.2).
-		"Bid":       {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId redemptionId staff"},
-		"LotHeader": {LotHeader{}, "id number name type links pinned lockedBp total effective"},
-		"Lot":       {Lot{}, "LotHeader bids"},
+		"Bid": {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId redemptionId staff check"},
+		// The AI check (M6): catalogue titles, the streamer's rules and scores; no viewer data.
+		"BidCheck":     {BidCheck{}, "state reason route score override item candidates verdicts rulesHash"},
+		"CheckItem":    {CheckItem{}, "id title type year links"},
+		"CheckVerdict": {CheckVerdict{}, "ruleId text hard result estimate value"},
+		"LotHeader":    {LotHeader{}, "id number name type links pinned lockedBp total effective"},
+		"Lot":          {Lot{}, "LotHeader bids"},
 		// viewer and team (M4): the receiving user's own role and permissions, and the names
 		// of the streamer and the active moderators; no viewer data.
 		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits spin viewer team hidden"},
@@ -141,7 +145,7 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"Timer":        {Timer{}, "state endsAtMs remainingMs runMs runningSinceMs"},
 		"LiveEvent":    {LiveEvent{}, "seq type at actor causation ops"},
 		"EventActor":   {EventActor{}, "kind id"},
-		"Op":           {Op{}, "op auction timer lot header lotId lotIds where index bid bidId names state spin current"},
+		"Op":           {Op{}, "op auction timer lot header lotId lotIds where index bid bidId check names state spin current"},
 		// Spins carry lot names and weights (auction wheel) or the streamer's own list
 		// (own wheel); never bids, participants or messages.
 		"Spin":           {Spin{}, "id seq slots segments total stopPos winnerIndex atOrBelow prevStopPos prevTotal startAtMs durationMs dividing current"},

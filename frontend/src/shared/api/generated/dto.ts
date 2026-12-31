@@ -1235,6 +1235,52 @@ export interface Bid {
    * Omitted when false. Filled by the engine's view (A).
    */
   staff?: boolean;
+  /**
+   * Check is the AI check of a paid bid in the queue (M6); absent when there was none, and
+   * on bids in lots.
+   */
+  check?: BidCheck;
+}
+/**
+ * BidCheck is an AI result as the streamer and moderators see it. Titles come from the
+ * catalogue, rule texts from the streamer; nothing here comes from the viewer or, except an
+ * estimate's short value, from a model. Never public.
+ */
+export interface BidCheck {
+  state: 'checking' | 'done' | 'unavailable';
+  reason?: 'timeout' | 'provider' | 'allowance' | 'notFound' | 'refused' | 'off';
+  /**
+   * Route is what the result means: added at once, for review, suggested for a refund, or
+   * (without rules) only the title and its links.
+   */
+  route?: 'add' | 'review' | 'rejected' | 'links';
+  score?: number /* int */; // 1..10, the AI's
+  override?: number /* int */; // 1..10, a person's
+  item?: CheckItem;
+  candidates?: CheckItem[]; // at most 3, to choose from
+  verdicts?: CheckVerdict[];
+  rulesHash?: string; // differs from the current rules' = older rules
+}
+/**
+ * CheckItem is a catalogue title.
+ */
+export interface CheckItem {
+  id: string;
+  title: string;
+  type: string;
+  year?: number /* int */;
+  links: Link[];
+}
+/**
+ * CheckVerdict is the answer to one rule. An estimate is the model's guess, not a fact.
+ */
+export interface CheckVerdict {
+  ruleId: string;
+  text: string;
+  hard?: boolean;
+  result: 'pass' | 'partly' | 'fail' | 'unknown';
+  estimate?: boolean;
+  value?: string;
 }
 /**
  * LiveEvent is one committed event as ops. A WebSocket `events` frame carries the events of
@@ -1290,6 +1336,10 @@ export const OpBidRemove = "bid.remove"; // bidId: remove the bid wherever it is
 /**
  * Op kinds (the exact vocabulary of §6.4).
  */
+export const OpBidCheck = "bid.check"; // bidId, check: replace the check of a queued bid; check absent = none
+/**
+ * Op kinds (the exact vocabulary of §6.4).
+ */
 export const OpNames = "names"; // names: set nickname of every bid whose participantId is a key
 /**
  * Op kinds (the exact vocabulary of §6.4).
@@ -1321,7 +1371,8 @@ export interface Op {
   where?: string; // bid.add: lot id or "pending"
   index?: number /* int */; // lot.add, bid.add
   bid?: Bid; // bid.add
-  bidId?: string; // bid.remove
+  bidId?: string; // bid.remove, bid.check
+  check?: BidCheck; // bid.check
   names?: { [key: string]: string}; // names
   state?: AuctionState; // reset
   spin?: Spin; // spin

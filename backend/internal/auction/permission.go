@@ -126,6 +126,7 @@ const (
 	ActorModerator   ActorKind = "moderator"
 	ActorSystem      ActorKind = "system"
 	ActorIntegration ActorKind = "integration"
+	ActorAI          ActorKind = "ai" // results of AI checks (M6); no ID
 )
 
 // Actor is the identity attached to a command and recorded on its events.

@@ -232,7 +232,7 @@ func (g *generator) checkCommand() (Actor, Command, bool) {
 	}
 	b := paid[r.IntN(len(paid))]
 	if c := g.h.state.Checks[b.InboxID]; c.State == CheckRunning {
-		return integrationAI, ApplyCheckCommand(b.InboxID, c.Run, g.checkResult()), true
+		return aiActor, ApplyCheckCommand(b.InboxID, c.Run, g.checkResult()), true
 	}
 	item := checkItems[r.IntN(len(checkItems))].ID
 	switch r.IntN(4) {

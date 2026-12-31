@@ -1,0 +1,98 @@
+{
+  "name": "a redemption arrives and AI checks it (bid.add with its check)",
+  "before": {
+    "seq": 1,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [],
+    "pending": [],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    },
+    "spin": null
+  },
+  "events": [
+    {
+      "seq": 2,
+      "type": "BidQueued",
+      "at": "2026-11-21T12:00:00Z",
+      "actor": {
+        "kind": "integration",
+        "id": "0193a000-0000-7000-8000-0000000000c1"
+      },
+      "ops": [
+        {
+          "op": "bid.add",
+          "where": "pending",
+          "index": 0,
+          "bid": {
+            "id": "inbox-1",
+            "participantId": "p-twitch-twitch_viewer",
+            "nickname": "twitch_viewer",
+            "message": "хадес",
+            "amount": 500,
+            "source": "twitch",
+            "fromQueue": true,
+            "createdAt": "2026-11-21T12:00:00Z",
+            "placedBy": "",
+            "redemptionId": "inbox-1",
+            "check": {
+              "state": "checking"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "after": {
+    "seq": 2,
+    "auction": {
+      "id": "0193a000-0000-7000-8000-0000000000a1",
+      "name": "Friday games",
+      "type": "games",
+      "typeLabel": "",
+      "status": "live",
+      "createdAt": "2026-11-21T12:00:00Z"
+    },
+    "timer": {
+      "state": "stopped",
+      "remainingMs": 600000,
+      "runMs": 0
+    },
+    "lots": [],
+    "pending": [
+      {
+        "id": "inbox-1",
+        "participantId": "p-twitch-twitch_viewer",
+        "nickname": "twitch_viewer",
+        "message": "хадес",
+        "amount": 500,
+        "source": "twitch",
+        "fromQueue": true,
+        "createdAt": "2026-11-21T12:00:00Z",
+        "placedBy": "",
+        "redemptionId": "inbox-1",
+        "check": {
+          "state": "checking"
+        }
+      }
+    ],
+    "limits": {
+      "maxBids": 10000,
+      "maxLots": 2000
+    },
+    "spin": null
+  }
+}

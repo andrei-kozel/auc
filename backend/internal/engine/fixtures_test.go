@@ -112,6 +112,12 @@ func applyOps(t testing.TB, s dto.AuctionState, events []dto.LiveEvent) dto.Auct
 				for i := range s.Lots {
 					s.Lots[i].Bids = slices.DeleteFunc(s.Lots[i].Bids, isBid)
 				}
+			case dto.OpBidCheck:
+				for i := range s.Pending {
+					if s.Pending[i].ID == op.BidID {
+						s.Pending[i].Check = op.Check
+					}
+				}
 			case dto.OpNames:
 				rename := func(bids []dto.Bid) {
 					for i := range bids {

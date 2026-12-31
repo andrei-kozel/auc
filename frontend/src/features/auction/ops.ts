@@ -9,6 +9,7 @@ import {
   type AuctionMeta,
   type AuctionState,
   type Bid,
+  type BidCheck,
   type LiveEvent,
   type Limits,
   type Lot,
@@ -254,6 +255,16 @@ class Draft {
     }
   }
 
+  /** Only queued bids carry a check; absent means there is none. */
+  setCheck(bidId: string, check: BidCheck | undefined): void {
+    const at = this.pending.findIndex((bid) => bid.id === bidId)
+    const bid = this.pending[at]
+    if (!bid) return
+    const { check: _old, ...rest } = bid
+    void _old
+    this.writablePending()[at] = check ? { ...rest, check } : rest
+  }
+
   rename(names: Record<string, string>): void {
     // Own keys only: a participant id like "toString" must not find Object.prototype members.
     const nameOf = (id: string): string | undefined =>
@@ -299,6 +310,9 @@ class Draft {
         return
       case 'bid.remove':
         if (op.bidId) this.removeBid(op.bidId)
+        return
+      case 'bid.check':
+        if (op.bidId) this.setCheck(op.bidId, op.check)
         return
       case 'names':
         if (op.names) this.rename(op.names)

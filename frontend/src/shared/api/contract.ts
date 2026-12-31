@@ -11,6 +11,9 @@ export type {
   AuctionState,
   AuctionSummary,
   Bid,
+  BidCheck,
+  CheckItem,
+  CheckVerdict,
   CommandRequest,
   CommandResult,
   CreateAuctionRequest,
@@ -162,6 +165,9 @@ export interface CommandPayloads {
   'wheel.confirm': cmd.WheelConfirm
   undo: cmd.Undo
   rollback: cmd.Rollback
+  'ai.choose': cmd.ChooseCheckItem
+  'ai.override': cmd.OverrideCheck
+  'ai.recheck': cmd.RecheckBid
 }
 
 export type CommandType = keyof CommandPayloads

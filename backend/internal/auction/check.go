@@ -341,14 +341,14 @@ type restoreCheck struct {
 	To      *BidCheck
 }
 
-func (applyCheck) permission() Permission      { return 0 } // the integration actor
+func (applyCheck) permission() Permission      { return 0 } // ActorAI
 func (restoreCheck) permission() Permission    { return PermReviewAI }
 func (ChooseCheckItem) permission() Permission { return PermReviewAI }
 func (OverrideCheck) permission() Permission   { return PermReviewAI }
 func (RecheckBid) permission() Permission      { return PermReviewAI }
 
 // ApplyCheckCommand is the internal command that hands in the result of the check that run
-// started (permission 0, run as the integration actor). It yields no events when the payment
+// started (permission 0, run as ActorAI). It yields no events when the payment
 // is gone, the check is finished or another run took its place.
 func ApplyCheckCommand(inboxID string, run int64, c BidCheck) Command {
 	return applyCheck{InboxID: inboxID, Run: run, Check: c}

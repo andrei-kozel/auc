@@ -65,6 +65,7 @@ const personOptions = computed(() => [
     label: m.name || t('log.deletedUser'),
   })),
   { value: 'integration', label: t('log.twitch') },
+  { value: 'ai', label: t('log.ai') },
   { value: 'system', label: t('log.system') },
 ])
 
