@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { deferred, json, mockApi, type Handler } from '@/__tests__/fetchMock'
 import { defaultSettings } from '@/features/settings/store'
@@ -31,7 +31,13 @@ const ended = (id: string, name: string): AuctionSummary => ({
   total: 1500,
 })
 
+// Without it the views open the real client, whose reconnect timer can outlive the test.
+beforeEach(() => {
+  setRealtimeClient(createFakeRealtime())
+})
+
 afterEach(() => {
+  setRealtimeClient(undefined)
   vi.unstubAllGlobals()
 })
 
