@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from 'vue'
+import { ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { ABanner, AButton, AChip, ASkeleton } from '@/shared/ui'
@@ -10,9 +10,10 @@ import { auctionTypeLabel, chipType } from '@/features/auction/auctionTypes'
 import { dashboardApi } from '../api'
 import type { DashboardFilter } from '../range'
 import { useRequest } from '../useRequest'
+import { useShowMore } from '../useShowMore'
 
 /**
- * Winners of the filter, newest first, 50 at a time. The streamer's rows link to the result
+ * Winners of the filter, newest first, ten at first; the server sends 50 at a time. The streamer's rows link to the result
  * in History; a moderator has no History of this streamer.
  */
 const props = defineProps<{ filter: DashboardFilter; linkResults: boolean }>()
@@ -34,7 +35,14 @@ watch(data, (page) => {
   moreFailed.value = false
 })
 
+const list = useTemplateRef<HTMLElement>('list')
+const { visible, hidden, showMore } = useShowMore(
+  () => items.value,
+  () => data.value,
+)
+
 async function more() {
+  if (hidden.value) return showMore(list.value)
   if (!cursor.value || moreLoading.value || loading.value) return
   const filter = props.filter
   moreLoading.value = true
@@ -44,6 +52,7 @@ async function more() {
     if (filter !== props.filter) return
     items.value = [...items.value, ...page.items]
     cursor.value = page.nextCursor
+    await showMore(list.value)
   } catch {
     moreFailed.value = true
   } finally {
@@ -66,8 +75,14 @@ async function more() {
     </div>
     <p v-else-if="!items.length" class="winners__empty">{{ t('dashboard.winners.empty') }}</p>
     <template v-else>
-      <ul class="winners__list">
-        <li v-for="row in items" :key="row.auctionId" class="winner" data-test="winner-row">
+      <ul ref="list" class="winners__list">
+        <li
+          v-for="row in visible"
+          :key="row.auctionId"
+          class="winner"
+          tabindex="-1"
+          data-test="winner-row"
+        >
           <span class="winner__lot" data-testid="truncation-check">{{ row.lotName }}</span>
           <span class="winner__meta">
             <RouterLink
@@ -93,12 +108,12 @@ async function more() {
       </ul>
       <ABanner v-if="moreFailed" tone="danger">{{ t('dashboard.partFailed') }}</ABanner>
       <AButton
-        v-if="cursor"
+        v-if="hidden || cursor"
         variant="secondary"
         :loading="moreLoading"
         data-test="winners-more"
         @click="more"
-        >{{ t('dashboard.winners.more') }}</AButton
+        >{{ t('dashboard.showMore') }}</AButton
       >
     </template>
   </section>

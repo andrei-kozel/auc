@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ABanner, AButton, ASelect, ASkeleton, ATabs } from '@/shared/ui'
 import { BuiltinAuctionTypes, type BuiltinAuctionType } from '@/shared/api/contract'
@@ -7,8 +7,9 @@ import { useFormat } from '@/shared/i18n/format'
 import { dashboardApi, type LotSort } from '../api'
 import type { DashboardFilter } from '../range'
 import { useRequest } from '../useRequest'
+import { useShowMore } from '../useShowMore'
 
-/** Most popular lots of one lot type (≤ 50), "same lot" grouped by the server. */
+/** Most popular lots of one lot type (≤ 50, ten at first), "same lot" grouped by the server. */
 const props = defineProps<{ filter: DashboardFilter }>()
 const { t } = useI18n()
 const fmt = useFormat()
@@ -18,6 +19,13 @@ const sort = ref<LotSort>('auctions')
 const { data, error, loading, reload } = useRequest(
   (signal) => dashboardApi.lots(props.filter, lotType.value, sort.value, signal),
   () => [props.filter, lotType.value, sort.value],
+)
+
+/** The section: the list itself is replaced with every tab. */
+const root = useTemplateRef<HTMLElement>('root')
+const { visible, hidden, showMore } = useShowMore(
+  () => data.value?.items ?? [],
+  () => data.value,
 )
 
 const tabs = computed(() =>
@@ -36,7 +44,7 @@ const sorts = computed(() =>
 </script>
 
 <template>
-  <section class="lots" data-test="dashboard-lots" :aria-busy="loading">
+  <section ref="root" class="lots" data-test="dashboard-lots" :aria-busy="loading">
     <h2 class="lots__title">{{ t('dashboard.lots.title') }}</h2>
     <ATabs v-model="lotType" :tabs="tabs" :label="t('dashboard.lots.types')">
       <template v-for="tab in tabs" #[tab.id] :key="tab.id">
@@ -64,7 +72,13 @@ const sorts = computed(() =>
             {{ t('dashboard.lots.empty') }}
           </p>
           <ol v-else-if="data" class="lots__list">
-            <li v-for="(lot, index) in data.items" :key="lot.key" class="lot" data-test="lot-row">
+            <li
+              v-for="(lot, index) in visible"
+              :key="lot.key"
+              class="lot"
+              tabindex="-1"
+              data-test="lot-row"
+            >
               <span class="lot__rank">{{ index + 1 }}</span>
               <span class="lot__main">
                 <span class="lot__name" data-testid="truncation-check">{{ lot.name }}</span>
@@ -85,6 +99,13 @@ const sorts = computed(() =>
               }}</span>
             </li>
           </ol>
+          <AButton
+            v-if="hidden"
+            variant="secondary"
+            data-test="lots-more"
+            @click="showMore(root?.querySelector<HTMLElement>('.lots__list') ?? null)"
+            >{{ t('dashboard.showMore') }}</AButton
+          >
         </div>
       </template>
     </ATabs>

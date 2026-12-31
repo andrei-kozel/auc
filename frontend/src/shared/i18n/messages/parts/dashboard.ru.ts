@@ -2,13 +2,13 @@ import type { DashboardMessages } from './dashboard.en'
 
 const dashboard: DashboardMessages = {
   title: 'Статистика',
-  greeting: 'Привет, {name}!',
   lead: 'Как прошли ваши аукционы. Только завершённые, включая скрытые.',
   leadModerator: 'Как прошли аукционы {name}. Только завершённые.',
   help: 'Аукционы считаются по дню завершения, ставки — по дню, когда их сделали.',
   loading: 'Загружаем статистику',
   loadFailed: 'Не удалось загрузить статистику.',
   partFailed: 'Не удалось загрузить этот блок.',
+  showMore: 'Показать ещё',
   points: '{n} баллов',
   filters: {
     label: 'Фильтры статистики',
@@ -88,7 +88,6 @@ const dashboard: DashboardMessages = {
   winners: {
     title: 'Последние победители',
     chance: 'Шанс {p}%',
-    more: 'Показать ещё',
     empty: 'За этот период ни у одного аукциона нет победителя.',
   },
   search: {

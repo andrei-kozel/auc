@@ -1,13 +1,13 @@
 /** The dashboard and the viewer profile (M5-05), and the tabs of a moderator's pages. */
 const dashboard = {
   title: 'Dashboard',
-  greeting: 'Hello, {name}!',
   lead: 'How your auctions went. Ended auctions only, hidden ones included.',
   leadModerator: 'How {name}’s auctions went. Ended auctions only.',
   help: 'Auctions count on the day they ended, bids on the day they were made.',
   loading: 'Loading the dashboard',
   loadFailed: 'Couldn’t load the dashboard.',
   partFailed: 'Couldn’t load this part.',
+  showMore: 'Show more',
   points: '{n} pts',
   filters: {
     label: 'Dashboard filters',
@@ -87,7 +87,6 @@ const dashboard = {
   winners: {
     title: 'Recent winners',
     chance: 'Chance {p}%',
-    more: 'Show more',
     empty: 'No auction in this period has a winner.',
   },
   search: {

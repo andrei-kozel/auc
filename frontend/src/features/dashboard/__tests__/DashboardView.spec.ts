@@ -69,7 +69,8 @@ describe('DashboardView (/dashboard, M5-05)', () => {
     expect(last(requests, 'winners')).not.toHaveProperty('cursor')
     expect(requests.every((r) => !r.url.includes('streamer='))).toBe(true)
 
-    expect(wrapper.get('h1').text()).toBe('Hello, Carlic!')
+    expect(wrapper.get('h1').text()).toBe('Dashboard')
+    expect(wrapper.get('[data-test="dashboard-period"]').text()).toBe('Sep 11, 2026 – Dec 9, 2026')
     expect(wrapper.get('[data-test="kpi-auctions"]').text()).toBe('9')
     expect(wrapper.get('[data-test="kpi-points"]').text()).toBe('124,000')
     expect(wrapper.get('[data-test="kpi-viewers"]').text()).toBe('2,410')
@@ -183,6 +184,41 @@ describe('DashboardView (/dashboard, M5-05)', () => {
     expect(last(requests, 'winners')?.cursor).toBe('c2')
     expect(wrapper.findAll('[data-test="winner-row"]')).toHaveLength(3)
     expect(wrapper.find('[data-test="winners-more"]').exists()).toBe(false)
+  })
+
+  it('shows ten rows of a long list and more on request (UX-24)', async () => {
+    const [lot] = dashboardLots().items
+    const items = Array.from({ length: 35 }, (_, i) => ({ ...lot!, key: `k${i}`, name: `L${i}` }))
+    const [winner] = dashboardWinners().items
+    const winners = Array.from({ length: 12 }, (_, i) => ({ ...winner!, auctionId: `w${i}` }))
+    const { wrapper, requests } = await open({
+      [`GET ${base}/lots`]: () => json(200, { items }),
+      [`GET ${base}/winners`]: () => json(200, { items: winners }),
+    })
+    const rows = (name: string) => wrapper.findAll(`[data-test="${name}"]`)
+    expect(rows('lot-row')).toHaveLength(10)
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+    await wrapper.get('[data-test="lots-more"]').trigger('click')
+    expect(rows('lot-row')).toHaveLength(30)
+    await flushPromises()
+    // The first new row takes the focus: the button may be gone.
+    expect(focus.mock.contexts.slice(-1)[0]).toBe(rows('lot-row')[10]!.element)
+    await wrapper.get('[data-test="lots-more"]').trigger('click')
+    expect(rows('lot-row')).toHaveLength(35)
+    expect(wrapper.find('[data-test="lots-more"]').exists()).toBe(false)
+
+    // Winners that are here already do not need a request.
+    const count = requests.length
+    expect(rows('winner-row')).toHaveLength(10)
+    await wrapper.get('[data-test="winners-more"]').trigger('click')
+    expect(rows('winner-row')).toHaveLength(12)
+    expect(wrapper.find('[data-test="winners-more"]').exists()).toBe(false)
+    expect(requests).toHaveLength(count)
+
+    // Another sort starts over.
+    await wrapper.get('[data-test="lots-sort"]').setValue('wins')
+    await flushPromises()
+    expect(rows('lot-row')).toHaveLength(10)
   })
 
   it('explains a plan without the dashboard instead of the widgets', async () => {

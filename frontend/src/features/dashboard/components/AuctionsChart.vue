@@ -136,6 +136,8 @@ const empty = computed(() => props.series.every((b) => b.count === 0))
   position: relative;
   display: flex;
   flex: 1 0 var(--space-4);
+  /* A few bars stay bars instead of filling the chart. */
+  max-width: var(--space-12);
   flex-direction: column;
   justify-content: flex-end;
   min-width: var(--space-4);
@@ -172,7 +174,7 @@ const empty = computed(() => props.series.every((b) => b.count === 0))
   transform: none;
 }
 
-.chart__bar:last-child .chart__label {
+.chart__bar:last-child:not(:first-child) .chart__label {
   right: 0;
   left: auto;
   transform: none;
