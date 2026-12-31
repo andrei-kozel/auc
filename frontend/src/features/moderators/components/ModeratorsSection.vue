@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AAvatar, ABadge, ABanner, AButton, AModal, ASkeleton, useToast } from '@/shared/ui'
+import {
+  AAvatar,
+  ABadge,
+  ABanner,
+  AButton,
+  AButtonRow,
+  AModal,
+  ASkeleton,
+  useToast,
+} from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
 import type { Moderator } from '@/shared/api/contract'
 import { onModeratorsChanged, onRealtimeOpen } from '@/shared/api/ws'
@@ -162,7 +171,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section id="moderators" class="settings__card" aria-labelledby="settings-moderators">
-    <h2 id="settings-moderators" class="settings__h2">{{ t('moderators.title') }}</h2>
+    <h2 id="settings-moderators" class="moderators__h2">{{ t('moderators.title') }}</h2>
     <p class="moderators__lead">{{ t('moderators.lead') }}</p>
 
     <ABanner v-if="store.status === 'error'" tone="danger">
@@ -254,12 +263,14 @@ onBeforeUnmount(() => {
       <p v-else class="moderators__empty">{{ t('moderators.noInvites') }}</p>
 
       <div class="moderators__actions">
-        <AButton data-test="invite-open" @click="dialogOpen = true">{{
-          t('moderators.invite')
-        }}</AButton>
-        <AButton variant="secondary" :href="importUrl" data-test="import-open">{{
-          t('moderators.import.button')
-        }}</AButton>
+        <AButtonRow stack>
+          <AButton data-test="invite-open" @click="dialogOpen = true">{{
+            t('moderators.invite')
+          }}</AButton>
+          <AButton variant="secondary" :href="importUrl" data-test="import-open">{{
+            t('moderators.import.button')
+          }}</AButton>
+        </AButtonRow>
         <p class="moderators__note a-text-small" data-test="import-note">
           {{ t('moderators.import.note', { preset: t('moderators.presets.helper') }) }}
         </p>
@@ -291,7 +302,7 @@ onBeforeUnmount(() => {
     >
       <div class="moderators__confirm" data-test="remove-dialog">
         <p>{{ t('moderators.removeDescription') }}</p>
-        <div class="moderators__confirm-actions">
+        <AButtonRow stack align="end">
           <AButton
             variant="ghost"
             :disabled="removeBusy"
@@ -308,7 +319,7 @@ onBeforeUnmount(() => {
           >
             {{ t('moderators.removeConfirm') }}
           </AButton>
-        </div>
+        </AButtonRow>
       </div>
     </AModal>
 
@@ -321,7 +332,7 @@ onBeforeUnmount(() => {
     >
       <div class="moderators__confirm" data-test="revoke-dialog">
         <p>{{ t('moderators.revokeDescription') }}</p>
-        <div class="moderators__confirm-actions">
+        <AButtonRow stack align="end">
           <AButton
             variant="ghost"
             :disabled="revokeBusy"
@@ -338,13 +349,20 @@ onBeforeUnmount(() => {
           >
             {{ t('moderators.revokeConfirm') }}
           </AButton>
-        </div>
+        </AButtonRow>
       </div>
     </AModal>
   </section>
 </template>
 
 <style scoped>
+.moderators__h2 {
+  padding-bottom: var(--space-3);
+  font-family: var(--font-display);
+  font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-medium);
+}
+
 .moderators__lead,
 .moderators__empty {
   color: var(--color-text-2);
@@ -397,14 +415,12 @@ onBeforeUnmount(() => {
 
 .moderators__actions {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
   gap: var(--space-3);
   margin-top: var(--space-4);
 }
 
 .moderators__note {
-  flex-basis: 100%;
   margin: 0;
   color: var(--color-text-muted);
 }
@@ -413,12 +429,5 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-}
-
-.moderators__confirm-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 </style>

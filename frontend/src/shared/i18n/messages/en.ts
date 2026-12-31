@@ -454,6 +454,8 @@ const en = {
     discard: 'Discard',
     saved: 'Settings saved.',
     unsaved: 'You have unsaved changes.',
+    unsavedShort: 'Not saved',
+    allSections: 'All settings',
     conflict:
       'Your settings were changed in another tab or browser. The newer version is loaded; make your change again.',
     conflictKept:

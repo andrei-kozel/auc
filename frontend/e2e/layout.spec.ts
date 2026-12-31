@@ -215,19 +215,33 @@ const scenarios: Scenario[] = [
     name: 'settings',
     path: '/settings',
     routes: settingsRoutes,
-    ready: byData('settings-initial'),
+    ready: byData('settings-list'),
   },
+  ...[
+    'timer',
+    'display',
+    'types',
+    'wheel',
+    'bids',
+    'twitch',
+    'moderators',
+    'public',
+    'hotkeys',
+  ].map((id) => ({
+    name: `settings, ${id}`,
+    path: `/settings#${id}`,
+    routes: settingsRoutes,
+    ready: `#${id}`,
+  })),
   {
     name: 'settings, AI rules',
-    path: '/settings',
+    path: '/settings#ai',
     routes: settingsRoutes,
     ready: byData('ai-rule'),
     act: async (page) => {
       await page.locator(byData('ai-rule-add')).click()
       await expect(page.locator(byData('draft-save'))).toBeVisible()
       await expect(page.locator(byData('ai-rule'))).toHaveCount(3)
-      // Back up: the row of section links lies over the page only while it is scrolled.
-      await page.evaluate(() => window.scrollTo(0, 0))
     },
   },
   {
@@ -240,7 +254,7 @@ const scenarios: Scenario[] = [
     name: 'settings, profile menu',
     path: '/settings',
     routes: settingsRoutes,
-    ready: byData('settings-initial'),
+    ready: byData('settings-list'),
     act: async (page) => {
       await page.locator(byData('profile-menu')).click()
       await expect(page.locator('[role="dialog"] a[href="/account"]')).toBeVisible()
@@ -330,7 +344,7 @@ test('navigation bar: every destination is a full 44 px target', async ({ page }
   await mockApi(page, settingsRoutes)
   await mockRealtime(page, serverTime, auctionStates)
   await page.goto('/settings')
-  await expect(page.locator(byData('settings-initial'))).toBeVisible()
+  await expect(page.locator(byData('settings-list'))).toBeVisible()
   const targets = page.locator('nav.shell__rail :is(a, button):visible')
   // Six pages (Moderating included) and the profile menu.
   await expect(targets).toHaveCount(7)
@@ -341,9 +355,8 @@ test('navigation bar: every destination is a full 44 px target', async ({ page }
 test('navigation bar: always at the bottom, never over the end of the page', async ({ page }) => {
   await mockApi(page, settingsRoutes)
   await mockRealtime(page, serverTime, auctionStates)
-  await page.goto('/settings')
+  await page.goto('/settings#timer')
   await expect(page.locator(byData('settings-initial'))).toBeVisible()
-  await expect(page.locator('#account')).toBeAttached()
   const bar = page.locator('nav.shell__rail')
   const box = async (selector: string) => (await page.locator(selector).boundingBox())!
   const atBottom = async () => {
@@ -359,9 +372,10 @@ test('navigation bar: always at the bottom, never over the end of the page', asy
   const save = await box('.settings__savebar')
   expect(save.y + save.height).toBeLessThanOrEqual(await atBottom())
 
+  // On top of the page's end, the bar included.
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
-  await expect(page.locator('#account')).toBeInViewport({ ratio: 1 })
-  const last = await box('#account')
+  await expect(page.locator('#timer .setting-row').last()).toBeInViewport({ ratio: 1 })
+  const last = await box('.settings__savebar')
   expect(last.y + last.height).toBeLessThanOrEqual(await atBottom())
 
   // Its menu opens upwards, in full view.
@@ -406,6 +420,8 @@ test('settings: the section links stay in one row on top and follow the scrollin
 }) => {
   await mockApi(page, settingsRoutes)
   await mockRealtime(page, serverTime, auctionStates)
+  // A tablet: a phone has a list of sections instead (e2e/settingsPhone.spec.ts).
+  await page.setViewportSize({ width: 800, height: 740 })
   await page.goto('/settings')
   await expect(page.locator(byData('settings-initial'))).toBeVisible()
   const nav = page.locator(byData('settings-sections'))

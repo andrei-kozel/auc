@@ -5,6 +5,7 @@ import {
   ABadge,
   ABanner,
   AButton,
+  AButtonRow,
   AIconButton,
   AInput,
   ASkeleton,
@@ -47,6 +48,7 @@ import {
  * reward (or one for all), message required + prompt, bound to the timer. Save is synchronous
  * on the server, so every row comes back with its state and error.
  */
+const emit = defineEmits<{ dirty: [edited: boolean] }>()
 const { t } = useI18n()
 const fmt = useFormat()
 const toast = useToast()
@@ -82,6 +84,9 @@ function reset() {
 const dirty = computed(
   () => draft.value !== null && JSON.stringify(draftShape(draft.value)) !== baseShape.value,
 )
+
+// The settings list on a phone names the section with unsaved rewards.
+watch(dirty, (edited) => emit('dirty', edited))
 
 // Follow the server (another tab saved, a Twitch-side edit was adopted) unless the user is editing.
 watch(
@@ -377,6 +382,7 @@ async function save() {
             icon="trash"
             variant="ghost"
             size="sm"
+            class="rewards__remove"
             :label="t('twitchRewards.remove', { title: titleText(row.cost) })"
             :disabled="draft.rows.length <= 1"
             data-test="rewards-remove"
@@ -438,12 +444,14 @@ async function save() {
 
       <div class="rewards__actions">
         <span v-if="dirty" class="rewards__muted">{{ t('twitchRewards.unsaved') }}</span>
-        <AButton v-if="dirty" variant="ghost" :disabled="saving" @click="reset">
-          {{ t('twitchRewards.discard') }}
-        </AButton>
-        <AButton type="submit" :loading="saving" data-test="rewards-save">
-          {{ t('twitchRewards.save') }}
-        </AButton>
+        <AButtonRow stack align="end">
+          <AButton v-if="dirty" variant="ghost" :disabled="saving" @click="reset">
+            {{ t('twitchRewards.discard') }}
+          </AButton>
+          <AButton type="submit" :loading="saving" data-test="rewards-save">
+            {{ t('twitchRewards.save') }}
+          </AButton>
+        </AButtonRow>
       </div>
     </form>
   </section>
@@ -498,7 +506,27 @@ async function save() {
   cursor: pointer;
 }
 
+@media (pointer: coarse) {
+  .rewards__swatch {
+    width: var(--touch-target-min);
+    height: var(--touch-target-min);
+  }
+}
+
+/* Narrow: the colour and its button are two full rows. */
+@media (max-width: 479px) {
+  .rewards__color-all {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .rewards__color-all .rewards__color {
+    justify-content: space-between;
+  }
+}
+
 .rewards__rows {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -507,29 +535,47 @@ async function save() {
   list-style: none;
 }
 
+/* Cost, colour and bin in one line, what it becomes on Twitch in the next; all in one line where
+   the list is wide enough. */
 .rewards__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-2) var(--space-3);
+  display: grid;
+  grid-template-areas:
+    'cost color bin'
+    'preview state state'
+    'error error error';
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
+  gap: var(--space-2);
   padding: var(--space-3);
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-md);
 }
 
 .rewards__cost {
-  flex: 0 1 140px;
-  min-width: 110px;
+  grid-area: cost;
 }
 
 .rewards__row .rewards__color {
-  align-self: flex-end;
-  padding-bottom: var(--space-0-5);
+  grid-area: color;
+}
+
+.rewards__remove {
+  grid-area: bin;
+}
+
+@container (min-width: 520px) {
+  .rewards__row {
+    grid-template-areas:
+      'cost color preview state bin'
+      'error error error error error';
+    grid-template-columns: 140px auto minmax(0, 1fr) auto auto;
+    gap: var(--space-2) var(--space-3);
+  }
 }
 
 .rewards__preview {
   display: flex;
-  flex: 1 1 180px;
+  grid-area: preview;
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-0-5) var(--space-2);
@@ -565,6 +611,8 @@ async function save() {
 }
 
 .rewards__state {
+  grid-area: state;
+  justify-self: end;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -583,8 +631,7 @@ async function save() {
   font-weight: var(--font-weight-medium);
 }
 
-.rewards__add,
-.rewards__actions {
+.rewards__add {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -592,13 +639,30 @@ async function save() {
 }
 
 .rewards__actions {
-  justify-content: flex-end;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   padding-top: var(--space-2);
   border-top: var(--border-width) solid var(--color-border);
 }
 
-.rewards__actions .rewards__muted {
-  flex: 1 1 auto;
+.rewards__actions > * {
+  flex: 1 1 0;
+}
+
+@media (max-width: 640px) {
+  .rewards__actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .rewards__actions > * {
+    flex: none;
+  }
+}
+
+.rewards__row-error {
+  grid-area: error;
 }
 
 .rewards__retiring {

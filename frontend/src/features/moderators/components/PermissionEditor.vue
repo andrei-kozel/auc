@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, ASelect, ASwitch, useToast } from '@/shared/ui'
+import { AButton, AButtonRow, ASelect, ASwitch, useToast } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import { CodeConflict } from '@/shared/api/generated/dto'
 import * as perm from '@/shared/api/generated/commands'
@@ -189,7 +189,7 @@ async function save() {
 
     <p v-if="error" class="permission-editor__error" role="alert">{{ error }}</p>
 
-    <div class="permission-editor__actions">
+    <AButtonRow stack align="end">
       <AButton variant="ghost" :disabled="busy" data-test="editor-cancel" @click="emit('cancel')">
         {{ t('moderators.cancel') }}
       </AButton>
@@ -202,7 +202,7 @@ async function save() {
       >
         {{ t('moderators.editor.save') }}
       </AButton>
-    </div>
+    </AButtonRow>
   </div>
 </template>
 
@@ -241,12 +241,5 @@ async function save() {
 
 .permission-editor__error {
   color: var(--color-danger);
-}
-
-.permission-editor__actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 </style>

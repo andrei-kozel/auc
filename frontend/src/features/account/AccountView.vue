@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { AAvatar, AButton, ACard, useToast } from '@/shared/ui'
+import { AAvatar, AButton, AButtonRow, ACard, useToast } from '@/shared/ui'
 import AppShell from '@/features/shell/AppShell.vue'
 import LocaleSwitch from '@/shared/i18n/LocaleSwitch.vue'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
@@ -68,7 +68,7 @@ async function logOut(scope: 'one' | 'all') {
 
       <ACard as="section" padding="lg" radius="xl" aria-labelledby="home-sessions">
         <h2 id="home-sessions" class="a-text-h2">{{ t('account.sessionsTitle') }}</h2>
-        <div class="home__actions">
+        <AButtonRow stack>
           <AButton
             variant="secondary"
             icon-start="log-out"
@@ -88,7 +88,7 @@ async function logOut(scope: 'one' | 'all') {
           >
             {{ t('common.logoutAll') }}
           </AButton>
-        </div>
+        </AButtonRow>
         <p class="a-text-small">{{ t('account.logoutAllHint') }}</p>
       </ACard>
     </div>
@@ -145,19 +145,9 @@ async function logOut(scope: 'one' | 'all') {
   overflow-wrap: anywhere;
 }
 
-.home__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2-5);
-}
-
 @media (max-width: 640px) {
   .home__title {
     font-size: var(--font-size-4xl);
-  }
-
-  .home__actions > * {
-    flex: 1 1 100%;
   }
 }
 </style>
