@@ -52,7 +52,7 @@ describe('AModal', () => {
     const focused = async (template: string, props: Record<string, string> = {}) => {
       const wrapper = mount(AModal, {
         props: { open: true, title: 'New lot', closeLabel: 'Close', ...props },
-        slots: { default: { template, mounted: own } },
+        slots: { default: defineComponent({ template, mounted: own }) },
         attachTo: document.body,
       })
       await flushPromises()
@@ -61,8 +61,8 @@ describe('AModal', () => {
       wrapper.unmount()
       return name
     }
-    function own(this: { $el: HTMLElement }) {
-      if (this.$el.matches('.own')) this.$el.focus()
+    function own() {
+      document.querySelector<HTMLElement>('.own')?.focus()
     }
     expect(await focused('<input id="field" />')).toBe('Close')
     expect(await focused('<input id="field" />', { initialFocus: 'input' })).toBe('field')

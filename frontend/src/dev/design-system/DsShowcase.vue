@@ -3,6 +3,7 @@ import { nextTick, onMounted, ref, watch } from 'vue'
 import {
   AAvatar,
   AAvatarGroup,
+  ABackLink,
   ABadge,
   ABanner,
   AButton,
@@ -16,6 +17,7 @@ import {
   AInput,
   AMenu,
   AModal,
+  APageTitle,
   APopover,
   AProgress,
   AScore,
@@ -241,14 +243,20 @@ const mods = [
     </section>
 
     <!-- ═══ Components ═══ -->
+    <ACard as="section" aria-label="Page top">
+      <p class="a-text-label">ABackLink · APageTitle</p>
+      <ABackLink label="All auctions" to="/design-system" />
+      <APageTitle>Friday games night</APageTitle>
+    </ACard>
+
     <ACard as="section" aria-label="Buttons">
       <p class="a-text-label">AButton</p>
       <div class="sc__row">
         <AButton>Primary</AButton>
         <AButton variant="secondary">Secondary</AButton>
         <AButton variant="ghost">Ghost</AButton>
-        <AButton variant="danger">Danger</AButton>
-        <AButton variant="danger-solid">Roll back</AButton>
+        <AButton variant="danger" icon-start="trash">Danger</AButton>
+        <AButton variant="danger-solid" icon-start="undo">Roll back</AButton>
       </div>
       <div class="sc__row">
         <AButton size="sm" variant="secondary">Small</AButton>
