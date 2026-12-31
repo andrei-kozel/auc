@@ -137,6 +137,58 @@ describe('EventLogPanel (M4-04)', () => {
     ).toEqual(['log-group-13', 'log-group-12'])
   })
 
+  it('marks an entry on an older page undone when it is undone while the log is open', async () => {
+    let undone = false
+    const { fake, api } = await openLog({
+      routes: {
+        [`GET ${base}`]: () =>
+          json(
+            200,
+            logPage(undone ? [entry(13, { type: 'UndoApplied' }), entry(12)] : [entry(12)], 12),
+          ),
+        [`GET ${base}?before=12`]: () =>
+          json(200, logPage([entry(11, undone ? { undoneBy: 13 } : {})], 11)),
+      },
+    })
+    await page().get('[data-test="log-more"]').trigger('click')
+    await flushPromises()
+    const old = () => page().get('[data-test="log-entry-11"]')
+    expect(old().classes()).not.toContain('log__entry--undone')
+
+    undone = true
+    fake.events('auc-1', [
+      {
+        seq: 13,
+        type: 'UndoApplied',
+        at: '2026-11-21T19:01:00Z',
+        actor: { kind: 'streamer', id: 'u-1' },
+        ops: [],
+      },
+    ])
+    await new Promise((r) => setTimeout(r, 600))
+    await flushPromises()
+    expect(old().classes()).toContain('log__entry--undone')
+    expect(old().text()).toContain('Undone (#13)')
+    // The pages loaded before stay loaded, each once, and paging goes on after them.
+    expect(page().findAll('.log__group')).toHaveLength(3)
+    expect(page().find('[data-test="log-more"]').exists()).toBe(true)
+
+    // Any other change still refreshes the newest page only.
+    const before = api.requests.length
+    fake.events('auc-1', [
+      {
+        seq: 14,
+        type: 'LotRenamed',
+        at: '2026-11-21T19:02:00Z',
+        actor: { kind: 'streamer', id: 'u-1' },
+        ops: [],
+      },
+    ])
+    await new Promise((r) => setTimeout(r, 600))
+    await flushPromises()
+    expect(api.requests.slice(before).map((r) => r.url)).toEqual([base])
+  })
+
   it('says when the log could not be loaded, and retries', async () => {
     let fail = true
     await openLog({

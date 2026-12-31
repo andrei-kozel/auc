@@ -292,6 +292,33 @@ describe('ModeratorView on a phone', () => {
     await flushPromises()
     expect(page().find('[data-test="event-log"]').exists()).toBe(true)
   })
+
+  it('drops the Log tab when the auction ends (PD-16: the log is the live auction’s)', async () => {
+    const { wrapper, state } = await open()
+    await tab(wrapper, 'Log')
+    fake.events('auc-1', [
+      {
+        seq: state.seq + 1,
+        type: 'AuctionEnded',
+        at: '2026-11-21T20:00:00Z',
+        actor: { kind: 'streamer', id: 'u-alice' },
+        ops: [
+          {
+            op: 'auction',
+            auction: { ...state.auction, status: 'ended', endedAt: '2026-11-21T20:00:00Z' },
+          },
+        ],
+      },
+    ])
+    await flushPromises()
+    expect(has(wrapper, 'moderated-ended')).toBe(true)
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual([
+      'Queue 3',
+      'Lots 4',
+      'Team',
+    ])
+    expect(wrapper.findAll('[data-test="phone-bid"]')).toHaveLength(3)
+  })
 })
 
 describe('ModeratorView on a desktop', () => {
@@ -307,6 +334,28 @@ describe('ModeratorView on a desktop', () => {
     expect(has(wrapper, 'top-new-auction')).toBe(false)
     expect(has(wrapper, 'twitch-pill')).toBe(false)
     expect(has(wrapper, 'mod-leave')).toBe(true)
+  })
+
+  it('drops the Log button when the auction ends (PD-16: the log is the live auction’s)', async () => {
+    const { wrapper, state } = await open()
+    expect(has(wrapper, 'top-log')).toBe(true)
+    fake.events('auc-1', [
+      {
+        seq: state.seq + 1,
+        type: 'AuctionEnded',
+        at: '2026-11-21T20:00:00Z',
+        actor: { kind: 'streamer', id: 'u-alice' },
+        ops: [
+          {
+            op: 'auction',
+            auction: { ...state.auction, status: 'ended', endedAt: '2026-11-21T20:00:00Z' },
+          },
+        ],
+      },
+    ])
+    await flushPromises()
+    expect(has(wrapper, 'moderated-ended')).toBe(true)
+    expect(has(wrapper, 'top-log')).toBe(false)
   })
 
   it('the board follows the viewer’s permissions', async () => {

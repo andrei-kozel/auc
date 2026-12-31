@@ -38,6 +38,7 @@ type Engine interface {
 	Deliver(ctx context.Context, streamerID, connectionID string, in auction.IncomingBid) (engine.DeliverResult, error)
 	SubmitCommand(ctx context.Context, userID, auctionID, clientCmdID string, cmd auction.Command) (dto.CommandResult, error)
 	SubmitIntegration(ctx context.Context, streamerID, connectionID string, cmd auction.Command) (dto.CommandResult, error)
+	SettleAccess(ctx context.Context, userID, auctionID string) (engine.SettleAccess, error)
 	RedemptionGroups(ctx context.Context, userID, auctionID string) (map[string]auction.SettleFlags, *auction.Winner, error)
 }
 

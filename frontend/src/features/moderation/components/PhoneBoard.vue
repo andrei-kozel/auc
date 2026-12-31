@@ -71,7 +71,8 @@ const lots = computed(() =>
 const tabs = computed(() => [
   { id: 'queue' as const, label: t('moderating.tabs.queue'), count: store.pending.length },
   { id: 'lots' as const, label: t('moderating.tabs.lots'), count: store.lotCount },
-  { id: 'log' as const, label: t('moderating.tabs.log') },
+  // Moderators read the log of the live auction only (PD-16).
+  ...(readonly.value ? [] : [{ id: 'log' as const, label: t('moderating.tabs.log') }]),
   { id: 'team' as const, label: t('moderating.tabs.team') },
 ])
 
@@ -87,6 +88,10 @@ const connection = computed(() => {
     default:
       return { status: 'error' as const, text: t('connection.offline') }
   }
+})
+
+watch(readonly, (ended) => {
+  if (ended && tab.value === 'log') tab.value = 'queue'
 })
 
 // A new search starts from the top of the list.
