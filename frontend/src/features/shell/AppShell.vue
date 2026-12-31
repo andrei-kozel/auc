@@ -193,10 +193,10 @@ function isItemActive(
    them. */
 @media (max-width: 640px) {
   .shell {
+    /* The bar's lower padding and the phone's own strip (the iPhone's home line) share their room. */
+    --shell-bar-end: max(var(--space-2), env(safe-area-inset-bottom, 0px));
     /* Height the bar takes from the screen; what sticks to the bottom of a page adds it. */
-    --shell-bar-height: calc(
-      var(--touch-target-min) + 2 * var(--space-2) + env(safe-area-inset-bottom, 0px)
-    );
+    --shell-bar-height: calc(var(--touch-target-min) + var(--space-2) + var(--shell-bar-end));
     flex-direction: column;
     padding: var(--space-3);
     padding-bottom: calc(var(--shell-bar-height) + var(--space-4));
@@ -210,7 +210,7 @@ function isItemActive(
     gap: 0;
     height: var(--shell-bar-height);
     min-height: 0;
-    padding: var(--space-2) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
+    padding: var(--space-2) var(--space-2) var(--shell-bar-end);
     border-top: var(--border-width) solid var(--color-border);
     border-radius: 0;
     box-shadow: var(--shadow-2);
