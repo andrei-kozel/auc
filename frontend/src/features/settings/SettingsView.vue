@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ABanner, AButton, ASelect, ASkeleton, ASwitch, useToast } from '@/shared/ui'
 import { MaxTimerMs, type Settings } from '@/shared/api/contract'
@@ -19,6 +19,9 @@ import TwitchConnectCard from '@/features/integrations/components/TwitchConnectC
 import RewardsEditor from '@/features/integrations/components/RewardsEditor.vue'
 import ModeratorsSection from '@/features/moderators/components/ModeratorsSection.vue'
 import PublicPageSection from './components/PublicPageSection.vue'
+import AISection from '@/features/ai/components/AISection.vue'
+import { aiApi } from '@/features/ai/api'
+import type { AIStatus } from '@/shared/api/generated/dto'
 import SettingsSections from './components/SettingsSections.vue'
 import { useIntegrationsStore } from '@/features/integrations/store'
 import { useAuthStore } from '@/features/auth/store'
@@ -90,6 +93,17 @@ function valid(field: string, ok: boolean) {
   else invalid.add(field)
 }
 
+/** Whether the operator offers AI checks; unknown (not loaded, failed) shows nothing about AI. */
+const aiStatus = shallowRef<AIStatus>()
+
+async function loadAIStatus() {
+  try {
+    aiStatus.value = await aiApi.status()
+  } catch {
+    aiStatus.value = undefined
+  }
+}
+
 const toc = computed(() => [
   { id: 'timer', label: t('settings.timer.title') },
   { id: 'display', label: t('settings.display.title') },
@@ -97,6 +111,7 @@ const toc = computed(() => [
   { id: 'wheel', label: t('wheelSettings.title') },
   { id: 'bids', label: t('bidsSettings.title') },
   { id: 'twitch', label: t('integrations.title') },
+  ...(aiStatus.value?.available ? [{ id: 'ai', label: t('aiSettings.title') }] : []),
   { id: 'moderators', label: t('moderators.title') },
   { id: 'public', label: t('publicPage.title') },
   { id: 'appearance', label: t('appearance.title') },
@@ -164,6 +179,7 @@ let stopOpen: (() => void) | undefined
 
 onMounted(() => {
   reload()
+  void loadAIStatus()
   releaseSocket = getRealtimeClient().hold()
   stopOpen = onRealtimeOpen(reload)
 })
@@ -386,6 +402,8 @@ onBeforeUnmount(() => {
               <RewardsEditor />
             </div>
           </section>
+
+          <AISection v-if="aiStatus?.available" :status="aiStatus" />
 
           <ModeratorsSection />
 
