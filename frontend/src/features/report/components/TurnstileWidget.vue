@@ -31,7 +31,9 @@ async function start() {
   widgetId = api.render(container.value, {
     sitekey: props.siteKey,
     theme: 'auto',
-    size: 'flexible',
+    // Flexible follows the form but is never narrower than 300 px. A few pixels of that fit in
+    // the form's padding (299 px at 360); a 320 px phone needs the compact box.
+    size: container.value.clientWidth < 290 ? 'compact' : 'flexible',
     language: locale.value,
     callback: (token) => emit('token', token),
     'expired-callback': () => emit('token', undefined),
@@ -69,7 +71,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  /* Turnstile draws a 65 px tall box. */
+  /* Turnstile draws a 65 px tall box (the compact one, on the narrowest phones, is taller). */
   min-height: calc(var(--space-16) + var(--space-0-5));
 }
 </style>
