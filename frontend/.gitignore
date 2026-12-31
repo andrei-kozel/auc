@@ -35,5 +35,8 @@ coverage
 # Vitest
 __screenshots__/
 
+# Playwright
+/e2e-results/
+
 # Vite
 *.timestamp-*-*.mjs

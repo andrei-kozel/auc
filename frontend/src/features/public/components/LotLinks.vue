@@ -51,6 +51,13 @@ const items = computed(() =>
   color: var(--color-text-2);
 }
 
+@media (pointer: coarse) {
+  .lot-links__link {
+    width: var(--touch-target-min);
+    height: var(--touch-target-min);
+  }
+}
+
 .lot-links__link:hover {
   background: var(--color-surface-2);
   color: var(--color-text);

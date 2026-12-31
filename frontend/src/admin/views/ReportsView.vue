@@ -174,7 +174,7 @@ async function resolve(reason: string) {
 <template>
   <section class="reports">
     <header class="reports__head">
-      <h1>Reports</h1>
+      <h1 data-testid="truncation-check">Reports</h1>
       <ASegmented
         v-model="status"
         label="Status"
@@ -315,6 +315,7 @@ async function resolve(reason: string) {
 }
 .reports__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);

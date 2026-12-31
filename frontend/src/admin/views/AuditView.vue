@@ -46,7 +46,7 @@ function summary(row: AuditRow): string {
 
 <template>
   <section class="audit">
-    <h1>Audit log</h1>
+    <h1 data-testid="truncation-check">Audit log</h1>
     <form class="audit__filters" @submit.prevent="load()">
       <AInput v-model="admin" label="Admin user id" size="sm" />
       <AInput

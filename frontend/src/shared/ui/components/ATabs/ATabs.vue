@@ -151,6 +151,12 @@ function onKeydown(event: KeyboardEvent, index: number) {
   line-height: 20px;
 }
 
+@media (pointer: coarse) {
+  .a-tabs__tab {
+    height: var(--touch-target-min);
+  }
+}
+
 .a-tabs__panel {
   padding-top: var(--space-4);
 }

@@ -17,7 +17,7 @@ const sections = [
 
 <template>
   <section class="home">
-    <h1>Signed in as {{ store.name }}</h1>
+    <h1 data-testid="truncation-check">Signed in as {{ store.name }}</h1>
     <p class="home__note">
       Every page that shows personal data is written to the audit log. Destructive actions ask for a
       reason and a login younger than 10 minutes.

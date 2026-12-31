@@ -135,7 +135,7 @@ async function copy() {
   <PublicLayout>
     <div class="privacy">
       <header class="privacy__head">
-        <h1 class="privacy__title">{{ t('privacy.title') }}</h1>
+        <h1 class="privacy__title" data-testid="truncation-check">{{ t('privacy.title') }}</h1>
         <p class="privacy__lead">{{ t('privacy.lead') }}</p>
       </header>
 
@@ -267,6 +267,7 @@ async function copy() {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+  width: 100%;
   max-width: 720px;
   margin: 0 auto;
 }
@@ -385,6 +386,11 @@ async function copy() {
 @media (max-width: 640px) {
   .privacy__title {
     font-size: var(--font-size-3xl);
+  }
+
+  /* Leaves the Turnstile check its 300 px at a 360 px wide screen. */
+  .privacy__card {
+    padding: var(--space-4);
   }
 }
 </style>

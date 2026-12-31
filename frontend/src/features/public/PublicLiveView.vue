@@ -117,7 +117,14 @@ usePageMeta({
           <p class="head__badge">
             <span class="head__dot" aria-hidden="true" />{{ t('public.live.badge') }}
           </p>
-          <h1 id="live-name" class="head__name" data-test="live-name">{{ live.auction?.name }}</h1>
+          <h1
+            id="live-name"
+            class="head__name"
+            data-testid="truncation-check"
+            data-test="live-name"
+          >
+            {{ live.auction?.name }}
+          </h1>
           <AChip v-if="live.auction" :type="chipType(live.auction.type)">{{
             auctionTypeLabel(live.auction.type, live.auction.typeLabel, t)
           }}</AChip>
@@ -150,7 +157,7 @@ usePageMeta({
             <div class="lot__main">
               <p class="lot__title">
                 <span class="a-lot-number lot__number">#{{ lot.number }}</span>
-                <span class="lot__name">{{ lot.name }}</span>
+                <span class="lot__name" data-testid="truncation-check">{{ lot.name }}</span>
                 <LotLinks :links="lot.links" :name="lot.name" />
                 <AIconButton
                   icon="flag"
@@ -184,6 +191,7 @@ usePageMeta({
               <span
                 v-if="!live.totalsHidden && lot.total !== undefined"
                 class="lot__total"
+                data-testid="truncation-check"
                 data-test="live-total"
                 >{{ t('public.points', { n: fmt.num(lot.total) }) }}</span
               >

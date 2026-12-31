@@ -53,7 +53,7 @@ const presetLabel = computed(() =>
       <ul class="team__list">
         <li v-for="member in team" :key="member.userId" class="team__member">
           <AAvatar :name="member.name || '?'" size="sm" tone="soft" decorative />
-          <span class="team__name">
+          <span class="team__name" data-testid="truncation-check">
             {{ member.name || t('log.deletedUser') }}
             <span v-if="member.userId === userId" class="team__you">{{
               t('moderating.team.you')

@@ -244,7 +244,7 @@ onBeforeUnmount(() => {
       <ol v-if="groups.length" class="log__list" data-test="log-list">
         <li v-for="g in groups" :key="g.key" class="log__group" :data-test="`log-group-${g.key}`">
           <div class="log__head">
-            <span class="log__actor">{{ g.actor }}</span>
+            <span class="log__actor" data-testid="truncation-check">{{ g.actor }}</span>
             <time class="log__time a-num" :datetime="g.at">{{ fmt.time(g.at) }}</time>
             <span class="log__seq a-num">#{{ g.seq }}</span>
             <AButton
@@ -380,6 +380,8 @@ onBeforeUnmount(() => {
 }
 
 .log__actor {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: var(--font-weight-medium);
 }
 

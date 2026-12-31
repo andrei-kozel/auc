@@ -82,7 +82,9 @@ onBeforeUnmount(() => request?.abort())
           index + 1
         }}</span>
         <AAvatar :name="item.nickname" size="sm" tone="soft" decorative />
-        <span class="person__name" data-test="participant-name">{{ item.nickname }}</span>
+        <span class="person__name" data-testid="truncation-check" data-test="participant-name">{{
+          item.nickname
+        }}</span>
         <span class="person__stats a-num">
           <span>{{ t('public.participants.bids', { n: fmt.num(item.bids) }, item.bids) }}</span>
           <span>{{

@@ -105,7 +105,9 @@ usePageMeta({
       <section class="hero" :aria-label="t('public.streamer')">
         <AAvatar :name="name" size="lg" decorative />
         <div class="hero__text">
-          <h1 class="hero__name" data-test="public-name">{{ name }}</h1>
+          <h1 class="hero__name" data-testid="truncation-check" data-test="public-name">
+            {{ name }}
+          </h1>
           <p class="hero__lead">{{ t('public.lead', { name }) }}</p>
         </div>
         <RouterLink

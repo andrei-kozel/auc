@@ -67,7 +67,7 @@ const sorts = computed(() =>
             <li v-for="(lot, index) in data.items" :key="lot.key" class="lot" data-test="lot-row">
               <span class="lot__rank">{{ index + 1 }}</span>
               <span class="lot__main">
-                <span class="lot__name">{{ lot.name }}</span>
+                <span class="lot__name" data-testid="truncation-check">{{ lot.name }}</span>
                 <span class="lot__stats">
                   <span>{{
                     t('dashboard.lots.auctions', { n: fmt.num(lot.auctions) }, lot.auctions)

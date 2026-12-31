@@ -1,0 +1,444 @@
+/**
+ * What the mocked API answers in the layout suite: the unit tests' fixtures (typed from the
+ * generated DTOs) stretched with the longest names, nicknames and amounts the product allows,
+ * because short ones always fit.
+ */
+import type {
+  AdminMe,
+  AdminPrivacyRequest,
+  AdminPrivacyRequests,
+  AdminReportGroups,
+  AdminUser,
+  AdminUserList,
+  AuctionState,
+  AuctionSummary,
+  AuditList,
+  DashboardLots,
+  EventLog,
+  IntegrationList,
+  Me,
+  Moderating,
+  ModeratingList,
+  PrivacyStatus,
+  PublicClientConfig,
+  PublicLive,
+  ViewerSearch,
+} from '@/shared/api/generated/dto'
+import {
+  historyLot,
+  publicAuction,
+  publicAuctionDetail,
+  publicAuctionList,
+  publicLive,
+  publicParticipants,
+  publicPopularLots,
+  publicStreamer,
+} from '@/features/public/__fixtures__/public'
+import {
+  dashboardLots,
+  dashboardSummary,
+  dashboardViewers,
+  dashboardWinners,
+  viewerBid,
+  viewerProfile,
+  viewerSearch,
+  viewerStat,
+} from '@/features/dashboard/__fixtures__/dashboard'
+import { moderating } from '@/features/moderation/__fixtures__/moderating'
+import { bid, lot, meta, sampleState, T0_MS } from '@/features/auction/__fixtures__/builders'
+import { presetPermissions } from '@/features/moderators/presets'
+import { defaultSettings } from '@/features/settings/store'
+import type { ApiRoutes } from './mockApi'
+
+/** 25 characters, the longest a handle may be. */
+export const handle = 'the_longest_handle_on_auc'
+const longName =
+  'The Lord of the Rings: The Return of the King — Extended Edition (2003), subtitles'
+const longWord = 'Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamten'
+/** 40 characters, the longest name of a custom auction type. */
+const longType = 'Настольные_и_компьютерные_игры_с_друзьям'
+const longNick = 'xX_the_viewer_with_a_very_long_nickname_and_no_spaces_at_all_Xx1'
+const russianName = 'Очень длинное название аукциона про настольные и компьютерные игры'
+const big = 1_234_567_890
+
+const config: PublicClientConfig = { turnstileSiteKey: 'test-key' }
+const steam = [
+  { kind: 'steam', url: 'https://store.steampowered.com/app/632470/' },
+  { kind: 'other', url: 'https://example.com/a/very/long/address/of/some/lot' },
+]
+
+// ── Public pages ──
+
+const chances = { total: big, chanceBp: 10_000 }
+export const publicAuctionId = 'a-1'
+
+const live: PublicLive = publicLive({
+  lots: [
+    { number: 1203, name: longName, links: steam, ...chances },
+    { number: 1, name: longWord, links: [], total: 4600, chanceBp: 1 },
+    { number: 2, name: russianName, links: [], total: 12, chanceBp: 4600 },
+  ],
+  moreLots: 1_900,
+})
+if (live.auction) live.auction.name = russianName
+
+const publicBase = `GET /api/public/s/${handle}`
+export const publicRoutes: ApiRoutes = {
+  'GET /api/public/config': config,
+  [publicBase]: publicStreamer({ handle, displayName: handle, showTotals: true }),
+  [`${publicBase}/auctions`]: publicAuctionList({
+    items: [
+      publicAuction({
+        name: longName,
+        winner: { lotNumber: 1203, name: longWord, method: 'wheel', chanceBp: 3125 },
+        participantCount: 12_345,
+        lotCount: 2_000,
+      }),
+      publicAuction({ id: 'a-2', name: russianName, typeLabel: longType, type: 'custom:c1' }),
+      ...publicAuctionList().items,
+    ],
+    nextCursor: 'more',
+  }),
+  [`${publicBase}/participants`]: publicParticipants({
+    items: [
+      { nickname: longNick, bids: 123_456, auctions: 1_234, wins: 321 },
+      ...publicParticipants().items,
+    ],
+  }),
+  [`${publicBase}/lots`]: publicPopularLots({
+    items: [
+      { name: longName, type: 'games', links: steam, auctions: 1_234, bidders: 5_678, wins: 1 },
+      { name: longWord, type: 'games', links: [], auctions: 9, bidders: 31, wins: 0 },
+      ...publicPopularLots().items,
+    ],
+  }),
+  [`${publicBase}/auctions/${publicAuctionId}`]: publicAuctionDetail({
+    name: russianName,
+    type: 'custom:c1',
+    typeLabel: longType,
+    winner: { lotNumber: 1203, name: longWord, method: 'wheel', chanceBp: 3125 },
+    totalsHidden: false,
+    lots: [
+      historyLot({
+        number: 1203,
+        name: longWord,
+        links: steam,
+        contributors: [longNick, 'viewer_one', longNick, 'kira_m'],
+        ...chances,
+      }),
+      ...publicAuctionDetail().lots,
+      historyLot({ number: 4, name: longName, place: 4, won: false, ...chances }),
+    ],
+  }),
+  [`${publicBase}/live`]: live,
+}
+
+export const privacyStatus: PrivacyStatus = {
+  kind: 'erasure',
+  status: 'done',
+  createdAt: '2026-12-01T10:00:00Z',
+  closedAt: '2026-12-09T10:00:00Z',
+}
+export const privacyRoutes: ApiRoutes = {
+  'GET /api/public/config': config,
+  'POST /api/v1/privacy-requests/status': privacyStatus,
+}
+
+// ── Signed-in pages ──
+
+const streamer: Me = {
+  user: { id: 'u-1', displayName: handle, role: 'user' },
+  streamer: { handle: 'me_streaming' },
+}
+const integrations: IntegrationList = {
+  items: [
+    {
+      provider: 'twitch',
+      connected: true,
+      status: 'active',
+      login: 'me_streaming',
+      listening: true,
+      version: 1,
+      unsettled: 0,
+    },
+  ],
+}
+
+export const viewerId = 'p-long'
+
+const lots: DashboardLots = {
+  items: dashboardLots().items.flatMap((row, i) => [
+    { ...row, key: `long-${i}`, name: i ? longWord : longName, amount: big, bidders: 12_345 },
+    row,
+  ]),
+}
+const search: ViewerSearch = viewerSearch()
+
+const dashboardRoutes: ApiRoutes = {
+  'GET /api/v1/dashboard/summary': dashboardSummary({
+    totals: {
+      points: big,
+      channelPoints: big - 1_000,
+      donations: 900,
+      manual: 100,
+      money: [
+        { currency: 'EUR', amount: 318_000_00 },
+        { currency: 'RUB', amount: 98_765_432_10 },
+        { currency: 'USD', amount: 1_234_567_89 },
+      ],
+    },
+    activeViewers: 1_234_567,
+  }),
+  'GET /api/v1/dashboard/viewers': dashboardViewers([
+    viewerStat(longNick, { amount: big, bids: 123_456, auctions: 1_234, wins: 321 }),
+    ...dashboardViewers().items,
+  ]),
+  'GET /api/v1/dashboard/lots': lots,
+  'GET /api/v1/dashboard/winners': dashboardWinners({
+    items: [
+      {
+        auctionId: 'a-9',
+        auctionName: russianName,
+        type: 'games',
+        lotName: longWord,
+        method: 'wheel',
+        chanceBp: 3125,
+        total: big,
+        endedAt: '2026-12-04T22:00:00Z',
+      },
+      ...dashboardWinners().items,
+    ],
+    nextCursor: 'more',
+  }),
+  'GET /api/v1/dashboard/viewers/search': search,
+  [`GET /api/v1/dashboard/viewers/${viewerId}`]: viewerProfile({
+    participantId: viewerId,
+    nickname: longNick,
+    amount: big,
+    bids: 123_456,
+    items: [
+      viewerBid({
+        auctionName: russianName,
+        lotName: longWord,
+        lotNumber: 1203,
+        amount: big,
+        message: `${longWord} ${longName}`,
+      }),
+      ...viewerProfile().items,
+    ],
+    nextCursor: 'more',
+  }),
+}
+
+// The moderated auction: a co-host sees every control there is.
+const auctionId = 'auc-1'
+const permissions = [...presetPermissions.cohost]
+const sample = sampleState()
+
+export const auctionState: AuctionState = {
+  ...sample,
+  auction: meta({ name: russianName }),
+  lots: [
+    lot('lot-9', 1203, longWord, [bid('b-90', big, { nickname: longNick })], { pinned: true }),
+    ...sample.lots,
+    lot('lot-10', 10, longName, [bid('b-91', 77)]),
+  ],
+  pending: [
+    bid('q-9', big, {
+      nickname: longNick,
+      message: `${longWord} ${longName}`,
+      source: 'donationalerts',
+      fromQueue: true,
+    }),
+    ...sample.pending,
+  ],
+  viewer: { role: 'moderator', permissions },
+  team: [
+    { userId: 'u-alice', name: handle, role: 'streamer' },
+    { userId: 'u-1', name: longNick, role: 'moderator' },
+  ],
+}
+
+const auctionSummary: AuctionSummary = {
+  id: auctionId,
+  name: russianName,
+  type: 'games',
+  typeLabel: '',
+  status: 'live',
+  createdAt: sample.auction.createdAt,
+}
+const moderated: Moderating = moderating({
+  streamerHandle: handle,
+  streamerName: handle,
+  preset: 'cohost',
+  permissions,
+  liveAuction: auctionSummary,
+})
+const moderatingList: ModeratingList = {
+  items: [moderated, moderating({ streamerId: 'u-2', streamerHandle: 'bob', streamerName: 'Bob' })],
+}
+
+const log: EventLog = {
+  items: [
+    {
+      seq: 12,
+      cmdSeq: 12,
+      type: 'LotRenamed',
+      category: 'lots',
+      at: '2026-11-21T19:03:00Z',
+      actor: { kind: 'moderator', id: 'u-1' },
+      changes: [{ entity: 'lot', id: 'lot-9', field: 'name', from: longName, to: longWord }],
+      undoable: true,
+    },
+    {
+      seq: 11,
+      cmdSeq: 11,
+      type: 'LotRenamed',
+      category: 'lots',
+      at: '2026-11-21T19:02:00Z',
+      actor: { kind: 'streamer', id: 'u-alice' },
+      changes: [{ entity: 'lot', id: 'lot-1', field: 'name', from: 'Elden', to: 'Elden Ring' }],
+      undoable: true,
+      undoneBy: 13,
+    },
+  ],
+  nextBefore: 11,
+  people: { 'u-1': longNick, 'u-alice': handle },
+  lots: { 'lot-9': { number: 1203, name: longWord }, 'lot-1': { number: 1, name: 'Elden Ring' } },
+}
+
+export const signedInRoutes: ApiRoutes = {
+  'GET /api/v1/me': streamer,
+  'GET /api/v1/settings': defaultSettings(),
+  'GET /api/v1/integrations': integrations,
+  'GET /api/v1/moderating': moderatingList,
+  [`GET /api/v1/auctions/${auctionId}`]: auctionState,
+  [`GET /api/v1/auctions/${auctionId}/events`]: log,
+  ...dashboardRoutes,
+}
+
+/** A moderator who does not stream: the slim header instead of the navigation rail. */
+export const moderatorRoutes: ApiRoutes = {
+  ...signedInRoutes,
+  'GET /api/v1/me': { ...streamer, streamer: null } satisfies Me,
+}
+
+export const auctionStates = { [auctionId]: auctionState }
+export const serverTime = T0_MS
+
+// ── Admin ──
+
+const uuid = (n: number) => `0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a${n.toString(16).padStart(2, '0')}`
+export const adminUserId = uuid(1)
+export const adminRequestId = uuid(2)
+const at = '2026-12-04T22:00:00Z'
+const reason = 'Asked for by e-mail on 4 December; checked with the streamer first'
+
+const adminMe: AdminMe = { userId: uuid(9), name: handle, sessionAgeS: 30 }
+const adminUser: AdminUser = {
+  id: adminUserId,
+  handle,
+  displayName: longNick,
+  twitchId: '1234567890',
+  role: 'admin',
+  createdAt: at,
+  blockedAt: at,
+  blockedReason: reason,
+  plan: { plan: 'pro', source: 'trial', until: at },
+  logins: [
+    {
+      provider: 'twitch',
+      providerUserId: '1234567890',
+      displayName: longNick,
+      linkedAt: at,
+      lastLoginAt: at,
+    },
+  ],
+  sessions: { app: 3, admin: 1 },
+  liveAuctionId: uuid(3),
+  endedAuctions: 1_234,
+  moderatorOf: [{ id: uuid(4), handle: 'bob_streams', displayName: 'Bob' }],
+  moderators: [{ id: uuid(5), displayName: longNick }],
+  integrations: [{ provider: 'twitch', status: 'needs_reauth' }],
+  overrides: [
+    {
+      id: uuid(6),
+      userId: adminUserId,
+      kind: 'trial',
+      plan: 'pro',
+      startsAt: at,
+      expiresAt: at,
+      reason,
+      createdAt: at,
+    },
+  ],
+  reports: { open: 2, total: 12 },
+}
+const adminUsers: AdminUserList = {
+  items: [adminUser, { ...adminUser, id: uuid(7), handle: undefined, blockedAt: undefined }],
+}
+const reports: AdminReportGroups = {
+  groups: [
+    {
+      key: 'g-1',
+      handle,
+      targetKind: 'nickname',
+      targetText: longNick,
+      count: 12,
+      categories: { offensive: 10, impersonation: 2 },
+      firstAt: at,
+      lastAt: at,
+      reportIds: [uuid(10), uuid(11)],
+    },
+  ],
+  nextCursor: 'more',
+}
+const privacyRequest: AdminPrivacyRequest = {
+  id: adminRequestId,
+  kind: 'erasure',
+  status: 'open',
+  handles: [handle, 'bob_streams'],
+  nicknames: [longNick],
+  details: `${longWord} ${longName}`,
+  twitchUserId: '1234567890',
+  createdAt: at,
+  candidates: [
+    {
+      participantId: uuid(12),
+      handle,
+      source: 'twitch',
+      nickname: longNick,
+      erased: false,
+      identityMatch: true,
+      bids: 1_234,
+      firstAt: at,
+      lastAt: at,
+    },
+  ],
+}
+const privacyRequests: AdminPrivacyRequests = { items: [privacyRequest], nextCursor: 'more' }
+const audit: AuditList = {
+  items: [
+    {
+      id: 1,
+      adminId: uuid(9),
+      action: 'privacy_request.execute',
+      targetKind: 'privacy_request',
+      targetId: adminRequestId,
+      reason,
+      summary: { participants: 12, handles: [handle] },
+      at,
+    },
+  ],
+  nextCursor: 'more',
+}
+
+export const adminRoutes: ApiRoutes = {
+  'GET /admin/api/me': adminMe,
+  'GET /admin/api/users': adminUsers,
+  [`GET /admin/api/users/${adminUserId}`]: adminUser,
+  'GET /admin/api/reports': reports,
+  'GET /admin/api/privacy-requests': privacyRequests,
+  [`GET /admin/api/privacy-requests/${adminRequestId}`]: privacyRequest,
+  'GET /admin/api/audit': audit,
+}

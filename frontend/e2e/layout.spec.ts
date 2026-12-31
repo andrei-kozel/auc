@@ -1,0 +1,232 @@
+/**
+ * Phone layout at 360 × 740 (M5-12, m5-design §10.2): every page that has to work on a phone,
+ * in English and Russian (the Playwright projects), with the API mocked. Asserts no sideways
+ * scroll, touch targets one can hit, and no cut-off text; keeps a screenshot of each page.
+ */
+import { writeFile } from 'node:fs/promises'
+import { expect, test, type Page } from '@playwright/test'
+import {
+  adminRequestId,
+  adminRoutes,
+  adminUserId,
+  auctionStates,
+  handle,
+  moderatorRoutes,
+  privacyRoutes,
+  publicAuctionId,
+  publicRoutes,
+  serverTime,
+  signedInRoutes,
+  viewerId,
+} from './fixtures'
+import { expectGoodLayout, measureLayout, settle } from './layoutChecks'
+import { mockApi, mockRealtime, serveAdminHtml, type ApiRoutes } from './mockApi'
+
+const width = 360
+
+interface Scenario {
+  name: string
+  path: string
+  routes: ApiRoutes
+  /** Shown once the page has its data. */
+  ready: string
+  /** Steps after that (open a tab), before measuring. */
+  act?: (page: Page) => Promise<void>
+  admin?: boolean
+}
+
+const byData = (name: string) => `[data-test="${name}"]`
+
+/** Opens a tab by its place: its name depends on the language. */
+const openTab = (n: number, ready: string) => async (page: Page) => {
+  await page.getByRole('tab').nth(n).click()
+  await expect(page.locator(ready).first()).toBeVisible()
+}
+
+const publicPage = `/@${handle}`
+const modPage = `/mod/${handle}`
+
+const scenarios: Scenario[] = [
+  {
+    name: 'public history',
+    path: publicPage,
+    routes: publicRoutes,
+    ready: byData('public-auction'),
+  },
+  {
+    name: 'public history, participants',
+    path: publicPage,
+    routes: publicRoutes,
+    ready: byData('public-auction'),
+    act: openTab(1, byData('participant-name')),
+  },
+  {
+    name: 'public history, popular lots',
+    path: publicPage,
+    routes: publicRoutes,
+    ready: byData('public-auction'),
+    act: openTab(2, byData('popular-name')),
+  },
+  {
+    name: 'public history, report form',
+    path: publicPage,
+    routes: publicRoutes,
+    ready: byData('public-auction'),
+    act: async (page) => {
+      await page.locator(byData('footer-report')).click()
+      await expect(page.locator(byData('report-form'))).toBeVisible()
+    },
+  },
+  {
+    name: 'public auction',
+    path: `${publicPage}/auctions/${publicAuctionId}`,
+    routes: publicRoutes,
+    ready: byData('detail-lot'),
+  },
+  {
+    name: 'public live board',
+    path: `${publicPage}/live`,
+    routes: publicRoutes,
+    ready: byData('live-lot'),
+  },
+  { name: 'privacy', path: '/privacy', routes: privacyRoutes, ready: byData('privacy-form') },
+  {
+    name: 'privacy status',
+    path: '/privacy/status#id=r-1&k=token',
+    routes: privacyRoutes,
+    ready: byData('status-ready'),
+  },
+  {
+    name: 'dashboard',
+    path: '/dashboard',
+    routes: signedInRoutes,
+    ready: byData('winner-row'),
+  },
+  {
+    name: 'dashboard viewer',
+    path: `/dashboard/viewers/${viewerId}`,
+    routes: signedInRoutes,
+    ready: byData('viewer-bid'),
+  },
+  {
+    name: 'moderator, queue',
+    path: modPage,
+    routes: moderatorRoutes,
+    ready: byData('phone-bid'),
+  },
+  {
+    name: 'moderator, lots',
+    path: modPage,
+    routes: moderatorRoutes,
+    ready: byData('phone-bid'),
+    act: openTab(1, byData('phone-lot-name')),
+  },
+  {
+    name: 'moderator, log',
+    path: modPage,
+    routes: moderatorRoutes,
+    ready: byData('phone-bid'),
+    act: openTab(2, byData('phone-log-open')),
+  },
+  {
+    name: 'moderator, log opened',
+    path: modPage,
+    routes: moderatorRoutes,
+    ready: byData('phone-bid'),
+    act: async (page) => {
+      await openTab(2, byData('phone-log-open'))(page)
+      await page.locator(byData('phone-log-open')).click()
+      await expect(page.getByRole('dialog')).toContainText('Donaudampf')
+    },
+  },
+  {
+    name: 'moderator, team',
+    path: modPage,
+    routes: moderatorRoutes,
+    ready: byData('phone-bid'),
+    act: openTab(3, byData('team-permissions')),
+  },
+  {
+    name: 'moderator who streams, queue',
+    path: modPage,
+    routes: signedInRoutes,
+    ready: byData('phone-bid'),
+  },
+  {
+    name: 'moderator dashboard',
+    path: `${modPage}/dashboard`,
+    routes: moderatorRoutes,
+    ready: byData('winner-row'),
+  },
+  { name: 'admin home', path: '/', routes: adminRoutes, ready: '.home', admin: true },
+  {
+    name: 'admin users',
+    path: '/users',
+    routes: adminRoutes,
+    ready: '.users',
+    act: async (page) => {
+      await page.getByRole('searchbox').fill('the_longest')
+      await page.getByRole('button', { name: 'Search' }).click()
+      await expect(page.getByRole('table')).toBeVisible()
+    },
+    admin: true,
+  },
+  {
+    name: 'admin user',
+    path: `/users/${adminUserId}`,
+    routes: adminRoutes,
+    ready: '.user__head',
+    admin: true,
+  },
+  {
+    name: 'admin reports',
+    path: '/reports',
+    routes: adminRoutes,
+    ready: 'tbody .a-badge',
+    admin: true,
+  },
+  {
+    name: 'admin privacy requests',
+    path: '/privacy',
+    routes: adminRoutes,
+    ready: 'tbody a',
+    admin: true,
+  },
+  {
+    name: 'admin privacy request',
+    path: `/privacy/${adminRequestId}`,
+    routes: adminRoutes,
+    ready: byData('execute'),
+    admin: true,
+  },
+  { name: 'admin audit log', path: '/audit', routes: adminRoutes, ready: 'tbody td', admin: true },
+]
+
+for (const scenario of scenarios) {
+  // The admin area is English only.
+  const details = { tag: scenario.admin ? ['@english'] : [] }
+  test(scenario.name, details, async ({ page }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(String(error)))
+    const api = await mockApi(page, scenario.routes)
+    await mockRealtime(page, serverTime, auctionStates)
+    if (scenario.admin) await serveAdminHtml(page)
+
+    await page.goto(scenario.path)
+    await expect(page.locator(scenario.ready).first()).toBeVisible()
+    await scenario.act?.(page)
+    await settle(page)
+
+    const report = await measureLayout(page, width)
+    const screenshot = testInfo.outputPath(`${scenario.name.replace(/\W+/g, '-')}.png`)
+    await page.screenshot({ path: screenshot, fullPage: true })
+    await testInfo.attach('screenshot', { path: screenshot, contentType: 'image/png' })
+    const measured = testInfo.outputPath('layout.json')
+    await writeFile(measured, JSON.stringify(report, null, 2))
+    await testInfo.attach('layout', { path: measured, contentType: 'application/json' })
+
+    expectGoodLayout(report, width)
+    expect(api.unmocked, 'API calls without a fixture').toEqual([])
+    expect(errors, 'uncaught errors').toEqual([])
+  })
+}

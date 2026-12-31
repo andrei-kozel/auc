@@ -258,10 +258,11 @@ function isItemActive(
   }
 }
 
-/* The rail as a top bar: up to seven destinations must fit 360 px (QA-6). */
+/* The rail as a top bar: up to seven destinations must fit 360 px (QA-6), the avatar included:
+   with the next larger gap it stuck out of the bar (M5-12). */
 @media (max-width: 480px) {
   .shell__rail {
-    gap: var(--space-2);
+    gap: var(--space-1);
     padding: var(--space-1-5) var(--space-2);
   }
 

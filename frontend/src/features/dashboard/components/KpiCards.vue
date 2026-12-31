@@ -40,7 +40,9 @@ const money = computed(() =>
     </div>
     <div class="kpi kpi--accent">
       <span class="kpi__label">{{ t('dashboard.kpi.points') }}</span>
-      <span class="kpi__value" data-test="kpi-points">{{ fmt.num(summary.totals.points) }}</span>
+      <span class="kpi__value" data-testid="truncation-check" data-test="kpi-points">{{
+        fmt.num(summary.totals.points)
+      }}</span>
       <div class="kpi__split" role="img" :aria-label="t('dashboard.kpi.split')">
         <span
           v-for="part in split"
@@ -66,7 +68,12 @@ const money = computed(() =>
     </div>
     <div v-if="summary.totals.money.length" class="kpi">
       <span class="kpi__label">{{ t('dashboard.kpi.money') }}</span>
-      <span class="kpi__value kpi__value--money" data-test="kpi-money">{{ money }}</span>
+      <span
+        class="kpi__value kpi__value--money"
+        data-testid="truncation-check"
+        data-test="kpi-money"
+        >{{ money }}</span
+      >
     </div>
   </section>
 </template>

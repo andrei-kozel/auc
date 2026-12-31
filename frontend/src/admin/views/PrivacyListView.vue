@@ -54,7 +54,7 @@ const tones: Record<string, 'neutral' | 'info' | 'success' | 'danger' | 'warning
 <template>
   <section class="privacy">
     <header class="privacy__head">
-      <h1>Privacy requests</h1>
+      <h1 data-testid="truncation-check">Privacy requests</h1>
       <ASelect v-model="status" label="Status" hide-label :options="options" size="sm" />
     </header>
     <ABanner v-if="error" tone="danger">{{ error }}</ABanner>
@@ -98,6 +98,7 @@ const tones: Record<string, 'neutral' | 'info' | 'success' | 'danger' | 'warning
 }
 .privacy__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
