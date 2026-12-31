@@ -200,3 +200,28 @@ test('the contributors leave room for the name and for the bar of the chance', a
     .evaluate((el) => el.scrollWidth - el.clientWidth)
   expect(cut).toBeLessThanOrEqual(0)
 })
+
+test('the lots to place a bid in stand beside it: the bid and the timer stay', async ({ page }) => {
+  for (const [width, height] of [
+    [1360, 850],
+    [1366, 650],
+    [960, 1000],
+  ] as const) {
+    await open(page, 'streamer', [width, height], {
+      lots: manyLots(20),
+      pending: [bid('q-1', 90, { nickname: 'viewer42', message: 'minecraft pls' })],
+    })
+    for (const name of ['bid-place', 'bid-new-lot']) {
+      await page.locator(byData(name)).first().click()
+      const panel = (await page.locator('.a-popover__panel').boundingBox())!
+      const card = (await page.locator(byData('bid-card')).first().boundingBox())!
+      const time = (await page.locator(byData('timer-minus')).boundingBox())!
+      const size = `${name} at ${width}x${height}`
+      expect.soft(panel.x + panel.width, size).toBeLessThanOrEqual(Math.min(card.x, time.x))
+      expect.soft(panel.x, size).toBeGreaterThanOrEqual(0)
+      expect.soft(panel.y + panel.height, size).toBeLessThanOrEqual(height)
+      await page.keyboard.press('Escape')
+      await expect(page.locator(byData(name)).first()).toBeFocused()
+    }
+  }
+})

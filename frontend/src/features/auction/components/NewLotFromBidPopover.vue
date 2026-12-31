@@ -31,7 +31,7 @@ function submit(close: () => void) {
 </script>
 
 <template>
-  <APopover v-model:open="open" :label="t('queue.newLot')" :width="300">
+  <APopover v-model:open="open" :label="t('queue.newLot')" :width="300" beside=".bid-card">
     <template #trigger="{ toggle, triggerProps }">
       <AButton
         size="sm"

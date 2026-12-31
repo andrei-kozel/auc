@@ -13,6 +13,11 @@ const props = withDefaults(
     /** A list to choose from: with no room on either side it covers the trigger, not scrolls. */
     cover?: boolean
     /**
+     * Selector of an ancestor to stand to the left of, tops level, so that it stays in view (a bid
+     * and the list of lots it goes to). Without room there, `placement` decides.
+     */
+    beside?: string
+    /**
      * Teleport target. The panel floats above the page (never clipped by a scrolling or
      * overflow-hidden ancestor); point it inside a [data-theme] scope to inherit that theme.
      */
@@ -93,6 +98,18 @@ function reposition() {
   const width = Math.min(props.width, vw - 2 * margin)
   // scrollHeight: the natural height even when an earlier placement capped it.
   const height = Math.max(el.offsetHeight, el.scrollHeight)
+  const card = props.beside ? anchor.closest(props.beside)?.getBoundingClientRect() : undefined
+  if (card && card.left - gap - margin >= width) {
+    const most = vh - 2 * margin
+    position.value = {
+      top: Math.max(margin, Math.min(card.top, vh - margin - height)),
+      left: card.left - gap - width,
+      maxHeight: height > most ? most : 0,
+      side: 'bottom',
+    }
+    placed.value = true
+    return
+  }
   const below = vh - rect.bottom - gap - margin
   const above = rect.top - gap - margin
   const preferTop = props.placement.startsWith('top')
