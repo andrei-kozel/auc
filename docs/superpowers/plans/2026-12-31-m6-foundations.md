@@ -69,10 +69,10 @@ func (s *Store) Upsert(ctx context.Context, items []NamedItem) error // NamedIte
 `Lookup` order: a year within 1 of the asked one first, then popularity descending, then id. Tables:
 `catalog_items` (id text PK, kind with CHECK, titles, year int, facts jsonb, ids jsonb, popularity int, source with CHECK `wikidata|steam`, updated_at), `catalog_names` (kind, norm, item_id FK cascade, PK of all three, index on `(norm, kind)`), `catalog_ids` (store, store_id, item_id FK cascade, PK `(store, store_id, item_id)`), `catalog_sync` (source PK, cursor text, started_at, finished_at, items bigint).
 
-- [ ] Write `links_test.go`: ids `{Steam:"1030300", IMDb:"tt1", Kinopoisk:"447301", MAL:"5114"}` give `https://store.steampowered.com/app/1030300`, `https://www.imdb.com/title/tt1/`, `https://www.kinopoisk.ru/film/447301/`, `https://myanimelist.net/anime/5114`; an id with characters outside its pattern gives no link
-- [ ] Write `store_test.go`: `TestLookupFindsRussianAndAlias`, `TestLookupSameNameReturnsBothByPopularity`, `TestLookupYearComesFirst`, `TestLookupKindFilters`, `TestByLinkSteamURL`, `TestUpsertReplacesNames` (a removed alias is no longer found)
-- [ ] Run `go test ./internal/catalog/ ./internal/history/`; expect build failures, then implement until they pass
-- [ ] Run `go test ./internal/migrations/` (up and down); commit "Catalogue: titles, names and links"
+- [x] Write `links_test.go`: ids `{Steam:"1030300", IMDb:"tt1", Kinopoisk:"447301", MAL:"5114"}` give `https://store.steampowered.com/app/1030300`, `https://www.imdb.com/title/tt1/`, `https://www.kinopoisk.ru/film/447301/`, `https://myanimelist.net/anime/5114`; an id with characters outside its pattern gives no link
+- [x] Write `store_test.go`: `TestLookupFindsRussianAndAlias`, `TestLookupSameNameReturnsBothByPopularity`, `TestLookupYearComesFirst`, `TestLookupKindFilters`, `TestByLinkSteamURL`, `TestUpsertReplacesNames` (a removed alias is no longer found)
+- [x] Run `go test ./internal/catalog/ ./internal/history/`; expect build failures, then implement until they pass
+- [x] Run `go test ./internal/migrations/` (up and down); commit "Catalogue: titles, names and links"
 
 ### Task 2: Import from Wikidata and Steam
 
@@ -86,10 +86,20 @@ func (s *Store) Upsert(ctx context.Context, items []NamedItem) error // NamedIte
 Approach: one SPARQL query per id property lists entity ids as CSV (133,000 Steam ids took 1.9 s), then batches of 400 with `VALUES` read labels, aliases (en, ru), original title, ids, class, genres, date, runtime, episodes, seasons, modes and sitelink count (= popularity). Kind: Steam, Epic or GOG id → games; MyAnimeList id → anime; otherwise by class, film → movies, series → series, else skipped. Batches run in id order; `catalog_sync.cursor` holds the last finished id.
 
 - [x] One real batch of 400 with every field: 3.8 s, 94 KB (2026-12-31)
-- [ ] Put a trimmed real answer in `testdata/`
-- [ ] Tests: `TestWikidataMapsGameFilmSeriesAnime`, `TestWikidataSkipsPeople`, `TestImportResumesAfterFailure` (the server fails on batch 2, the second run asks for batch 2 first), `TestImportHonoursRetryAfter`, `TestImportSendsContactUserAgent`, `TestImportNeedsContactURL`, `TestSteamAddsOnlyUnknownApps`, `TestSteamUsesIfModifiedSince`, `TestSteamKeyNeverInErrors`
-- [ ] Implement; run the tests; run the real import into a local database and record count, duration and table size here; repeat the 18-title check from the design
-- [ ] Commit "Catalogue: import from Wikidata and Steam"
+- [x] Put a trimmed real answer in `testdata/`
+- [x] Tests: `TestWikidataMapsGameFilmSeriesAnime`, `TestWikidataSkipsPeople`, `TestImportResumesAfterFailure` (the server fails on batch 2, the second run asks for batch 2 first), `TestImportHonoursRetryAfter`, `TestImportSendsContactUserAgent`, `TestImportNeedsContactURL`, `TestSteamAddsOnlyUnknownApps`, `TestSteamUsesIfModifiedSince`, `TestSteamKeyNeverInErrors`
+- [x] Implement; run the tests
+- [ ] Run the real import into a local database (needs the owner's `CATALOG_CONTACT_URL`); record count, duration and table size here; repeat the 18-title check from the design
+- [ ] Confirm the form of Steam's answer with a real key
+- [x] Commit "Catalogue: import from Wikidata and Steam"
+
+Measured with 17 requests on 2026-12-31, before the real import: 560,622 items listed, IMDb-only
+films and series included (their two list queries took 24 s and 21 s of the 60 s allowed). Batches of
+400 took 1.2, 1.2 and 14.2 s, so 1,402 batches with a pause of 1 s take about 1 to 2.5 hours. Of 1,200
+random items 1,142 were kept; the rest mostly had no English, Russian or original title. One item
+takes about 1.0 KB with indexes: roughly 550 MB. In one week 7,342 of the Steam and 34,776 of the
+Kinopoisk items changed. 35,312 video games with a page on some Wikimedia site have none of the ids we list by
+(mostly console games), so they are not in the catalogue.
 
 ### Task 3: The model interface and both providers
 

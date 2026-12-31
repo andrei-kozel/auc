@@ -22,19 +22,18 @@ const (
 type storeID struct{ store, id string }
 
 // stores lists the stores in the order links are shown. pattern is the whole form of an id;
-// anything else is dropped on import and never becomes a link (A4). \z, because $ would
-// accept a trailing line break.
+// anything else is dropped on import and never becomes a link (A4).
 var stores = []struct {
 	name           string
 	pattern        *regexp.Regexp
 	prefix, suffix string // of the link
 }{
-	{storeSteam, regexp.MustCompile(`^[1-9][0-9]{0,9}\z`), "https://store.steampowered.com/app/", ""},
-	{storeEpic, regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,199}\z`), "https://store.epicgames.com/p/", ""},
-	{storeGOG, regexp.MustCompile(`^(?:game|movie)/[a-z0-9_]{1,200}\z`), "https://www.gog.com/", ""},
-	{storeIMDb, regexp.MustCompile(`^tt[0-9]{1,10}\z`), "https://www.imdb.com/title/", "/"},
-	{storeKinopoisk, regexp.MustCompile(`^[1-9][0-9]{0,9}\z`), "https://www.kinopoisk.ru/film/", "/"},
-	{storeMAL, regexp.MustCompile(`^[1-9][0-9]{0,9}\z`), "https://myanimelist.net/anime/", ""},
+	{storeSteam, regexp.MustCompile(`^[1-9][0-9]{0,9}$`), "https://store.steampowered.com/app/", ""},
+	{storeEpic, regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,199}$`), "https://store.epicgames.com/p/", ""},
+	{storeGOG, regexp.MustCompile(`^(?:game|movie)/[a-z0-9_]{1,200}$`), "https://www.gog.com/", ""},
+	{storeIMDb, regexp.MustCompile(`^tt[0-9]{1,10}$`), "https://www.imdb.com/title/", "/"},
+	{storeKinopoisk, regexp.MustCompile(`^[1-9][0-9]{0,9}$`), "https://www.kinopoisk.ru/film/", "/"},
+	{storeMAL, regexp.MustCompile(`^[1-9][0-9]{0,9}$`), "https://myanimelist.net/anime/", ""},
 }
 
 // field is the id of the named store.

@@ -29,6 +29,10 @@ func TestRunValidatesCommandBeforeConfig(t *testing.T) {
 		{[]string{"serve", "extra"}, "usage: api [serve]"},
 		{[]string{"keygen", "k1", "extra"}, "usage: api keygen"},
 		{[]string{"version", "extra"}, "usage: api version"},
+		{[]string{"catalog"}, "usage: api catalog import [wikidata|steam]"},
+		{[]string{"catalog", "drop"}, "usage: api catalog import"},
+		{[]string{"catalog", "import", "imdb"}, "usage: api catalog import"},
+		{[]string{"catalog", "import", "steam", "extra"}, "usage: api catalog import"},
 	} {
 		var out, errOut bytes.Buffer
 		err := run(tc.args, &out, &errOut)
@@ -68,5 +72,19 @@ func TestAdminGrantAuditIgnoresLogLevel(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), `"msg":"audit: admin role granted"`) || !strings.Contains(errOut.String(), user) {
 		t.Fatalf("no audit record at LOG_LEVEL=error:\n%s", errOut.String())
+	}
+}
+
+// Without its setting a source is refused before any request goes out.
+func TestCatalogImportNeedsSettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", dbtest.NewURL(t))
+	t.Setenv("CATALOG_CONTACT_URL", "")
+	t.Setenv("STEAM_API_KEY", "")
+	for _, tc := range []struct{ source, setting string }{{"wikidata", "CATALOG_CONTACT_URL"}, {"steam", "STEAM_API_KEY"}} {
+		var out, errOut bytes.Buffer
+		err := run([]string{"catalog", "import", tc.source}, &out, &errOut)
+		if err == nil || !strings.Contains(err.Error(), tc.setting) || out.Len() != 0 {
+			t.Errorf("import %s: %v, printed %q, want an error naming %s", tc.source, err, out.String(), tc.setting)
+		}
 	}
 }

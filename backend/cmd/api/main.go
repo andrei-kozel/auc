@@ -5,6 +5,8 @@
 //	api admin grant <id|@handle> give a user the admin role (the only way to make an admin)
 //	api admin revoke <id|@handle> take the admin role away (ends the user's admin sessions)
 //	api privacy replay <path>    replay an external erasure log after a database restore
+//	api catalog import [wikidata|steam]
+//	                             fill or refresh the title catalogue; both sources by default
 //	api keygen [kid]             print a new ENCRYPTION_KEY entry
 //	api version                  print the build version
 package main
@@ -22,6 +24,7 @@ import (
 
 	"auc/backend/internal/app"
 	"auc/backend/internal/auth"
+	"auc/backend/internal/catalog"
 	"auc/backend/internal/config"
 	"auc/backend/internal/migrations"
 	"auc/backend/internal/platform/crypto"
@@ -81,9 +84,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if len(args) != 2 || args[0] != "replay" || args[1] == "" {
 			return errors.New("usage: api privacy replay <erasure-log-path>")
 		}
+	case "catalog":
+		if len(args) < 1 || len(args) > 2 || args[0] != "import" ||
+			(len(args) == 2 && args[1] != catalog.SourceWikidata && args[1] != catalog.SourceSteam) {
+			return errors.New("usage: api catalog import [wikidata|steam]")
+		}
 	default:
 		// Checked before config.Load, so a typo does not print configuration errors.
-		return fmt.Errorf("unknown command %q (want serve, migrate, admin, privacy, keygen, version)", cmd)
+		return fmt.Errorf("unknown command %q (want serve, migrate, admin, privacy, catalog, keygen, version)", cmd)
 	}
 
 	cfg, err := config.Load()
@@ -112,6 +120,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return admin(ctx, cfg, audit, args, stdout)
 	case "privacy":
 		return privacyReplay(ctx, cfg, logger, args[1], stdout)
+	case "catalog":
+		return catalogImport(ctx, cfg, logger, args[1:], stdout)
 	default:
 		return app.Run(ctx, cfg, logger)
 	}
@@ -185,5 +195,35 @@ func privacyReplay(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		return err
 	}
 	fmt.Fprintf(stdout, "replayed erasures: participants=%d renamed=%d messages=%d\n", res.Participants, res.Renamed, res.Messages)
+	return nil
+}
+
+// catalogImport runs `api catalog import [wikidata|steam]` (m6-design §4). Without a source it
+// reads Wikidata, then Steam when a key is set. It can be stopped and run again: it continues.
+func catalogImport(ctx context.Context, cfg config.Config, logger *slog.Logger, sources []string, stdout io.Writer) error {
+	if len(sources) == 0 {
+		sources = []string{catalog.SourceWikidata}
+		if cfg.SteamAPIKey != "" {
+			sources = append(sources, catalog.SourceSteam)
+		}
+	}
+	pool, err := db.Open(ctx, cfg.DatabaseURL, db.Options{MaxConns: 2, ApplicationName: "auc/catalog-import"})
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	im := catalog.NewImporter(catalog.ImporterOptions{Pool: pool, Logger: logger,
+		ContactURL: cfg.CatalogContactURL, SteamKey: cfg.SteamAPIKey})
+	for _, source := range sources {
+		run := im.Wikidata
+		if source == catalog.SourceSteam {
+			run = im.Steam
+		}
+		n, err := run(ctx)
+		if err != nil {
+			return fmt.Errorf("%w (%d titles stored; run the command again to continue)", err, n)
+		}
+		fmt.Fprintf(stdout, "%s: %d titles stored\n", source, n)
+	}
 	return nil
 }

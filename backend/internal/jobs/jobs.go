@@ -82,6 +82,9 @@ const (
 	QueueInbox = "inbox"
 	// QueueTwitch calls the Twitch API (setup, reward sync, redemption updates).
 	QueueTwitch = "twitch"
+	// QueueCatalog fills the title catalogue (docs/architecture/m6-design.md §4), one job at a
+	// time. An import can take hours, so it must not hold a worker of the default queue.
+	QueueCatalog = "catalog"
 )
 
 // Fetch timing (M3 QA: delivery within 2 s, p50 ~100 ms, ~40 % at ~1 s). An inserting
@@ -141,6 +144,7 @@ func NewWorkerClient(d Deps) (*river.Client[pgx.Tx], error) {
 	queues := map[string]river.QueueConfig{
 		river.QueueDefault: {MaxWorkers: maxWorkers(conns)},
 		QueueTwitch:        {MaxWorkers: twitchWorkers(conns)},
+		QueueCatalog:       {MaxWorkers: 1},
 	}
 	if d.Inbox {
 		queues[QueueInbox] = river.QueueConfig{MaxWorkers: inboxWorkers(conns)}

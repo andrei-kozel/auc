@@ -180,7 +180,7 @@ func TestInsertOnlyClientAndRegisteredQueues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, q := range []string{river.QueueDefault, QueueInbox, QueueTwitch} {
+	for i, q := range []string{river.QueueDefault, QueueInbox, QueueTwitch, QueueCatalog} {
 		if _, err := ins.InsertTx(ctx, tx, probeArgs{N: i}, &river.InsertOpts{Queue: q}); err != nil {
 			t.Fatalf("insert into %s: %v", q, err)
 		}
@@ -214,7 +214,7 @@ func TestInsertOnlyClientAndRegisteredQueues(t *testing.T) {
 	}()
 	got := map[int]bool{}
 	timeout := time.After(15 * time.Second)
-	for len(got) < 3 {
+	for len(got) < 4 {
 		select {
 		case n := <-w.done:
 			if n == 99 {
@@ -222,7 +222,7 @@ func TestInsertOnlyClientAndRegisteredQueues(t *testing.T) {
 			}
 			got[n] = true
 		case <-timeout:
-			t.Fatalf("ran %v of 3 jobs", got)
+			t.Fatalf("ran %v of 4 jobs", got)
 		}
 	}
 }
