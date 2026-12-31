@@ -106,7 +106,7 @@ test('a refresh in the middle of a round tells nothing early and goes on', async
 })
 
 test('a second tab follows the same game and may press together', async ({ page, context }) => {
-  const game = server({ format: 'dropoutClassic', autoNext: false }, ['l3', 'l1', 'l4'])
+  const game = server({ format: 'dropoutClassic', autoNext: false }, ['l3', 'l1', 'l4'], 1500)
   await game.attach(page)
   await openWheel(page)
   const second = await context.newPage()
@@ -115,7 +115,11 @@ test('a second tab follows the same game and may press together', async ({ page,
   await page.locator(byData('wheel-spin')).click()
   for (const tab of [page, second]) await expect(out(tab)).toHaveCount(1)
 
-  await Promise.all([page, second].map((tab) => tab.locator(byData('wheel-spin')).click()))
+  // Pressed at once: a click of Playwright's would wait for a button that is gone while the other
+  // tab's round turns, and press it for the round after.
+  for (const tab of [page, second]) await expect(tab.locator(byData('wheel-spin'))).toBeEnabled()
+  const press = (selector: string) => document.querySelector<HTMLElement>(selector)?.click()
+  await Promise.all([page, second].map((tab) => tab.evaluate(press, byData('wheel-spin'))))
   for (const tab of [page, second]) {
     await expect(out(tab)).toHaveCount(2)
     await expect(tab.locator('.a-toast')).toHaveCount(0)
