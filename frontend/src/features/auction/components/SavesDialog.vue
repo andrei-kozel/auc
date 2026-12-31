@@ -27,6 +27,7 @@ import { useFormat } from '@/shared/i18n/format'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
+import { useInlineForms } from '../useBoardLayout'
 import { usePaidRemoval } from '../usePaidRemoval'
 import { saveErrorMessage } from '../commandErrors'
 import { savesApi } from '../saves'
@@ -40,6 +41,8 @@ import { downloadText, lotsFileName, toLotsFile } from '../lotsFile'
 const open = defineModel<boolean>('open', { default: false })
 
 const { t } = useI18n()
+/** With a mouse the first field has the focus; on a phone it would bring up the keyboard. */
+const inlineForms = useInlineForms()
 const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
@@ -270,6 +273,7 @@ async function exportSave(save: SaveSummary) {
     :title="t('saves.title')"
     :description="t('saves.description')"
     :close-label="t('saves.close')"
+    :initial-focus="inlineForms ? `input:enabled` : undefined"
     size="lg"
     icon="book"
     :persistent="busy !== null || load.busy.value"

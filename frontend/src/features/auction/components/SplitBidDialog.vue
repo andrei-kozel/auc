@@ -16,6 +16,7 @@ import { MaxSplitParts, type Bid, type Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { parseAmount } from '@/shared/lib/amount'
 import { useCommand } from '../useCommand'
+import { useInlineForms } from '../useBoardLayout'
 import { useSettingsStore } from '@/features/settings/store'
 import { sourceLabel } from '../sources'
 import {
@@ -43,6 +44,8 @@ const props = defineProps<{ bid: Bid | undefined; lots: Lot[] }>()
 const open = defineModel<boolean>('open', { default: false })
 
 const { t } = useI18n()
+/** With a mouse the first field has the focus; on a phone it would bring up the keyboard. */
+const inlineForms = useInlineForms()
 const fmt = useFormat()
 const { run, busy } = useCommand()
 const toast = useToast()
@@ -256,6 +259,7 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
     v-model:open="open"
     :title="t('split.title')"
     :close-label="t('split.close')"
+    :initial-focus="inlineForms ? `.split__row :is(select, button, input)` : undefined"
     size="md"
     icon="split"
     :persistent="busy"

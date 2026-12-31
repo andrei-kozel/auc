@@ -20,6 +20,7 @@ import { cleanName } from '@/shared/lib/cleanName'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
+import { useInlineForms } from '../useBoardLayout'
 import { usePaidRemoval, type RemovalOutcome } from '../usePaidRemoval'
 import { useCapabilities } from '../useCapabilities'
 import { affectedPaid } from '../paidBids'
@@ -44,6 +45,8 @@ import {
 const open = defineModel<boolean>('open', { default: false })
 
 const { t } = useI18n()
+/** With a mouse the first field has the focus; on a phone it would bring up the keyboard. */
+const inlineForms = useInlineForms()
 const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
@@ -324,6 +327,11 @@ async function runImport() {
     :title="t('importLots.title')"
     :description="t('importLots.description')"
     :close-label="t('importLots.close')"
+    :initial-focus="
+      inlineForms
+        ? `[role='tabpanel']:not([style*='none']) :is(.a-file-picker__button, textarea)`
+        : undefined
+    "
     size="lg"
     icon="plus"
     :persistent="saving || command.busy.value"
