@@ -20,6 +20,8 @@
 #   ENCRYPTION_KEY         generated if missing. Keep it: changing it logs everyone out and makes
 #                          stored Twitch tokens unreadable.
 #   TWITCH_EVENTSUB_SECRET generated if missing
+#   CATALOG_CONTACT_URL    optional: where Wikimedia can reach you (http(s) or mailto: URL). With it the
+#                          title catalogue fills itself from Wikidata (M6).
 #   LOCATION (germanywestcentral), PG_LOCATION (switzerlandnorth), RG (auc-staging),
 #   APP (auc-staging), IMAGE_TAG (main)
 #   ASSUME_YES=1           skip the confirmation prompt
@@ -192,6 +194,8 @@ properties:
           - { name: TWITCH_EVENTSUB_SECRET, secretRef: twitch-eventsub-secret }
           # Every user is Pro until billing (M9, m5-design PD5-5); prod refuses to start without it.
           - { name: PLAN_DEFAULT, value: pro }
+          # Empty = the title catalogue is not filled (M6).
+          - { name: CATALOG_CONTACT_URL, value: $(sq "${CATALOG_CONTACT_URL:-}") }
         probes:
           - type: Startup
             httpGet: { path: /healthz, port: 8080 }
