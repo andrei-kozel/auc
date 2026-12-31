@@ -37,7 +37,7 @@ type PublicWinner struct {
 	LotNumber  int    `json:"lotNumber"`
 	Name       string `json:"name"` // profanity-filtered; "" when NameHidden
 	NameHidden bool   `json:"nameHidden,omitempty"`
-	Method     string `json:"method"` // topBid | wheel
+	Method     string `json:"method"` // topBid | wheel | dropout | battle
 	// ChanceBp is Winner.Effective / Winner.PoolTotal in basis points, rounded half up; only
 	// with history totals and a known pool.
 	ChanceBp *int `json:"chanceBp,omitempty"`

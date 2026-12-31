@@ -34,6 +34,10 @@ const (
 	CmdUndo           = "undo"
 	CmdWheelSpin      = "wheel.spin"
 	CmdWheelConfirm   = "wheel.confirm"
+	CmdWheelStart     = "wheel.start"
+	CmdWheelCancel    = "wheel.cancel"
+	CmdWheelExclude   = "wheel.exclude"
+	CmdWheelSeal      = "wheel.seal"
 	CmdRollback       = "rollback"
 	CmdAIChoose       = "ai.choose"
 	CmdAIOverride     = "ai.override"
@@ -289,7 +293,29 @@ type EndAuction struct {
 
 // WheelSpin spins the auction wheel: the server draws the ticket and the duration and records
 // them in WheelSpun (m2-design §2.2). Refused while the timer runs or bids wait in the queue.
+// While a game is not over it plays the next round, with bids in the queue too.
 type WheelSpin struct{}
+
+// WheelStart starts a wheel game (m7-wheels-design §3) and plays its opening; wheel.spin then
+// plays its rounds. Refused like wheel.spin, and while another game is not over (game_running).
+type WheelStart struct {
+	Format string `json:"format" tstype:"'dropout' | 'dropoutClassic' | 'battle'"`
+	Group  int    `json:"group"` // battle: lots per duel, 2..4; 0 = 2
+	Show   int    `json:"show"`  // lots left when the spins begin, 2..50; 0 = 10
+}
+
+// WheelCancel gives up the wheel game.
+type WheelCancel struct{}
+
+// WheelExclude takes a lot off the wheel (out) or puts it back. The lot keeps its points.
+type WheelExclude struct {
+	LotID string `json:"lotId"`
+	Out   bool   `json:"out"`
+}
+
+// WheelSeal prepares verifiable random: the fingerprint of the next spin is shown from then
+// on. Nothing happens when there is one already.
+type WheelSeal struct{}
 
 // WheelConfirm ends the auction with the winner of the latest spin, named by the seq of its
 // WheelSpun. Refused when that spin is not the latest or the lots changed since

@@ -54,6 +54,10 @@ func (SetAuctionType) permission() Permission   { return PermEditSettings }
 func (EndAuction) permission() Permission       { return PermPickWinner }
 func (WheelSpin) permission() Permission        { return PermPickWinner }
 func (WheelConfirm) permission() Permission     { return PermPickWinner }
+func (WheelStart) permission() Permission       { return PermPickWinner }
+func (WheelCancel) permission() Permission      { return PermPickWinner }
+func (WheelExclude) permission() Permission     { return PermPickWinner }
+func (WheelSeal) permission() Permission        { return PermPickWinner }
 func (Undo) permission() Permission             { return 0 } // checked per target by DecideUndo
 
 // Rollback needs its own permission and Undo others: it reverts everyone's actions after
@@ -254,6 +258,10 @@ var decoders = map[string]wireCommand{
 	CmdUndo:           wireOf[Undo](),
 	CmdWheelSpin:      wireOf[WheelSpin](),
 	CmdWheelConfirm:   wireOf[WheelConfirm](),
+	CmdWheelStart:     wireOf[WheelStart](),
+	CmdWheelCancel:    wireOf[WheelCancel](),
+	CmdWheelExclude:   wireOf[WheelExclude](),
+	CmdWheelSeal:      wireOf[WheelSeal](),
 	CmdRollback:       wireOf[Rollback](),
 	CmdAIChoose:       wireOf[ChooseCheckItem](),
 	CmdAIOverride:     wireOf[OverrideCheck](),
@@ -325,6 +333,7 @@ func (LockLot) requiredKeys() []string      { return []string{"lockedBp"} }
 func (SetLotAmount) requiredKeys() []string { return []string{"amount"} }
 func (SetTime) requiredKeys() []string      { return []string{"remainingMs"} }
 func (PinLot) requiredKeys() []string       { return []string{"pinned"} }
+func (WheelExclude) requiredKeys() []string { return []string{"out"} }
 
 // rollback names both seqs: a missing toSeq must not mean "before everything", and seenSeq is
 // what makes a stale preview detectable (m4-design §4.5).

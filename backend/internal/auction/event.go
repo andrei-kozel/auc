@@ -34,6 +34,10 @@ const (
 	EventAuctionEnded       EventType = "AuctionEnded"
 	EventUndoApplied        EventType = "UndoApplied"
 	EventWheelSpun          EventType = "WheelSpun"
+	EventWheelGameStarted   EventType = "WheelGameStarted"
+	EventWheelGameCancelled EventType = "WheelGameCancelled"
+	EventWheelLotExcluded   EventType = "WheelLotExcluded"
+	EventWheelSealed        EventType = "WheelSealed"
 	EventPaidBidsRemoved    EventType = "PaidBidsRemoved"
 	EventRolledBack         EventType = "RolledBack"       // M4 (m4-design §4.5)
 	EventRollbackReverted   EventType = "RollbackReverted" // undo of a RolledBack (m4-design §4.4)
@@ -317,8 +321,38 @@ type UndoApplied struct {
 // duration and where it stops (m2-design §2.2). Spin.Seq is 0 in the payload; Apply sets it
 // to the event's seq. Not undoable, not final: it touches only the wheel, so it never blocks
 // undo of lot changes, and a re-spin replaces it (ADR-0004, revised for M2).
+//
+// With Spin.Game set it is a round of the running game, else it ends a finished one. Next is
+// the seal of the spin after a verifiable one.
 type WheelSpun struct {
-	Spin Spin `json:"spin"`
+	Spin   Spin  `json:"spin"`
+	Battle bool  `json:"battle,omitempty"` // a round of a battle: the slot hit stays in (for the log)
+	Next   *Seal `json:"next,omitempty"`
+}
+
+// WheelGameStarted starts a wheel game (m7-wheels-design §3); like every wheel event it
+// touches only the wheel and cannot be undone. Next is the seal after the one the game uses.
+type WheelGameStarted struct {
+	Game Game  `json:"game"`
+	Next *Seal `json:"next,omitempty"`
+}
+
+// WheelGameCancelled gives up the wheel game. Seal is what a verifiable game drew from.
+type WheelGameCancelled struct {
+	GameID string `json:"gameId"`
+	Format Format `json:"format"`
+	Seal   *Seal  `json:"seal,omitempty"`
+}
+
+// WheelLotExcluded takes a lot off the wheel or puts it back.
+type WheelLotExcluded struct {
+	LotID string `json:"lotId"`
+	Out   bool   `json:"out"`
+}
+
+// WheelSealed holds the seal of the next verifiable spin.
+type WheelSealed struct {
+	Seal Seal `json:"seal"`
 }
 
 // PaidOutcome says why paid bids left the auction.
@@ -374,6 +408,10 @@ func (TimerEnded) EventType() EventType         { return EventTimerEnded }
 func (AuctionEnded) EventType() EventType       { return EventAuctionEnded }
 func (UndoApplied) EventType() EventType        { return EventUndoApplied }
 func (WheelSpun) EventType() EventType          { return EventWheelSpun }
+func (WheelGameStarted) EventType() EventType   { return EventWheelGameStarted }
+func (WheelGameCancelled) EventType() EventType { return EventWheelGameCancelled }
+func (WheelLotExcluded) EventType() EventType   { return EventWheelLotExcluded }
+func (WheelSealed) EventType() EventType        { return EventWheelSealed }
 func (PaidBidsRemoved) EventType() EventType    { return EventPaidBidsRemoved }
 
 func (AuctionCreated) Touches() []EntityRef     { return []EntityRef{auctionRef, timerRef} }
@@ -424,11 +462,15 @@ func (p LotsReplaced) Touches() []EntityRef {
 	}
 	return refs
 }
-func (TimerChanged) Touches() []EntityRef { return []EntityRef{timerRef} }
-func (TimerEnded) Touches() []EntityRef   { return []EntityRef{timerRef} }
-func (AuctionEnded) Touches() []EntityRef { return []EntityRef{auctionRef, timerRef} }
-func (UndoApplied) Touches() []EntityRef  { return nil }
-func (WheelSpun) Touches() []EntityRef    { return []EntityRef{wheelRef} }
+func (TimerChanged) Touches() []EntityRef       { return []EntityRef{timerRef} }
+func (TimerEnded) Touches() []EntityRef         { return []EntityRef{timerRef} }
+func (AuctionEnded) Touches() []EntityRef       { return []EntityRef{auctionRef, timerRef} }
+func (UndoApplied) Touches() []EntityRef        { return nil }
+func (WheelSpun) Touches() []EntityRef          { return []EntityRef{wheelRef} }
+func (WheelGameStarted) Touches() []EntityRef   { return []EntityRef{wheelRef} }
+func (WheelGameCancelled) Touches() []EntityRef { return []EntityRef{wheelRef} }
+func (WheelLotExcluded) Touches() []EntityRef   { return []EntityRef{wheelRef} }
+func (WheelSealed) Touches() []EntityRef        { return []EntityRef{wheelRef} }
 func (p PaidBidsRemoved) Touches() []EntityRef {
 	var refs []EntityRef
 	lots := map[string]bool{}
@@ -516,6 +558,10 @@ var payloadCodecs = map[EventType]payloadCodec{
 	EventAuctionEnded:       codec[AuctionEnded](1),
 	EventUndoApplied:        codec[UndoApplied](1),
 	EventWheelSpun:          codec[WheelSpun](1),
+	EventWheelGameStarted:   codec[WheelGameStarted](1),
+	EventWheelGameCancelled: codec[WheelGameCancelled](1),
+	EventWheelLotExcluded:   codec[WheelLotExcluded](1),
+	EventWheelSealed:        codec[WheelSealed](1),
 	EventPaidBidsRemoved:    codec[PaidBidsRemoved](1),
 	EventRolledBack:         codec[RolledBack](1),
 	EventRollbackReverted:   codec[RollbackReverted](1),

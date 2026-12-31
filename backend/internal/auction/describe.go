@@ -49,6 +49,11 @@ const (
 	ChangeFieldReason      = "reason"      // timer: to the TimerReason
 	ChangeFieldType        = "type"        // auction: AuctionType → AuctionType
 	ChangeFieldWinner      = "winner"      // auction: to ChangeWinner
+	ChangeFieldKnockedOut  = "knockedOut"  // wheel: to the lot id a dropout round took out
+	ChangeFieldDuel        = "duel"        // wheel: to the lot id that won a battle round
+	ChangeFieldGame        = "game"        // wheel: to the format of a started game, from it when given up
+	ChangeFieldOnWheel     = "onWheel"     // wheel, id = the lot: taken off (to false) or put back
+	ChangeFieldSeal        = "seal"        // wheel: to the ticket id of the next verifiable spin
 	ChangeFieldOutcome     = "outcome"     // wheel: to the winning lot id; bid (no id): to the PaidOutcome
 	ChangeFieldUndone      = "undone"      // event: to the seqs undone
 	ChangeFieldRolledBack  = "rolledBack"  // event: to the seq rolled back to; from it when that rollback is undone
@@ -95,7 +100,7 @@ type ChangeTimer struct {
 // ChangeWinner is the value of an ended auction's winner change; Lot is empty for none.
 type ChangeWinner struct {
 	Lot    string    `json:"lot,omitempty"`
-	Method EndMethod `json:"method" tstype:"'topBid' | 'wheel' | 'none'"`
+	Method EndMethod `json:"method" tstype:"'topBid' | 'wheel' | 'dropout' | 'battle' | 'none'"`
 	Total  int64     `json:"total"`
 }
 
@@ -141,6 +146,10 @@ var categories = map[EventType]Category{
 	EventTimerChanged:       CategoryTimer,
 	EventTimerEnded:         CategoryTimer,
 	EventWheelSpun:          CategoryWheel,
+	EventWheelGameStarted:   CategoryWheel,
+	EventWheelGameCancelled: CategoryWheel,
+	EventWheelLotExcluded:   CategoryWheel,
+	EventWheelSealed:        CategoryWheel,
 	EventAuctionEnded:       CategorySystem,
 	EventPaidBidsRemoved:    CategoryPaid,
 	EventUndoApplied:        CategoryUndo,
@@ -227,6 +236,8 @@ func LotIDsIn(e Event) []string {
 		}
 	}
 	switch p := e.Payload.(type) {
+	case WheelLotExcluded:
+		out = append(out, p.LotID)
 	case WheelSpun:
 		if i := p.Spin.WinnerIndex; i >= 0 && i < len(p.Spin.Slots) && p.Spin.Slots[i].Key != "" {
 			out = append(out, p.Spin.Slots[i].Key)
@@ -352,7 +363,23 @@ func Describe(e Event) []Change {
 		if i := p.Spin.WinnerIndex; i >= 0 && i < len(p.Spin.Slots) {
 			winner = p.Spin.Slots[i].Key
 		}
-		d.add(ChangeEntityWheel, "", ChangeFieldOutcome, nil, winner)
+		field := ChangeFieldOutcome
+		switch {
+		case p.Spin.Game == "":
+		case p.Battle:
+			field = ChangeFieldDuel
+		default:
+			field = ChangeFieldKnockedOut
+		}
+		d.add(ChangeEntityWheel, "", field, nil, winner)
+	case WheelGameStarted:
+		d.add(ChangeEntityWheel, "", ChangeFieldGame, nil, p.Game.Format)
+	case WheelGameCancelled:
+		d.add(ChangeEntityWheel, "", ChangeFieldGame, p.Format, nil)
+	case WheelLotExcluded:
+		d.add(ChangeEntityWheel, p.LotID, ChangeFieldOnWheel, p.Out, !p.Out)
+	case WheelSealed:
+		d.add(ChangeEntityWheel, "", ChangeFieldSeal, nil, p.Seal.ID)
 	case PaidBidsRemoved:
 		d.add(ChangeEntityBid, "", ChangeFieldOutcome, nil, p.Outcome)
 		for _, r := range p.Redemptions {

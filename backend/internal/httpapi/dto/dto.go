@@ -69,6 +69,8 @@ const (
 	// Wheel (docs/architecture/m2-design.md §2.1, §11).
 	CodeWheelEmpty     = "wheel_empty"      // 409: no slot with weight > 0
 	CodeSpinInProgress = "spin_in_progress" // 409: the previous spin has not stopped yet
+	CodeGameRunning    = "game_running"     // 409: wheel.start, wheel.confirm or wheel.exclude while a wheel game is not over
+	CodeSealRequired   = "seal_required"    // 409: a verifiable spin before wheel.seal; send it and try again
 	CodeSpinStale      = "spin_stale"       // 409: wheel.confirm of a spin that is not the latest, or the lots changed since
 	CodeTimerRunning   = "timer_running"    // 409: wheel.spin while the auction timer runs
 

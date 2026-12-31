@@ -69,6 +69,10 @@ func ErrorCode(err error) string {
 		return dto.CodeWheelEmpty
 	case auction.CodeSpinInProgress:
 		return dto.CodeSpinInProgress
+	case auction.CodeGameRunning:
+		return dto.CodeGameRunning
+	case auction.CodeSealRequired:
+		return dto.CodeSealRequired
 	case auction.CodeSpinStale:
 		return dto.CodeSpinStale
 	case auction.CodeTimerRunning:
@@ -124,7 +128,7 @@ func ErrorResponse(err error) (int, dto.ErrorBody) {
 	case dto.CodeForbidden, dto.CodeHandleRequired, dto.CodeBlocked:
 		status = http.StatusForbidden
 	case dto.CodeNotFound, dto.CodeLimit, dto.CodeEnded, dto.CodeNotInvertible, dto.CodeLiveAuctionExists, dto.CodeQueueNotEmpty,
-		dto.CodeWheelEmpty, dto.CodeSpinInProgress, dto.CodeSpinStale, dto.CodeTimerRunning, dto.CodePaidChoiceRequired,
+		dto.CodeWheelEmpty, dto.CodeSpinInProgress, dto.CodeSpinStale, dto.CodeGameRunning, dto.CodeSealRequired, dto.CodeTimerRunning, dto.CodePaidChoiceRequired,
 		dto.CodeRolledBack, dto.CodeTooManyDependents:
 		status = http.StatusConflict
 	case dto.CodeConflict:

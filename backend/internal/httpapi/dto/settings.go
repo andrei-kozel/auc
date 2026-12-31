@@ -53,7 +53,22 @@ type WheelSettings struct {
 	Duration    WheelDuration `json:"duration"`
 	Dividing    int           `json:"dividing"` // 1..8, default 1 (off)
 	CenterImage CenterImage   `json:"centerImage"`
+	// Wheel games (docs/architecture/m7-wheels-design.md §6). An empty or zero value is the
+	// default.
+	Format   string `json:"format" tstype:"'normal' | 'dropout' | 'dropoutClassic' | 'battle'"` // default normal; preselected on the wheel page
+	Group    int    `json:"group"`                                                              // battle: lots per duel, 2..4, default 2
+	Show     int    `json:"show"`                                                               // lots left when the spins begin, 2..50, default 10
+	RoundMs  int64  `json:"roundMs"`                                                            // a round of a game, 2000..60000, default 5000
+	AutoNext bool   `json:"autoNext"`                                                           // the tab that started a game spins its next rounds by itself, default true
+	HideOut  bool   `json:"hideOut"`                                                            // lots that dropped out leave the list, default false
+	// Verifiable: draws come from a sealed seed anyone can check afterwards (§4), default false.
+	// Lot totals are public on the ticket page.
+	Verifiable bool `json:"verifiable"`
 }
+
+// WheelFormatNormal is the wheel that picks the winner in one spin; the other values of
+// WheelSettings.Format are the games of auction.Format.
+const WheelFormatNormal = "normal"
 
 // Wheel duration modes.
 const (

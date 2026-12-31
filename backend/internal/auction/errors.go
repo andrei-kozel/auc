@@ -24,6 +24,8 @@ const (
 
 	CodeWheelEmpty     Code = "wheel_empty"      // no slot with weight > 0
 	CodeSpinInProgress Code = "spin_in_progress" // the previous spin on this wheel has not reached EndsAt
+	CodeGameRunning    Code = "game_running"     // wheel.start or wheel.confirm while a game is not over
+	CodeSealRequired   Code = "seal_required"    // a verifiable spin without wheel.seal before it
 	CodeSpinStale      Code = "spin_stale"       // wheel.confirm names a spin that is not the latest, or the lots changed since
 	CodeTimerRunning   Code = "timer_running"    // wheel.spin while the auction timer runs (m2-design §11)
 

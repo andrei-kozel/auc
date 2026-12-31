@@ -24,6 +24,7 @@ packages:
       dto.AuctionState: "dto.AuctionState"
       dto.LiveEvent: "dto.LiveEvent"
       dto.Spin: "dto.Spin"
+      dto.WheelGame: "dto.WheelGame"
       dto.TeamMember: "dto.TeamMember"
   - path: "auc/backend/internal/auction"
     output_path: "../frontend/src/shared/api/generated/commands.ts"

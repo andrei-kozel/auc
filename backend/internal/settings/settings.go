@@ -5,6 +5,7 @@
 package settings
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,6 +85,8 @@ func Defaults() dto.Settings {
 			Duration:    dto.WheelDuration{Mode: dto.WheelDurationFixed, FixedMs: 12_000, MinMs: 8_000, MaxMs: 16_000},
 			Dividing:    1,
 			CenterImage: dto.CenterImage{Kind: dto.CenterImageBuiltin, Builtin: "logo"},
+			Format:      dto.WheelFormatNormal, Group: auction.DefaultGameGroup, Show: auction.DefaultGameShow,
+			RoundMs: auction.DefaultRoundMs, AutoNext: true,
 		},
 		// "When matches" by default (m3-design §11, decision 2).
 		Bids: dto.BidsSettings{AutoAdd: dto.AutoAddWhenMatches, NameFrom: dto.NameFromMessage},
@@ -188,6 +191,19 @@ func validateWheel(w *dto.WheelSettings) []string {
 	rng("wheel.duration.minMs", d.MinMs, minSpinMs, maxSpinMs)
 	rng("wheel.duration.maxMs", d.MaxMs, max(minSpinMs, d.MinMs), maxSpinMs)
 	rng("wheel.dividing", int64(w.Dividing), 1, maxDividing)
+	// A tab from before the games sends none of these.
+	w.Format = cmp.Or(w.Format, dto.WheelFormatNormal)
+	w.Group = cmp.Or(w.Group, auction.DefaultGameGroup)
+	w.Show = cmp.Or(w.Show, auction.DefaultGameShow)
+	w.RoundMs = cmp.Or(w.RoundMs, auction.DefaultRoundMs)
+	switch w.Format {
+	case dto.WheelFormatNormal, string(auction.FormatDropout), string(auction.FormatDropoutClassic), string(auction.FormatBattle):
+	default:
+		p = append(p, "wheel.format must be normal, dropout, dropoutClassic or battle")
+	}
+	rng("wheel.group", int64(w.Group), auction.MinGameGroup, auction.MaxGameGroup)
+	rng("wheel.show", int64(w.Show), auction.MinGameShow, auction.MaxGameShow)
+	rng("wheel.roundMs", w.RoundMs, auction.MinRoundMs, auction.MaxRoundMs)
 	ci := &w.CenterImage
 	switch ci.Kind {
 	case dto.CenterImageNone, dto.CenterImageBuiltin, dto.CenterImageURL:
@@ -263,7 +279,8 @@ func TimerRules(s dto.Settings) auction.TimerRules {
 // MinMs == MaxMs.
 func WheelRules(s dto.Settings) auction.WheelRules {
 	d := s.Wheel.Duration
-	r := auction.WheelRules{MinMs: d.FixedMs, MaxMs: d.FixedMs, Dividing: s.Wheel.Dividing}
+	r := auction.WheelRules{MinMs: d.FixedMs, MaxMs: d.FixedMs, Dividing: s.Wheel.Dividing,
+		RoundMs: s.Wheel.RoundMs, Verifiable: s.Wheel.Verifiable}
 	if d.Mode == dto.WheelDurationRandom {
 		r.MinMs, r.MaxMs = d.MinMs, d.MaxMs
 	}

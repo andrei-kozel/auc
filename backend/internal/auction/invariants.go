@@ -121,8 +121,13 @@ func Check(s Auction) error {
 			return fmt.Errorf("spin seq %d is not an earlier event (state seq %d)", s.Spin.Seq, s.Seq)
 		}
 	}
+	if s.Game != nil {
+		if err := checkGame(*s.Game, s.Spin); err != nil {
+			return err
+		}
+	}
 	if s.Winner != nil {
-		return checkWinner(*s.Winner, s.Spin)
+		return checkWinner(*s.Winner, s.Spin, s.Game)
 	}
 	return nil
 }
@@ -130,12 +135,12 @@ func Check(s Auction) error {
 // checkWinner: chances are consistent (Effective ≤ AtOrBelow ≤ PoolTotal, or both zero for
 // auctions ended before M2 and ends without a winner), and a wheel winner is the winner of
 // the latest spin, which nothing can replace after the end.
-func checkWinner(w Winner, sp *Spin) error {
+func checkWinner(w Winner, sp *Spin, g *Game) error {
 	if w.PoolTotal < 0 || w.AtOrBelow < 0 || (w.PoolTotal == 0 && w.AtOrBelow != 0) ||
 		(w.PoolTotal > 0 && (w.Effective > w.AtOrBelow || w.AtOrBelow > w.PoolTotal)) {
 		return fmt.Errorf("winner chances are inconsistent: effective %d, at or below %d, pool %d", w.Effective, w.AtOrBelow, w.PoolTotal)
 	}
-	if w.Method != EndWheel {
+	if w.Method != EndWheel && w.Method != EndDropout && w.Method != EndBattle {
 		if w.SpinSeq != 0 {
 			return fmt.Errorf("%s winner names spin %d", w.Method, w.SpinSeq)
 		}
@@ -143,6 +148,18 @@ func checkWinner(w Winner, sp *Spin) error {
 	}
 	if sp == nil || sp.Seq != w.SpinSeq {
 		return fmt.Errorf("wheel winner names spin %d, the latest spin is %+v", w.SpinSeq, sp)
+	}
+	if (w.Method == EndWheel) != (sp.Game == "") {
+		return fmt.Errorf("%s winner names spin %d of game %q", w.Method, sp.Seq, sp.Game)
+	}
+	if sp.Game != "" {
+		if g == nil || g.ID != sp.Game || !g.Over() {
+			return fmt.Errorf("%s winner without a finished game", w.Method)
+		}
+		if key, weight, below := g.result(); w.LotID != key || w.Effective != weight || w.PoolTotal != g.Total || w.AtOrBelow != below {
+			return fmt.Errorf("%s winner %+v does not match game %s", w.Method, w, g.ID)
+		}
+		return nil
 	}
 	slot := sp.Slots[sp.WinnerIndex]
 	if w.LotID != slot.Key || w.Effective != slot.Weight || w.PoolTotal != sp.Total || w.AtOrBelow != sp.AtOrBelow {

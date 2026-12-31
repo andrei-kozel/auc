@@ -58,7 +58,7 @@ func (d *differ) resetTo(s *auction.Auction) {
 	d.timer = timerDTO(s.Timer)
 	d.hasSpin = s.Spin != nil
 	if d.hasSpin {
-		d.spinID, d.spinSeq, d.spinCurrent = s.Spin.ID, s.Spin.Seq, spinCurrent(s, eff)
+		d.spinID, d.spinSeq, d.spinCurrent = s.Spin.ID, s.Spin.Seq, auction.SpinCurrentIn(s, eff)
 	}
 }
 
@@ -294,7 +294,7 @@ func (d *differ) ops(s *auction.Auction, touches []auction.EntityRef, before, af
 		ops = append(ops, dto.Op{Op: dto.OpSpin, Spin: sp})
 		d.hasSpin, d.spinID, d.spinSeq, d.spinCurrent = true, sp.ID, sp.Seq, sp.Current
 	default:
-		if cur := spinCurrent(s, eff); cur != d.spinCurrent {
+		if cur := auction.SpinCurrentIn(s, eff); cur != d.spinCurrent {
 			ops = append(ops, dto.Op{Op: dto.OpSpinCurrent, Current: &cur})
 			d.spinCurrent = cur
 		}
@@ -321,7 +321,7 @@ func (d *differ) ops(s *auction.Auction, touches []auction.EntityRef, before, af
 // headerMatches reports whether h still describes l without building a new header.
 func headerMatches(h dto.LotHeader, l auction.Lot, effective int64) bool {
 	if h.ID != l.ID || h.Number != l.Number || h.Name != l.Name || h.Type != l.Type ||
-		h.Pinned != l.Pinned || h.Total != l.Total || h.Effective != effective {
+		h.Exclusive != l.Exclusive || h.Pinned != l.Pinned || h.Total != l.Total || h.Effective != effective {
 		return false
 	}
 	if (h.LockedBP == nil) != (l.LockedBP == nil) || (h.LockedBP != nil && *h.LockedBP != *l.LockedBP) {

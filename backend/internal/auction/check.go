@@ -382,7 +382,7 @@ func decideApplyCheck(s *Auction, c applyCheck, ctx DecideContext) ([]Payload, e
 	// Only the first check acts, and only on the whole payment waiting in the queue: a person
 	// who placed, split or removed it has decided already.
 	j := s.PendingIndex(c.InboxID)
-	if res.Recheck || j < 0 || res.State != CheckDone || !ctx.Intake.AI.On {
+	if res.Recheck || j < 0 || res.State != CheckDone || !ctx.Intake.AI.On || gameOn(s) {
 		return []Payload{checked}, nil
 	}
 	bid := s.Pending[j]

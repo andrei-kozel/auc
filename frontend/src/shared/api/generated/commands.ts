@@ -107,6 +107,26 @@ export const ChangeFieldWinner = "winner"; // auction: to ChangeWinner
 /**
  * Change.Field values. The value shapes are listed per field.
  */
+export const ChangeFieldKnockedOut = "knockedOut"; // wheel: to the lot id a dropout round took out
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldDuel = "duel"; // wheel: to the lot id that won a battle round
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldGame = "game"; // wheel: to the format of a started game, from it when given up
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldOnWheel = "onWheel"; // wheel, id = the lot: taken off (to false) or put back
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldSeal = "seal"; // wheel: to the ticket id of the next verifiable spin
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
 export const ChangeFieldOutcome = "outcome"; // wheel: to the winning lot id; bid (no id): to the PaidOutcome
 /**
  * Change.Field values. The value shapes are listed per field.
@@ -178,7 +198,7 @@ export interface ChangeTimer {
  */
 export interface ChangeWinner {
   lot?: string;
-  method: 'topBid' | 'wheel' | 'none';
+  method: 'topBid' | 'wheel' | 'dropout' | 'battle' | 'none';
   total: number /* int64 */;
 }
 /**
@@ -231,6 +251,10 @@ export const CmdAuctionEnd = "auction.end";
 export const CmdUndo = "undo";
 export const CmdWheelSpin = "wheel.spin";
 export const CmdWheelConfirm = "wheel.confirm";
+export const CmdWheelStart = "wheel.start";
+export const CmdWheelCancel = "wheel.cancel";
+export const CmdWheelExclude = "wheel.exclude";
+export const CmdWheelSeal = "wheel.seal";
 export const CmdRollback = "rollback";
 export const CmdAIChoose = "ai.choose";
 export const CmdAIOverride = "ai.override";
@@ -507,8 +531,36 @@ export interface EndAuction {
 /**
  * WheelSpin spins the auction wheel: the server draws the ticket and the duration and records
  * them in WheelSpun (m2-design §2.2). Refused while the timer runs or bids wait in the queue.
+ * While a game is not over it plays the next round, with bids in the queue too.
  */
 export interface WheelSpin {
+}
+/**
+ * WheelStart starts a wheel game (m7-wheels-design §3) and plays its opening; wheel.spin then
+ * plays its rounds. Refused like wheel.spin, and while another game is not over (game_running).
+ */
+export interface WheelStart {
+  format: 'dropout' | 'dropoutClassic' | 'battle';
+  group: number /* int */; // battle: lots per duel, 2..4; 0 = 2
+  show: number /* int */; // lots left when the spins begin, 2..50; 0 = 10
+}
+/**
+ * WheelCancel gives up the wheel game.
+ */
+export interface WheelCancel {
+}
+/**
+ * WheelExclude takes a lot off the wheel (out) or puts it back. The lot keeps its points.
+ */
+export interface WheelExclude {
+  lotId: string;
+  out: boolean;
+}
+/**
+ * WheelSeal prepares verifiable random: the fingerprint of the next spin is shown from then
+ * on. Nothing happens when there is one already.
+ */
+export interface WheelSeal {
 }
 /**
  * WheelConfirm ends the auction with the winner of the latest spin, named by the seq of its

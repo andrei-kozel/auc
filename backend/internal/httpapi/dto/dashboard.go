@@ -139,7 +139,7 @@ type WinnerRow struct {
 	Type        string    `json:"type"`
 	TypeLabel   string    `json:"typeLabel,omitempty"` // display name of a custom type, absent for built-ins
 	LotName     string    `json:"lotName"`
-	Method      string    `json:"method"`             // topBid | wheel
+	Method      string    `json:"method"`             // topBid | wheel | dropout | battle
 	ChanceBp    *int      `json:"chanceBp,omitempty"` // absent when the pool is unknown or 0
 	Total       int64     `json:"total"`
 	EndedAt     time.Time `json:"endedAt"`

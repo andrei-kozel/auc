@@ -19,6 +19,12 @@ type AuctionState struct {
 	// subscribes mid-spin plays it from the current progress. The `spin` op replaces it only
 	// when a new spin is drawn; `spin.current` flips its current flag.
 	Spin *Spin `json:"spin" tstype:"Spin | null,required"`
+	// Game is the wheel game, until it is given up or a normal spin follows it, or null. Seal is
+	// the seal of the next verifiable spin or game, or null. WheelOut are the lots taken off
+	// the wheel.
+	Game     *WheelGame `json:"game" tstype:"WheelGame | null,required"`
+	Seal     *Seal      `json:"seal" tstype:"Seal | null,required"`
+	WheelOut []string   `json:"wheelOut"`
 	// Viewer is what the receiving user may do; Team is the streamer and the active
 	// moderators (docs/architecture/m4-design.md §7.2). Snapshots and GET state carry both; the
 	// `reset` op, shared by every subscriber, carries neither: the client keeps the ones it has.
@@ -52,10 +58,10 @@ type Winner struct {
 	LotName   string `json:"lotName,omitempty"`
 	Total     int64  `json:"total"`
 	Effective int64  `json:"effective"`
-	Method    string `json:"method"`              // topBid | wheel | none
+	Method    string `json:"method"`              // topBid | wheel | dropout | battle | none
 	PoolTotal int64  `json:"poolTotal,omitempty"` // Σ effective of the lots that could win
 	AtOrBelow int64  `json:"atOrBelow,omitempty"` // Σ effective of the lots with effective ≤ the winner's
-	SpinSeq   int64  `json:"spinSeq,omitempty"`   // method wheel: seq of the confirmed spin
+	SpinSeq   int64  `json:"spinSeq,omitempty"`   // wheel, dropout, battle: seq of the confirmed spin
 }
 
 // Timer is a deadline, never a ticking counter. Running: remaining = endsAtMs − server now.
@@ -199,6 +205,11 @@ const (
 	OpNames       = "names"        // names: set nickname of every bid whose participantId is a key
 	OpSpin        = "spin"         // spin: replace spin (a new spin; spin absent = null)
 	OpSpinCurrent = "spin.current" // current: set spin.current (lot weights changed or were restored)
+	OpGame        = "game"         // game: replace game (a new one; absent = null)
+	OpGameRound   = "game.round"   // round: move the game on; the op spin of the round follows
+	OpGameCurrent = "game.current" // current: set game.current
+	OpSeal        = "seal"         // seal: replace seal
+	OpWheelOut    = "wheel.out"    // lotIds: replace wheelOut
 	OpReset       = "reset"        // state: replace the whole state
 )
 
@@ -213,7 +224,7 @@ type Op struct {
 	Lot     *Lot              `json:"lot,omitempty"`     // lot.add (with bids)
 	Header  *LotHeader        `json:"header,omitempty"`  // lot.update
 	LotID   string            `json:"lotId,omitempty"`   // lot.remove
-	LotIDs  []string          `json:"lotIds,omitempty"`  // lot.order
+	LotIDs  []string          `json:"lotIds,omitempty"`  // lot.order, wheel.out (absent = empty)
 	Where   string            `json:"where,omitempty"`   // bid.add: lot id or "pending"
 	Index   *int              `json:"index,omitempty"`   // lot.add, bid.add
 	Bid     *Bid              `json:"bid,omitempty"`     // bid.add
@@ -222,5 +233,8 @@ type Op struct {
 	Names   map[string]string `json:"names,omitempty"`   // names
 	State   *AuctionState     `json:"state,omitempty"`   // reset
 	Spin    *Spin             `json:"spin,omitempty"`    // spin
-	Current *bool             `json:"current,omitempty"` // spin.current
+	Current *bool             `json:"current,omitempty"` // spin.current, game.current
+	Game    *WheelGame        `json:"game,omitempty"`    // game
+	Round   *WheelRound       `json:"round,omitempty"`   // game.round
+	Seal    *Seal             `json:"seal,omitempty"`    // seal
 }

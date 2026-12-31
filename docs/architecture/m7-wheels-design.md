@@ -70,10 +70,12 @@ list and the checker. The game is over when one lot is left.
 
 None can be undone, and none touches a lot. All need *Pick the winner*.
 
-- **Changes during a game:** a game is current while the wheel's slots equal `Game.Slots`. A change
-  stops it (`spin_stale`): undo the change or start again. Paid bids that arrive while a current game
-  is not confirmed wait in the queue, whatever the auto-add setting or the AI says; the next round may
-  be spun with bids in the queue, confirming still needs it empty.
+- **Changes during a game:** until its last round, a game is current while the wheel's slots equal
+  `Game.Slots`. A change stops it (`spin_stale`): undo the change or start again. Paid bids that arrive
+  meanwhile wait in the queue, whatever the auto-add setting or the AI says, and rounds may be spun
+  with bids in the queue.
+- **After the last round (call):** the result stands while the winning lot exists. The bids that waited
+  can be placed or refunded, and then the winner is confirmed (confirming needs an empty queue).
 - **Hidden winner:** `dto.Game` has no field for it, and with a seal the seed is sent only with the
   last spin.
 
@@ -103,15 +105,17 @@ be mixed in later without changing the page.
 
 ## 5. Own list
 
-`POST /wheel/spin` gains `start: {format, group, show}`; `last_spin` keeps the game. Without `start` it
-plays the next round of a running game on the same list version, else spins normally.
-`DELETE /wheel/game` gives it up.
+`POST /api/v1/wheel/spin` gains `start: {format, group, show}`, which starts a game and plays its first
+round, and answers `{spin, game}`. Without `start` it plays the next round of a running game, else spins
+normally. `DELETE /api/v1/wheel/game` gives the game up; saving the list ends it too. Every tab gets
+`wheel {version, spin?, game?}`; no `game` means there is none. Item keys are their 1-based numbers.
 
 ## 6. Settings, DTOs, database
 
 - `settings.wheel`: `format`, `group` 2–4 (2), `show` 2–50 (10), `roundMs`, `autoNext`, `hideOut`
   (dropped lots leave the list), `verifiable`.
-- `AuctionState.game`, `.seal`, `.wheelOut`; ops `game`, `seal`, `wheel.out`. `Spin.round`, `Spin.proof`.
+- `AuctionState.game`, `.seal`, `.wheelOut`; ops `game`,
+  `game.round`, `game.current`, `seal`, `wheel.out`. `Spin.game`, `.round`, `.seal`.
 - Migration `00018_wheel_games.sql`: end methods `dropout` and `battle`, `wheel_tickets`.
 
 ## 7. Screens
@@ -125,7 +129,7 @@ fingerprint and the ticket link are under the wheel. Phones: moderators do not s
 ## 8. Tests
 
 - Exact odds of all formats for small wheels by walking every draw; a seeded 200,000-game run for larger
-  ones. Go and TypeScript agree on shared vectors.
+  ones. Go and TypeScript agree on shared vectors (`testdata/wheelgame`).
 - Random command generator with games, seals and exclusions; replay is exact.
 - No DTO, op, log line or public answer holds the hidden winner or an unrevealed seed.
 - Browser: both dropouts and battle to the end, a refresh mid-game, a second tab, a bid arriving

@@ -101,6 +101,9 @@ type ServerMessage struct {
 	Version int `json:"version,omitempty"`
 	// wheel: a new own spin
 	Spin *dto.Spin `json:"spin,omitempty"`
+	// Game goes with a wheel message: the own list's game after Spin, or after it was given up;
+	// absent when the list has none.
+	Game *dto.WheelGame `json:"game,omitempty"`
 	// auction (with auctionId): "live" when created, "ended" when it ended
 	Status string `json:"status,omitempty"`
 	// auction, settings (since M4 also sent to moderators), access, moderators: whose

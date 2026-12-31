@@ -779,7 +779,7 @@ export interface WinnerRow {
   type: string;
   typeLabel?: string; // display name of a custom type, absent for built-ins
   lotName: string;
-  method: string; // topBid | wheel
+  method: string; // topBid | wheel | dropout | battle
   chanceBp?: number /* int */; // absent when the pool is unknown or 0
   total: number /* int64 */;
   endedAt: string /* RFC 3339 */;
@@ -999,6 +999,14 @@ export const CodeWheelEmpty = "wheel_empty"; // 409: no slot with weight > 0
  * Error codes shared by REST and WebSocket.
  */
 export const CodeSpinInProgress = "spin_in_progress"; // 409: the previous spin has not stopped yet
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeGameRunning = "game_running"; // 409: wheel.start, wheel.confirm or wheel.exclude while a wheel game is not over
+/**
+ * Error codes shared by REST and WebSocket.
+ */
+export const CodeSealRequired = "seal_required"; // 409: a verifiable spin before wheel.seal; send it and try again
 /**
  * Error codes shared by REST and WebSocket.
  */
@@ -1255,6 +1263,14 @@ export interface AuctionState {
    */
   spin: Spin | null;
   /**
+   * Game is the wheel game, until it is given up or a normal spin follows it, or null. Seal is
+   * the seal of the next verifiable spin or game, or null. WheelOut are the lots taken off
+   * the wheel.
+   */
+  game: WheelGame | null;
+  seal: Seal | null;
+  wheelOut: string[];
+  /**
    * Viewer is what the receiving user may do; Team is the streamer and the active
    * moderators (docs/architecture/m4-design.md §7.2). Snapshots and GET state carry both; the
    * `reset` op, shared by every subscriber, carries neither: the client keeps the ones it has.
@@ -1293,10 +1309,10 @@ export interface Winner {
   lotName?: string;
   total: number /* int64 */;
   effective: number /* int64 */;
-  method: string; // topBid | wheel | none
+  method: string; // topBid | wheel | dropout | battle | none
   poolTotal?: number /* int64 */; // Σ effective of the lots that could win
   atOrBelow?: number /* int64 */; // Σ effective of the lots with effective ≤ the winner's
-  spinSeq?: number /* int64 */; // method wheel: seq of the confirmed spin
+  spinSeq?: number /* int64 */; // wheel, dropout, battle: seq of the confirmed spin
 }
 /**
  * Timer is a deadline, never a ticking counter. Running: remaining = endsAtMs − server now.
@@ -1498,6 +1514,26 @@ export const OpSpinCurrent = "spin.current"; // current: set spin.current (lot w
 /**
  * Op kinds (the exact vocabulary of §6.4).
  */
+export const OpGame = "game"; // game: replace game (a new one; absent = null)
+/**
+ * Op kinds (the exact vocabulary of §6.4).
+ */
+export const OpGameRound = "game.round"; // round: move the game on; the op spin of the round follows
+/**
+ * Op kinds (the exact vocabulary of §6.4).
+ */
+export const OpGameCurrent = "game.current"; // current: set game.current
+/**
+ * Op kinds (the exact vocabulary of §6.4).
+ */
+export const OpSeal = "seal"; // seal: replace seal
+/**
+ * Op kinds (the exact vocabulary of §6.4).
+ */
+export const OpWheelOut = "wheel.out"; // lotIds: replace wheelOut
+/**
+ * Op kinds (the exact vocabulary of §6.4).
+ */
 export const OpReset = "reset"; // state: replace the whole state
 /**
  * WherePending is the `where` of a bid.add op that targets the pending queue.
@@ -1513,7 +1549,7 @@ export interface Op {
   lot?: Lot; // lot.add (with bids)
   header?: LotHeader; // lot.update
   lotId?: string; // lot.remove
-  lotIds?: string[]; // lot.order
+  lotIds?: string[]; // lot.order, wheel.out (absent = empty)
   where?: string; // bid.add: lot id or "pending"
   index?: number /* int */; // lot.add, bid.add
   bid?: Bid; // bid.add
@@ -1522,7 +1558,10 @@ export interface Op {
   names?: { [key: string]: string}; // names
   state?: AuctionState; // reset
   spin?: Spin; // spin
-  current?: boolean; // spin.current
+  current?: boolean; // spin.current, game.current
+  game?: WheelGame; // game
+  round?: WheelRound; // game.round
+  seal?: Seal; // seal
 }
 
 //////////
@@ -1928,7 +1967,7 @@ export interface PublicWinner {
   lotNumber: number /* int */;
   name: string; // profanity-filtered; "" when NameHidden
   nameHidden?: boolean;
-  method: string; // topBid | wheel
+  method: string; // topBid | wheel | dropout | battle
   /**
    * ChanceBp is Winner.Effective / Winner.PoolTotal in basis points, rounded half up; only
    * with history totals and a known pool.
@@ -2467,7 +2506,27 @@ export interface WheelSettings {
   duration: WheelDuration;
   dividing: number /* int */; // 1..8, default 1 (off)
   centerImage: CenterImage;
+  /**
+   * Wheel games (docs/architecture/m7-wheels-design.md §6). An empty or zero value is the
+   * default.
+   */
+  format: 'normal' | 'dropout' | 'dropoutClassic' | 'battle'; // default normal; preselected on the wheel page
+  group: number /* int */; // battle: lots per duel, 2..4, default 2
+  show: number /* int */; // lots left when the spins begin, 2..50, default 10
+  roundMs: number /* int64 */; // a round of a game, 2000..60000, default 5000
+  autoNext: boolean; // the tab that started a game spins its next rounds by itself, default true
+  hideOut: boolean; // lots that dropped out leave the list, default false
+  /**
+   * Verifiable: draws come from a sealed seed anyone can check afterwards (§4), default false.
+   * Lot totals are public on the ticket page.
+   */
+  verifiable: boolean;
 }
+/**
+ * WheelFormatNormal is the wheel that picks the winner in one spin; the other values of
+ * WheelSettings.Format are the games of auction.Format.
+ */
+export const WheelFormatNormal = "normal";
 /**
  * Wheel duration modes.
  */
@@ -2562,8 +2621,144 @@ export interface Spin {
   /**
    * Current: auction wheel — the spin may be confirmed (no lot weight changed since; the
    * `spin.current` op flips it); own list — the list has not changed since the spin.
+   * A round of a game: while the game may go on; its last round: while the game's winner is
+   * still there and may be confirmed.
    */
   current: boolean;
+  /**
+   * Game and Round are set on a round of a wheel game. The slot hit drops out (dropout), or
+   * takes the points of the others (battle); see WheelGame.
+   */
+  game?: string;
+  round?: number /* int */; // 1-based
+  /**
+   * Seal is the opened seal a verifiable result came from (with its seed): with a normal
+   * spin, and with the last round of a game.
+   */
+  seal?: Seal;
+}
+/**
+ * WheelGame is a running or finished wheel game after its latest spin (m7-wheels-design §3).
+ * While that spin still turns, show the game as it was before it: a dropout round's lot
+ * (spin.slots[winnerIndex]) is still in, and a battle's lots still have the points of
+ * spin.slots. Of a dropout the winner is known only to the server until the end.
+ */
+export interface WheelGame {
+  id: string;
+  format: 'dropout' | 'dropoutClassic' | 'battle';
+  group: number /* int */;
+  /**
+   * Slots are the lots as the game started, in table order; an item's chance is
+   * weight/total. Auction wheel: key = lot id; own list: key = its 1-based number, with name.
+   */
+  slots: WheelSlot[];
+  total: number /* int64 */;
+  /**
+   * Left are the lots still in, with their current points (battle: with the points won).
+   */
+  left: WheelSlot[];
+  out: string[]; // keys out of the game, first to last
+  /**
+   * Opened: the first Opened keys of Out went at once when the game started.
+   */
+  opened: number /* int */;
+  round: number /* int */; // spins played
+  rounds: number /* int */; // spins in the whole game
+  /**
+   * Current: more rounds may be spun, or the finished game's winner may be confirmed. False:
+   * the lots changed, so undo that or start again. The game is over when Left has one lot.
+   */
+  current: boolean;
+  seal?: Seal; // what the draws come from; no seed until the last round
+}
+/**
+ * WheelRound moves a WheelGame on (op game.round).
+ */
+export interface WheelRound {
+  left: WheelSlot[];
+  out: string[]; // keys that left in this round: append them
+  round: number /* int */;
+}
+/**
+ * Seal is a ticket of verifiable random (m7-wheels-design §4). Its page is /tickets/{id}.
+ */
+export interface Seal {
+  id: string;
+  n: number /* int */; // number of the ticket in the auction, 1-based
+  hash: string; // SHA-256 of the seed's 32 bytes, hex
+  seed?: string; // hex, once the result is out
+}
+/**
+ * Ticket states.
+ */
+export const TicketWaiting = "waiting"; // made, not used yet
+/**
+ * Ticket states.
+ */
+export const TicketPlaying = "playing"; // a game is on, or the wheel still turns: no seed yet
+/**
+ * Ticket states.
+ */
+export const TicketDone = "done"; // the seed and the result are out
+/**
+ * Ticket states.
+ */
+export const TicketCancelled = "cancelled"; // the game was given up; the seed is out
+/**
+ * Ticket states.
+ */
+export const TicketUnused = "unused"; // the auction ended without using it
+/**
+ * WheelTicket answers GET /api/public/tickets/{id}: everything needed to repeat the draws
+ * (rules in m7-wheels-design §4). Lots have no names while the auction runs, or when the
+ * auction is not on the streamer's public page.
+ */
+export interface WheelTicket {
+  id: string;
+  n: number /* int */;
+  state: 'waiting' | 'playing' | 'done' | 'cancelled' | 'unused';
+  hash: string;
+  seed?: string;
+  createdAt: string /* RFC 3339 */;
+  /**
+   * Draw is what was drawn; absent while waiting or playing.
+   */
+  draw?: TicketDraw;
+  /**
+   * Tickets are all tickets of the auction by number, so repeated spins are visible.
+   */
+  tickets: TicketRef[];
+  handle?: string; // the streamer's public page, when it shows the auction
+  auction?: string; // the auction id there
+}
+/**
+ * TicketDraw is a spin or a game.
+ */
+export interface TicketDraw {
+  format: 'normal' | 'dropout' | 'dropoutClassic' | 'battle';
+  group?: number /* int */;
+  show?: number /* int */;
+  slots: TicketSlot[];
+  out: string[]; // games: keys out, first to last
+  winner?: string; // key; absent when cancelled
+}
+/**
+ * TicketSlot is a lot as the draw started. Weight is a decimal string: it can be larger than
+ * a JavaScript number holds.
+ */
+export interface TicketSlot {
+  key: string;
+  number: number /* int */;
+  name?: string;
+  weight: string;
+}
+/**
+ * TicketRef names a ticket of the same auction.
+ */
+export interface TicketRef {
+  id: string;
+  n: number /* int */;
+  state: 'waiting' | 'playing' | 'done' | 'cancelled' | 'unused';
 }
 /**
  * WheelSlot is one slot of a spin. Auction wheel: Key is the lot id and there is no Name —
@@ -2595,6 +2790,7 @@ export interface OwnWheel {
   version: number /* int */;
   items: commands.WheelItem[];
   spin: Spin | null; // the latest own spin
+  game: WheelGame | null; // the latest own game, until the next normal spin
   expiresAt?: string /* RFC 3339 */;
 }
 /**
@@ -2613,4 +2809,24 @@ export interface OwnWheelWrite {
 export interface OwnSpinRequest {
   version: number /* int */;
   clientSpinId: string;
+  /**
+   * Start starts a game and plays its first round. Without it the next round of a running
+   * game is played, else a normal spin.
+   */
+  start?: OwnGameStart;
+}
+/**
+ * OwnGameStart is the options of a game on the own list, as in the wheel.start command.
+ */
+export interface OwnGameStart {
+  format: 'dropout' | 'dropoutClassic' | 'battle';
+  group: number /* int */;
+  show: number /* int */;
+}
+/**
+ * OwnSpinResult answers POST /api/v1/wheel/spin.
+ */
+export interface OwnSpinResult {
+  spin: Spin;
+  game: WheelGame | null;
 }

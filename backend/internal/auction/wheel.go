@@ -53,6 +53,13 @@ type Spin struct {
 	PrevTotal   int64       `json:"prevTotal"`   // 0 = no previous spin (rest angle 0)
 	StartAt     time.Time   `json:"startAt"`     // decide time (ms precision) + SpinLeadMs
 	DurationMs  int64       `json:"durationMs"`
+	// A round of a game (game.go): the slot hit drops out (dropout) or takes the others'
+	// points (battle).
+	Game  string `json:"game,omitempty"`
+	Round int    `json:"round,omitempty"`
+	// Seal is what the ticket came from, shown with the spin: a normal spin's own seal, or the
+	// game's with its last round.
+	Seal *Seal `json:"seal,omitempty"`
 }
 
 // Segment is one drawn piece of a slot on the wheel (m2-design §2.3). Segments tile
@@ -69,6 +76,8 @@ type Segment struct {
 type WheelRules struct {
 	MinMs, MaxMs int64
 	Dividing     int
+	RoundMs      int64 // a round of a game; 0 = DefaultRoundMs
+	Verifiable   bool  // draw from a seal
 }
 
 // EndsAt is when the spin stops: StartAt + DurationMs.
@@ -183,6 +192,12 @@ func stopPosIn(segs []Segment, slots []WheelSlot, ticket int64) int64 {
 // random is returned as is (not a domain error).
 func DrawSpin(slots []WheelSlot, prev *Spin, rules WheelRules, now time.Time,
 	random func(n int64) (int64, error), newID func() string) (Spin, error) {
+	return drawSpin(slots, prev, rules, now, random, random, newID)
+}
+
+// drawSpin is DrawSpin with a source of its own for the ticket (a seal, or a game's draw).
+func drawSpin(slots []WheelSlot, prev *Spin, rules WheelRules, now time.Time,
+	tickets, random func(n int64) (int64, error), newID func() string) (Spin, error) {
 	if len(slots) == 0 {
 		return Spin{}, errorf(CodeWheelEmpty, "the wheel has no slot with weight > 0")
 	}
@@ -190,11 +205,11 @@ func DrawSpin(slots []WheelSlot, prev *Spin, rules WheelRules, now time.Time,
 	if err != nil {
 		return Spin{}, err
 	}
-	if random == nil || newID == nil {
+	if tickets == nil || random == nil || newID == nil {
 		return Spin{}, errors.New("auction: DrawSpin needs a random source and an id generator")
 	}
 	rules = rules.normalized()
-	ticket, err := drawBelow(random, total)
+	ticket, err := drawBelow(tickets, total)
 	if err != nil {
 		return Spin{}, err
 	}
@@ -305,12 +320,13 @@ func RandomFrom(r io.Reader) func(n int64) (int64, error) {
 }
 
 // AuctionSlots returns the slots of the auction wheel: the lots with effective amount > 0,
-// in table order, keyed by lot id, weighted by their effective amounts.
+// in table order, keyed by lot id, weighted by their effective amounts, without the lots taken
+// off the wheel.
 func AuctionSlots(s Auction) []WheelSlot {
 	eff := Effective(s.Lots)
 	out := []WheelSlot{}
 	for i, l := range s.Lots {
-		if eff[i] > 0 {
+		if eff[i] > 0 && !slices.Contains(s.WheelOut, l.ID) {
 			out = append(out, WheelSlot{Key: l.ID, Weight: eff[i]})
 		}
 	}
@@ -325,11 +341,19 @@ func AuctionSlots(s Auction) []WheelSlot {
 // lock change does when it changes a weight); any later change that restores the exact
 // weights — an undo, or edits that happen to restore them — makes it current again, since
 // the spin was drawn on exactly those weights (fair, and intended).
-func SpinCurrent(s Auction) bool {
-	return s.Spin != nil && s.Status == StatusLive &&
-		slices.EqualFunc(s.Spin.Slots, AuctionSlots(s), func(a, b WheelSlot) bool {
-			return a.Key == b.Key && a.Weight == b.Weight
-		})
+//
+// A round of a game is current while its game is.
+func SpinCurrent(s Auction) bool { return SpinCurrentIn(&s, Effective(s.Lots)) }
+
+// SpinCurrentIn is SpinCurrent with eff = Effective(s.Lots); it does not allocate.
+func SpinCurrentIn(s *Auction, eff []int64) bool {
+	if s.Spin == nil || s.Status != StatusLive {
+		return false
+	}
+	if s.Spin.Game != "" {
+		return s.Game != nil && s.Game.ID == s.Spin.Game && GameCurrentIn(s, eff)
+	}
+	return wheelIs(s, eff, s.Spin.Slots)
 }
 
 // ValidateWheelItems cleans an own wheel list: names follow the lot-name rules, 1 ≤ amount ≤
@@ -379,6 +403,10 @@ func ItemSlots(items []WheelItem) []WheelSlot {
 func (s Spin) clone() Spin {
 	out := s
 	out.Slots = slices.Clone(s.Slots)
+	if s.Seal != nil {
+		seal := *s.Seal
+		out.Seal = &seal
+	}
 	return out
 }
 

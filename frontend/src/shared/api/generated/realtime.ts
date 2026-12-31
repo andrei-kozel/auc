@@ -176,6 +176,11 @@ export interface ServerMessage {
    */
   spin?: dto.Spin;
   /**
+   * Game goes with a wheel message: the own list's game after Spin, or after it was given up;
+   * absent when the list has none.
+   */
+  game?: dto.WheelGame;
+  /**
    * auction (with auctionId): "live" when created, "ended" when it ended
    */
   status?: string;

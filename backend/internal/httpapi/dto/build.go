@@ -189,6 +189,7 @@ func NewSpin(s auction.Spin, current bool) Spin {
 		StopPos: sc(s.StopPos()), WinnerIndex: s.WinnerIndex, AtOrBelow: sc(s.AtOrBelow),
 		PrevStopPos: prev(s.PrevStopPos), PrevTotal: prev(s.PrevTotal), StartAtMs: s.StartAt.UnixMilli(),
 		DurationMs: s.DurationMs, Dividing: s.Dividing, Current: current,
+		Game: s.Game, Round: s.Round, Seal: NewSeal(s.Seal, true),
 	}
 	for i, sl := range s.Slots {
 		out.Slots[i] = WheelSlot{Key: sl.Key, Name: sl.Name, Weight: sc(sl.Weight)}
@@ -198,6 +199,43 @@ func NewSpin(s auction.Spin, current bool) Spin {
 	for i, g := range segs {
 		from := sc(g.From)
 		out.Segments[i] = WheelSegment{Slot: g.Slot, Piece: g.Piece, From: from, Len: sc(g.From+g.Len) - from}
+	}
+	return out
+}
+
+// NewWheelGame builds the game DTO (nil for none). The drawn winner of a running dropout and
+// the seed of a running game are left out: they must not leave the server (m7-wheels-design §3).
+func NewWheelGame(g *auction.Game, current bool) *WheelGame {
+	if g == nil {
+		return nil
+	}
+	sc := jsShift(g.Total)
+	return &WheelGame{ID: g.ID, Format: string(g.Format), Group: g.Group, Slots: gameSlots(g.Slots, sc), Total: sc(g.Total),
+		Left: gameSlots(g.Left, sc), Out: append([]string{}, g.Out...), Opened: g.Opened, Round: g.Round, Rounds: g.Rounds,
+		Current: current, Seal: NewSeal(g.Seal, g.Over())}
+}
+
+// NewWheelRound is what one spin changed in a game: the keys of Out from had on.
+func NewWheelRound(g *auction.Game, had int) *WheelRound {
+	return &WheelRound{Left: gameSlots(g.Left, jsShift(g.Total)), Out: append([]string{}, g.Out[had:]...), Round: g.Round}
+}
+
+func gameSlots(in []auction.WheelSlot, sc func(int64) int64) []WheelSlot {
+	out := make([]WheelSlot, len(in))
+	for i, s := range in {
+		out[i] = WheelSlot{Key: s.Key, Name: s.Name, Weight: sc(s.Weight)}
+	}
+	return out
+}
+
+// NewSeal builds the seal DTO (nil for none); open includes the seed.
+func NewSeal(s *auction.Seal, open bool) *Seal {
+	if s == nil {
+		return nil
+	}
+	out := &Seal{ID: s.ID, N: s.N, Hash: s.Hash()}
+	if open {
+		out.Seed = s.Seed
 	}
 	return out
 }

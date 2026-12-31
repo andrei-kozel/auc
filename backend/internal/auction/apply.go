@@ -213,12 +213,47 @@ func (a *Auction) apply(e Event) error {
 		// Nothing else changes (m2-design W2).
 		sp := p.Spin.clone()
 		sp.Seq = e.Seq
+		if sp.Game != "" {
+			if a.Game == nil {
+				return errorf(CodeInvalid, "spin %s belongs to game %s, which is not there", sp.ID, sp.Game)
+			}
+			g, err := a.Game.Play(sp)
+			if err != nil {
+				return err
+			}
+			a.Game = &g
+		} else {
+			a.Game = nil
+		}
 		a.Spin = &sp
+		a.setSeal(p.Next)
+	case WheelGameStarted:
+		g := p.Game.clone()
+		g.Seq = e.Seq
+		a.Game = &g
+		a.setSeal(p.Next)
+	case WheelGameCancelled:
+		a.Game = nil
+	case WheelLotExcluded:
+		a.WheelOut = slices.DeleteFunc(slices.Clone(a.WheelOut), func(id string) bool { return id == p.LotID })
+		if p.Out {
+			a.WheelOut = append(a.WheelOut, p.LotID)
+		}
+	case WheelSealed:
+		a.setSeal(&p.Seal)
 
 	default:
 		return errorf(CodeInvalid, "cannot apply a %s event", e.Type)
 	}
 	return nil
+}
+
+// setSeal replaces the seal of the next spin; nil keeps it.
+func (a *Auction) setSeal(s *Seal) {
+	if s != nil {
+		c := *s
+		a.Seal = &c
+	}
 }
 
 func (a *Auction) lotPtr(id string) (*Lot, error) {

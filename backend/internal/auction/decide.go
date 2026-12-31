@@ -211,6 +211,14 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 		return decideWheelSpin(s, c, ctx)
 	case WheelConfirm:
 		return decideWheelConfirm(s, c, ctx)
+	case WheelStart:
+		return decideWheelStart(s, c, ctx)
+	case WheelCancel:
+		return decideWheelCancel(s)
+	case WheelExclude:
+		return decideWheelExclude(s, c)
+	case WheelSeal:
+		return decideWheelSeal(s, ctx)
 	// rollback (M4)
 	case Rollback:
 		return decideRollback(s, c, ctx)

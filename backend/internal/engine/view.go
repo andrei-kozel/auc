@@ -115,28 +115,8 @@ func spinDTO(s *auction.Auction, eff []int64) *dto.Spin {
 	if s.Spin == nil {
 		return nil
 	}
-	out := dto.NewSpin(*s.Spin, spinCurrent(s, eff))
+	out := dto.NewSpin(*s.Spin, auction.SpinCurrentIn(s, eff))
 	return &out
-}
-
-// spinCurrent is auction.SpinCurrent computed from eff = auction.Effective(s.Lots), which the
-// differ has already: one pass over the lots, no allocation (it runs after every event).
-func spinCurrent(s *auction.Auction, eff []int64) bool {
-	sp := s.Spin
-	if sp == nil || s.Status != auction.StatusLive {
-		return false
-	}
-	j := 0
-	for i, l := range s.Lots {
-		if eff[i] <= 0 {
-			continue
-		}
-		if j >= len(sp.Slots) || sp.Slots[j].Key != l.ID || sp.Slots[j].Weight != eff[i] {
-			return false
-		}
-		j++
-	}
-	return j == len(sp.Slots)
 }
 
 func meta(s *auction.Auction) dto.AuctionMeta {

@@ -285,7 +285,8 @@ func canUndo(e Event, next *Event, actor Actor) error {
 // only the wheel, so it could not be one anyway; listing it keeps that true if it ever
 // touches more.
 func isFact(t EventType) bool {
-	return t == EventAuctionCreated || t == EventTimerEnded || t == EventWheelSpun || t == EventBidChecked
+	return t == EventAuctionCreated || t == EventTimerEnded || t == EventWheelSpun || t == EventBidChecked ||
+		t == EventWheelGameStarted || t == EventWheelGameCancelled || t == EventWheelLotExcluded || t == EventWheelSealed
 }
 
 // checkLog verifies that log is gap-free, in seq order and that every event has a payload.

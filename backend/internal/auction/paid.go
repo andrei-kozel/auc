@@ -205,6 +205,9 @@ func decideReceiveBid(s *Auction, c receiveBid, ctx DecideContext) ([]Payload, e
 	// When AI checks the bid, it waits in the queue unless it names a lot exactly.
 	checking := ctx.Intake.checksBid(s.Type, in)
 	out := []Payload{BidQueued{Bid: bid, Index: len(s.Pending), Checking: checking}}
+	if gameOn(s) {
+		return out, nil // a wheel game is on: nothing may change its lots
+	}
 	if ctx.Intake.AutoAdd != AutoAddAlways && ctx.Intake.AutoAdd != AutoAddWhenMatches {
 		return out, nil // never (or unset): the bid waits in the queue
 	}

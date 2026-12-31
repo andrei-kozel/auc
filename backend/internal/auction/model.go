@@ -90,7 +90,11 @@ type Auction struct {
 	// Checks are the AI results by inbox id (M6). Each belongs to a payment in the auction;
 	// nil when there are none.
 	Checks map[string]BidCheck `json:"checks,omitempty"`
-	Spin   *Spin               `json:"spin,omitempty"` // latest auction-wheel spin; never cleared (m2-design §2.1)
+	Game   *Game               `json:"game,omitempty"` // the wheel game, until the next normal spin or a cancel (m7-wheels-design §3)
+	Seal   *Seal               `json:"seal,omitempty"` // what the next verifiable spin or game draws from
+	// WheelOut are the lots taken off the wheel; they stay in the auction with their points.
+	WheelOut []string `json:"wheelOut,omitempty"`
+	Spin     *Spin    `json:"spin,omitempty"` // latest auction-wheel spin; never cleared (m2-design §2.1)
 }
 
 // New returns an empty live auction. Production state always starts from AuctionCreated
@@ -107,9 +111,11 @@ func New(id, streamerID, auctionType string) Auction {
 type EndMethod string
 
 const (
-	EndTopBid EndMethod = "topBid"
-	EndNone   EndMethod = "none"  // ended without a winner
-	EndWheel  EndMethod = "wheel" // the winner of a confirmed spin (M2)
+	EndTopBid  EndMethod = "topBid"
+	EndNone    EndMethod = "none"    // ended without a winner
+	EndWheel   EndMethod = "wheel"   // the winner of a confirmed spin (M2)
+	EndDropout EndMethod = "dropout" // the winner of a wheel game (M7)
+	EndBattle  EndMethod = "battle"
 )
 
 // Winner is the result recorded when an auction ends. The chance of winning is
@@ -276,6 +282,15 @@ func (a Auction) Clone() Auction {
 		w := *a.Winner
 		out.Winner = &w
 	}
+	if a.Game != nil {
+		g := a.Game.clone()
+		out.Game = &g
+	}
+	if a.Seal != nil {
+		s := *a.Seal
+		out.Seal = &s
+	}
+	out.WheelOut = slices.Clone(a.WheelOut)
 	if a.Spin != nil {
 		sp := a.Spin.clone()
 		out.Spin = &sp
