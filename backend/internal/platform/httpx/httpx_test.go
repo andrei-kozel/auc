@@ -391,3 +391,17 @@ func TestStatusRecorderHijackFailure(t *testing.T) {
 		t.Fatalf("err %v, hijacked %v", err, s.hijacked)
 	}
 }
+
+func TestValidText(t *testing.T) {
+	h := ValidText(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	for target, want := range map[string]int{
+		"/a?q=%D0%B2%D0%B5%D0%B4%D1%8C%D0%BC%D0%B0%D0%BA+3": 204, "/a?q=100%": 204, "/%40name": 204,
+		"/a?q=a%00": 400, "/a%00": 400, "/a?q=%ff": 400,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", target, nil))
+		if rec.Code != want {
+			t.Errorf("%s: %d, want %d", target, rec.Code, want)
+		}
+	}
+}

@@ -48,8 +48,8 @@ type WebhookOptions struct {
 	Ingest  *Service
 	// Events handles the messages that concern connections rather than payments.
 	Events integrations.Events
-	// MaxInFlight bounds verified requests in progress (→ 503); each holds a database
-	// connection, so keep it near half the pool. 0: 256.
+	// MaxInFlight bounds verified requests in progress; each holds a database connection, so
+	// keep it near half the pool. Others wait their turn, up to 256 in all (→ 503). 0: 256.
 	MaxInFlight int
 	Now         func() time.Time // nil: time.Now
 }
@@ -62,7 +62,8 @@ type Webhook struct {
 	fails *failLimiter
 	seen  *seenIDs
 
-	inFlight chan struct{}
+	inFlight chan struct{} // being processed
+	accepted chan struct{} // being processed or waiting for a place, at most maxInFlight
 	// buckets limit verified requests per broadcaster; the table is bounded (M3 review M4).
 	buckets *httpx.KeyLimiter
 }
@@ -80,6 +81,7 @@ func NewWebhook(opts WebhookOptions) *Webhook {
 		fails:    newFailLimiter(),
 		seen:     newSeenIDs(seenSize, seenTTL),
 		inFlight: make(chan struct{}, inFlightLimit(opts.MaxInFlight)),
+		accepted: make(chan struct{}, maxInFlight),
 		buckets:  httpx.NewKeyLimiter(time.Second/broadcasterRate, broadcasterBurst),
 	}
 }
@@ -184,14 +186,17 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Bounds after verification; they only matter with a leaked secret. Twitch retries
 	// 5xx and 429.
-	select {
-	case h.inFlight <- struct{}{}:
-		defer func() { <-h.inFlight }()
-	default:
+	busy := func() {
 		h.count(resultRateLimited)
 		httpx.Shed(r)
 		w.Header().Set("Retry-After", "1")
 		httpx.WriteError(w, http.StatusServiceUnavailable, "unavailable", "busy")
+	}
+	select {
+	case h.accepted <- struct{}{}:
+		defer func() { <-h.accepted }()
+	default:
+		busy()
 		return
 	}
 	if b := env.Subscription.Condition.BroadcasterUserID; b != "" && !h.allowBroadcaster(b, now) {
@@ -204,6 +209,15 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), webhookTimeout)
 	defer cancel()
+	// Viewers redeem in bursts: a request over the limit waits instead of being refused, since
+	// one that Twitch does not send again would be lost (QA 2026-12-31).
+	select {
+	case h.inFlight <- struct{}{}:
+		defer func() { <-h.inFlight }()
+	case <-ctx.Done():
+		busy()
+		return
+	}
 
 	// The challenge is answered every time it comes (a resend needs the body again). It is
 	// bounded like a notification (M3 review L10).

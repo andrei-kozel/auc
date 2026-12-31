@@ -87,6 +87,7 @@ type Service struct {
 
 	openMu   sync.Mutex
 	openWant map[string]bool // streamer id → latest SetOpen value not yet written
+	openNow  map[string]bool // streamers whose auction is open, for a connection made meanwhile
 	openWake chan struct{}
 }
 
@@ -121,7 +122,7 @@ func New(opts Options) (*Service, error) {
 	opts.PublicBaseURL = strings.TrimRight(opts.PublicBaseURL, "/")
 	s := &Service{
 		opts: opts, metrics: twitch.NewMetrics(), dir: map[string]dirEntry{},
-		openWant: map[string]bool{}, openWake: make(chan struct{}, 1),
+		openWant: map[string]bool{}, openNow: map[string]bool{}, openWake: make(chan struct{}, 1),
 		connectLimit: opts.ConnectLimit, rewardsLimit: opts.RewardsLimit,
 		checkLimit: opts.CheckLimit, listeningLimit: opts.ListeningLimit,
 		gauge: prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -214,7 +215,26 @@ func (s *Service) Collectors() []prometheus.Collector {
 func (s *Service) SetOpen(_ context.Context, streamerID string, open bool) {
 	s.openMu.Lock()
 	s.openWant[streamerID] = open // one entry per streamer: bounded by the streamers
+	if open {
+		s.openNow[streamerID] = true
+	} else {
+		delete(s.openNow, streamerID)
+	}
 	s.openMu.Unlock()
+	select {
+	case s.openWake <- struct{}{}:
+	default:
+	}
+}
+
+// repeatOpen writes an open auction again: its SetOpen came before the connection was stored.
+func (s *Service) repeatOpen(streamerID string) {
+	s.openMu.Lock()
+	defer s.openMu.Unlock()
+	if _, newer := s.openWant[streamerID]; newer || !s.openNow[streamerID] {
+		return
+	}
+	s.openWant[streamerID] = true
 	select {
 	case s.openWake <- struct{}{}:
 	default:

@@ -46,6 +46,10 @@ func PublicRulesOf(p publicpage.Page) engine.PublicRules {
 }
 
 func (h *PublicLive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if _, err := canonicalQuery(r.URL.RawQuery, nil); err != nil {
+		badQuery(w, r, err) // every spelling would be its own cache entry
+		return
+	}
 	page, ok := h.resolve.Page(w, r, httpx.CacheLive, false)
 	if !ok {
 		return

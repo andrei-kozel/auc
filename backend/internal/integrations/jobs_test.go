@@ -219,3 +219,56 @@ func TestDisconnectBusyAndUnseenRedemptions(t *testing.T) {
 		t.Fatal("disconnect incomplete")
 	}
 }
+
+// QA 2026-12-31: after a forced disconnect and a new connect, open redemptions belong to the
+// new connection again, and the rewards open when the auction's timer already runs.
+func TestReconnectTakesOverRedemptionsAndTheOpenAuction(t *testing.T) {
+	e := newEnv(t)
+	e.startWorkers()
+	e.connectFlow()
+	waitFor(t, "active", func() bool { return e.conn().Status == StatusActive })
+	reward := e.fakeRewards()["Auction 100"]
+	e.ingest.setOpen("", 1)
+	e.ingest.setOpen(reward.ID, 1) // Twitch shows an open redemption: the reward is kept
+	person := e.svc.opts.NewID()
+	e.exec(`INSERT INTO participants (id, streamer_id, source, source_user_key, nickname) VALUES ($1, $2, 'twitch', '900', 'viewer')`, person, e.userID)
+	add := func(external, rewardID, status string) {
+		e.exec(`INSERT INTO inbox (id, streamer_id, connection_id, source, external_id, participant_id, amount, reward_id, received_at,
+			state, reason, redemption_status, status_error)
+			VALUES ($1, $2, $3, 'twitch', $4, $5, 100, $6, now(), 'dropped', 'no_auction', $7, 'needs_reauth')`,
+			e.svc.opts.NewID(), e.userID, e.conn().ID, external, person, rewardID, status)
+	}
+	add("open", reward.ID, "unfulfilled")
+	add("done", reward.ID, "fulfilled")
+	add("other-channel", "reward-of-another-channel", "unfulfilled")
+
+	req, _ := http.NewRequest(http.MethodDelete, e.srv.URL+"/api/v1/integrations/twitch?force=true", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("disconnect: %d", resp.StatusCode)
+	}
+	e.svc.SetOpen(e.ctx, e.userID, true) // the timer runs, nothing is connected
+	waitFor(t, "SetOpen written", func() bool {
+		e.svc.openMu.Lock()
+		defer e.svc.openMu.Unlock()
+		return len(e.svc.openWant) == 0
+	})
+	e.connectFlow()
+	waitFor(t, "active again", func() bool { return e.conn().Status == StatusActive })
+	waitFor(t, "rewards unpaused", func() bool {
+		for _, r := range e.fakeRewards() {
+			if r.IsPaused || !r.IsEnabled {
+				return false
+			}
+		}
+		return true
+	})
+	var linked string
+	if err := e.pool.QueryRow(e.ctx, `SELECT coalesce(string_agg(external_id || coalesce(status_error, ''), ','), '') FROM inbox WHERE connection_id = $1`, e.conn().ID).Scan(&linked); err != nil || linked != "open" {
+		t.Fatalf("taken over: %q, %v; want only the open one of our reward", linked, err)
+	}
+}

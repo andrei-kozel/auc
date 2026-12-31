@@ -251,6 +251,7 @@ func NewRouter(d Deps) http.Handler {
 		httpx.SecurityHeaders,
 		sampledForPublic(d.Logger, accessOpts, logged),
 		httpx.Recover(d.Logger),
+		httpx.ValidText,
 	)
 }
 
