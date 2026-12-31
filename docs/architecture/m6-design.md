@@ -140,10 +140,10 @@ model turns such messages into proper titles before the lookup.
 popularity, source, updated_at)` and `catalog_names(kind, norm, item_id)`. `norm` is
 `history.NormalizeLotName`, moved to a shared package. Exact lookup by `norm`; no `pg_trgm`.
 
-**Filling.** `api catalog import` lists ids with SPARQL, reads entities in batches of 50 and stores a
+**Filling.** `api catalog import` lists ids with SPARQL, reads titles in batches of 400 and stores a
 cursor, so it can stop and continue. It honours `Retry-After` and sends a `User-Agent` with
-`CATALOG_CONTACT_URL`, which Wikimedia's policy asks for. At the pace the test was allowed, the first
-fill takes half a day or more. The job `catalog.refresh` (weekly) reads changed and new entries;
+`CATALOG_CONTACT_URL`, which Wikimedia's policy asks for. Measured: 133,000 ids in 2 s and a batch of 400
+titles with all their facts in 4 s, so the first fill takes an hour or two. The job `catalog.refresh` (weekly) reads changed and new entries;
 `catalog.steam` (daily) reads apps changed since the last run. Neither runs while the previous one
 is active, and an unreachable source leaves the old copy in use.
 
@@ -244,7 +244,8 @@ existing delete with *Refunds*.
 After a change of rules or thresholds, waiting bids keep their score, marked "Older rules", and can be
 rechecked one by one. There is no bulk rescoring in M6.
 
-**Migration `00016_ai_enrichment.sql`:** `catalog_items`, `catalog_names`, `catalog_sync`,
+**Migrations.** `00016_catalog.sql`: `catalog_items`, `catalog_names`, `catalog_ids`, `catalog_sync`.
+`00017_ai_enrichment.sql`:
 `ai_rules(streamer_id, kind, rules jsonb, hash, version)`, `ai_checks(inbox_id, auction_id, state,
 provider, model, tokens, cost_micros, created_at, finished_at)`, `ai_identify_cache(hash, kind,
 candidates of item ids, expires_at)`, `ai_score_cache(rules_hash, item_id, item_updated_at,
