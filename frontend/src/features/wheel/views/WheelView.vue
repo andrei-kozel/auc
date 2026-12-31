@@ -44,6 +44,7 @@ import ConfirmWinnerDialog from '../components/ConfirmWinnerDialog.vue'
 import SpinSettingsDialog from '../components/SpinSettingsDialog.vue'
 import CenterImage from '../components/CenterImage.vue'
 import OwnListEditor from '../components/OwnListEditor.vue'
+import FormatPicker from '../components/FormatPicker.vue'
 import GamePanel from '../components/GamePanel.vue'
 import OffWheelList from '../components/OffWheelList.vue'
 import SealPanel from '../components/SealPanel.vue'
@@ -230,6 +231,12 @@ function finish(spin: Spin) {
     show()
   }, RevealDelayMs)
 }
+
+/**
+ * The wheel has stopped and its result is about to be shown: the main button would already start
+ * the next spin or game, and one more press would lose this result.
+ */
+const settling = computed(() => celebrating.value || !!holding.value)
 
 const playback = useSpinPlayback(activeSpin, { onFrame, onReveal, reducedMotion: reduced })
 watch(canvas, (el) => el?.setRotation(lastRotation))
@@ -485,10 +492,14 @@ const blockedReason = computed<string | undefined>(() => {
 /** The next press starts a game (or starts a stopped one again). */
 const needsTwo = computed(() => gameStale.value || options.value.format !== 'normal')
 const sending = wheelGame.busy
+/** The format of the next spin cannot be changed now. */
+const choiceLocked = computed(
+  () => spinning.value || sending.value || (isAuction.value && !auctionLive.value),
+)
 
 /** The one main action: the next round, a new game, or a normal spin. */
 async function spin() {
-  if (blockedReason.value || spinning.value || sending.value) return
+  if (!canSpin.value) return
   if (wheelGame.playable.value) {
     await wheelGame.next()
     return
@@ -528,6 +539,8 @@ async function spinOwn(
 const spinLabel = computed(() => {
   if (spinning.value) return t('wheel.spinning')
   if (wheelGame.playable.value) return t('wheelGame.nextRound')
+  // Its last word stays until the result is there.
+  if (settling.value) return revealed.value?.game ? t('wheelGame.nextRound') : t('wheel.spin')
   if (gameStale.value) return t('wheelGame.startAgain')
   return options.value.format === 'normal' ? t('wheel.spin') : t('wheelGame.start')
 })
@@ -607,7 +620,9 @@ const subtitle = computed(() =>
 
 // ── spin controls ──
 const reasonId = useId()
-const canSpin = computed(() => !blockedReason.value && !spinning.value && !sending.value)
+const canSpin = computed(
+  () => !blockedReason.value && !spinning.value && !settling.value && !sending.value,
+)
 
 // ── confirm ──
 const confirmOpen = ref(false)
@@ -657,7 +672,9 @@ watch(
     if (!notice) return
     if (notice.kind === 'conflict')
       toast.show({ message: t('ownList.conflict'), tone: 'danger', duration: 10000 })
-    else if (notice.kind === 'tooBig')
+    else if (notice.kind === 'gameEnded') {
+      if (!isAuction.value) toast.show({ message: t('ownList.gameEnded'), duration: 10000 })
+    } else if (notice.kind === 'tooBig')
       toast.show({ message: t('ownList.tooBig'), tone: 'danger', duration: 10000 })
     else
       toast.show({
@@ -745,7 +762,7 @@ onBeforeUnmount(() => {
           <AButton
             variant="secondary"
             icon-start="trophy"
-            :disabled="!revealed || celebrating || !!holding"
+            :disabled="!revealed || settling"
             data-test="wheel-show-result"
             @click="resultOpen = true"
           >
@@ -753,7 +770,7 @@ onBeforeUnmount(() => {
           </AButton>
           <SpinButton
             :label="spinLabel"
-            :blocked="!!blockedReason"
+            :blocked="!!blockedReason || settling"
             :describedby="blockedReason ? reasonId : undefined"
             :busy="sending || spinning"
             @spin="spin"
@@ -883,7 +900,7 @@ onBeforeUnmount(() => {
             :waiting="isAuction ? waiting : 0"
             :auto="wheelGame.auto.value"
             :own="!isAuction"
-            :locked="spinning || sending || (isAuction && !auctionLive)"
+            :locked="choiceLocked"
             :giving-up="cancelling"
             @change="wheelOptions.change"
             @toggle-auto="wheelGame.toggleAuto"
@@ -936,6 +953,13 @@ onBeforeUnmount(() => {
               data-test="wheel-debug"
             />
           </div>
+          <!-- Under the wheel: above it, the last round's stop would push the wheel down. -->
+          <FormatPicker
+            v-if="game && !gameRunning"
+            :options="options"
+            :locked="choiceLocked"
+            @change="wheelOptions.change"
+          />
           <SealPanel
             v-if="seal || checkedSeal"
             :seal="seal?.seal"

@@ -24,6 +24,10 @@ const { t, locale } = useI18n()
 
 const app = computed(() => t('app.name'))
 const returnTo = computed(() => afterAuthTarget(route.query.returnTo))
+/** The privacy form is for viewers: they have no account "you stream from". */
+const lead = computed(() =>
+  /^\/privacy\/?(?:[?#]|$)/.test(returnTo.value) ? t('login.leadViewer') : t('login.lead'),
+)
 
 const errorMessage = computed(() => {
   const raw = route.query.error
@@ -97,7 +101,7 @@ async function retry() {
       <div class="login__form">
         <LocaleSwitch class="login__locale" />
         <h1 class="login__title">{{ t('login.title', { app }) }}</h1>
-        <p class="login__subtitle">{{ t('login.lead') }}</p>
+        <p class="login__subtitle" data-test="login-lead">{{ lead }}</p>
 
         <ABanner
           v-if="errorMessage"

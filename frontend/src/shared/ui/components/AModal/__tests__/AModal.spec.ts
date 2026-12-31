@@ -145,4 +145,20 @@ describe('AModal', () => {
     wrapper.unmount()
     expect(onlySheetsOpen.value).toBe(false)
   })
+
+  it.each(['disabled', 'gone'])('keeps the focus when its element is %s', async (how) => {
+    const { wrapper } = await openModal()
+    const last = document.getElementById('last') as HTMLButtonElement
+    last.focus()
+    if (how === 'disabled') last.disabled = true
+    else last.remove()
+    await flushPromises()
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    const dialog = document.querySelector('[role="dialog"]')
+    expect(document.activeElement).toBe(dialog)
+    dialog!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    wrapper.unmount()
+  })
 })

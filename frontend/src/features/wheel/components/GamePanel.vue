@@ -113,10 +113,8 @@ function giveUp() {
       </p>
     </template>
 
-    <!-- A finished game stays in view; the next one is chosen under it. -->
-    <template v-if="!running">
-      <FormatPicker :options="options" :locked="locked" @change="emit('change', $event)" />
-    </template>
+    <!-- A finished game stays in view; the next one is chosen under its wheel (WheelView). -->
+    <FormatPicker v-else :options="options" :locked="locked" @change="emit('change', $event)" />
 
     <AModal
       v-model:open="asking"
@@ -176,6 +174,13 @@ function giveUp() {
   font-size: var(--font-size-xl);
   font-weight: var(--font-weight-medium);
   overflow-wrap: anywhere;
+}
+
+/* A lot's name takes two lines on a phone: room for them before the wheel stops. */
+@media (max-width: 640px) {
+  .game__result {
+    min-height: 3em;
+  }
 }
 
 .game__stale {

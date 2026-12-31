@@ -19,7 +19,7 @@ import {
 
 import { adminApi } from '../api'
 import ReasonDialog from '../components/ReasonDialog.vue'
-import { dateTime, errorText, overrideState } from '../format'
+import { dateTime, errorText, overrideState, parseDateTime } from '../format'
 import { useAdminStore } from '../store'
 
 const props = defineProps<{ id: string }>()
@@ -33,6 +33,7 @@ let loadSeq = 0
 const kind = ref<'grant' | 'trial'>('grant')
 const plan = ref<'pro' | 'free'>('pro')
 const expiresAt = ref('')
+const expiresError = ref('')
 const planOpen = ref(false)
 const kindOptions = [
   { value: 'grant' as const, label: 'Grant' },
@@ -81,11 +82,22 @@ watch(
   { immediate: true },
 )
 
+function askGrant() {
+  if (!ready.value) return
+  if (expiresAt.value.trim() && !parseDateTime(expiresAt.value)) {
+    expiresError.value = 'Enter a date and time like 2026-12-31T23:59, or leave it empty.'
+    return
+  }
+  planOpen.value = true
+}
+watch(expiresAt, () => (expiresError.value = ''))
+
 async function grantPlan(reason: string) {
   if (!ready.value || !user.value) return
   const targetId = user.value.id
   const body: PlanOverrideCreate = { kind: kind.value, plan: plan.value, reason }
-  if (expiresAt.value) body.expiresAt = new Date(expiresAt.value).toISOString()
+  const ends = parseDateTime(expiresAt.value)
+  if (ends) body.expiresAt = ends
   await adminApi.post(`/users/${targetId}/plan`, body)
   await load()
 }
@@ -194,11 +206,13 @@ async function block(reason: string) {
       <ACard>
         <h2>Plan: {{ user.plan.plan }} ({{ user.plan.source }})</h2>
         <p v-if="user.plan.until">Until {{ dateTime(user.plan.until) }}</p>
-        <form class="user__plan" @submit.prevent="ready && (planOpen = true)">
+        <form class="user__plan" @submit.prevent="askGrant">
           <ASelect v-model="kind" label="Kind" :options="kindOptions" size="sm" />
           <ASelect v-model="plan" label="Plan" :options="planOptions" size="sm" />
           <AInput
             v-model="expiresAt"
+            :error="expiresError || undefined"
+            data-test="plan-ends"
             label="Ends (optional for a grant)"
             type="text"
             placeholder="2026-12-31T23:59"

@@ -150,6 +150,7 @@ function winnerName(item: PublicAuctionSummary): string {
             type="date"
             size="sm"
             :label="t('public.filters.from')"
+            :hint="t('public.filters.utc')"
             data-test="filter-from"
           />
         </div>
@@ -159,6 +160,7 @@ function winnerName(item: PublicAuctionSummary): string {
             type="date"
             size="sm"
             :label="t('public.filters.to')"
+            :hint="t('public.filters.utc')"
             :error="rangeError || undefined"
             data-test="filter-to"
           />

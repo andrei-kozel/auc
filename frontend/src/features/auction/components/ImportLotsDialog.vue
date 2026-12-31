@@ -14,6 +14,7 @@ import {
 } from '@/shared/ui'
 import { MaxBidsPerAuction, MaxSaveNameLength } from '@/shared/api/contract'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
+import { cleanName } from '@/shared/lib/cleanName'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
@@ -25,7 +26,7 @@ import { savesApi } from '../saves'
 import {
   bidsNeeded,
   csvToLots,
-  looksLikeHeader,
+  guessCsvColumns,
   parseCsv,
   parseLotList,
   parseLotsFile,
@@ -152,20 +153,17 @@ const costOptions = computed(() => [
 /** The user picked columns or the header flag: later edits of the text keep their choice. */
 const columnsTouched = ref(false)
 
-// Sensible defaults when a CSV arrives: name = first text column, cost = last numeric column.
+// Sensible defaults when a CSV arrives.
 watch(csvRows, (rows) => {
   if (!rows.length) {
     columnsTouched.value = false
     return
   }
   if (columnsTouched.value) return
-  const last = rows[rows.length - 1] ?? []
-  const numeric = last.map((cell) => /^[\d\s.,']+$/.test(cell.trim()) && cell.trim() !== '')
-  const nameIndex = numeric.findIndex((isNumber) => !isNumber)
-  const costIndex = numeric.lastIndexOf(true)
-  nameColumn.value = String(nameIndex === -1 ? 0 : nameIndex)
-  costColumn.value = costIndex === -1 ? 'none' : String(costIndex)
-  header.value = looksLikeHeader(rows, costIndex === -1 ? null : costIndex)
+  const guess = guessCsvColumns(rows)
+  nameColumn.value = String(guess.nameColumn)
+  costColumn.value = guess.costColumn === null ? 'none' : String(guess.costColumn)
+  header.value = guess.header
 })
 
 const appending = computed(() => destination.value === 'append')
@@ -235,7 +233,7 @@ async function readFile(event: Event, kind: 'file' | 'csv') {
     const text = await file.text()
     if (kind === 'file') {
       fileText.value = text
-      fileName.value = file.name
+      fileName.value = cleanName(file.name, Infinity) ?? ''
       fileTitle.value = parseLotsFile(text).name ?? ''
       if (fileTitle.value && !saveName.value)
         saveName.value = truncate(fileTitle.value, MaxSaveNameLength)
@@ -420,7 +418,7 @@ async function runImport() {
         </p>
         <ol v-if="lots.length" class="import__lots">
           <li v-for="(lot, i) in lots.slice(0, 8)" :key="i" class="import__lot">
-            <span>{{ lot.name }}</span>
+            <span class="import__lot-name">{{ lot.name }}</span>
             <span class="a-num" :class="{ 'a-hidden-amount': hideAmounts }">{{
               fmt.amount(lot.amount, hideAmounts)
             }}</span>
@@ -546,6 +544,11 @@ async function runImport() {
   justify-content: space-between;
   gap: var(--space-3);
   font-size: var(--font-size-md);
+}
+
+.import__lot-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .import__muted {

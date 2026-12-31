@@ -15,6 +15,7 @@ import PublicLayout from '@/features/public/components/PublicLayout.vue'
 import { usePageMeta } from '@/features/public/usePageMeta'
 import { publicConfig } from '@/features/report/config'
 import TurnstileWidget from '@/features/report/components/TurnstileWidget.vue'
+import { clearDraft, readDraft, saveDraft } from './draft'
 import {
   MaxDetails,
   MaxHandles,
@@ -68,6 +69,27 @@ async function loadConfig() {
 }
 onMounted(() => void loadConfig())
 
+// Back from "Log in with Twitch": what was typed before is still there.
+const page = route.fullPath
+const draft = readDraft(page)
+if (draft) {
+  kind.value = draft.kind === PrivacyAccess ? PrivacyAccess : PrivacyErasure
+  handlesText.value = draft.handles
+  nicknamesText.value = draft.nicknames
+  details.value = draft.details
+  verifyTwitch.value = draft.verifyTwitch
+}
+
+function keepDraft() {
+  saveDraft(page, {
+    kind: kind.value,
+    handles: handlesText.value,
+    nicknames: nicknamesText.value,
+    details: details.value,
+    verifyTwitch: verifyTwitch.value,
+  })
+}
+
 const parsedHandles = computed(() => parseHandles(handlesText.value))
 const nicknames = computed(() => parseNicknames(nicknamesText.value))
 
@@ -109,6 +131,7 @@ async function submit() {
       verifyTwitch: verifyTwitch.value,
       turnstileToken: token.value,
     })
+    clearDraft()
     phase.value = 'sent'
   } catch (failure) {
     if (isApiError(failure, CodeTurnstileFailed)) error.value = t('report.check.failed')
@@ -241,7 +264,7 @@ async function copy() {
         <ABanner v-if="needsLogin" tone="warning" data-test="privacy-login">
           {{ t('privacy.loginFirst') }}
           <template #actions>
-            <RouterLink :to="loginTarget" class="privacy__login">{{
+            <RouterLink :to="loginTarget" class="privacy__login" @click="keepDraft">{{
               t('privacy.login')
             }}</RouterLink>
           </template>

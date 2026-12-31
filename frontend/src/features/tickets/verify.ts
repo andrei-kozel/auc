@@ -179,14 +179,25 @@ export interface DrawResult {
   winner: string
   /** Games: the keys that left, first to last. */
   out: string[]
+  /** Every number drawn, in order: as it came from the seed, below the size of its wheel. */
+  drawn: string[]
 }
 
 /** Plays a spin or a whole game from its seed. */
 export async function repeatDraw(seed: string, input: DrawInput): Promise<DrawResult> {
   const { format, slots } = input
-  const step = await drawsOf(seed, slots)
+  const steps = await drawsOf(seed, slots)
+  const drawn: string[] = []
+  const step = (name: string): Draws => {
+    const draw = steps(name)
+    return async (n) => {
+      const number = await draw(n)
+      drawn.push(String(number))
+      return number
+    }
+  }
   if (format === 'normal') {
-    return { winner: slots[await drawSlot(slots, step('spin'))]!.key, out: [] }
+    return { winner: slots[await drawSlot(slots, step('spin'))]!.key, out: [], drawn }
   }
   if (slots.length < 2 || input.show < 2 || (format === 'battle' && input.group < 2))
     throw new RangeError('not a game')
@@ -205,7 +216,7 @@ export async function repeatDraw(seed: string, input: DrawInput): Promise<DrawRe
     await play(start)
   }
   for (let round = 1; game.size > 1; round++) await play(step(`round/${round}`))
-  return { winner: game.left()[0]!.key, out }
+  return { winner: game.left()[0]!.key, out, drawn }
 }
 
 /** What a ticket says: the fields of `WheelTicket` the check needs. */
@@ -219,6 +230,8 @@ export interface TicketClaim {
     slots: readonly { key: string; weight: string }[]
     out: readonly string[]
     winner?: string
+    /** Decimal strings; empty on tickets made before they were listed. */
+    drawn?: readonly string[]
   }
 }
 
@@ -229,7 +242,7 @@ export interface TicketCheck {
   result?: boolean
 }
 
-function sameKeys(a: readonly string[], b: readonly string[]): boolean {
+function sameList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((key, i) => key === b[i])
 }
 
@@ -252,8 +265,12 @@ export async function checkTicket(ticket: TicketClaim): Promise<TicketCheck | un
   if (hash === undefined || !slots) return { ...check, result: false }
   try {
     const group = draw.group ?? 2
-    const drawn = await repeatDraw(seed, { ...draw, group, show: draw.show ?? 10, slots })
-    check.result = drawn.winner === draw.winner && sameKeys(drawn.out, draw.out)
+    const again = await repeatDraw(seed, { ...draw, group, show: draw.show ?? 10, slots })
+    // The numbers too: other weights can lead to the same lot, but not to the same numbers.
+    check.result =
+      again.winner === draw.winner &&
+      sameList(again.out, draw.out) &&
+      (!draw.drawn?.length || sameList(again.drawn, draw.drawn))
   } catch (error) {
     // Nothing a real draw could start from. Any other error is ours, not the ticket's.
     if (!(error instanceof RangeError)) throw error

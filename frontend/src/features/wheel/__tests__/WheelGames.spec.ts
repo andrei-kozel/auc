@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, type VueWrapper } from '@vue/test-utils'
-import { setRealtimeClient } from '@/shared/api/ws'
+import { emitWheelMessage, setRealtimeClient } from '@/shared/api/ws'
 import { json, mockApi, type Handler } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
 import type {
@@ -191,8 +191,20 @@ describe('a Dropout on the auction wheel (M7-01)', () => {
     // First the loser leaves, then the winner is celebrated.
     expect(w.text('game-result')).toBe('Elden Ring dropped out')
     expect(w.has('wheel-winner')).toBe(false)
-    await pass(900)
-    await pass(900)
+    // Until the result is there, one more press starts nothing (it would lose the result).
+    const played = w.sent().length
+    for (const wait of [850, 850]) {
+      expect(w.text('wheel-spin')).toBe('Next round')
+      expect(page().get('[data-test="wheel-spin"]').attributes('aria-disabled')).toBe('true')
+      await w.click('wheel-spin')
+      await w.click('wheel-hub')
+      expect(w.has('wheel-winner')).toBe(false)
+      await pass(wait)
+    }
+    await pass(200)
+    expect(w.sent()).toHaveLength(played)
+    // Nor does a key that was meant for that button: the dialog's focus is on the winner.
+    expect(document.activeElement?.getAttribute('data-test')).toBe('wheel-winner-name')
     expect(page().get('[data-test="wheel-winner-name"]').text()).toBe('Hades II')
     expect(page().get('[data-test="wheel-winner-chance"]').text()).toBe('20.00%')
     expect(page().get('[data-test="wheel-winner-at-or-below"]').text()).toBe('30.00%')
@@ -494,5 +506,28 @@ describe('games on the own list', () => {
     await pass(900)
     await pass(900)
     expect(page().get('[data-test="wheel-winner-name"]').text()).toBe('Cid')
+  })
+
+  it('says so when the list was saved in another tab, which ends the game', async () => {
+    const sim = gameSim({ format: 'dropout', slots: own })
+    let version = 3
+    const w = await mountWheel({
+      path: '/wheel?source=own',
+      wheel: { format: 'dropout', autoNext: false },
+      routes: {
+        'GET /api/v1/wheel': () => json(200, { version, items, spin: null, game: null }),
+        'POST /api/v1/wheel/spin': () => json(200, sim.play('1', soon())),
+      },
+    })
+    await w.click('wheel-spin')
+    await pass(6500)
+    expect(w.text('game-result')).toBe('Alice dropped out')
+    version = 4
+    emitWheelMessage({ version: 4 })
+    await flushPromises()
+    expect(w.has('game-round')).toBe(false)
+    expect(useToast().toasts.map((toast) => toast.message)).toEqual([
+      'The list was changed, so the game ended.',
+    ])
   })
 })

@@ -169,3 +169,36 @@ test('ticket: a changed result is found', async ({ page }) => {
   await expect(page.locator('.verdict--bad')).toBeVisible()
   await goodLayout(page)
 })
+
+for (const width of [360, 1280]) {
+  test(`the wheel keeps its place when the last round stops (${width} px)`, async ({
+    page,
+  }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.setViewportSize({ width, height: 900 })
+    const game = server({ format: 'dropout', autoNext: false }, ['l3', 'l1', 'l4'])
+    await game.attach(page)
+    await openWheel(page)
+    const button = page.locator(byData('wheel-spin'))
+    const top = () =>
+      page.locator('.wheel__stage').evaluate((el) => el.getBoundingClientRect().top + scrollY)
+    for (let round = 1; round < 3; round++) {
+      await button.click()
+      await expect(out(page)).toHaveCount(round)
+      await expect(button).not.toHaveAttribute('aria-disabled', 'true')
+    }
+    await button.click()
+    await expect(page.locator(byData('game-result'))).toBeEmpty()
+    const before = await top()
+    await page.screenshot({ path: testInfo.outputPath('turning.png') })
+    await expect(out(page)).toHaveCount(3)
+    await page.screenshot({ path: testInfo.outputPath('stopped.png') })
+    expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1)
+    // One more press in the moment before the result changes nothing.
+    await button.click({ force: true })
+    await expect(winner(page)).toHaveText('Hades II')
+    await expect(winner(page)).toBeFocused()
+    expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1)
+    expect(game.commands.filter((type) => type === 'wheel.start')).toHaveLength(1)
+  })
+}

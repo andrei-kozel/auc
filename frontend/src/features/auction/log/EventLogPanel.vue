@@ -17,6 +17,7 @@ import { RoleStreamer } from '@/shared/api/contract'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAiAvailability } from '@/features/ai/availability'
 import { useAuthStore } from '@/features/auth/store'
+import { useSpinTurning } from '@/features/wheel/useSpinTurning'
 import { useAuctionStore } from '../store'
 import { useCapabilities } from '../useCapabilities'
 import { actorName, describeEntry, groupEntries, type DescribeContext } from './describe'
@@ -79,6 +80,16 @@ function toggleCategory(name: string, on: boolean) {
   log.categories.value = categoryNames.filter((c) => set.has(c))
 }
 
+/**
+ * The log knows a spin's result as soon as it is drawn. While its wheel turns, the entry only says
+ * that it does; so does an entry this tab has not heard of over the socket yet.
+ */
+const spinTurning = useSpinTurning(computed(() => store.spin))
+function isTurning(seq: number): boolean {
+  if (seq > (store.live?.seq ?? 0)) return true
+  return spinTurning.value && seq === store.spin?.seq
+}
+
 const ctx = computed<DescribeContext>(() => ({
   t: (key, values, plural) =>
     plural === undefined ? t(key, values ?? {}) : t(key, values ?? {}, plural),
@@ -88,6 +99,7 @@ const ctx = computed<DescribeContext>(() => ({
   lots: log.lots.value,
   amountsHidden: caps.hideBidAmounts(settings.effectiveHideAmounts),
   displayHidden: settings.effectiveHideAmounts,
+  turning: isTurning,
 }))
 
 /** The seqs Undo sends for a group, or none when the viewer cannot undo it here. */

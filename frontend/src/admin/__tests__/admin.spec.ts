@@ -306,6 +306,52 @@ describe('reports view', () => {
     expect((posts[0]!.body as { ids: string[] }).ids).toHaveLength(200)
     expect((posts[1]!.body as { ids: string[] }).ids).toHaveLength(5)
   })
+
+  it('keeps the focus on Next at the last report', async () => {
+    const report = (id: string): AdminReport => ({
+      id,
+      handle: 'alice',
+      targetKind: 'page',
+      category: 'offensive',
+      hasMessage: false,
+      locale: 'en',
+      status: 'open',
+      createdAt: '2026-12-01T10:00:00Z',
+    })
+    const group: AdminReportGroup = {
+      key: 'k1',
+      handle: 'alice',
+      targetKind: 'page',
+      count: 2,
+      categories: { offensive: 2 },
+      firstAt: '2026-12-01T10:00:00Z',
+      lastAt: '2026-12-01T11:00:00Z',
+      reportIds: ['rep-1', 'rep-2'],
+    }
+    const { requests } = mockApi({
+      'GET /admin/api/reports?status=open': () => json(200, { groups: [group] }),
+      'GET /admin/api/reports/rep-1': () => json(200, report('rep-1')),
+      'GET /admin/api/reports/rep-2': () => json(200, report('rep-2')),
+    })
+    const wrapper = await mountReports()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'View')!
+      .trigger('click')
+    await flushPromises()
+    const next = document.querySelector<HTMLButtonElement>('[data-test="report-next"]')!
+    next.focus()
+    next.click()
+    await flushPromises()
+    // A disabled button would drop the focus to the page, where Escape closes nothing.
+    expect(next.disabled).toBe(false)
+    expect(next.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(next)
+    const before = requests.length
+    next.click()
+    await flushPromises()
+    expect(requests).toHaveLength(before)
+  })
 })
 
 describe('user view', () => {
@@ -324,6 +370,48 @@ describe('user view', () => {
     integrations: [],
     overrides: [],
     reports: { open: 0, total: 0 },
+  })
+
+  it('explains a date it cannot read instead of asking for the reason', async () => {
+    const { requests } = mockApi({
+      'GET /admin/api/users/u-a': () => json(200, makeUser('u-a', 'alice')),
+      'POST /admin/api/users/u-a/plan': () => noContent(),
+    })
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    await router.push('/users/u-a')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAdminStore().$patch({ me: me(30), state: 'ready', loadedAt: Date.now() })
+    const wrapper = mount(UserView, {
+      props: { id: 'u-a' },
+      attachTo: document.body.appendChild(document.createElement('div')),
+      global: { plugins: [pinia, router] },
+    })
+    await flushPromises()
+    const submit = async (ends: string) => {
+      await wrapper.get('input[data-test="plan-ends"]').setValue(ends)
+      await wrapper.get('.user__plan').trigger('submit')
+      await flushPromises()
+    }
+    for (const bad of ['tomorrow', '5', '2026-02-31T10:00', '2026-13-01']) {
+      await submit(bad)
+      expect(wrapper.text()).toContain('Enter a date and time like 2026-12-31T23:59')
+      expect(document.querySelector('[data-test="confirm"]')).toBeNull()
+    }
+    await submit('2027-01-31T23:59Z')
+    expect(wrapper.text()).not.toContain('Enter a date and time')
+    const reason = document.querySelector<HTMLTextAreaElement>('textarea[data-test="reason"]')!
+    reason.value = 'gift'
+    reason.dispatchEvent(new Event('input'))
+    await flushPromises()
+    document.querySelector<HTMLButtonElement>('[data-test="confirm"]')!.click()
+    await flushPromises()
+    expect(requests.find((r) => r.method === 'POST')?.body).toEqual({
+      kind: 'grant',
+      plan: 'pro',
+      reason: 'gift',
+      expiresAt: '2027-01-31T23:59:00.000Z',
+    })
   })
 
   it('clears dialogs and ignores stale loads when switching user id', async () => {

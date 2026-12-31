@@ -11,6 +11,22 @@ export function dateTime(iso?: string | null): string {
   return Number.isNaN(d.getTime()) ? '—' : dateTimeFormat.format(d)
 }
 
+/**
+ * A typed date and time ("2026-12-31T23:59", local unless it names a zone) as ISO; undefined when
+ * it is not one. Stricter than `Date`, which reads "5" as May 2001 and 31 February as 3 March.
+ */
+export function parseDateTime(text: string): string | undefined {
+  const typed = text.trim()
+  const match = /^(\d{4})-(\d{2})-(\d{2})([T ]\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})?)?$/.exec(
+    typed,
+  )
+  if (!match) return undefined
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  if (day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return undefined
+  const date = new Date(typed.replace(' ', 'T'))
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+}
+
 /** The state of a plan override, as the server applies it (expires_at > now). */
 export function overrideState(
   o: { expiresAt?: string; revokedAt?: string },

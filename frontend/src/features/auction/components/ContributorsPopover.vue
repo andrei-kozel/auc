@@ -45,7 +45,7 @@ const triggerLabel = computed(() =>
         data-test="contributors"
         @click="toggle"
       >
-        <AAvatar :name="top.nickname" size="xs" tone="soft" decorative />
+        <AAvatar :name="top.nickname" size="xs" tone="soft" decorative class="contrib__avatar" />
         <span class="contrib__by">
           <i18n-t keypath="contributors.by" tag="span" scope="global" class="contrib__name">
             <template #name>
@@ -119,6 +119,13 @@ const triggerLabel = computed(() =>
 
 .contrib__more {
   flex: none;
+}
+
+/* In the narrowest lot table the nickname needs the room of its initials. */
+@container lot-table (max-width: 799px) {
+  .contrib__avatar {
+    display: none;
+  }
 }
 
 .contrib__top {

@@ -79,6 +79,9 @@ onMounted(() => void store.load())
   background: var(--color-surface);
 }
 .admin__title {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-xs);
   font-weight: var(--font-weight-semibold);
   color: var(--color-text);
   text-decoration: none;
@@ -89,6 +92,9 @@ onMounted(() => void store.load())
   gap: var(--space-3);
 }
 .admin__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-xs);
   color: var(--color-text-2);
   text-decoration: none;
 }

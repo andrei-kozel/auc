@@ -153,7 +153,7 @@ watch(
     hide-caption
     sticky-header
     fill
-    min-width="900px"
+    min-width="720px"
     class="lot-table"
     :class="{ 'lot-table--static': static }"
     :max-height="virtual ? 'max(480px, calc(100dvh - 200px))' : undefined"
@@ -161,15 +161,13 @@ watch(
   >
     <thead>
       <tr>
-        <ATh width="52px">{{ t('lots.colNumber') }}</ATh>
-        <!-- Name, chance and contributors share the extra width (about 2 : 1 : 1.2;
-             the 900 px minimum keeps the name column near 200 px and fits a 1440 px window); the
-             name column takes what the percentages leave. -->
+        <ATh width="var(--lot-col-number)">{{ t('lots.colNumber') }}</ATh>
+        <!-- The name column takes what the others leave; their widths are in the styles below. -->
         <ATh>{{ t('lots.colLot') }}</ATh>
         <ATh width="116px">{{ t('lots.colType') }}</ATh>
-        <ATh align="end" width="104px">{{ t('lots.colTotal') }}</ATh>
-        <ATh v-if="showChances" width="16%">{{ t('lots.colChance') }}</ATh>
-        <ATh width="19%">{{ t('lots.colContributors') }}</ATh>
+        <ATh align="end" width="var(--lot-col-total)">{{ t('lots.colTotal') }}</ATh>
+        <ATh v-if="showChances" width="var(--lot-col-chance)">{{ t('lots.colChance') }}</ATh>
+        <ATh width="var(--lot-col-contributors)">{{ t('lots.colContributors') }}</ATh>
         <ATh align="end" width="112px" class="lot-table__actions"
           ><span class="a-visually-hidden">{{ t('lots.colActions') }}</span></ATh
         >
@@ -202,6 +200,32 @@ watch(
 </template>
 
 <style scoped>
+/*
+ * Column widths follow the panel, not the window: from 880 px (a 1440 px window) name, chance and
+ * contributors share the extra width about 2 : 1 : 1.2. Below that (740 px of table in a 1280 px
+ * window, 820 px at 1360) the chance is a number without its bar and the contributors get a fixed
+ * share, so everything fits beside the sticky actions without scrolling sideways.
+ */
+.lot-table {
+  container: lot-table / inline-size;
+}
+
+.lot-table :deep(table) {
+  --lot-col-number: 52px;
+  --lot-col-total: 104px;
+  --lot-col-chance: 16%;
+  --lot-col-contributors: 19%;
+}
+
+@container lot-table (max-width: 879px) {
+  .lot-table :deep(table) {
+    --lot-col-number: 48px;
+    --lot-col-total: 96px;
+    --lot-col-chance: 80px;
+    --lot-col-contributors: clamp(120px, calc(120px + (100cqw - 740px) * 0.4), 176px);
+  }
+}
+
 /* Keep keyboard-focused cells clear of the sticky 112 px actions column when scrolling sideways. */
 .lot-table {
   scroll-padding-right: 112px;

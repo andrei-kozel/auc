@@ -236,7 +236,7 @@ async function resolve(reason: string) {
         <AButton
           size="sm"
           variant="ghost"
-          :disabled="viewingIndex <= 0 || reportLoading"
+          :soft-disabled="viewingIndex <= 0 || reportLoading"
           data-test="report-prev"
           @click="stepReport(-1)"
         >
@@ -246,7 +246,7 @@ async function resolve(reason: string) {
         <AButton
           size="sm"
           variant="ghost"
-          :disabled="viewingIndex >= viewingGroup.reportIds.length - 1 || reportLoading"
+          :soft-disabled="viewingIndex >= viewingGroup.reportIds.length - 1 || reportLoading"
           data-test="report-next"
           @click="stepReport(1)"
         >

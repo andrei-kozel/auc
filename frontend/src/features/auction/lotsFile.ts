@@ -8,12 +8,12 @@ import {
   LotsFileVersion,
   MaxBidAmount,
   MaxBidsPerAuction,
-  MaxLotNameLength,
   type Link,
   type LotsFile,
   type SavedLot,
 } from '@/shared/api/contract'
 import { parseAmount } from '@/shared/lib/amount'
+import { cleanName } from '@/shared/lib/cleanName'
 
 // ── export ──
 
@@ -126,13 +126,6 @@ export interface ImportResult {
   typeLabel?: string
 }
 
-function cleanName(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined
-  const name = value.trim().replace(/\s+/g, ' ')
-  if (!name || [...name].length > MaxLotNameLength) return undefined
-  return name
-}
-
 /** What an import is checked against; the server checks the same again. */
 export interface ImportLimits {
   /** The auction's bid cap (`limits.maxBids`); the default config's when unknown. */
@@ -224,7 +217,9 @@ export function parseLotsFile(text: string, limits: ImportLimits = {}): ImportRe
   })
   if (lots.length === 0 && issues.length === 0) issues.push({ code: 'empty' })
   const result: ImportResult = { lots, issues }
-  if (typeof file.name === 'string') result.name = file.name
+  // The table's name goes along as the source's name: the server refuses the same characters there.
+  const tableName = cleanName(file.name, Infinity)
+  if (tableName) result.name = tableName
   if (typeof file.auctionType === 'string') result.auctionType = file.auctionType
   if (typeof file.typeLabel === 'string' && file.typeLabel) result.typeLabel = file.typeLabel
   return result
@@ -349,6 +344,69 @@ export function looksLikeHeader(rows: string[][], costColumn: number | null): bo
   const first = rows[0]?.[costColumn] ?? ''
   const second = rows[1]?.[costColumn] ?? ''
   return parseAmount(first) === undefined && parseAmount(second) !== undefined
+}
+
+/** Words of a header cell, most telling first: "Amount" wins over "Bids" (en and ru). */
+const amountWords =
+  'amount sum total cost points price score value pts bid bids сумма сумму итого всего стоимость баллы баллов очки цена ставка ставки'.split(
+    ' ',
+  )
+const nameWords =
+  'name title lot game item movie film название наименование имя лот игра фильм'.split(' ')
+const idWords = 'id uuid no nr num number index row № # номер ид код'.split(' ')
+
+function wordsOf(cell: string | undefined): string[] {
+  return (cell ?? '').toLowerCase().match(/[\p{L}\p{N}]+|[№#]/gu) ?? []
+}
+
+/** The column whose header has one of `words` (the earliest word wins) and none of `not`. */
+function columnNamed(header: string[][], words: string[], not: string[]): number {
+  for (const word of words) {
+    const index = header.findIndex(
+      (cell) => cell.includes(word) && !cell.some((other) => not.includes(other)),
+    )
+    if (index !== -1) return index
+  }
+  return -1
+}
+
+export interface CsvColumns {
+  nameColumn: number
+  /** null: no column of amounts. */
+  costColumn: number | null
+  header: boolean
+}
+
+/**
+ * The columns a CSV most likely means. A header that names them decides (`id;name;amount`);
+ * otherwise the amount is the last column of numbers and the name the first of text. A column
+ * whose header calls it an id or a number is never taken for the amount.
+ */
+export function guessCsvColumns(rows: string[][]): CsvColumns {
+  const last = rows[rows.length - 1] ?? []
+  const isNumber = (cell: string) => /^\s*\d[\d\s.,']*$/.test(cell)
+  // A first row with a number in it holds a lot, whatever its name is ("Total War;300").
+  const first = rows.length > 1 && !rows[0]?.some(isNumber) ? (rows[0] ?? []) : []
+  const header = first.map(wordsOf)
+  const isId = (index: number) => !!header[index]?.some((word) => idWords.includes(word))
+
+  const namedCost = columnNamed(header, amountWords, idWords)
+  const numbers = last.map((cell, index) => isNumber(cell) && !isId(index))
+  const cost = namedCost !== -1 ? namedCost : numbers.lastIndexOf(true)
+
+  const others = header.map((cell, index) => (index === cost ? [] : cell))
+  const namedName = columnNamed(others, nameWords, idWords)
+  const text = last.findIndex((cell, index) => index !== cost && !isId(index) && !isNumber(cell))
+  const costColumn = cost === -1 ? null : cost
+  return {
+    nameColumn: namedName !== -1 ? namedName : Math.max(text, 0),
+    costColumn,
+    // Two known names make a header even where the amounts below it are no numbers.
+    header:
+      looksLikeHeader(rows, costColumn) ||
+      [namedCost !== -1, namedName !== -1, header.some((_, i) => isId(i))].filter(Boolean).length >=
+        2,
+  }
 }
 
 /**

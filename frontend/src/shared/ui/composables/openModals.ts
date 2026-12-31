@@ -11,6 +11,11 @@ export function setModalOpen(id: symbol, placement: ModalPlacement | undefined) 
   else open.delete(id)
 }
 
+/** The dialog opened last: the one that holds the focus and answers Escape. */
+export function isTopModal(id: symbol): boolean {
+  return [...open.keys()].pop() === id
+}
+
 /**
  * Only side sheets are open (no centred dialog, which is a bottom sheet on phones). On a phone the
  * side sheet fills the screen and has its close button top right, so toasts move to the bottom.

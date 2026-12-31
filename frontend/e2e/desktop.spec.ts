@@ -6,6 +6,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import {
+  adminRoutes,
   boardAuctionId,
   boardRoutes,
   boardState,
@@ -15,10 +16,11 @@ import {
   moderatorRoutes,
   serverTime,
   settingsRoutes,
+  unsettledRoutes,
 } from './fixtures'
 import type { AuctionState } from '@/shared/api/generated/dto'
 import { measureLayout, settle } from './layoutChecks'
-import { mockApi, mockRealtime, type ApiRoutes } from './mockApi'
+import { mockApi, mockRealtime, serveAdminHtml, type ApiRoutes } from './mockApi'
 
 test.use({ isMobile: false, hasTouch: false, deviceScaleFactor: 1 })
 
@@ -74,7 +76,7 @@ for (const { name, path, routes, state } of boards) {
       )
       expect(rows).toHaveLength(3)
       for (const row of rows) {
-        expect(row.name).toBeGreaterThanOrEqual(180)
+        expect(row.name).toBeGreaterThanOrEqual(width < 1440 ? 160 : 180)
         expect(row.type).toBeLessThanOrEqual(120)
       }
       // "+2" after a nickname that is cut.
@@ -123,3 +125,75 @@ test('history: a former type has its name, an exclusive its logo', async ({ page
     expect((await measureLayout(page, width)).scrollWidth).toBeLessThanOrEqual(width)
   }
 })
+
+for (const { name, path, routes, state } of boards) {
+  for (const width of [1280, 1360]) {
+    test(`${name}: the lot table fits its panel at ${width} px`, async ({ page }, testInfo) => {
+      await open(page, path, { routes, state, width, ready: byData('lot-row') })
+      await page.screenshot({ path: testInfo.outputPath(`${name}-table-${width}.png`) })
+      const table = page.locator('.a-table-scroll').filter({ has: page.locator('.lot-row') })
+      const room = await table.evaluate((el) => el.scrollWidth - el.clientWidth)
+      expect(room, 'the table scrolls sideways').toBeLessThanOrEqual(0)
+      // Nothing of the contributors lies under the actions, which stick to the right edge.
+      for (const row of await page.locator(byData('lot-row')).all()) {
+        const who = (await row.locator(byData('contributors')).boundingBox())!
+        const actions = (await row.locator('.lot-row__actions').boundingBox())!
+        expect(who.x + who.width).toBeLessThanOrEqual(actions.x)
+      }
+    })
+  }
+}
+
+test('board: the import dialog fits a phone', async ({ page }, testInfo) => {
+  await open(page, '/', {
+    routes: boardRoutes,
+    state: boardState,
+    width: 360,
+    ready: byData('tools-import'),
+  })
+  await page.locator(byData('tools-import')).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('tab').nth(1).click()
+  await dialog
+    .locator(`textarea${byData('import-list')}`)
+    .fill(`${'Donaudampfschifffahrt'.repeat(4)},300`)
+  await settle(page)
+  await page.screenshot({ path: testInfo.outputPath('import-360.png') })
+  const body = dialog.locator('.a-modal__body')
+  expect(await body.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  for (const choice of await dialog.locator('.import__destination [role="radio"]').all()) {
+    const box = (await choice.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(360)
+  }
+})
+
+const links = [
+  {
+    name: 'history result',
+    path: `/history/${boardAuctionId}`,
+    routes: historyRoutes,
+    links: ['.result__back', byData('result-public-link')],
+  },
+  {
+    name: 'settings',
+    path: '/settings',
+    routes: unsettledRoutes,
+    links: [byData('twitch-unsettled-link')],
+  },
+  { name: 'admin', path: '/users', routes: adminRoutes, admin: true, links: ['.admin__bar a'] },
+]
+for (const { name, path, routes, links: selectors, admin } of links) {
+  test(`${name}: links are at least 24 px high`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await mockApi(page, routes)
+    await mockRealtime(page, serverTime)
+    if (admin) await serveAdminHtml(page)
+    await page.goto(path)
+    for (const selector of selectors) {
+      await expect(page.locator(selector).first()).toBeVisible()
+      for (const link of await page.locator(selector).all())
+        expect((await link.boundingBox())!.height, selector).toBeGreaterThanOrEqual(24)
+    }
+  })
+}

@@ -385,4 +385,33 @@ describe('games on the own list (M7)', () => {
     await store.cancelGame()
     expect(store.game).toBeNull()
   })
+
+  it('tells why a game is gone: a list saved elsewhere, not a game given up', async () => {
+    const { state } = server()
+    const store = useOwnWheelStore()
+    store.activate()
+    await store.load()
+    emitWheelMessage({ version: 3, ...gameSim({ format: 'dropout', slots }).play('2') })
+    emitWheelMessage({ version: 3 })
+    expect(store.notice).toBeNull()
+
+    emitWheelMessage({ version: 3, ...gameSim({ format: 'dropout', slots, id: 'g-2' }).play('2') })
+    state.version = 4
+    emitWheelMessage({ version: 4 })
+    expect(store.notice?.kind).toBe('gameEnded')
+  })
+
+  it('tells it also when the socket was away while the list was saved', async () => {
+    const { state } = server()
+    const store = useOwnWheelStore()
+    store.activate()
+    await store.load()
+    emitWheelMessage({ version: 3, ...gameSim({ format: 'dropout', slots }).play('2') })
+    state.version = 4
+    state.spin = store.spin && { ...store.spin, current: false }
+    emitRealtimeOpen()
+    await flushPromises()
+    expect(store.game).toBeNull()
+    expect(store.notice?.kind).toBe('gameEnded')
+  })
 })

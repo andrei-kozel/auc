@@ -3,10 +3,10 @@
  * participant per line as `name,amount`; the amount defaults to 1. The server validates again
  * (`ValidateWheelItems`); this gives the streamer line-level feedback before saving.
  */
-import { MaxBidAmount, MaxLotNameLength, MaxWheelItems, MaxWheelTotal } from '@/shared/api/contract'
+import { MaxBidAmount, MaxWheelItems, MaxWheelTotal } from '@/shared/api/contract'
 import type { WheelItem } from '@/shared/api/contract'
 import { parseAmount } from '@/shared/lib/amount'
-import { hasControl } from './centreUrl'
+import { cleanName } from '@/shared/lib/cleanName'
 import { detectDelimiter, parseCsv } from '@/features/auction/lotsFile'
 
 /** Largest file or pasted text read (the PUT body limit is 1 MiB). */
@@ -25,24 +25,8 @@ export interface WheelImportResult {
   overflow: number
 }
 
-/**
- * Characters a name may not contain (lot-name rules, M1 §12): C0/C1 controls, bidi overrides and
- * isolates. Controls are checked by `hasControl`.
- */
-const forbidden = /[\u202a-\u202e\u2066-\u2069]/
-/** Invisible characters that do not count as a name on their own. */
-const invisible = /[\s\u200b-\u200f\u2060\ufeff\u00ad]/g
-
-/** A cleaned item name (trimmed, inner whitespace collapsed), or undefined when not allowed. */
-export function cleanWheelName(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  // Line breaks inside a quoted CSV field become spaces; other controls are refused.
-  const flat = value.replace(/[\t\r\n]+/g, ' ')
-  if (hasControl(flat) || forbidden.test(flat)) return undefined
-  const name = flat.trim().replace(/\s+/g, ' ')
-  if (!name || !name.replace(invisible, '') || [...name].length > MaxLotNameLength) return undefined
-  return name
-}
+/** Names follow the rule of lot names; undefined when not allowed. */
+export const cleanWheelName = (value: string | undefined) => cleanName(value)
 
 export function validWheelAmount(value: number | undefined): value is number {
   return value !== undefined && Number.isSafeInteger(value) && value >= 1 && value <= MaxBidAmount

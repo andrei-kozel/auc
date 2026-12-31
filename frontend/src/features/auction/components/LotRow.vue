@@ -305,10 +305,6 @@ function onDrop(event: DragEvent) {
   box-shadow: inset 2px 0 0 var(--color-accent);
 }
 
-.lot-row__number {
-  width: 52px;
-}
-
 /* max-width 0: in an auto-layout table the name column takes the remaining width instead of
    growing with a long unbroken name (QA BUG-08); the title shows the full name. */
 .lot-row__name-cell {
@@ -420,15 +416,33 @@ function onDrop(event: DragEvent) {
   background: var(--color-accent);
 }
 
-/* The column's share of the narrowest table: a long nickname is cut before the lot's name is. */
+/* A long nickname is cut before the lot's name is. */
 .lot-row__contributors {
   max-width: 180px;
 }
 
+/* The narrow table (LotTable): no bar beside the chance, contributors keep to their column. */
+@container lot-table (max-width: 879px) {
+  .lot-row__chance {
+    min-width: 0;
+  }
+
+  .lot-row__chance-value {
+    margin-right: 0;
+  }
+
+  .lot-row__bar {
+    display: none;
+  }
+
+  .lot-row__contributors {
+    max-width: var(--lot-col-contributors);
+  }
+}
+
 /*
- * The actions stay in view (browser QA at 1280 px: the table's 900 px minimum is wider than
- * the lots panel, which scrolls sideways, and clipped the lock and "more" buttons at its right
- * edge). The cell sticks to the scroll box's right edge with the row's own background, so the
+ * The actions stay in view where the table's minimum is wider than the lots panel, which
+ * then scrolls sideways (windows below 1280 px). The cell sticks to the scroll box's right edge with the row's own background, so the
  * columns that scroll under it do not show through; it changes nothing while the table fits.
  */
 .lot-row__actions {

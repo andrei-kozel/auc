@@ -36,7 +36,7 @@ function withoutQuery(value: string): string {
 }
 
 /** C0 and C1 control characters (checked by code, not a regex: lint forbids control ranges). */
-export function hasControl(value: string): boolean {
+function hasControl(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i)
     if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return true

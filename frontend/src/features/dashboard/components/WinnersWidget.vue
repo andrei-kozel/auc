@@ -6,7 +6,7 @@ import { ABanner, AButton, AChip, ASkeleton } from '@/shared/ui'
 import type { WinnerRow } from '@/shared/api/generated/dto'
 import { useFormat } from '@/shared/i18n/format'
 import { methodText } from '@/shared/lib/winnerMethod'
-import { isBuiltinType } from '@/features/auction/auctionTypes'
+import { auctionTypeLabel, chipType } from '@/features/auction/auctionTypes'
 import { dashboardApi } from '../api'
 import type { DashboardFilter } from '../range'
 import { useRequest } from '../useRequest'
@@ -77,9 +77,8 @@ async function more() {
               >{{ row.auctionName }}</RouterLink
             >
             <span v-else class="winner__auction">{{ row.auctionName }}</span>
-            <!-- WinnerRow has no typeLabel: a custom type would show its raw id, so it shows none. -->
-            <AChip v-if="isBuiltinType(row.type)" :type="row.type">{{
-              t(`auctionTypes.${row.type}`)
+            <AChip :type="chipType(row.type)" data-test="winner-type">{{
+              auctionTypeLabel(row.type, row.typeLabel, t)
             }}</AChip>
           </span>
           <span class="winner__facts">

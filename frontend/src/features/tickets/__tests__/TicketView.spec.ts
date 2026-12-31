@@ -34,8 +34,9 @@ describe('TicketView (M7-03)', () => {
   it.each(['normal', 'dropout', 'dropoutClassic', 'battle'] as const)(
     '%s: repeats the draws and says that the result matches',
     async (format) => {
-      const { text } = await open(await drawnTicket(format))
+      const { text, wrapper } = await open(await drawnTicket(format))
       expect(await verdictOf(text)).toContain('The result matches')
+      expect(wrapper.find('.verdict--good').exists()).toBe(true)
     },
   )
 
@@ -73,6 +74,18 @@ describe('TicketView (M7-03)', () => {
     expect(text('about')).toContain('given up')
     expect(has('winner')).toBe(false)
   })
+
+  it.each(['winner', 'draw'] as const)(
+    'a finished ticket without its %s earns no green check',
+    async (missing) => {
+      const ticket = await drawnTicket()
+      if (missing === 'draw') delete ticket.draw
+      else delete ticket.draw!.winner
+      const { text, wrapper } = await open(ticket)
+      expect(await verdictOf(text)).toContain('The result could not be checked')
+      expect(wrapper.find('.verdict--good').exists()).toBe(false)
+    },
+  )
 
   it('has no verdict while the number is secret, and can be refreshed', async () => {
     const { seed: _seed, draw: _draw, ...rest } = await drawnTicket('dropout', { state: 'playing' })

@@ -61,8 +61,12 @@ const spunFor = computed(() =>
     ? t('wheelGame.playedRounds', { n: fmt.num(props.game.rounds) }, props.game.rounds)
     : t('winner.spunFor', { n: fmt.num(Math.round(props.durationMs / 1000)) }),
 )
+/**
+ * Never "Spin again" or "Play again": the dialog opens by itself, and a key pressed at that moment
+ * must not lose the result. The winner's name takes the focus, where a stray key does nothing.
+ */
 const initialFocus = computed(() =>
-  props.ended ? '[data-test="wheel-winner-close"]' : '[data-test="wheel-respin"]',
+  props.ended ? '[data-test="wheel-winner-close"]' : '[data-test="wheel-winner-name"]',
 )
 
 function respin() {
@@ -91,7 +95,7 @@ function confirm() {
     :initial-focus="initialFocus"
   >
     <div class="winner" data-test="wheel-winner">
-      <p id="wheel-winner-name" class="winner__name" data-test="wheel-winner-name">
+      <p id="wheel-winner-name" class="winner__name" tabindex="-1" data-test="wheel-winner-name">
         {{ name || '—' }}
       </p>
       <ul class="winner__chips">
@@ -187,6 +191,10 @@ function confirm() {
   font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-heading);
   overflow-wrap: anywhere;
+}
+
+.winner__name:focus {
+  outline: none;
 }
 
 .winner__chips {

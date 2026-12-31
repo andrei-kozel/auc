@@ -31,6 +31,8 @@ const ticket = {
     differsSeed: 'The number below does not belong to the fingerprint shown before the spin.',
     differsResult: 'Your browser repeated every draw from the number below and got another result.',
     seedOnly: 'The number matches its fingerprint',
+    notChecked:
+      'The result could not be checked: this ticket does not say which lots were drawn and who won.',
     failed: 'This browser can’t run the check. Try a current browser and a secure (https) address.',
   },
   meaningTitle: 'What this proves',

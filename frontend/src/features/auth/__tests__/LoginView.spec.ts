@@ -43,6 +43,15 @@ describe('LoginView', () => {
     expect(wrapper.get('[data-test="login-button"]').text()).toBe('Войти через Twitch')
   })
 
+  it('does not ask a viewer from the privacy form for an account to stream from', async () => {
+    const lead = async (path: string, locale: 'en' | 'ru' = 'en') =>
+      (await mountView(LoginView, path, { locale })).wrapper.get('[data-test="login-lead"]').text()
+    const fromForm = '/login?returnTo=%2Fprivacy%3Fhandle%3Dbob'
+    expect(await lead('/login?returnTo=%2Fsettings')).toContain('you stream from')
+    expect(await lead(fromForm)).toBe('Log in with your Twitch account.')
+    expect(await lead(fromForm, 'ru')).toBe('Войдите через свой аккаунт Twitch.')
+  })
+
   it('goes to Twitch with the sanitised returnTo', async () => {
     const assign = vi.spyOn(browser, 'assign').mockImplementation(() => {})
     const { wrapper } = await mountView(LoginView, '/login?returnTo=%2Fsettings%3Ftab%3Da')

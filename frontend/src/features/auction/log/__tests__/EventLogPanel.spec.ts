@@ -4,7 +4,8 @@ import { json } from '@/__tests__/fetchMock'
 import type { EventLog, LogEntry } from '@/shared/api/generated/dto'
 import { aiStatus } from '@/features/ai/__fixtures__/ai'
 import { cleanup, mountBoard, page } from '../../__tests__/boardHarness'
-import { sampleState } from '../../__fixtures__/builders'
+import { emitServerClockChange } from '@/shared/api/ws'
+import { sampleState, spin } from '../../__fixtures__/builders'
 
 const base = '/api/v1/auctions/auc-1/events'
 
@@ -249,5 +250,49 @@ describe('EventLogPanel (M4-04)', () => {
     expect(page().get('[data-test="log-entry-12"]').text()).toBe(
       'viewer_one: bid → lot #1 Elden Ring',
     )
+  })
+
+  describe('while the wheel turns', () => {
+    const wheelEntry = (seq: number, field: string) =>
+      entry(seq, {
+        type: 'WheelSpun',
+        category: 'wheel',
+        changes: [{ entity: 'wheel', field, to: 'lot-1' }],
+      })
+    const text = (seq: number) => page().get(`[data-test="log-entry-${seq}"]`).text()
+
+    it.each([
+      ['outcome', 'en', 'The wheel is turning…', 'Spun the wheel: lot #1 Elden Ring'],
+      ['duel', 'en', 'The wheel is turning…', 'Won a duel: lot #1 Elden Ring'],
+      ['knockedOut', 'ru', 'Колесо крутится…', 'Выбывает лот #1 Elden Ring'],
+    ] as const)('%s (%s) is told when it stops', async (field, locale, turning, result) => {
+      const base12 = sampleState()
+      const state = { ...base12, seq: 12, spin: spin(base12.lots, 0, { seq: 12 }) }
+      const { fake } = await openLog({
+        state,
+        locale,
+        routes: {
+          [`GET ${base}`]: () => json(200, logPage([wheelEntry(12, field), wheelEntry(11, field)])),
+        },
+      })
+      expect(text(12)).toBe(turning)
+      expect(text(11)).toBe(result)
+      fake.setOffset(12_400)
+      emitServerClockChange()
+      await flushPromises()
+      expect(text(12)).toBe(turning)
+      fake.setOffset(12_500)
+      emitServerClockChange()
+      await flushPromises()
+      expect(text(12)).toBe(result)
+    })
+
+    it('a spin this tab has not heard of yet says nothing either', async () => {
+      await openLog({
+        state: { ...sampleState(), seq: 12 },
+        routes: { [`GET ${base}`]: () => json(200, logPage([wheelEntry(13, 'outcome')])) },
+      })
+      expect(text(13)).toBe('The wheel is turning…')
+    })
   })
 })

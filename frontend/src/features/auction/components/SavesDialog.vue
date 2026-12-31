@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { ABadge, ABanner, AButton, AInput, AModal, ASkeleton, useToast } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import {
+  CodeInvalid,
   CodeSaveNameTaken,
   MaxSaveNameLength,
   SaveKindAutosave,
@@ -155,6 +156,15 @@ async function remove(save: SaveSummary) {
   }
 }
 
+/**
+ * Added to the table, this save's locked shares would reach 100 %. The server refuses that with
+ * the general code `invalid` only, so what is wrong is worked out here.
+ */
+function locksFull(lots: readonly { lockedBp?: number }[]): boolean {
+  const locked = (sum: number, lot: { lockedBp?: number }) => sum + (lot.lockedBp ?? 0)
+  return lots.reduce(locked, store.orderedLots.reduce(locked, 0)) >= 10_000
+}
+
 async function loadSave(save: SaveSummary, mode: 'replace' | 'append') {
   busy.value = save.id
   try {
@@ -170,7 +180,9 @@ async function loadSave(save: SaveSummary, mode: 'replace' | 'append') {
       mode === 'replace'
         ? await removal.remove('lots.replace', payload, { kind: 'replace' }, { announce: false })
         : await load
-            .run('lots.replace', payload)
+            .run('lots.replace', payload, {
+              errors: locksFull(payload.lots) ? { [CodeInvalid]: t('saves.locksFull') } : {},
+            })
             .then((result) =>
               result
                 ? ({ status: 'done', result, count: 0 } as const)

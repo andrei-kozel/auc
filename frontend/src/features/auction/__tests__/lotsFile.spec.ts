@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   csvToLots,
+  guessCsvColumns,
   detectDelimiter,
   looksLikeHeader,
   lotsFileName,
@@ -162,6 +163,61 @@ describe('CSV', () => {
       name: 'title',
       amount: 0,
     })
+  })
+})
+
+describe('guessed CSV columns', () => {
+  const guess = (text: string) => guessCsvColumns(parseCsv(text))
+
+  it.each([
+    ['the header names them', 'id;name;amount\n1;Dune;300\n2;Alien;', 1, 2],
+    ['the amounts come first', 'Points,Id,Title\n300,1,Dune', 2, 0],
+    ['Russian', 'Сумма;№;Название\n300;1;Дюна', 2, 0],
+    ['an id is never the amount', 'name;lot id\nDune;1', 0, null],
+    ['"total" wins over "bids"', 'lot,bids,total points\nDune,3,300', 0, 2],
+    ['amounts that are no numbers', 'id;name;amount\n1;Dune;300 pts', 1, 2],
+  ])('%s', (_, text, nameColumn, costColumn) => {
+    expect(guess(text)).toEqual({ nameColumn, costColumn, header: true })
+  })
+
+  it('without a header: the first text and the last numbers', () => {
+    expect(guess('1;Dune;300\n2;Alien;200')).toEqual({
+      nameColumn: 1,
+      costColumn: 2,
+      header: false,
+    })
+    // A lot may be called like a header.
+    expect(guess('Total;300\nName;200')).toEqual({ nameColumn: 0, costColumn: 1, header: false })
+    expect(guess('Dune\nAlien')).toEqual({ nameColumn: 0, costColumn: null, header: false })
+  })
+})
+
+describe('names the server refuses', () => {
+  const bad = ['Du\u0000ne', 'Du\u0007ne', 'Du\u0085ne', '\u202eenuD', 'Du\u2066ne', '\u200b\u00ad']
+
+  it.each(bad.map((name) => [JSON.stringify(name), name]))('%s is a problem line', (_, name) => {
+    const problem = { lots: [{ name: 'Alien', amount: 1 }], issues: [{ line: 2, code: 'name' }] }
+    expect(parseLotList(`Alien,1\n${name},300`)).toEqual(problem)
+    const rows = parseCsv(`Alien,1\n${name},300`)
+    expect(csvToLots(rows, { nameColumn: 0, costColumn: 1, header: false })).toEqual(problem)
+    const file = {
+      format: 'auc.lots',
+      version: 1,
+      name,
+      lots: [
+        { name: 'Alien', amount: 1 },
+        { name, amount: 300 },
+      ],
+    }
+    // The table's own name is sent too, as the source.
+    expect(parseLotsFile(JSON.stringify(file))).toEqual(problem)
+  })
+
+  it('keeps joined emoji and collapses line breaks in a quoted cell', () => {
+    expect(parseLotList('👩‍🚀 Dune').lots[0]?.name).toBe('👩‍🚀 Dune')
+    const rows = parseCsv('"Dune\nPart\tTwo",5')
+    const { lots } = csvToLots(rows, { nameColumn: 0, costColumn: 1, header: false })
+    expect(lots[0]?.name).toBe('Dune Part Two')
   })
 })
 

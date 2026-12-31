@@ -153,6 +153,21 @@ describe('DashboardView (/dashboard, M5-05)', () => {
     expect(last(requests, 'viewers')?.sort).toBe('wins')
   })
 
+  it('names the custom type of a winner, never its id', async () => {
+    const [winner] = dashboardWinners().items
+    const { wrapper } = await open({
+      [`GET ${base}/winners`]: () =>
+        json(200, {
+          items: [
+            { ...winner!, type: 'type-4', typeLabel: 'Board games' },
+            { ...winner!, auctionId: 'a-9', type: 'type-5' },
+          ],
+        }),
+    })
+    const types = wrapper.findAll('[data-test="winner-type"]').map((chip) => chip.text())
+    expect(types).toEqual(['Board games', 'Other'])
+  })
+
   it('pages the winners with the cursor', async () => {
     const { wrapper, requests } = await open({
       [`GET ${base}/winners`]: (r) =>

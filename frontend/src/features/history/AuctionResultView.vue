@@ -403,6 +403,9 @@ function chanceText(lot: Lot): string {
 }
 
 .result__back {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-xs);
   align-self: flex-start;
   color: var(--color-accent-fg);
   font-weight: var(--font-weight-medium);
@@ -424,6 +427,9 @@ function chanceText(lot: Lot): string {
 }
 
 .result__public {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-xs);
   align-self: flex-start;
   color: var(--color-accent-fg);
   font-weight: var(--font-weight-medium);

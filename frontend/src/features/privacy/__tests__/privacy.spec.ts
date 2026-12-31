@@ -5,9 +5,11 @@ import { mountPublic } from '@/features/public/__tests__/publicHarness'
 import { fakeTurnstile, resetReportForTests } from '@/features/report/__tests__/turnstileFake'
 import PrivacyRequestView from '../PrivacyRequestView.vue'
 import PrivacyStatusView from '../PrivacyStatusView.vue'
+import { saveDraft } from '../draft'
 import { parseHandles, parseNicknames, parseStatusFragment, statusLink } from '../api'
 
 afterEach(() => {
+  sessionStorage.clear()
   resetReportForTests()
   vi.unstubAllGlobals()
 })
@@ -91,6 +93,53 @@ describe('PrivacyRequestView (/privacy, M5-09)', () => {
     expect(lastOf(requests)?.body).toMatchObject({ kind: 'access', verifyTwitch: true })
     const login = wrapper.get('[data-test="privacy-login"] a')
     expect(login.attributes('href')).toBe('/login?returnTo=/privacy?handle=carlic_live')
+  })
+
+  it('keeps what was typed over the login, until the request is sent', async () => {
+    let signedIn = false
+    const routes = {
+      'POST /api/v1/privacy-requests': () =>
+        signedIn
+          ? json(201, { id: 'pr-1', statusToken: 'tok' })
+          : json(401, { code: 'unauthorized', message: 'x' }),
+    }
+    const before = await open(routes)
+    await before.wrapper.get('[data-test="privacy-kind-access"]').setValue(true)
+    await before.wrapper.get('[data-test="privacy-nicknames"]').setValue('kira_m')
+    await before.wrapper.get('[data-test="privacy-details"]').setValue('In 2025.')
+    await before.wrapper.get('[data-test="privacy-verify"] input').setValue(true)
+    await before.wrapper.get('[data-test="privacy-form"]').trigger('submit')
+    await flushPromises()
+    const login = before.wrapper.get('[data-test="privacy-login"] a')
+    expect(login.attributes('href')).not.toContain('kira_m')
+    await login.trigger('click')
+    before.wrapper.unmount()
+
+    signedIn = true
+    const after = await open(routes)
+    await after.wrapper.get('[data-test="privacy-form"]').trigger('submit')
+    await flushPromises()
+    expect(lastOf(after.requests)?.body).toMatchObject({
+      kind: 'access',
+      handles: ['carlic_live'],
+      nicknames: ['kira_m'],
+      details: 'In 2025.',
+      verifyTwitch: true,
+    })
+    expect(Object.keys(sessionStorage).filter((key) => key.startsWith('auc.'))).toEqual([])
+  })
+
+  it('a draft of another page is not shown', async () => {
+    saveDraft('/privacy?handle=bob', {
+      kind: 'erasure',
+      handles: 'bob',
+      nicknames: 'kira_m',
+      details: '',
+      verifyTwitch: true,
+    })
+    const { wrapper } = await open({})
+    const typed = wrapper.get('[data-test="privacy-nicknames"]').element as HTMLTextAreaElement
+    expect(typed.value).toBe('')
   })
 
   it('says when requests are switched off', async () => {

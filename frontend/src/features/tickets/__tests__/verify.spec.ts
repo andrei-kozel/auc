@@ -26,6 +26,7 @@ interface Vector {
   draws: string[]
   out: string[] | null
   winner: string
+  drawn: string[]
 }
 
 const dir = resolve(process.cwd(), '../backend/internal/auction/testdata/wheelgame')
@@ -46,11 +47,13 @@ const claimOf = (v: Vector): TicketClaim & { draw: NonNullable<TicketClaim['draw
     slots: v.slots,
     out: v.out ?? [],
     winner: v.winner,
+    drawn: v.drawn,
   },
 })
 
 describe('shared vectors', () => {
   it('cover every format', () => {
+    expect(vectors).toHaveLength(9)
     expect(new Set(vectors.map((v) => v.format)).size).toBe(4)
   })
 
@@ -64,8 +67,13 @@ describe('shared vectors', () => {
     expect(await repeatDraw(v.seed, { ...v, slots })).toEqual({
       winner: v.winner,
       out: v.out ?? [],
+      drawn: v.drawn,
     })
     expect(await checkTicket(claimOf(v))).toEqual({ seed: true, result: true })
+    // An older ticket does not list its numbers.
+    const older = claimOf(v)
+    older.draw.drawn = []
+    expect(await checkTicket(older)).toEqual({ seed: true, result: true })
   })
 })
 
@@ -91,6 +99,31 @@ describe('checkTicket', () => {
     c.draw.slots = c.draw.slots.map((s) => ({ ...s, weight: `${s.weight}0` }))
     // The digest is over the weights: every number changes, and the order with them.
     expect(await checkTicket(c)).toEqual({ seed: true, result: false })
+  })
+
+  it('finds a changed weight although the same lot wins', async () => {
+    const claim = claimOf(spin)
+    const others = claim.draw.slots.findIndex((s) => s.key !== spin.winner)
+    let same: TicketClaim | undefined
+    for (let more = 1n; more < 200n && !same; more++) {
+      const slots = claim.draw.slots.map((s, i) =>
+        i === others ? { ...s, weight: String(BigInt(s.weight) + more) } : s,
+      )
+      const again = await repeatDraw(spin.seed, { ...spin, slots: exact(slots) })
+      if (again.winner === spin.winner) same = { ...claim, draw: { ...claim.draw, slots } }
+    }
+    expect(await checkTicket(same!)).toEqual({ seed: true, result: false })
+    // Without the numbers nobody could tell.
+    expect(await checkTicket({ ...same!, draw: { ...same!.draw!, drawn: [] } })).toEqual({
+      seed: true,
+      result: true,
+    })
+  })
+
+  it('finds one changed number among many', async () => {
+    const claim = claimOf(game)
+    claim.draw.drawn = game.drawn.map((n, i) => (i === 1 ? `${n}1` : n))
+    expect(await checkTicket(claim)).toEqual({ seed: true, result: false })
   })
 
   it('finds a number that is not the one promised', async () => {
@@ -128,6 +161,7 @@ describe('repeatDraw', () => {
     expect(await repeatDraw(seed, { format: 'battle', group: 3, show: 2, slots })).toEqual({
       winner,
       out: ['k1', 'k2', 'k3'].filter((key) => key !== winner),
+      drawn: [String(ticket)],
     })
   })
 })

@@ -10,7 +10,12 @@ import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { api, isApiError } from '@/shared/api/http'
 import { CodeConflict } from '@/shared/api/generated/dto'
-import { onRealtimeOpen, onWheelMessage, type WheelMessage } from '@/shared/api/ws'
+import {
+  getRealtimeClient,
+  onRealtimeOpen,
+  onWheelMessage,
+  type WheelMessage,
+} from '@/shared/api/ws'
 import type {
   OwnGameStart,
   OwnSpinRequest,
@@ -21,6 +26,7 @@ import type {
   WheelGame,
   WheelItem,
 } from '@/shared/api/contract'
+import { spinEndsAt } from './geometry'
 import { newClientCmdId, withRetries } from '@/features/auction/commands'
 
 export const ownWheelPath = '/api/v1/wheel'
@@ -37,7 +43,7 @@ export const MaxOwnWheelBodyBytes = 1024 * 1024
 
 /** Something the view should tell the user about (shown once as a toast). */
 export interface OwnWheelNotice {
-  kind: 'conflict' | 'saveFailed' | 'tooBig'
+  kind: 'conflict' | 'saveFailed' | 'tooBig' | 'gameEnded'
   error?: unknown
   /** Distinguishes two notices of the same kind. */
   at: number
@@ -133,11 +139,29 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
     game.value = next ?? null
   }
 
+  /** A game is on, or its last wheel still turns. */
+  function playing(): boolean {
+    if (!game.value) return false
+    if (game.value.left.length > 1) return true
+    return !!spin.value && spinEndsAt(spin.value) > getRealtimeClient().serverNow()
+  }
+
+  /**
+   * A newer list came without the game that was on: it was saved elsewhere, which ends a game. A
+   * spin of this tab that met the newer list explains itself.
+   */
+  function noticeEnd(wasPlaying: boolean, newVersion: number) {
+    if (wasPlaying && !game.value && newVersion > version.value && !spinning.value)
+      tell('gameEnded')
+  }
+
   function accept(result: OwnWheel, sentAt: number) {
+    const wasPlaying = playing()
+    acceptLoadedSpin(result, result.spin?.current ? result.version : -1, sentAt)
+    noticeEnd(wasPlaying, result.version)
     version.value = result.version
     items.value = reconcileItems(items.value, result.items ?? [])
     expiresAt.value = result.expiresAt
-    acceptLoadedSpin(result, result.spin?.current ? result.version : -1, sentAt)
     phase.value = 'ready'
   }
 
@@ -342,8 +366,10 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
 
   function onMessage(message: WheelMessage) {
     if (active === 0) return
+    const wasPlaying = playing()
     if (message.spin) acceptSpin(message.spin, message.version)
     acceptGame(message.game)
+    if (!dirty.value && !inFlight) noticeEnd(wasPlaying, message.version)
     if (message.version <= version.value) return
     if (dirty.value || inFlight) {
       // Our own save may be the cause; check once it is done.

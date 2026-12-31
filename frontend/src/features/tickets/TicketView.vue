@@ -79,7 +79,8 @@ watch(
 )
 onBeforeUnmount(() => request?.abort())
 
-const good = computed(() => verdict.value === 'match' || verdict.value === 'seedOnly')
+/** Only draws that were repeated earn the green check. */
+const good = computed(() => verdict.value === 'match')
 const bad = computed(() => verdict.value === 'differsSeed' || verdict.value === 'differsResult')
 const verdictTitle = computed(() => {
   switch (verdict.value) {
@@ -97,6 +98,9 @@ const verdictText = computed(() => {
   switch (verdict.value) {
     case 'match':
       return t('ticket.verdict.matchBody')
+    case 'seedOnly':
+      // Given up or never used: the ticket's state says why there is no result.
+      return ticket.value?.state === 'done' ? t('ticket.verdict.notChecked') : ''
     case 'checking':
     case 'failed':
     case 'differsSeed':

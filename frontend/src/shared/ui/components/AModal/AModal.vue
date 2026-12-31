@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import type { IconName } from '../../icons/icons'
 import { focusableIn, lockScroll, trapTab, unlockScroll } from '../../composables/focus'
-import { setModalOpen } from '../../composables/openModals'
+import { isTopModal, setModalOpen } from '../../composables/openModals'
 import AIcon from '../AIcon/AIcon.vue'
 import AIconButton from '../AIconButton/AIconButton.vue'
 
@@ -44,6 +44,7 @@ const uid = useId()
 const titleId = `a-modal-${uid}-title`
 const descId = `a-modal-${uid}-desc`
 const panel = ref<HTMLElement>()
+const layer = Symbol('a-modal')
 let returnFocus: HTMLElement | null = null
 /**
  * The element that opened the dialog, as `data-owner` on the panel (like APopover): focus in the
@@ -87,6 +88,34 @@ function onScrim() {
   if (!props.persistent) close()
 }
 
+/*
+ * A focused control that disappears or becomes disabled (the "Next" of a pager on its last page)
+ * leaves the focus on the page, where neither Escape nor Tab reach this dialog: the focus goes to
+ * the dialog itself. Checked a frame later, after whoever changed the content placed it.
+ */
+let observer: MutationObserver | undefined
+let frame = 0
+
+function keepFocus() {
+  if (!open.value || !panel.value || !isTopModal(layer)) return
+  const active = document.activeElement
+  if (!active || active === document.body || active.matches(':disabled')) panel.value.focus()
+}
+
+function watchFocus(root: HTMLElement) {
+  observer = new MutationObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(keepFocus)
+  })
+  observer.observe(root, { subtree: true, childList: true, attributeFilter: ['disabled'] })
+}
+
+function unwatchFocus() {
+  observer?.disconnect()
+  observer = undefined
+  cancelAnimationFrame(frame)
+}
+
 watch(
   open,
   async (isOpen) => {
@@ -106,7 +135,9 @@ watch(
         focusableIn(root)[0] ||
         root
       target.focus()
+      watchFocus(root)
     } else {
+      unwatchFocus()
       if (locked) unlockScroll()
       locked = false
       returnFocus?.focus?.()
@@ -117,7 +148,6 @@ watch(
 )
 
 // Tell the toasts where this layer is while it is open (AToastRegion keeps clear of it).
-const layer = Symbol('a-modal')
 watch(
   [open, () => props.placement],
   ([isOpen, placement]) => setModalOpen(layer, isOpen ? placement : undefined),
@@ -125,6 +155,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  unwatchFocus()
   if (locked) unlockScroll()
   setModalOpen(layer, undefined)
 })

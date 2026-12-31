@@ -278,6 +278,36 @@ describe('saves', () => {
     ])
   })
 
+  it.each([
+    [4000, 'its locked shares would reach 100%'],
+    [3999, 'value is out of range'],
+  ])('a refused save with %i bp of locks on top of 60%% says why', async (bp, message) => {
+    const mounted = await mountBoard({
+      state: state({
+        seq: 4,
+        lots: [lot('a', 1, 'A', [bid('b1', 100)], { lockedBp: 6000 })],
+      }),
+      routes: {
+        'GET /api/v1/saves': () => json(200, { items: [summary('s1', 'Friday')] }),
+        'GET /api/v1/saves/s1': () =>
+          json(200, {
+            ...summary('s1', 'Friday'),
+            lots: [{ name: 'B', amount: 200, lockedBp: bp }],
+          }),
+        'POST /api/v1/auctions/auc-1/commands': () =>
+          json(400, { code: 'invalid', message: 'locked lots would hold 100%' }),
+      },
+    })
+    await mounted.wrapper.get('[data-test="tools-saves"]').trigger('click')
+    await flushPromises()
+    one('[data-test="save-load"]')?.click()
+    await flushPromises()
+    one('[data-test="save-load-append"]')?.click()
+    await flushPromises()
+    const { toasts } = useToast()
+    expect(toasts[toasts.length - 1]?.message).toContain(message)
+  })
+
   it('cannot be closed while a load is in flight (H12)', async () => {
     const answer = deferred<Response>()
     await openSaves({ 'POST /api/v1/auctions/auc-1/commands': () => answer.promise })

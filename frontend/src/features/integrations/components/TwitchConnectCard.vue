@@ -378,12 +378,16 @@ async function disconnect(force: boolean) {
 
 .twitch-card__unsettled {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
   font-size: var(--font-size-md);
 }
 
 .twitch-card__unsettled a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-xs);
   color: var(--color-accent-fg);
   font-weight: var(--font-weight-medium);
 }

@@ -432,6 +432,14 @@ export const settingsRoutes: ApiRoutes = {
   'GET /api/v1/public-redactions': { items: [] } satisfies PublicRedactionList,
 }
 
+/** Settings with redemptions that Twitch still has open. */
+export const unsettledRoutes: ApiRoutes = {
+  ...settingsRoutes,
+  'GET /api/v1/integrations': {
+    items: integrations.items.map((item) => ({ ...item, unsettled: 683 })),
+  } satisfies IntegrationList,
+}
+
 const wheelItems = [
   { name: longWord, amount: 3 },
   { name: 'Disco Elysium', amount: 2 },

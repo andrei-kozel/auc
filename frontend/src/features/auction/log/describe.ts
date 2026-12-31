@@ -27,7 +27,12 @@ export interface DescribeContext {
   amountsHidden: boolean
   /** Streamer's Hide amounts display toggle (also hides locked winning chances). */
   displayHidden?: boolean
+  /** Is the wheel of the spin at `seq` still turning? Then its result is not told yet. */
+  turning?: (seq: number) => boolean
 }
+
+/** Changes that name the result of a spin. */
+const spinResults = new Set(['wheel.outcome', 'wheel.knockedOut', 'wheel.duel'])
 
 /** Who did it: a person's name, "Twitch" for the integration, "AI" for AI checks, "System" otherwise. */
 export function actorName(actor: EventActor, ctx: DescribeContext): string {
@@ -88,6 +93,10 @@ export function describeEntry(entry: LogEntry, ctx: DescribeContext): string[] {
   for (let i = 0; i < ch.length; i++) {
     const c = ch[i]!
     const key = `${c.entity}.${c.field}`
+    if (spinResults.has(key) && ctx.turning?.(entry.seq)) {
+      lines.push(t('log.turning'))
+      continue
+    }
     switch (key) {
       case 'auction.name':
         lines.push(

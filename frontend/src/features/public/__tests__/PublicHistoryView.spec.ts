@@ -79,6 +79,19 @@ describe('PublicHistoryView (/@handle)', () => {
     expect(wrapper.get('[data-test="public-chance"]').text()).toBe('Chance 31.25%')
   })
 
+  it.each([
+    ['en', 'Dates in UTC'],
+    ['ru', 'Даты по UTC'],
+  ] as const)('says at the date filter that its days are UTC (%s)', async (locale, text) => {
+    const { wrapper } = await open({}, locale)
+    for (const name of ['filter-from', 'filter-to']) {
+      const hint = wrapper.get(`input[data-test="${name}"]`).attributes('aria-describedby') ?? ''
+      expect(document.getElementById(hint)?.textContent ?? wrapper.get(`#${hint}`).text()).toBe(
+        text,
+      )
+    }
+  })
+
   it('filters by type and dates with canonical URLs, and validates the range', async () => {
     const { wrapper, requests } = await open({
       [`GET ${base}/auctions?type=movies`]: () => json(200, { items: [] }),
