@@ -21,7 +21,8 @@ const people = computed(() => {
   const seen = new Map<string, string>()
   for (const lot of props.lots)
     for (const bid of lot.bids)
-      if (!seen.has(bid.participantId)) seen.set(bid.participantId, bid.nickname)
+      // The streamer's and moderators' own bids are never shown publicly (PD5-10).
+      if (!bid.staff && !seen.has(bid.participantId)) seen.set(bid.participantId, bid.nickname)
   return [...seen]
     .map(([participantId, nickname]) => ({ participantId, nickname }))
     .sort((a, b) => a.nickname.localeCompare(b.nickname))
