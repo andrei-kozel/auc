@@ -630,7 +630,6 @@ const en = {
     chance: 'Chance {chance}%',
     atOrBelow: 'Lots at or below it: {chance}%',
     chanceUnknown: 'Chance not recorded (ended before chances were kept)',
-    publicHidden: 'Hidden from public page',
     viewPublic: 'View on public page',
     hidePublic: 'Hide from public page',
     showPublic: 'Show on public page',

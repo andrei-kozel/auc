@@ -3,6 +3,7 @@
  * thing, and what matters above the fold.
  */
 import { expect, test, type Page } from '@playwright/test'
+import type { AuctionSummary } from '@/shared/api/contract'
 import {
   boardAuctionId,
   handle,
@@ -15,7 +16,7 @@ import {
   signedInRoutes,
   viewerId,
 } from './fixtures'
-import { settle } from './layoutChecks'
+import { measureLayout, settle } from './layoutChecks'
 import { mockApi, mockRealtime, type ApiRoutes } from './mockApi'
 
 test.use({ isMobile: false, hasTouch: false, deviceScaleFactor: 1 })
@@ -40,10 +41,38 @@ async function open(page: Page, { path, routes, ready }: Screen, width = 1360, h
 const box = async (page: Page, selector: string) =>
   (await page.locator(selector).first().boundingBox())!
 
+const ended = (id: string, change: Partial<AuctionSummary> = {}): AuctionSummary => ({
+  id,
+  name: 'Friday night games',
+  type: 'games',
+  typeLabel: '',
+  status: 'ended',
+  createdAt: '2026-12-30T19:00:00Z',
+  endedAt: '2026-12-30T21:00:00Z',
+  winner: { lotId: 'l1', lotName: 'Hollow Knight', total: 9000, effective: 9000, method: 'topBid' },
+  lotCount: 13,
+  bidCount: 14,
+  total: 40_241,
+  ...change,
+})
+const longName = 'Большой новогодний аукцион: игры, в которые мы так и не поиграли, часть вторая'
 const history: Screen = {
   path: '/history',
-  routes: { ...historyRoutes, 'GET /api/v1/auctions': { items: [] } },
-  ready: 'h1',
+  routes: {
+    ...historyRoutes,
+    'GET /api/v1/auctions': {
+      items: [
+        ended('a1', { name: longName, type: 'custom:c-2', typeLabel: longName, hidden: true }),
+        ended('a2', {
+          winner: { lotId: 'l1', lotName: longName, total: 2e9, effective: 2e9, method: 'wheel' },
+          total: 2_016_133_335,
+        }),
+        ended('a3', { winner: undefined }),
+        ...Array.from({ length: 17 }, (_, i) => ended(`b${i}`)),
+      ],
+    },
+  },
+  ready: byData('history-item'),
 }
 const dashboard: Screen = {
   path: '/dashboard',
@@ -117,5 +146,65 @@ test.describe('one left edge for every page (DT-12)', () => {
         })
         expect(Math.abs(logo.x - content), `${width} px`).toBeLessThan(1)
       }
+  })
+})
+
+test.describe('history: one line per auction (DT-05)', () => {
+  /** Rows that are whole inside the window. */
+  const whole = (page: Page) =>
+    page
+      .locator(byData('history-item'))
+      .evaluateAll(
+        (rows) => rows.filter((row) => row.getBoundingClientRect().bottom <= innerHeight).length,
+      )
+
+  test('thirteen auctions on a screen, under each other in columns', async ({ page }, testInfo) => {
+    await open(page, history)
+    await page.screenshot({ path: testInfo.outputPath('history.png') })
+    expect(await whole(page)).toBeGreaterThanOrEqual(13)
+    for (const part of ['.row__type', '.row__date', '.row__won', '.row__menu']) {
+      const lefts = await page
+        .locator(part)
+        .evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().left)))
+      expect(new Set(lefts).size, part).toBe(1)
+    }
+  })
+
+  for (const width of [900, 960, 1024, 1199, 1200, 1366, 1920]) {
+    test(`${width} px: rows of one height, nothing sticks out`, async ({ page }) => {
+      await open(page, history, width, 768)
+      const rows = await page.locator(byData('history-item')).evaluateAll((all) =>
+        all.map((row) => {
+          const right = row.getBoundingClientRect().right
+          const out = [...row.querySelectorAll('p, h2, button')].filter(
+            (el) => el.getBoundingClientRect().right > right,
+          )
+          return { height: row.getBoundingClientRect().height, out: out.length }
+        }),
+      )
+      for (const row of rows) {
+        expect(row.height).toBeLessThanOrEqual(57)
+        expect(row.out).toBe(0)
+      }
+      const report = await measureLayout(page, width)
+      expect(report.scrollWidth).toBeLessThanOrEqual(width)
+      expect(report.clipped).toEqual([])
+    })
+  }
+
+  test('the menu has the whole name, and hides an auction', async ({ page }) => {
+    await open(page, history)
+    const sent: unknown[] = []
+    await page.route('**/api/v1/auctions/a2/visibility', (route) => {
+      sent.push(route.request().postDataJSON())
+      return route.fulfill({ status: 204 })
+    })
+    const row = page.locator(byData('history-item')).nth(1)
+    await expect(row.locator(byData('history-hidden'))).toHaveCount(0)
+    await page.locator(byData('history-more-actions')).nth(1).click()
+    await expect(page.locator('.a-menu__head')).toContainText(longName)
+    await page.locator(byData('history-menu-hide')).click()
+    await expect(row.locator(byData('history-hidden'))).toBeVisible()
+    expect(sent).toEqual([{ hidden: true }])
   })
 })

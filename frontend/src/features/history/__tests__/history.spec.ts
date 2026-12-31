@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { deferred, json, mockApi, type Handler } from '@/__tests__/fetchMock'
 import { defaultSettings } from '@/features/settings/store'
 import { mountView } from '@/__tests__/mountView'
@@ -50,6 +50,15 @@ function historyApi(routes: Record<string, Handler>, hideAmounts = false) {
   })
 }
 
+/** How the winner of a row was picked, as its menu says it. */
+async function methodOf(wrapper: VueWrapper, row: number): Promise<string | undefined> {
+  const more = wrapper.findAll('[data-test="history-more-actions"]')[row]
+  await more?.trigger('click')
+  const text = document.querySelector('[data-test="history-method"]')?.textContent?.trim()
+  await more?.trigger('click')
+  return text
+}
+
 describe('history', () => {
   it('lists ended auctions with winner and loads more pages', async () => {
     const { requests } = historyApi({
@@ -67,7 +76,7 @@ describe('history', () => {
     const first = wrapper.get('[data-test="history-item"]')
     expect(first.text()).toContain('Friday')
     expect(first.text()).toContain('Board games')
-    expect(first.text()).toContain('Winner: Catan · 900 pts')
+    expect(first.text()).toContain('Winner: Catan · 900\u00a0pts')
     expect(first.text()).toContain('3 lots · 12 bids · 1,500 pts')
     await wrapper.get('[data-test="history-more"]').trigger('click')
     await flushPromises()
@@ -100,11 +109,10 @@ describe('history', () => {
     })
     const { wrapper } = await mountView(HistoryListView, '/history', { me })
     await flushPromises()
-    const methods = wrapper.findAll('[data-test="history-method"]').map((m) => m.text())
-    expect(methods[0]).toContain('Picked by the wheel')
-    expect(methods[0]).toContain('Chance 25.00%')
+    // Behind "⋯", with everything else the line has no room for (DT-05).
+    expect(await methodOf(wrapper, 0)).toBe('Picked by the wheel · Chance 25.00%')
     // Ended before M2: no pool recorded, so no chance.
-    expect(methods[1]).toBe('Top bid')
+    expect(await methodOf(wrapper, 1)).toBe('Top bid')
   })
 
   it('shows console exclusives and names former custom types', async () => {
@@ -373,9 +381,9 @@ describe('history', () => {
       await flushPromises()
       const item = wrapper.get('[data-test="history-item"]').text()
       expect(item).toContain('Winner: Catan')
-      expect(item).toContain('Picked by the wheel')
       expect(item).toContain('3 lots · 12 bids · ••••• pts')
       expect(item).not.toMatch(/300|1,500|25\.00/)
+      expect(await methodOf(wrapper, 0)).toBe('Picked by the wheel')
     })
 
     it('the result page masks totals, chances and the winner’s amount', async () => {
@@ -449,7 +457,9 @@ describe('history', () => {
       expect(wrapper.get('[data-test="history-item"]').text()).not.toContain('900')
       settings.resolve(json(200, defaultSettings()))
       await flushPromises()
-      expect(wrapper.get('[data-test="history-item"]').text()).toContain('Winner: Catan · 900 pts')
+      expect(wrapper.get('[data-test="history-item"]').text()).toContain(
+        'Winner: Catan · 900\u00a0pts',
+      )
     })
   })
 
@@ -471,7 +481,9 @@ describe('history', () => {
     await wrapper.get('[data-test="settings-failed"] button').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="settings-failed"]').exists()).toBe(false)
-    expect(wrapper.get('[data-test="history-item"]').text()).toContain('Winner: Catan · 900 pts')
+    expect(wrapper.get('[data-test="history-item"]').text()).toContain(
+      'Winner: Catan · 900\u00a0pts',
+    )
   })
 
   it('shows the same notice on the result page', async () => {

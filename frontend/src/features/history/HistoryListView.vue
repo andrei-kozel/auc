@@ -1,27 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
-import { winnerChances } from './winnerFacts'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRouter } from 'vue-router'
-import {
-  ABanner,
-  AButton,
-  AChip,
-  AEmptyState,
-  ASkeleton,
-  APageTitle,
-  ASwitch,
-  useToast,
-} from '@/shared/ui'
+import { useRouter } from 'vue-router'
+import { ABanner, AButton, AEmptyState, ASkeleton, APageTitle, useToast } from '@/shared/ui'
 import { api } from '@/shared/api/http'
 import type { AuctionList, AuctionSummary } from '@/shared/api/contract'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
-import { useFormat } from '@/shared/i18n/format'
-import { methodText } from '@/shared/lib/winnerMethod'
 import AppShell from '@/features/shell/AppShell.vue'
 import { useSettingsStore } from '@/features/settings/store'
 import SettingsFailedNotice from '@/features/settings/components/SettingsFailedNotice.vue'
-import { auctionTypeLabel, chipType } from '@/features/auction/auctionTypes'
 import { useAuthStore } from '@/features/auth/store'
 import { publicPageApi } from '@/features/settings/publicPageApi'
 import { useMediaQuery } from '@/shared/lib/useMediaQuery'
@@ -29,7 +16,6 @@ import HistoryRow from './HistoryRow.vue'
 
 /** /history: the streamer's ended auctions, newest first (M1-08; private in M1). */
 const { t } = useI18n()
-const fmt = useFormat()
 const router = useRouter()
 const settingsStore = useSettingsStore()
 /**
@@ -38,7 +24,7 @@ const settingsStore = useSettingsStore()
  */
 const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
 
-/** Cards with everything on them; narrower, rows of name, winner and date (PG-11). */
+/** One line per auction with everything on it (DT-05); narrower, name, winner and date (PG-11). */
 const wide = useMediaQuery('(min-width: 900px)')
 
 const items = shallowRef<AuctionSummary[]>([])
@@ -139,7 +125,7 @@ async function setHidden(item: AuctionSummary, hidden: boolean) {
         aria-busy="true"
         :aria-label="t('history.loading')"
       >
-        <ASkeleton v-for="n in 4" :key="n" shape="block" height="88px" />
+        <ASkeleton v-for="n in 4" :key="n" shape="block" :height="wide ? '56px' : '88px'" />
       </section>
 
       <ABanner v-else-if="status === 'error'" tone="danger">
@@ -161,7 +147,11 @@ async function setHidden(item: AuctionSummary, hidden: boolean) {
       </AEmptyState>
 
       <template v-else>
-        <ul v-if="!wide" class="history__rows" :aria-label="t('history.listLabel')">
+        <ul
+          class="history__rows"
+          :class="{ 'history__rows--wide': wide }"
+          :aria-label="t('history.listLabel')"
+        >
           <HistoryRow
             v-for="item in items"
             :key="item.id"
@@ -169,82 +159,9 @@ async function setHidden(item: AuctionSummary, hidden: boolean) {
             :hide-amounts="hideAmounts"
             :handle="handle"
             :busy="visibilityBusy.has(item.id)"
+            :wide="wide"
             @hide="(hidden) => setHidden(item, hidden)"
           />
-        </ul>
-        <ul v-else class="history__list" :aria-label="t('history.listLabel')">
-          <li v-for="item in items" :key="item.id" class="history__item" data-test="history-item">
-            <div class="history__main">
-              <h2 class="history__name">
-                <RouterLink
-                  :to="{ name: 'history-result', params: { id: item.id } }"
-                  class="history__link"
-                  >{{ item.name }}</RouterLink
-                >
-              </h2>
-              <p class="history__meta">
-                <AChip :type="chipType(item.type)">{{
-                  auctionTypeLabel(item.type, item.typeLabel, t)
-                }}</AChip>
-                <span v-if="item.endedAt" class="a-num">{{
-                  t('history.endedAt', { date: fmt.dateTime(item.endedAt) })
-                }}</span>
-              </p>
-            </div>
-            <div class="history__result">
-              <p class="history__winner">
-                <template v-if="item.winner?.lotName">
-                  {{
-                    hideAmounts
-                      ? t('history.winnerHidden', { name: item.winner.lotName })
-                      : t('history.winner', {
-                          name: item.winner.lotName,
-                          amount: fmt.num(item.winner.total),
-                        })
-                  }}
-                </template>
-                <template v-else>{{ t('history.noWinner') }}</template>
-              </p>
-              <p v-if="item.winner?.lotName" class="history__counts" data-test="history-method">
-                {{ methodText(item.winner.method, t)
-                }}<template v-if="!hideAmounts && winnerChances(item.winner)">
-                  ·
-                  <span class="a-num">{{
-                    t('history.chance', {
-                      chance: fmt.pct(winnerChances(item.winner)?.chance ?? 0),
-                    })
-                  }}</span></template
-                >
-              </p>
-              <p class="history__counts a-num">
-                {{
-                  t('history.counts', {
-                    lots: fmt.count('lots', item.lotCount ?? 0),
-                    bids: fmt.count('bids', item.bidCount ?? 0),
-                    total: fmt.amount(item.total ?? 0, hideAmounts),
-                  })
-                }}
-              </p>
-            </div>
-            <div class="history__public">
-              <ASwitch
-                :model-value="Boolean(item.hidden)"
-                :label="t('history.publicHidden')"
-                :disabled="visibilityBusy.has(item.id)"
-                :data-test="`history-hidden-${item.id}`"
-                @update:model-value="(value: boolean) => setHidden(item, value)"
-              />
-              <a
-                v-if="handle && !item.hidden"
-                :href="`/@${handle}/auctions/${item.id}`"
-                target="_blank"
-                rel="noopener"
-                class="history__public-link"
-                data-test="history-public-link"
-                >{{ t('history.viewPublic') }}</a
-              >
-            </div>
-          </li>
         </ul>
         <ABanner v-if="moreFailure" tone="danger" compact data-test="history-more-error">
           {{ t('history.loadMoreFailed') }} {{ moreFailure }}
@@ -294,99 +211,22 @@ async function setHidden(item: AuctionSummary, hidden: boolean) {
   list-style: none;
 }
 
-.history__item {
-  position: relative;
+/* Name, type, date, winner, counts, "⋯": every row takes its columns from here. */
+.history__rows--wide {
   display: grid;
-  gap: var(--space-3) var(--space-6);
-  padding: var(--space-4) var(--space-5);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-1);
+  grid-template-columns:
+    minmax(0, 1.3fr) fit-content(120px) max-content minmax(0, 1fr)
+    max-content auto;
+  overflow: hidden;
 }
 
-.history__item:hover {
-  box-shadow: var(--shadow-2);
-}
-
-.history__main {
-  min-width: 0;
-}
-
-.history__name {
-  font-family: var(--font-display);
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-medium);
-  overflow-wrap: anywhere;
-}
-
-.history__link {
-  color: var(--color-text);
-  text-decoration: none;
-}
-
-/* The whole card is clickable; the link stays the only focus stop. */
-.history__link::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-}
-
-.history__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-1-5);
-  color: var(--color-text-2);
-  font-size: var(--font-size-md);
-}
-
-.history__winner {
-  font-weight: var(--font-weight-medium);
-}
-
-.history__counts {
-  color: var(--color-text-2);
-  font-size: var(--font-size-md);
+@media (max-width: 1199px) {
+  .history__rows--wide {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  }
 }
 
 .history__more {
   align-self: center;
-}
-
-/* Above the card's link overlay, so the switch and the link get the clicks. */
-.history__public {
-  position: relative;
-  z-index: var(--z-raised);
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-  padding-top: var(--space-3);
-  border-top: var(--border-width) solid var(--color-border);
-}
-
-.history__public-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height-sm);
-  color: var(--color-accent-fg);
-  font-weight: var(--font-weight-medium);
-}
-
-/* Side by side only where both fit; below that the result stands under the title, both from the
-   same edge. */
-@media (min-width: 1024px) {
-  .history__item {
-    grid-template-columns: minmax(0, 1fr) fit-content(55%);
-    align-items: center;
-  }
-
-  .history__result {
-    text-align: right;
-  }
 }
 </style>
