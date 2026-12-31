@@ -1095,7 +1095,8 @@ months" (`messageExpired`, or the client's age check on the privileged DTOs).
 | `/settings#public` | `settings/components/PublicPageSection.vue`: Private page, Show nicknames, Live totals, History totals, Profanity filter, "Open my public page", hidden nicknames list (unhide) | existing | `/api/v1/public-settings`, `/public-redactions` |
 | `/history`, `/history/:id` | existing views gain "Hidden from public page" toggle, "View on public page" link, "Hide this nickname publicly" in bid lists | existing | `PUT …/visibility`, `POST /public-redactions` |
 
-`/@…` must be declared before the catch-all. "Dashboard" joins the streamer's rail (`AppShell`)
+`/@…` must be declared before the catch-all, which shows "Page not found" (`notfound/NotFoundView.vue`,
+no login needed; it led to `/` until PG-15). "Dashboard" joins the streamer's rail (`AppShell`)
 with an upgrade message on 403 `plan_required`; `/mod/:handle` gets a Dashboard tab when the
 moderator has `viewAmounts`.
 
@@ -1194,6 +1195,23 @@ ticking locally across 304 responses without re-anchoring on 304 `Age`); back-of
   the public page, and shows an erased-on-request banner when `erased`. Older bids load with the
   cursor.
 - **Navigation.** "Dashboard" joins the rail after History (icon `chart`).
+
+**As built later: these pages on phones (PG-03 to PG-17).** From 900 px the layouts above stand.
+
+- **Public page.** Below 900 px the dates and the nickname open from "Search"; what is searched for
+  stands above the list as labels that can be removed. Up to 640 px the header is one row and the
+  sentence under the name is left out. The Live link is red only while an auction runs:
+  `useLiveNow` asks `GET /live` once, after the auctions are shown, and again when the tab is shown
+  after a minute or more. No polling, and any error reads as "no".
+- **`/history`.** Below 900 px a row has the name, winner, type and date. "View on public page" and
+  "Hide from public page" are in its "⋯" menu; the counts and the full dates are on
+  `/history/:id`.
+- **Dashboard.** Below 900 px the totals follow the title and one row with the periods and the type
+  (a select). The explanation and the viewer search come after the totals.
+- **`/redemptions`.** Below 900 px cards instead of the table, and a bar with Refund and Accept while
+  something is ticked. Each tab keeps its own selection.
+- **Settings.** An extend rule shows its time only when it is on; Hotkeys are last in the phone's
+  list; Save stays in sight in a moderator's permissions.
 
 **As built (M5 PR 13: report and privacy UI, step 13).**
 
