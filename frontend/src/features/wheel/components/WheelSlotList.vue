@@ -201,7 +201,7 @@ const totalLabel = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 640px;
+  max-height: var(--wheel-list-height, 640px);
   margin: 0;
   padding: 0;
   position: relative;
@@ -232,6 +232,40 @@ const totalLabel = computed(() =>
 .slots__off {
   grid-row: 1 / span 2;
   grid-column: 4;
+}
+
+/*
+ * Beside the wheel, with a mouse: the minus comes in the place of the colour, on hover and with the
+ * keyboard, so the names have its room (DT-17) and nothing moves. Without hover it is always there.
+ */
+@media (min-width: 900px) and (hover: hover) {
+  .slots__row--action {
+    grid-template-columns: 12px minmax(0, 1fr) auto;
+  }
+
+  .slots__row--action .slots__off {
+    grid-column: 1;
+    justify-self: center;
+    margin-inline: calc(-1 * var(--space-2-5));
+    opacity: 0;
+  }
+
+  .slots__row--action .slots__swatch {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  .slots__row--action:is(:hover, :has(:focus-visible)) {
+    background: var(--color-surface-2);
+  }
+
+  .slots__row--action:is(:hover, :has(:focus-visible)) .slots__off {
+    opacity: 1;
+  }
+
+  .slots__row--action:is(:hover, :has(:focus-visible)):has(.slots__off) .slots__swatch {
+    visibility: hidden;
+  }
 }
 
 .slots__caption {
