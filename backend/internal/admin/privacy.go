@@ -54,6 +54,7 @@ var (
 	errWrongKind         = errors.New("admin: wrong request kind")
 	errWrongStatus       = errors.New("admin: wrong request status")
 	errUnknownIDs        = errors.New("admin: unknown participant ids")
+	errOutOfScope        = errors.New("admin: participants outside the request")
 	errScopeMismatch     = errors.New("admin: participant ids do not match the completed request scope")
 	errProjectionPending = errors.New("admin: ended auction history projection is still pending")
 )
@@ -84,6 +85,17 @@ const candidateSQL = `
 	 GROUP BY p.id, s.handle, m.identity_match
 	 ORDER BY m.identity_match DESC, s.handle, p.source, lower(p.nickname), p.id
 	 LIMIT ` + "201"
+
+// outOfScopeSQL counts the chosen participants ($2) that request $1 may not erase (PD5-17): a
+// verified Twitch login covers its own identities (as in candidateSQL) at every streamer,
+// anything else only the streamers named in the request.
+const outOfScopeSQL = `
+	SELECT count(*) FROM privacy_requests r, participants p JOIN streamers s ON s.user_id = p.streamer_id
+	 WHERE r.id = $1 AND p.id = ANY($2::uuid[])
+	   AND NOT EXISTS (SELECT 1 FROM unnest(r.handles) h WHERE lower(h) = s.handle)
+	   AND NOT (p.source = 'twitch' AND p.source_user_key = COALESCE(r.twitch_user_id, ''))
+	   AND NOT EXISTS (SELECT 1 FROM user_logins l WHERE l.provider = 'twitch' AND l.provider_user_id = r.twitch_user_id
+	                      AND p.source_user_key = 'user:' || l.user_id::text)`
 
 // candidates runs candidateSQL; more than maxCandidates is a 400 for the caller to narrow.
 func candidates(ctx context.Context, tx pgx.Tx, twitchID string, handles, nicknames []string) ([]dto.AdminParticipant, error) {
@@ -367,6 +379,8 @@ func (h *Handlers) privacyError(w http.ResponseWriter, r *http.Request, what str
 		httpx.WriteError(w, http.StatusConflict, dto.CodeConflict, "the request is not in a state that allows this")
 	case errors.Is(err, errUnknownIDs):
 		invalid(w, "unknown participant id")
+	case errors.Is(err, errOutOfScope):
+		invalid(w, "without a matching Twitch login only participants of the streamers named in the request can be erased")
 	case errors.Is(err, errScopeMismatch):
 		httpx.WriteError(w, http.StatusConflict, dto.CodeConflict, "completed request scope cannot be changed")
 	case errors.Is(err, errProjectionPending):
@@ -420,6 +434,13 @@ func (h *Handlers) ExecutePrivacy(w http.ResponseWriter, r *http.Request) {
 		}
 		if n != len(ids) {
 			return errUnknownIDs
+		}
+		var outside int
+		if err := tx.QueryRow(ctx, outOfScopeSQL, id, ids).Scan(&outside); err != nil {
+			return err
+		}
+		if outside > 0 {
+			return errOutOfScope
 		}
 		if _, err := tx.Exec(ctx, `UPDATE privacy_requests SET status = 'running', scope = $2::uuid[], decided_by = $3,
 			decision_reason = $4, closed_at = NULL WHERE id = $1`, id, ids, adminID(r), reason); err != nil {
