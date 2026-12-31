@@ -25,7 +25,11 @@ import {
  * Every change saves itself after a pause (the store). Read-only while the list is spinning:
  * the result belongs to the list as it was spun.
  */
-const props = defineProps<{ locked?: boolean }>()
+const props = defineProps<{
+  locked?: boolean
+  /** Why it is locked; the list spinning, unless given. */
+  lockedReason?: string
+}>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -326,7 +330,7 @@ const status = computed(() => {
       </p>
     </header>
     <p v-if="locked" class="own__locked" role="status" data-test="own-locked">
-      {{ t('ownList.lockedSpinning') }}
+      {{ lockedReason ?? t('ownList.lockedSpinning') }}
     </p>
 
     <form class="own__add" data-test="own-add" @submit.prevent="addOne">

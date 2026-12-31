@@ -13,11 +13,18 @@ import { percentOf } from '../model'
 
 /**
  * Confirms an auction spin's winner (M2-05): `wheel.confirm {spinSeq}` ends the auction with
- * method `wheel`. Refused while bids wait in the queue (link to the queue) and when the lots
+ * method `wheel` (after a game `dropout` or `battle`). Refused while bids wait in the queue (link to the queue) and when the lots
  * changed since the spin (spin again).
  */
 const open = defineModel<boolean>('open', { default: false })
-const props = defineProps<{ spin: Spin; name: string; hidden?: boolean }>()
+const props = defineProps<{
+  spin: Spin
+  name: string
+  /** The winner's points and the pool they were drawn from (of a game: as it started). */
+  weight: number
+  total: number
+  hidden?: boolean
+}>()
 const emit = defineEmits<{ respin: []; goToQueue: [] }>()
 
 const { t } = useI18n()
@@ -50,9 +57,7 @@ const summary = computed(() =>
     ? t('confirmWinner.summaryHidden', { name: props.name })
     : t('confirmWinner.summary', {
         name: props.name,
-        chance: fmt.pct(
-          percentOf(props.spin.slots[props.spin.winnerIndex]?.weight ?? 0, props.spin.total),
-        ),
+        chance: fmt.pct(percentOf(props.weight, props.total)),
       }),
 )
 

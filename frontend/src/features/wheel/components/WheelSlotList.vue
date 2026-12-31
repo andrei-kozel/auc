@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { AIconButton } from '@/shared/ui'
+import type { WheelGame } from '@/shared/api/contract'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
+import { gameRows, isOver } from '../game'
 import { percentOf, type WheelModel } from '../model'
 
 /**
@@ -9,36 +12,86 @@ import { percentOf, type WheelModel } from '../model'
  * relative to the leader and the points. With *Hide amounts* the chances, bars and points are
  * hidden, and the rows keep the wheel's own order instead: they reveal the standings (M1 §12,
  * M3 review H8).
+ *
+ * In a game (M7) it lists the game's lots instead of the slices, which are not the chances: the
+ * chance to win, points won in a battle, and those that left, crossed out or hidden.
  */
 const props = defineProps<{
   model: WheelModel
   hidden?: boolean
   /** Slot index of the revealed winner, highlighted. */
   winner?: number
+  /** The game as it may be shown now. */
+  game?: WheelGame | null
+  /** A game lot's current name. */
+  nameOf?: (key: string) => string
+  /** Lots that left the game are not listed. */
+  hideOut?: boolean
+  /** Lots can be taken off the wheel (auction): `locked` while a game is on. */
+  takeOff?: 'on' | 'locked'
 }>()
+const emit = defineEmits<{ takeOff: [lotId: string] }>()
 
 const { t } = useI18n()
 const fmt = useFormat()
 
-const rows = computed(() => {
+interface Row {
+  id: string | number
+  key: string
+  name: string
+  /** 0: not on the wheel now. */
+  colour: number
+  weight: number
+  chance: number
+  bar: number
+  won: number
+  out: boolean
+  winner: boolean
+}
+
+const rows = computed<Row[]>(() => (props.game ? rowsOfGame(props.game) : rowsOfWheel()))
+
+function rowsOfWheel(): Row[] {
   const { slots, total } = props.model
   const top = slots.reduce((max, slot) => Math.max(max, slot.weight), 0)
   return slots
     .map((slot, index) => ({
-      index,
+      id: index,
+      key: slot.key,
       name: slot.name || '—',
       colour: slot.colour,
       weight: slot.weight,
       chance: percentOf(slot.weight, total),
       bar: top > 0 ? (slot.weight / top) * 100 : 0,
+      won: 0,
+      out: false,
+      winner: index === props.winner,
     }))
-    .sort((a, b) => (props.hidden ? 0 : b.chance - a.chance) || a.index - b.index)
-})
+    .sort((a, b) => (props.hidden ? 0 : b.chance - a.chance) || a.id - b.id)
+}
+
+function rowsOfGame(game: WheelGame): Row[] {
+  const colours = new Map(props.model.slots.map((slot) => [slot.key, slot.colour]))
+  const list = gameRows(game, !!props.hidden).filter((row) => !row.out || !props.hideOut)
+  const top = list.reduce((max, row) => (row.out ? max : Math.max(max, row.points)), 0)
+  return list.map((row) => ({
+    id: row.key,
+    key: row.key,
+    name: props.nameOf?.(row.key) || '—',
+    colour: row.out ? 0 : (colours.get(row.key) ?? 0),
+    weight: row.points,
+    chance: row.chance,
+    bar: top > 0 && !row.out ? (row.points / top) * 100 : 0,
+    won: row.won,
+    out: row.out,
+    winner: !row.out && isOver(game),
+  }))
+}
 
 const totalLabel = computed(() =>
   props.hidden
-    ? fmt.count('items', props.model.slots.length)
-    : t('wheel.points', { amount: fmt.num(props.model.total) }),
+    ? fmt.count('items', props.game?.left.length ?? props.model.slots.length)
+    : t('wheel.points', { amount: fmt.num(props.game?.total ?? props.model.total) }),
 )
 </script>
 
@@ -48,26 +101,59 @@ const totalLabel = computed(() =>
       <h2 id="wheel-slots-title" class="slots__title">{{ t('wheel.participants') }}</h2>
       <span class="slots__total a-num" data-test="wheel-slots-total">{{ totalLabel }}</span>
     </header>
+    <p v-if="game && !hidden" class="slots__caption" data-test="wheel-slots-caption">
+      {{
+        game.format === 'battle'
+          ? t('wheelGame.chanceNoteBattle')
+          : t('wheelGame.chanceNoteDropout')
+      }}
+    </p>
     <p v-if="rows.length === 0" class="slots__empty">{{ t('wheel.noParticipants') }}</p>
     <ol v-else class="slots__list" :aria-label="t('wheel.listCaption')" data-test="wheel-slots">
       <li
         v-for="row in rows"
-        :key="row.index"
+        :key="row.id"
         class="slots__row"
-        :class="{ 'slots__row--winner': row.index === winner }"
+        :class="{
+          'slots__row--winner': row.winner,
+          'slots__row--out': row.out,
+          'slots__row--action': takeOff,
+        }"
       >
-        <span class="slots__swatch" :class="`slots__swatch--${row.colour}`" aria-hidden="true" />
-        <span class="slots__name">{{ row.name }}</span>
-        <span class="slots__chance a-num">{{
+        <span
+          class="slots__swatch"
+          :class="row.colour ? `slots__swatch--${row.colour}` : undefined"
+          aria-hidden="true"
+        />
+        <component :is="row.out ? 's' : 'span'" class="slots__name">{{ row.name }}</component>
+        <span v-if="row.out" class="slots__chance slots__chance--out">{{
+          t('wheelGame.out')
+        }}</span>
+        <span v-else class="slots__chance a-num">{{
           hidden ? maskedAmount : `${fmt.pct(row.chance)}%`
         }}</span>
-        <template v-if="!hidden">
+        <AIconButton
+          v-if="takeOff && !row.out"
+          icon="minus"
+          size="sm"
+          variant="ghost"
+          class="slots__off"
+          :label="t('wheelGame.takeOffLot', { name: row.name })"
+          :disabled="takeOff === 'locked'"
+          data-test="wheel-take-off"
+          :data-wheel-lot="row.key"
+          @click="emit('takeOff', row.key)"
+        />
+        <template v-if="!hidden && !row.out">
           <span class="slots__bar" aria-hidden="true">
             <span class="slots__fill" :style="{ width: `${row.bar}%` }" />
           </span>
-          <span class="slots__points a-num">{{
-            t('wheel.points', { amount: fmt.num(row.weight) })
-          }}</span>
+          <span class="slots__points a-num">
+            {{ t('wheel.points', { amount: fmt.num(row.weight) }) }}
+            <span v-if="row.won > 0" class="slots__won" data-test="wheel-points-won">{{
+              t('wheelGame.pointsWon', { amount: fmt.num(row.won) })
+            }}</span>
+          </span>
         </template>
       </li>
     </ol>
@@ -130,6 +216,31 @@ const totalLabel = computed(() =>
 
 .slots__row--winner {
   background: var(--color-accent-soft);
+}
+
+.slots__row--action {
+  grid-template-columns: 12px minmax(0, 1fr) auto auto;
+}
+
+.slots__off {
+  grid-row: 1 / span 2;
+  grid-column: 4;
+}
+
+.slots__caption {
+  margin-bottom: var(--space-1-5);
+  color: var(--color-text-2);
+  font-size: var(--font-size-sm);
+}
+
+.slots__row--out .slots__name,
+.slots__chance--out {
+  color: var(--color-text-2);
+  font-weight: var(--font-weight-regular);
+}
+
+.slots__won {
+  color: var(--color-success);
 }
 
 .slots__swatch {

@@ -2,7 +2,7 @@
  * What the wheel shows: segments with a name and a colour per slot, from a spin, the auction's
  * lots or the own list. Built once per change (never per frame) and drawn by WheelCanvas.
  */
-import type { Lot, Spin, WheelItem } from '@/shared/api/contract'
+import type { Lot, Spin, WheelItem, WheelSlot } from '@/shared/api/contract'
 import { layoutSegments, type Segment } from './geometry'
 
 /** Order of the four wheel colours (design "3 · Wheel"): 1, 2, 4, 3, 1, 2, 4, 3, … */
@@ -81,10 +81,17 @@ export const emptyModel: WheelModel = {
   signature: '0|0',
 }
 
-/** The auction wheel at rest: lots with an effective amount, in table (server) order. */
-export function lotsModel(lots: readonly Lot[], dividing: number): WheelModel {
+/**
+ * The auction wheel at rest: lots with an effective amount that were not taken off the wheel, in
+ * table (server) order.
+ */
+export function lotsModel(
+  lots: readonly Lot[],
+  dividing: number,
+  off: readonly string[] = [],
+): WheelModel {
   const slots = lots
-    .filter((lot) => lot.effective > 0)
+    .filter((lot) => lot.effective > 0 && !off.includes(lot.id))
     .map((lot) => ({ key: lot.id, name: lot.name, weight: lot.effective }))
   return modelOf(
     slots,
@@ -98,6 +105,22 @@ export function lotsModel(lots: readonly Lot[], dividing: number): WheelModel {
 /** The own list at rest. */
 export function itemsModel(items: readonly WheelItem[], dividing: number): WheelModel {
   const slots = items.map((item) => ({ key: '', name: item.name, weight: item.amount }))
+  return modelOf(
+    slots,
+    layoutSegments(
+      slots.map((s) => s.weight),
+      dividing,
+    ),
+  )
+}
+
+/** A game's wheel between two rounds (`nextWheel`); `nameOf` gives a lot's current name. */
+export function gameModel(
+  wheel: readonly WheelSlot[],
+  dividing: number,
+  nameOf: (slot: WheelSlot) => string,
+): WheelModel {
+  const slots = wheel.map((slot) => ({ key: slot.key, name: nameOf(slot), weight: slot.weight }))
   return modelOf(
     slots,
     layoutSegments(

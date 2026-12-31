@@ -63,7 +63,7 @@ async function mountWheel(
     'GET /api/v1/auctions/current': () =>
       json(200, { auction: options.noAuction ? null : summaryOf(state) }),
     'GET /api/v1/settings': () => json(200, { ...defaultSettings(), ...options.settings }),
-    'GET /api/v1/wheel': () => json(200, { version: 0, items: [], spin: null }),
+    'GET /api/v1/wheel': () => json(200, { version: 0, items: [], spin: null, game: null }),
     [`POST /api/v1/auctions/${state.auction.id}/commands`]: () => {
       seq += 1
       return json(200, { seq, firstSeq: seq })
@@ -275,7 +275,7 @@ describe('WheelView — own list', () => {
             spin: null,
           })
         },
-        'POST /api/v1/wheel/spin': () => json(200, drawn),
+        'POST /api/v1/wheel/spin': () => json(200, { spin: drawn, game: null }),
       },
     })
     expect(wrapper.find('[data-test="own-list"]').exists()).toBe(true)

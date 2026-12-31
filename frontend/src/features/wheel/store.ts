@@ -292,7 +292,12 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
    * when a spin is being asked for already.
    */
   async function spinList(
-    options: { start?: OwnGameStart; onRetry?: (error: unknown, attempt: number) => void } = {},
+    options: {
+      start?: OwnGameStart
+      /** The running game whose next round is meant. */
+      game?: string
+      onRetry?: (error: unknown, attempt: number) => void
+    } = {},
   ): Promise<OwnSpinResult | null> {
     if (spinning.value) return null
     spinning.value = true
@@ -305,6 +310,7 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
       if (dirty.value) throw new OwnWheelSaveError('the list could not be saved')
       const body: OwnSpinRequest = { version: version.value, clientSpinId: newClientCmdId() }
       if (options.start) body.start = options.start
+      if (options.game) body.game = options.game
       const drawnOn = body.version
       const mine = epoch
       try {

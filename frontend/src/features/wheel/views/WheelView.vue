@@ -13,7 +13,7 @@ import {
   useToast,
 } from '@/shared/ui'
 import { getRealtimeClient } from '@/shared/api/ws'
-import type { Spin } from '@/shared/api/contract'
+import type { OwnGameStart, OwnSpinResult, Seal, Spin, WheelSlot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import AppShell from '@/features/shell/AppShell.vue'
 import ConnectionBanner from '@/features/auction/components/ConnectionBanner.vue'
@@ -25,8 +25,14 @@ import { useSettleStore } from '@/features/redemptions/settle'
 import { OwnWheelSaveError, useOwnWheelStore } from '../store'
 import { isApiError } from '@/shared/api/http'
 import { CodeConflict } from '@/shared/api/generated/dto'
-import { CodeSpinStale } from '@/shared/api/contract'
-import { itemsModel, lotsModel, spinModel, type WheelModel } from '../model'
+import { CodeSpinInProgress, CodeSpinStale } from '@/shared/api/contract'
+import { gameModel, itemsModel, lotsModel, spinModel, type WheelModel } from '../model'
+import { atOrBelowAtStart, isOver, isRoundOf, nextWheel, roundResult, weightAtStart } from '../game'
+import { pickedByWheel } from '@/shared/lib/winnerMethod'
+import { useClockKnown } from '../useClockKnown'
+import { useWheelCommand, type Refused } from '../useWheelCommand'
+import { useWheelGame } from '../useWheelGame'
+import { useWheelOptions } from '../useWheelOptions'
 import { useSpinPlayback, type PlaybackFrame } from '../useSpinPlayback'
 import WheelCanvas from '../components/WheelCanvas.vue'
 import WheelPointer from '../components/WheelPointer.vue'
@@ -38,6 +44,9 @@ import ConfirmWinnerDialog from '../components/ConfirmWinnerDialog.vue'
 import SpinSettingsDialog from '../components/SpinSettingsDialog.vue'
 import CenterImage from '../components/CenterImage.vue'
 import OwnListEditor from '../components/OwnListEditor.vue'
+import GamePanel from '../components/GamePanel.vue'
+import OffWheelList from '../components/OffWheelList.vue'
+import SealPanel from '../components/SealPanel.vue'
 
 /**
  * /wheel (M2-01…M2-05, design "3 · Wheel"). Two sources: the live auction's lots (spins are
@@ -45,6 +54,11 @@ import OwnListEditor from '../components/OwnListEditor.vue'
  * list (spins never touch an auction). The server draws every spin; this page only plays it on
  * the server clock. The result opens as a dialog over the wheel; spin settings open as a
  * dialog from the toolbar.
+ *
+ * Wheel games (M7-01, M7-02) are played on either wheel, one spin per round: while a round turns
+ * everything here shows the game as it was before it (`useWheelGame`), and the result dialog
+ * opens after the last round only. Verifiable random (M7-03) adds the fingerprint under the
+ * auction wheel.
  */
 type Source = 'auction' | 'own'
 
@@ -56,7 +70,6 @@ const router = useRouter()
 const auction = useAuctionStore()
 const own = useOwnWheelStore()
 const settingsStore = useSettingsStore()
-const spinCommand = useCommand()
 const pauseCommand = useCommand()
 const reduced = useReducedMotion()
 
@@ -101,7 +114,13 @@ const wheelSettings = computed(() => settingsStore.settings.wheel)
 const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
 
 // ── the spin being played ──
-const activeSpin = computed<Spin | null>(() => (isAuction.value ? auction.spin : own.spin))
+const clockKnown = useClockKnown()
+/** The own list's spin as it was loaded with the page, before the server clock was known. */
+let loadedSpin: string | undefined
+const activeSpin = computed<Spin | null>(() => {
+  if (isAuction.value) return auction.spin
+  return !clockKnown.value && own.spin?.id === loadedSpin ? null : own.spin
+})
 
 const canvas = ref<InstanceType<typeof WheelCanvas>>()
 const pointer = ref<InstanceType<typeof WheelPointer>>()
@@ -135,11 +154,14 @@ const RevealDelayMs = 900
 /** Between the stop and the result dialog. */
 const celebrating = ref(false)
 let revealTimer: ReturnType<typeof setTimeout> | undefined
+/** A round that just stopped: its wheel stays for a moment before the slices leave. */
+const holding = ref<string>()
 
 function stopCelebrating() {
   clearTimeout(revealTimer)
   revealTimer = undefined
   celebrating.value = false
+  holding.value = undefined
 }
 
 function celebrate() {
@@ -164,19 +186,48 @@ function onReveal(spin: Spin) {
   // Announce exactly what the result card shows: an own spin whose list changed meanwhile
   // shows no card, so it is not announced either.
   if (!isAuction.value && !own.spinCurrent) return
-  const name = winnerNameOf(spin)
   announcement.value = ''
   stopCelebrating()
+  if (!spin.game) {
+    finish(spin)
+    return
+  }
+  const now = wheelGame.game.value
+  // A round of a game that was given up while it turned has no result.
+  if (!now || !isRoundOf(now, spin)) return
+  const last = isOver(now)
+  if (!last) void nextTick(() => (announcement.value = roundText.value))
+  // In a battle the wheel picked the winner; the last round of a dropout first takes the loser out.
+  if (last && (now.format === 'battle' || reduced.value)) finish(spin)
+  else if (!reduced.value) hold(spin, last ? () => finish(spin) : undefined)
+}
+
+function hold(spin: Spin, then?: () => void) {
+  holding.value = spin.id
+  pointer.value?.dip()
+  revealTimer = setTimeout(() => {
+    revealTimer = undefined
+    holding.value = undefined
+    if (then && revealed.value?.spin.id === spin.id) then()
+  }, RevealDelayMs)
+}
+
+/** The winner is known: celebrate, then open the result. */
+function finish(spin: Spin) {
+  const show = () => {
+    if (revealed.value?.spin.id === spin.id) void showResult(revealed.value.name)
+  }
   if (reduced.value) {
-    void showResult(name)
+    show()
     return
   }
   celebrating.value = true
-  celebrate()
+  // After a dropout the winner's own wheel comes first.
+  void nextTick(celebrate)
   revealTimer = setTimeout(() => {
     revealTimer = undefined
     celebrating.value = false
-    if (revealed.value?.spin.id === spin.id) void showResult(name)
+    show()
   }, RevealDelayMs)
 }
 
@@ -184,24 +235,128 @@ const playback = useSpinPlayback(activeSpin, { onFrame, onReveal, reducedMotion:
 watch(canvas, (el) => el?.setRotation(lastRotation))
 const spinning = computed(() => playback.phase.value === 'spinning')
 
-function winnerNameOf(spin: Spin): string {
-  const slot = spin.slots[spin.winnerIndex]
+/** Auction slots carry no names: the lot's current one, empty once it is deleted. */
+function nameOf(slot: WheelSlot | undefined): string {
   if (!slot) return ''
-  if (slot.key) return auction.lotById(slot.key)?.name ?? ''
-  return slot.name ?? ''
+  return (isAuction.value ? auction.lotById(slot.key)?.name : slot.name) ?? ''
 }
+
+// ── commands and games ──
+const verifiable = computed(() => wheelSettings.value.verifiable)
+const wheelCommand = useWheelCommand(verifiable)
+const cancelling = ref(false)
+const wheelGame = useWheelGame({
+  isAuction,
+  restedId: playback.restedId,
+  blocked: () => !!blockedReason.value || auction.connection !== 'open',
+  send: wheelCommand.send,
+  sending: computed(() => (isAuction.value ? wheelCommand.busy.value : own.spinning)),
+  spinOwn,
+  cancelOwn: async () => {
+    try {
+      await own.cancelGame()
+      return true
+    } catch (error) {
+      toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
+      return false
+    }
+  },
+})
+const wheelOptions = useWheelOptions(() =>
+  toast.show({ message: t('wheelGame.saveFailed'), tone: 'danger' }),
+)
+const options = wheelOptions.options
+
+/** A finished game whose lots the user asked to see again. */
+const dismissed = ref<string>()
+/** The game on show: a running one, or a finished one while its winner stands. */
+const game = computed(() => {
+  const now = wheelGame.game.value
+  if (!now) return null
+  const ended = isAuction.value && auction.phase === 'ended'
+  if (!isOver(now)) return ended ? null : now
+  if (dismissed.value === now.id || !isRoundOf(now, activeSpin.value)) return null
+  if (!isAuction.value) return own.spinCurrent ? now : null
+  return (ended ? confirmedSpin.value : now.current) ? now : null
+})
+const gameRunning = computed(() => !!game.value && !isOver(game.value))
+/** The lots changed under a running game. */
+const gameStale = computed(() => gameRunning.value && !wheelGame.current.value)
+const gameName = (key: string) => nameOf(game.value?.slots.find((slot) => slot.key === key))
+
+const nameList = (keys: readonly string[]) => keys.map((key) => gameName(key) || '—').join(', ')
+/** What the last round changed; empty while a wheel turns. */
+const roundText = computed(() => {
+  const now = game.value
+  const spin = activeSpin.value
+  if (!now || !spin || spinning.value || wheelGame.turning.value || !isRoundOf(now, spin)) return ''
+  if (isOver(now) && holding.value !== spin.id)
+    return t('wheelGame.finished', { name: nameOf(now.left[0]) || '—' })
+  const result = roundResult(now, spin)
+  if (result.kind === 'dropped')
+    return t('wheelGame.droppedOut', { name: gameName(result.key) || '—' })
+  const names = { winner: gameName(result.winner) || '—', losers: nameList(result.losers) }
+  return hideAmounts.value
+    ? t('wheelGame.duelWonHidden', names)
+    : t('wheelGame.duelWon', { ...names, points: fmt.num(result.points) })
+})
+
+async function giveUp() {
+  if (cancelling.value) return
+  cancelling.value = true
+  const done = await wheelGame.giveUp()
+  cancelling.value = false
+  if (done) toast.show({ message: t('wheelGame.givenUp') })
+}
+
+// ── lots off the wheel (auction) ──
+const lotCommand = useCommand()
+const offLots = computed(() =>
+  auction.orderedLots.filter((lot) => auction.wheelOut.includes(lot.id)),
+)
+const onWheel = computed(() =>
+  auction.orderedLots.filter((lot) => lot.effective > 0 && !auction.wheelOut.includes(lot.id)),
+)
+const takeOff = computed(() => {
+  if (!isAuction.value || !auctionLive.value) return undefined
+  if (gameRunning.value || spinning.value) return 'locked'
+  return game.value ? undefined : 'on'
+})
+/** The lot this tab moved: its button is in the other list now, and focus follows it. */
+let moved: string | undefined
+
+async function setOnWheel(lotId: string, out: boolean) {
+  if (takeOff.value === 'locked' || lotCommand.busy.value) return
+  moved = lotId
+  if (!(await lotCommand.run('wheel.exclude', { lotId, out }))) moved = undefined
+}
+watch(
+  () => auction.wheelOut,
+  async () => {
+    const lotId = moved
+    if (!lotId) return
+    moved = undefined
+    await nextTick()
+    const buttons = document.querySelectorAll<HTMLElement>('[data-wheel-lot]')
+    ;[...buttons].find((el) => el.dataset['wheelLot'] === lotId)?.focus()
+  },
+)
 
 // ── what the wheel shows ──
 /** The auction ended by confirming this spin. */
 const confirmedSpin = computed(() => {
   const winner = auction.meta?.winner
   const spin = auction.spin
-  return !!spin && winner?.method === 'wheel' && winner.spinSeq === spin.seq
+  return !!spin && !!winner && pickedByWheel(winner.method) && winner.spinSeq === spin.seq
 })
 const showSpinLayout = computed(() => {
   const spin = activeSpin.value
   if (!spin) return false
-  if (spinning.value) return true
+  if (spinning.value || holding.value === spin.id) return true
+  if (game.value)
+    return game.value.format === 'battle' && isOver(game.value) && isRoundOf(game.value, spin)
+  // A round says nothing without its game (given up, or put away by the user).
+  if (spin.game) return false
   return isAuction.value ? spin.current || confirmedSpin.value : own.spinCurrent
 })
 const model = computed<WheelModel>(() => {
@@ -209,8 +364,15 @@ const model = computed<WheelModel>(() => {
   if (spin && showSpinLayout.value)
     return spinModel(spin, isAuction.value ? auction.lotById : undefined)
   const dividing = wheelSettings.value.dividing
+  if (game.value)
+    // Only duels are cut into pieces, as the server does.
+    return gameModel(
+      nextWheel(game.value),
+      game.value.format === 'battle' && !isOver(game.value) ? dividing : 1,
+      nameOf,
+    )
   return isAuction.value
-    ? lotsModel(auction.orderedLots, dividing)
+    ? lotsModel(auction.orderedLots, dividing, auction.wheelOut)
     : itemsModel(own.items, dividing)
 })
 const wheelLabel = computed(() =>
@@ -222,18 +384,44 @@ const wheelLabel = computed(() =>
 // ── the result ──
 const revealed = computed(() => {
   const spin = activeSpin.value
-  if (!spin || playback.phase.value !== 'done') return null
+  if (!spin || playback.phase.value !== 'done' || playback.restedId.value !== spin.id) return null
   if (!isAuction.value && !own.spinCurrent) return null
+  const now = wheelGame.game.value
+  if (spin.game) {
+    // Only the last round has a winner, and it is the lot that is left.
+    if (!now || !isOver(now) || !isRoundOf(now, spin)) return null
+    const winner = now.left[0]
+    const weight = weightAtStart(now, winner?.key ?? '')
+    return {
+      spin,
+      name: nameOf(winner),
+      weight,
+      total: now.total,
+      atOrBelow: atOrBelowAtStart(now, weight),
+      current: now.current,
+      game: { format: now.format, rounds: now.round },
+      seal: now.seal,
+    }
+  }
+  // A game was started after this spin, which cannot be confirmed any more: its dialogs close.
+  if (now && !isOver(now)) return null
   const slot = spin.slots[spin.winnerIndex]
   return {
     spin,
-    name: winnerNameOf(spin),
+    name: nameOf(slot),
     weight: slot?.weight ?? 0,
+    total: spin.total,
+    atOrBelow: spin.atOrBelow,
+    current: spin.current,
+    game: undefined,
+    seal: spin.seal,
   }
 })
-const winnerSlot = computed(() =>
-  revealed.value && showSpinLayout.value ? revealed.value.spin.winnerIndex : undefined,
-)
+const winnerSlot = computed(() => {
+  if (!revealed.value || holding.value) return undefined
+  if (showSpinLayout.value) return revealed.value.spin.winnerIndex
+  return game.value ? 0 : undefined
+})
 /** The result dialog; closing it keeps the result on the page (reopen from the toolbar). */
 const resultOpen = ref(false)
 const settle = useSettleStore()
@@ -252,7 +440,7 @@ watch(sourceModel, () => {
 })
 const auctionLive = computed(() => auction.phase === 'live')
 const stale = computed(
-  () => isAuction.value && auctionLive.value && !!revealed.value && !revealed.value.spin.current,
+  () => isAuction.value && auctionLive.value && !!revealed.value && !revealed.value.current,
 )
 
 // ── why the wheel cannot spin ──
@@ -263,41 +451,74 @@ const blockedReason = computed<string | undefined>(() => {
     if (auction.phase === 'ended') return t('wheel.reasons.ended')
     if (auction.phase !== 'live') return t('wheel.reasons.loading')
     if (timerRunning.value) return t('wheel.reasons.timerRunning')
+    // Bids that come in during a game wait; its rounds go on.
+    if (wheelGame.playable.value) return undefined
+    if (waiting.value > 0 && revealed.value?.game && !stale.value)
+      return t('wheelGame.waitingAfter', { n: fmt.num(waiting.value) }, waiting.value)
     if (waiting.value > 0)
       return t('wheel.reasons.queue', { n: fmt.num(waiting.value) }, waiting.value)
     if (spinning.value) return undefined
-    if (!auction.orderedLots.some((lot) => lot.effective > 0)) return t('wheel.reasons.empty')
+    if (onWheel.value.length === 0) return t('wheel.reasons.empty')
+    if (needsTwo.value && onWheel.value.length < 2) return t('wheelGame.needsTwo')
     return undefined
   }
   // The own list's own words (M3 review L20): no auction is involved here.
   if (own.phase === 'error') return t('wheel.reasons.ownFailed')
   if (own.phase !== 'ready') return t('wheel.reasons.ownLoading')
+  if (wheelGame.playable.value) return undefined
   if (own.items.length === 0) return t('wheel.reasons.ownEmpty')
+  if (needsTwo.value && own.items.length < 2) return t('wheelGame.needsTwoOwn')
   return undefined
 })
-const sending = computed(() => (isAuction.value ? spinCommand.busy.value : own.spinning))
+/** The next press starts a game (or starts a stopped one again). */
+const needsTwo = computed(() => gameStale.value || options.value.format !== 'normal')
+const sending = wheelGame.busy
 
+/** The one main action: the next round, a new game, or a normal spin. */
 async function spin() {
   if (blockedReason.value || spinning.value || sending.value) return
-  if (isAuction.value) {
-    await spinCommand.run('wheel.spin', {})
+  if (wheelGame.playable.value) {
+    await wheelGame.next()
     return
   }
+  const { format, group, show } = options.value
+  const stopped = gameStale.value ? wheelGame.game.value : null
+  if (stopped) await wheelGame.start(stopped.format, stopped.group, show)
+  else if (format !== 'normal') await wheelGame.start(format, group, show)
+  else if (isAuction.value) await wheelCommand.send('wheel.spin', {})
+  else await spinOwn()
+}
+
+async function spinOwn(
+  round: { start?: OwnGameStart; game?: string } = {},
+  quiet: readonly string[] = [],
+): Promise<OwnSpinResult | Refused | 'failed'> {
   let retrying: number | undefined
   try {
-    await own.spinList({
+    const result = await own.spinList({
+      ...round,
       onRetry: () => {
         retrying ??= toast.show({ message: t('commandErrors.retrying'), duration: 0 })
       },
     })
+    return result ?? { refused: CodeSpinInProgress }
   } catch (error) {
+    if (isApiError(error) && quiet.includes(error.code)) return { refused: error.code }
     // Pending edits that could not be saved were already explained by the store's notice.
-    if (error instanceof OwnWheelSaveError) return
-    toast.show({ message: ownSpinErrorMessage(error), tone: 'danger' })
+    if (!(error instanceof OwnWheelSaveError))
+      toast.show({ message: ownSpinErrorMessage(error), tone: 'danger' })
+    return 'failed'
   } finally {
     if (retrying !== undefined) toast.dismiss(retrying)
   }
 }
+
+const spinLabel = computed(() => {
+  if (spinning.value) return t('wheel.spinning')
+  if (wheelGame.playable.value) return t('wheelGame.nextRound')
+  if (gameStale.value) return t('wheelGame.startAgain')
+  return options.value.format === 'normal' ? t('wheel.spin') : t('wheelGame.start')
+})
 
 function ownSpinErrorMessage(error: unknown): string {
   if (isApiError(error, CodeConflict)) return t('ownList.conflict')
@@ -315,6 +536,8 @@ function goToQueue() {
 
 /** Toolbar chip: "12 s" or "8–16 s", plus "×2" when dividing. */
 const durationChip = computed(() => {
+  if (gameRunning.value || options.value.format !== 'normal')
+    return t('wheel.durationShort', { seconds: fmt.num(wheelSettings.value.roundMs / 1000) })
   const duration = wheelSettings.value.duration
   const text =
     duration.mode === 'random'
@@ -328,17 +551,40 @@ const durationChip = computed(() => {
 })
 const settingsOpen = ref(false)
 
+async function openSettings() {
+  // The dialog edits all wheel settings: a format picked a moment ago belongs to them.
+  await wheelOptions.save()
+  settingsOpen.value = true
+}
+
+// ── verifiable random (auction wheel) ──
+/** The seal of what is on now, else of the next spin. */
+const seal = computed<{ seal: Seal | null; inUse: boolean } | undefined>(() => {
+  if (!isAuction.value) return undefined
+  const used = gameRunning.value
+    ? game.value?.seal
+    : spinning.value
+      ? activeSpin.value?.seal
+      : undefined
+  if (used) return { seal: used, inUse: true }
+  // This game or spin was drawn without one.
+  if (gameRunning.value || spinning.value || !auctionLive.value) return undefined
+  return auction.seal || verifiable.value ? { seal: auction.seal, inUse: false } : undefined
+})
+const checkedSeal = computed(() => (isAuction.value ? revealed.value?.seal : undefined))
+
 const status = computed(() => {
   if (spinning.value) return t('wheel.status.spinning')
   if (revealed.value && !stale.value)
     return t('wheel.status.winner', { name: revealed.value.name || '—' })
+  if (game.value) return t(`wheelGame.format.${game.value.format}`)
   return isAuction.value ? t('wheel.status.weighted') : t('wheel.status.own')
 })
 const subtitle = computed(() =>
   isAuction.value
     ? t('wheel.subtitleAuction', {
         name: auction.meta?.name ?? '',
-        lots: fmt.count('lots', model.value.slots.length),
+        lots: fmt.count('lots', game.value?.slots.length ?? model.value.slots.length),
         status: status.value,
       })
     : t('wheel.subtitleOwn', {
@@ -429,7 +675,12 @@ onMounted(() => {
   releaseOwn = own.activate()
   // Own-list spins arrive as user messages, also without a followed auction.
   releaseSocket = getRealtimeClient().hold()
-  reloadOwn()
+  void own
+    .load()
+    .catch(() => {})
+    .then(() => {
+      if (!clockKnown.value) loadedSpin = own.spin?.id
+    })
 })
 
 onBeforeUnmount(() => {
@@ -473,7 +724,7 @@ onBeforeUnmount(() => {
             class="wheel__chip a-num"
             :aria-label="t('wheel.settingsOpen', { value: durationChip })"
             data-test="wheel-settings-open"
-            @click="settingsOpen = true"
+            @click="openSettings"
           >
             <AIcon name="sliders" :size="16" />
             {{ durationChip }}
@@ -482,14 +733,14 @@ onBeforeUnmount(() => {
           <AButton
             variant="secondary"
             icon-start="trophy"
-            :disabled="!revealed || celebrating"
+            :disabled="!revealed || celebrating || !!holding"
             data-test="wheel-show-result"
             @click="resultOpen = true"
           >
             {{ t('wheel.showResult') }}
           </AButton>
           <SpinButton
-            :label="spinning ? t('wheel.spinning') : t('wheel.spin')"
+            :label="spinLabel"
             :blocked="!!blockedReason"
             :describedby="blockedReason ? reasonId : undefined"
             :busy="sending || spinning"
@@ -586,11 +837,47 @@ onBeforeUnmount(() => {
           >
             <ASkeleton v-for="n in 4" :key="n" shape="block" height="34px" />
           </section>
-          <OwnListEditor v-if="!isAuction && own.phase === 'ready'" :locked="spinning" />
-          <WheelSlotList :model="model" :hidden="hideAmounts" :winner="winnerSlot" />
+          <OwnListEditor
+            v-if="!isAuction && own.phase === 'ready'"
+            :locked="spinning || gameRunning"
+            :locked-reason="gameRunning ? t('wheelGame.listLocked') : undefined"
+          />
+          <WheelSlotList
+            :model="model"
+            :hidden="hideAmounts"
+            :winner="winnerSlot"
+            :game="game"
+            :name-of="gameName"
+            :hide-out="wheelSettings.hideOut"
+            :take-off="takeOff"
+            @take-off="setOnWheel($event, true)"
+          />
+          <OffWheelList
+            v-if="isAuction && auctionLive && offLots.length > 0"
+            :lots="offLots"
+            :locked="takeOff === 'locked'"
+            @put-back="setOnWheel($event, false)"
+          />
         </aside>
 
         <section class="wheel__stage-card" :aria-label="t('wheel.title')">
+          <GamePanel
+            v-if="game || (isAuction ? auctionLive : own.phase === 'ready')"
+            :options="options"
+            :game="game"
+            :over="!!game && !gameRunning"
+            :stale="gameStale"
+            :result="roundText"
+            :waiting="isAuction ? waiting : 0"
+            :auto="wheelGame.auto.value"
+            :own="!isAuction"
+            :locked="spinning || sending || (isAuction && !auctionLive)"
+            :giving-up="cancelling"
+            @change="wheelOptions.change"
+            @toggle-auto="wheelGame.toggleAuto"
+            @give-up="giveUp"
+            @show-all="dismissed = game?.id"
+          />
           <div class="wheel__stage">
             <WheelCanvas
               ref="canvas"
@@ -610,7 +897,7 @@ onBeforeUnmount(() => {
                 'wheel__hub--ready': canSpin,
                 'wheel__hub--text': wheelSettings.centerImage.kind === 'none',
               }"
-              :aria-label="t('wheel.spin')"
+              :aria-label="spinLabel"
               :aria-disabled="canSpin ? undefined : 'true'"
               :aria-describedby="blockedReason ? reasonId : undefined"
               data-test="wheel-hub"
@@ -637,6 +924,12 @@ onBeforeUnmount(() => {
               data-test="wheel-debug"
             />
           </div>
+          <SealPanel
+            v-if="seal || checkedSeal"
+            :seal="seal?.seal"
+            :in-use="!!seal?.inUse"
+            :checked="checkedSeal"
+          />
         </section>
       </div>
 
@@ -650,17 +943,23 @@ onBeforeUnmount(() => {
         :source="isAuction ? 'auction' : 'own'"
         :name="revealed.name"
         :weight="revealed.weight"
-        :total="revealed.spin.total"
-        :at-or-below="revealed.spin.atOrBelow"
+        :total="revealed.total"
+        :at-or-below="revealed.atOrBelow"
         :seq="isAuction ? revealed.spin.seq : undefined"
         :duration-ms="revealed.spin.durationMs"
         :hidden="hideAmounts"
-        :can-confirm="isAuction && auctionLive && revealed.spin.current"
+        :can-confirm="
+          isAuction && auctionLive && revealed.current && !(revealed.game && waiting > 0)
+        "
         :stale="stale"
         :ended="isAuction && confirmedSpin"
         :respin-blocked="!!blockedReason"
         :respin-busy="sending"
+        :respin-label="options.format === 'normal' ? undefined : t('wheelGame.playAgain')"
+        :game="revealed.game"
+        :waiting="isAuction && revealed.game ? waiting : 0"
         @respin="spin"
+        @go-to-queue="goToQueue"
         @confirm="confirmOpen = true"
         @history="openHistory"
       />
@@ -669,6 +968,8 @@ onBeforeUnmount(() => {
         v-model:open="confirmOpen"
         :spin="revealed.spin"
         :name="revealed.name"
+        :weight="revealed.weight"
+        :total="revealed.total"
         :hidden="hideAmounts"
         @respin="spin"
         @go-to-queue="goToQueue"
@@ -787,8 +1088,10 @@ onBeforeUnmount(() => {
 .wheel__stage-card {
   display: flex;
   flex: 999 1 520px;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: var(--space-5);
   min-width: 0;
   padding: var(--space-6);
   /*

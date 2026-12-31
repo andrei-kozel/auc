@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AInput, ASegmented, AStepper } from '@/shared/ui'
+import { AInput, ASegmented, AStepper, ASwitch } from '@/shared/ui'
 import {
   CenterImageBuiltins,
   MaxCenterImageUrlLength,
   MaxDividing,
+  MaxRoundMs,
   MaxSpinMs,
+  MinRoundMs,
   MinSpinMs,
   type CenterImage as CenterImageSetting,
   type WheelSettings,
@@ -14,11 +16,14 @@ import {
 import { useFormat } from '@/shared/i18n/format'
 import CenterImage from '@/features/wheel/components/CenterImage.vue'
 import { validCentreUrl } from '@/features/wheel/centreUrl'
+import FormatPicker from '@/features/wheel/components/FormatPicker.vue'
+import type { WheelOptions } from '@/features/wheel/useWheelOptions'
 import SettingRow from './SettingRow.vue'
 
 /**
  * Settings → Wheel (M2-03): spin duration (fixed or random range), dividing 1–8 and the centre
- * image (built-in or an https address with a live preview). Edits the settings draft; emits
+ * image (built-in or an https address with a live preview); the format, rounds and list of wheel
+ * games (M7-01, M7-02) and verifiable random (M7-03). Edits the settings draft; emits
  * `valid` like the other sections.
  */
 const props = defineProps<{
@@ -75,6 +80,25 @@ const dividing = computed({
 })
 const dividingText = (n: number) =>
   n <= 1 ? t('wheelSettings.dividingOff') : t('wheelSettings.dividingValue', { n })
+
+// ── wheel games and verifiable random ──
+const options = computed<WheelOptions>(() => {
+  const { format, group, show } = model.value
+  return { format: format || 'normal', group, show }
+})
+const roundSeconds = computed({
+  get: () => Math.round(model.value.roundMs / 1000),
+  set: (value: number) => patch((d) => (d.roundMs = value * 1000)),
+})
+function flag(key: 'autoNext' | 'hideOut' | 'verifiable') {
+  return computed({
+    get: () => model.value[key],
+    set: (value: boolean) => patch((d) => (d[key] = value)),
+  })
+}
+const autoNext = flag('autoNext')
+const hideOut = flag('hideOut')
+const verifiable = flag('verifiable')
 
 // ── centre image ──
 type Kind = 'none' | 'builtin' | 'url'
@@ -297,6 +321,56 @@ watch(previewUrl, () => (previewState.value = 'loading'))
           </p>
         </div>
       </template>
+    </SettingRow>
+
+    <SettingRow
+      :title="t('wheelGame.settings.formatTitle')"
+      :description="t('wheelGame.settings.formatHint')"
+    >
+      <FormatPicker :options="options" @change="patch((d) => Object.assign(d, $event))" />
+    </SettingRow>
+
+    <SettingRow
+      :title="t('wheelGame.settings.roundTitle')"
+      :description="t('wheelGame.settings.roundHint')"
+    >
+      <AStepper
+        v-model="roundSeconds"
+        :label="t('wheelGame.settings.roundLabel')"
+        :decrease-label="t('wheelSettings.shorter')"
+        :increase-label="t('wheelSettings.longer')"
+        :min="MinRoundMs / 1000"
+        :max="MaxRoundMs / 1000"
+        :format="secondsText"
+        data-test="wheel-round"
+      />
+    </SettingRow>
+
+    <SettingRow :title="t('wheelGame.settings.gameTitle')">
+      <ASwitch
+        v-model="autoNext"
+        :label="t('wheelGame.settings.autoNext')"
+        :description="t('wheelGame.settings.autoNextHint')"
+        data-test="wheel-auto-next"
+      />
+      <ASwitch
+        v-model="hideOut"
+        :label="t('wheelGame.settings.hideOut')"
+        :description="t('wheelGame.settings.hideOutHint')"
+        data-test="wheel-hide-out"
+      />
+    </SettingRow>
+
+    <SettingRow
+      :title="t('wheelGame.settings.verifiableTitle')"
+      :description="t('wheelGame.settings.verifiableHint')"
+    >
+      <ASwitch
+        v-model="verifiable"
+        :label="t('wheelGame.settings.verifiable')"
+        :description="t('wheelGame.settings.verifiableWarning')"
+        data-test="wheel-verifiable"
+      />
     </SettingRow>
   </div>
 </template>

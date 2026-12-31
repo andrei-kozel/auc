@@ -71,6 +71,13 @@ describe('SettingsView', () => {
     await wrapper
       .get('[data-test="wheel-dividing"] [role="spinbutton"]')
       .trigger('keydown', { key: 'ArrowUp' })
+    await wrapper.findAll('[data-test="game-format"] [role="radio"]')[2]?.trigger('click')
+    await wrapper.findAll('[data-test="game-group"] [role="radio"]')[1]?.trigger('click')
+    await wrapper
+      .get('[data-test="wheel-round"] [role="spinbutton"]')
+      .trigger('keydown', { key: 'ArrowUp' })
+    for (const name of ['auto-next', 'hide-out', 'verifiable'])
+      await wrapper.get(`[data-test="wheel-${name}"] [role="switch"]`).trigger('click')
     await flushPromises()
     await wrapper.get('[data-test="settings-save"]').trigger('click')
     await flushPromises()
@@ -79,6 +86,13 @@ describe('SettingsView', () => {
       duration: { mode: 'random', fixedMs: 12_000, minMs: 8_000, maxMs: 16_000 },
       dividing: 2,
       centerImage: { kind: 'builtin', builtin: 'dice' },
+      format: 'battle',
+      group: 3,
+      show: 10,
+      roundMs: 6000,
+      autoNext: false,
+      hideOut: true,
+      verifiable: true,
     })
   })
 

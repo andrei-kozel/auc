@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AModal } from '@/shared/ui'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
+import type { GameFormat } from '@/shared/api/contract'
 import { percentOf } from '../model'
 
 /**
@@ -32,8 +33,14 @@ const props = defineProps<{
   /** Why spinning again is not possible now (the reason is shown on the page). */
   respinBlocked?: boolean
   respinBusy?: boolean
+  /** The next spin starts a game: another name for the button. */
+  respinLabel?: string
+  /** The result ended a game: its format and how many rounds were played. */
+  game?: { format: GameFormat; rounds: number }
+  /** Auction: bids to place or refund before this winner can be confirmed. */
+  waiting?: number
 }>()
-const emit = defineEmits<{ respin: []; confirm: []; history: [] }>()
+const emit = defineEmits<{ respin: []; confirm: []; history: []; goToQueue: [] }>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -44,11 +51,15 @@ const chance = computed(() =>
 const atOrBelowChance = computed(() =>
   props.hidden ? maskedAmount : `${fmt.pct(percentOf(props.atOrBelow, props.total))}%`,
 )
-const title = computed(() =>
-  props.source === 'auction' ? t('winner.eyebrowAuction') : t('winner.eyebrowOwn'),
-)
+const title = computed(() => {
+  if (props.game)
+    return t(`wheelGame.eyebrow.${props.game.format === 'battle' ? 'battle' : 'dropout'}`)
+  return props.source === 'auction' ? t('winner.eyebrowAuction') : t('winner.eyebrowOwn')
+})
 const spunFor = computed(() =>
-  t('winner.spunFor', { n: fmt.num(Math.round(props.durationMs / 1000)) }),
+  props.game
+    ? t('wheelGame.playedRounds', { n: fmt.num(props.game.rounds) }, props.game.rounds)
+    : t('winner.spunFor', { n: fmt.num(Math.round(props.durationMs / 1000)) }),
 )
 const initialFocus = computed(() =>
   props.ended ? '[data-test="wheel-winner-close"]' : '[data-test="wheel-respin"]',
@@ -57,6 +68,11 @@ const initialFocus = computed(() =>
 function respin() {
   open.value = false
   emit('respin')
+}
+
+function goToQueue() {
+  open.value = false
+  emit('goToQueue')
 }
 
 function confirm() {
@@ -104,6 +120,16 @@ function confirm() {
       >
         {{ t('winner.stale') }}
       </p>
+      <div
+        v-else-if="waiting"
+        class="winner__note winner__note--warning winner__queue"
+        data-test="wheel-winner-waiting"
+      >
+        <p>{{ t('wheelGame.waitingAfter', { n: fmt.num(waiting) }, waiting) }}</p>
+        <AButton variant="secondary" size="sm" @click="goToQueue">
+          {{ t('wheel.goToQueue') }}
+        </AButton>
+      </div>
       <p v-else class="winner__note">
         {{ spunFor }}
         {{ source === 'own' ? t('winner.ownNote') : t('winner.confirmNote') }}
@@ -138,7 +164,7 @@ function confirm() {
           data-test="wheel-respin"
           @click="!respinBlocked && respin()"
         >
-          {{ t('winner.respin') }}
+          {{ respinLabel ?? t('winner.respin') }}
         </AButton>
       </template>
     </template>
@@ -201,6 +227,13 @@ function confirm() {
   border-radius: var(--radius-control);
   background: var(--color-warning-soft);
   color: var(--color-text);
+}
+
+.winner__queue {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .winner__note--done {

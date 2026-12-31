@@ -6,6 +6,7 @@ import { emitRealtimeOpen, emitWheelMessage } from '@/shared/api/ws'
 import { deferred, json, lastOf, mockFetch, type RecordedRequest } from '@/__tests__/fetchMock'
 import { retry } from '@/features/auction/commands'
 import { spin as buildSpin } from '@/features/auction/__fixtures__/builders'
+import { gameSim } from '../__fixtures__/gameSim'
 import { OwnWheelSaveError, saveDelay, useOwnWheelStore } from '../store'
 
 const items = [
@@ -159,12 +160,14 @@ describe('useOwnWheelStore', () => {
     const drawn = ownSpin('s-1')
     handlers['POST /api/v1/wheel/spin'] = () => {
       calls += 1
-      return calls === 1 ? json(503, { code: 'unavailable', message: '' }) : json(200, drawn)
+      return calls === 1
+        ? json(503, { code: 'unavailable', message: '' })
+        : json(200, { spin: drawn, game: null })
     }
     const store = useOwnWheelStore()
     await store.load()
     const result = await store.spinList()
-    expect(result).toEqual(drawn)
+    expect(result?.spin).toMatchObject({ id: 's-1' })
     const posts = api.requests.filter((r) => r.method === 'POST')
     expect(posts).toHaveLength(2)
     const ids = posts.map((r) => (r.body as { clientSpinId: string }).clientSpinId)
@@ -178,7 +181,7 @@ describe('useOwnWheelStore', () => {
 
   it('saves pending edits before spinning', async () => {
     const { handlers, api } = server()
-    handlers['POST /api/v1/wheel/spin'] = () => json(200, ownSpin('s-2'))
+    handlers['POST /api/v1/wheel/spin'] = () => json(200, { spin: ownSpin('s-2'), game: null })
     const store = useOwnWheelStore()
     await store.load()
     store.setItems([{ name: 'Only', amount: 1 }])
@@ -210,7 +213,7 @@ describe('useOwnWheelStore', () => {
 
   it('marks the spin not current after an edit', async () => {
     const { handlers } = server()
-    handlers['POST /api/v1/wheel/spin'] = () => json(200, ownSpin('s-3'))
+    handlers['POST /api/v1/wheel/spin'] = () => json(200, { spin: ownSpin('s-3'), game: null })
     const store = useOwnWheelStore()
     await store.load()
     await store.spinList()
@@ -225,7 +228,7 @@ describe('useOwnWheelStore', () => {
 
     it('H6: a spin waiting for a save that lost a race stops after the reload', async () => {
       const { state, api, handlers } = server()
-      handlers['POST /api/v1/wheel/spin'] = () => json(200, ownSpin('s-x'))
+      handlers['POST /api/v1/wheel/spin'] = () => json(200, { spin: ownSpin('s-x'), game: null })
       const store = useOwnWheelStore()
       await store.load()
       state.version = 7
@@ -274,7 +277,7 @@ describe('useOwnWheelStore', () => {
 
     it('M20: reloading an expired list forgets its spin', async () => {
       const { state, handlers } = server()
-      handlers['POST /api/v1/wheel/spin'] = () => json(200, ownSpin('s-4'))
+      handlers['POST /api/v1/wheel/spin'] = () => json(200, { spin: ownSpin('s-4'), game: null })
       const store = useOwnWheelStore()
       await store.load()
       await store.spinList()
@@ -288,7 +291,7 @@ describe('useOwnWheelStore', () => {
 
     it('M20: a reload sent before a spin does not take the spin back', async () => {
       const { handlers } = server()
-      handlers['POST /api/v1/wheel/spin'] = () => json(200, ownSpin('s-5'))
+      handlers['POST /api/v1/wheel/spin'] = () => json(200, { spin: ownSpin('s-5'), game: null })
       const store = useOwnWheelStore()
       await store.load()
       const answer = deferred<Response>()
@@ -326,5 +329,60 @@ describe('useOwnWheelStore', () => {
       await flushPromises()
       expect(api.requests.filter((r) => r.method === 'PUT')).toHaveLength(0)
     })
+  })
+})
+
+describe('games on the own list (M7)', () => {
+  const slots = [
+    { key: '1', name: 'Alice', weight: 5 },
+    { key: '2', name: 'Bob', weight: 1 },
+    { key: '3', name: 'Cid', weight: 3 },
+  ]
+
+  it('starts a game, then names it for every round', async () => {
+    const { api, handlers } = server()
+    const sim = gameSim({ format: 'dropout', slots })
+    const keys = ['2', '3']
+    handlers['POST /api/v1/wheel/spin'] = () => json(200, sim.play(keys.shift()!))
+    const store = useOwnWheelStore()
+    await store.load()
+    await store.spinList({ start: { format: 'dropout', group: 2, show: 10 } })
+    expect(store.game?.round).toBe(1)
+    await store.spinList({ game: 'g-1' })
+    expect(store.game?.left.map((s) => s.name)).toEqual(['Alice'])
+    const bodies = api.requests.filter((r) => r.method === 'POST').map((r) => r.body)
+    expect(bodies[0]).toMatchObject({ start: { format: 'dropout', group: 2, show: 10 } })
+    expect(bodies[1]).toMatchObject({ game: 'g-1' })
+    expect(bodies[1]).not.toHaveProperty('start')
+  })
+
+  it('a late answer never takes a round back; no game in a message ends it', async () => {
+    server()
+    const store = useOwnWheelStore()
+    store.activate()
+    await store.load()
+    const sim = gameSim({ format: 'dropout', slots })
+    const first = sim.play('2')
+    const second = sim.play('3')
+    emitWheelMessage({ version: 3, ...second })
+    emitWheelMessage({ version: 3, ...first })
+    expect(store.game?.round).toBe(2)
+    expect(store.spin?.id).toBe('g-1-r2')
+    emitWheelMessage({ version: 3 })
+    expect(store.game).toBeNull()
+  })
+
+  it('gives the game up', async () => {
+    const { handlers, state } = server()
+    const store = useOwnWheelStore()
+    await store.load()
+    emitWheelMessage({ version: 3 })
+    handlers['POST /api/v1/wheel/spin'] = () =>
+      json(200, gameSim({ format: 'battle', slots }).play('2'))
+    await store.spinList({ start: { format: 'battle', group: 2, show: 10 } })
+    expect(store.game).not.toBeNull()
+    handlers['DELETE /api/v1/wheel/game'] = () => json(200, { ...state, game: null })
+    await store.cancelGame()
+    expect(store.game).toBeNull()
   })
 })
