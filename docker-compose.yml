@@ -52,7 +52,7 @@ services:
   # http://127.0.0.1:5556 is the same URL for the browser and the backend. The source is
   # mounted, so edits hot-reload in Vite; restart `api` after Go changes.
   devtwitch:
-    image: golang:1.27.4-bookworm
+    image: golang:1.27.5-bookworm
     profiles: ["dev"]
     network_mode: host
     working_dir: /src/backend
@@ -60,7 +60,7 @@ services:
     command: ["go", "run", "./cmd/devtwitch", "-addr", "127.0.0.1:5556"]
 
   api:
-    image: golang:1.27.4-bookworm
+    image: golang:1.27.5-bookworm
     profiles: ["dev"]
     network_mode: host
     working_dir: /src/backend
