@@ -532,8 +532,11 @@ export interface EndAuction {
  * WheelSpin spins the auction wheel: the server draws the ticket and the duration and records
  * them in WheelSpun (m2-design §2.2). Refused while the timer runs or bids wait in the queue.
  * While a game is not over it plays the next round, with bids in the queue too.
+ * Game names the game whose next round is meant: a request that comes after its end, or after
+ * it was given up, is spin_stale instead of a normal spin that would replace the result.
  */
 export interface WheelSpin {
+  game?: string;
 }
 /**
  * WheelStart starts a wheel game (m7-wheels-design §3) and plays its opening; wheel.spin then

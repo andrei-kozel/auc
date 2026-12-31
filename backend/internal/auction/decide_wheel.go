@@ -14,8 +14,11 @@ import (
 // count), the previous spin has stopped (spin_in_progress; allowed from EndsAt on), and some
 // lot has an effective amount > 0 (wheel_empty). While a game is not over it plays the next
 // round: bids may wait then, but a change of the lots stops the game (spin_stale).
-func decideWheelSpin(s *Auction, _ WheelSpin, ctx DecideContext) ([]Payload, error) {
+func decideWheelSpin(s *Auction, c WheelSpin, ctx DecideContext) ([]Payload, error) {
 	playing := s.Game != nil && !s.Game.Over()
+	if c.Game != "" && (!playing || s.Game.ID != c.Game) {
+		return nil, errorf(CodeSpinStale, "game %s is over", c.Game)
+	}
 	if err := checkCanSpin(s, ctx, !playing); err != nil {
 		return nil, err
 	}
@@ -148,16 +151,16 @@ func decideWheelConfirm(s *Auction, c WheelConfirm, ctx DecideContext) ([]Payloa
 	if sp == nil || sp.Seq != c.SpinSeq {
 		return nil, errorf(CodeSpinStale, "spin %d is not the latest spin", c.SpinSeq)
 	}
+	if s.Game != nil && !s.Game.Over() {
+		return nil, errorf(CodeGameRunning, "the wheel game is not over")
+	}
 	if !SpinCurrent(*s) {
 		return nil, errorf(CodeSpinStale, "the lots changed since spin %d", c.SpinSeq)
 	}
 	winner := Winner{Method: EndWheel, Effective: sp.Slots[sp.WinnerIndex].Weight, PoolTotal: sp.Total, AtOrBelow: sp.AtOrBelow, SpinSeq: sp.Seq}
 	key := sp.Slots[sp.WinnerIndex].Key
 	if sp.Game != "" {
-		g := s.Game
-		if !g.Over() { // the spin is current, so the game is there
-			return nil, errorf(CodeGameRunning, "the wheel game is not over")
-		}
+		g := s.Game // over: the spin is current
 		winner.Method, winner.PoolTotal = EndDropout, g.Total
 		if g.Format == FormatBattle {
 			winner.Method = EndBattle

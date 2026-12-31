@@ -350,6 +350,9 @@ func SpinCurrentIn(s *Auction, eff []int64) bool {
 	if s.Spin == nil || s.Status != StatusLive {
 		return false
 	}
+	if s.Spin.Game == "" && s.Game != nil && !s.Game.Over() {
+		return false // a game started since
+	}
 	if s.Spin.Game != "" {
 		return s.Game != nil && s.Game.ID == s.Spin.Game && GameCurrentIn(s, eff)
 	}

@@ -3,8 +3,7 @@
 -- +goose Up
 ALTER TABLE auctions DROP CONSTRAINT auctions_end_method_check;
 ALTER TABLE auctions ADD CONSTRAINT auctions_end_method_check
-    CHECK (end_method IN ('topBid', 'none', 'wheel', 'dropout', 'battle')) NOT VALID;
-ALTER TABLE auctions VALIDATE CONSTRAINT auctions_end_method_check;
+    CHECK (end_method IN ('topBid', 'none', 'wheel', 'dropout', 'battle'));
 
 -- One row per seal of a verifiable wheel. No column holds a lot name.
 CREATE TABLE wheel_tickets (

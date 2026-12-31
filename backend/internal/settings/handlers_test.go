@@ -138,6 +138,26 @@ func TestHandlerStoresAndConflicts(t *testing.T) {
 		t.Fatalf("get: %d %s %v", rec.Code, rec.Body, err)
 	}
 
+	// A tab from before the wheel games keeps the switches it does not know.
+	got.Wheel.Verifiable = true
+	if rec, _ := f.do(t, http.MethodPut, got, true); rec.Code != http.StatusOK {
+		t.Fatalf("put: %d %s", rec.Code, rec.Body)
+	}
+	raw, _ := json.Marshal(got)
+	var old map[string]any
+	_ = json.Unmarshal(raw, &old)
+	old["version"] = 2
+	wheel := old["wheel"].(map[string]any)
+	for _, k := range []string{"format", "group", "show", "roundMs", "autoNext", "hideOut", "verifiable"} {
+		delete(wheel, k)
+	}
+	if rec, _ := f.do(t, http.MethodPut, old, true); rec.Code != http.StatusOK {
+		t.Fatalf("old tab: %d %s", rec.Code, rec.Body)
+	}
+	if last := f.changed[len(f.changed)-1].Wheel; !last.AutoNext || !last.Verifiable || last.Format != "normal" {
+		t.Fatalf("after the old tab saved: %+v", last)
+	}
+
 	// M1 review L17: a database failure is 503 with Retry-After, like the engine routes.
 	pool.Close()
 	for _, m := range []string{http.MethodGet, http.MethodPut} {

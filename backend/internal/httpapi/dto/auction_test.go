@@ -163,7 +163,7 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"WheelSegment":   {WheelSegment{}, "slot piece from len"},
 		"OwnWheel":       {OwnWheel{}, "version items spin game expiresAt"},
 		"OwnWheelWrite":  {OwnWheelWrite{}, "version items"},
-		"OwnSpinRequest": {OwnSpinRequest{}, "version clientSpinId start"},
+		"OwnSpinRequest": {OwnSpinRequest{}, "version clientSpinId game start"},
 		"WheelSettings":  {WheelSettings{}, "duration dividing centerImage format group show roundMs autoNext hideOut verifiable"},
 		"CenterImage":    {CenterImage{}, "kind builtin url"},
 		"PublicLot":      {PublicLot{}, "number name nameHidden type links exclusive total contributors chanceBp"},

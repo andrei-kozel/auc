@@ -37,7 +37,7 @@ const dropoutScale = 1_000_000
 type GameOptions struct {
 	Format Format
 	Group  int // battle: lots per duel
-	Show   int // rounds are played at once until this many lots are left
+	Show   int // rounds are played at once until this many lots are left (at least one spin stays)
 }
 
 func (o GameOptions) validate() (GameOptions, error) {
@@ -128,6 +128,9 @@ func StartGame(slots []WheelSlot, o GameOptions, seal *Seal, random func(int64) 
 	}
 	for len(g.Left) > o.Show {
 		round := g.nextSlots()
+		if len(g.Left)-len(g.losers(round, 0)) < 2 {
+			break // a big duel would end the game unseen: it is played as a spin
+		}
 		ticket, err := g.draw(round, random)
 		if err != nil {
 			return Game{}, err

@@ -64,15 +64,20 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 	// refuses anyway.
 	var body struct {
 		dto.Settings
-		Wheel *dto.WheelSettings `json:"wheel"`
-		Bids  *dto.BidsSettings  `json:"bids"`
+		Wheel *struct {
+			dto.WheelSettings
+			// A tab from before the games (M7) sends neither: absent keeps the stored value.
+			AutoNext   *bool `json:"autoNext"`
+			Verifiable *bool `json:"verifiable"`
+		} `json:"wheel"`
+		Bids *dto.BidsSettings `json:"bids"`
 	}
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		httpx.WriteDecodeError(w, err) // 413 for an over-limit body, else 400
 		return
 	}
 	in := body.Settings
-	if body.Wheel == nil || body.Bids == nil {
+	if body.Wheel == nil || body.Bids == nil || body.Wheel.AutoNext == nil || body.Wheel.Verifiable == nil {
 		cur, err := h.Store.Get(r.Context(), u.ID)
 		if err != nil {
 			h.unavailable(w, r, "put", err)
@@ -81,7 +86,15 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 		in.Wheel, in.Bids = cur.Wheel, cur.Bids
 	}
 	if body.Wheel != nil {
-		in.Wheel = *body.Wheel
+		w := body.Wheel.WheelSettings
+		w.AutoNext, w.Verifiable = in.Wheel.AutoNext, in.Wheel.Verifiable
+		if body.Wheel.AutoNext != nil {
+			w.AutoNext = *body.Wheel.AutoNext
+		}
+		if body.Wheel.Verifiable != nil {
+			w.Verifiable = *body.Wheel.Verifiable
+		}
+		in.Wheel = w
 	}
 	if body.Bids != nil {
 		in.Bids = *body.Bids

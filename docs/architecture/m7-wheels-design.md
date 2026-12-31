@@ -30,7 +30,8 @@ A failure would be: a result known to anyone before the end, or odds that differ
 - **Battle bracket:** in a bracket round the lots that have not played yet are taken smallest first in
   groups of `group`; one left over goes through. When all have played, a new bracket round starts.
 - **Opening:** with more than `show` lots (2–50, default 10), rounds are played at once when the game
-  starts until `show` are left. Same draws, no animation. The page says how many dropped.
+  starts until `show` are left (a battle stops earlier when the next duel would end it: at least one
+  spin is always played). Same draws, no animation. The page says how many dropped.
 - **Round length (call):** `roundMs`, 2–60 s, default 5 s. *Play rounds by itself* (default on) spins the
   next round 2.5 s after the last one, from the tab that started the game.
 
@@ -62,7 +63,7 @@ list and the checker. The game is over when one lot is left.
 | Command | Event | Notes |
 | --- | --- | --- |
 | `wheel.start {format, group, show}` | `WheelGameStarted{game}` | same conditions as `wheel.spin`; `game_running` while a current game is not over |
-| `wheel.spin` | `WheelSpun{spin, seal?}` | plays the next round of a running game; otherwise a normal spin, which ends a finished game |
+| `wheel.spin {game?}` | `WheelSpun{spin, next?}` | plays the next round of a running game; otherwise a normal spin, which ends a finished game. With `game`, only a round of that game (`spin_stale` when it is over), so a late "next round" never replaces a result |
 | `wheel.cancel` | `WheelGameCancelled` | gives up the game; logged |
 | `wheel.confirm {spinSeq}` | `AuctionEnded` | the last spin of a finished game; method `dropout` or `battle`, points and chance as the game started |
 | `wheel.exclude {lotId, out}` | `WheelLotExcluded` | the lot stays in the auction with its points but not on the wheel |
@@ -74,6 +75,7 @@ None can be undone, and none touches a lot. All need *Pick the winner*.
   `Game.Slots`. A change stops it (`spin_stale`): undo the change or start again. Paid bids that arrive
   meanwhile wait in the queue, whatever the auto-add setting or the AI says, and rounds may be spun
   with bids in the queue.
+- **The timer** cannot start during a game (`game_running`), and an earlier spin cannot be confirmed.
 - **After the last round (call):** the result stands while the winning lot exists. The bids that waited
   can be placed or refunded, and then the winner is confirmed (confirming needs an empty queue).
 - **Hidden winner:** `dto.Game` has no field for it, and with a seal the seed is sent only with the

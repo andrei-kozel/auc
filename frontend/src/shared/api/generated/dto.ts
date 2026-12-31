@@ -2810,6 +2810,11 @@ export interface OwnSpinRequest {
   version: number /* int */;
   clientSpinId: string;
   /**
+   * Game names the game whose next round is meant; when it is over or given up the answer is
+   * spin_stale, not a normal spin.
+   */
+  game?: string;
+  /**
    * Start starts a game and plays its first round. Without it the next round of a running
    * game is played, else a normal spin.
    */
