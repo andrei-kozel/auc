@@ -98,7 +98,9 @@ const totalLabel = computed(() =>
 <template>
   <section class="slots" aria-labelledby="wheel-slots-title">
     <header class="slots__head">
-      <h2 id="wheel-slots-title" class="slots__title">{{ t('wheel.participants') }}</h2>
+      <h2 id="wheel-slots-title" class="slots__title" tabindex="-1">
+        {{ t('wheel.participants') }}
+      </h2>
       <span class="slots__total a-num" data-test="wheel-slots-total">{{ totalLabel }}</span>
     </header>
     <p v-if="game && !hidden" class="slots__caption" data-test="wheel-slots-caption">
@@ -183,6 +185,10 @@ const totalLabel = computed(() =>
   font-family: var(--font-display);
   font-size: var(--font-size-xl);
   font-weight: var(--font-weight-medium);
+}
+
+.slots__title:focus {
+  outline: none;
 }
 
 .slots__total,

@@ -132,13 +132,14 @@ describe('WheelView — auction wheel', () => {
     const { wrapper, api, fake } = await mountWheel({ state })
     const reason = () => wrapper.find('[data-test="wheel-spin-reason"]')
     expect(reason().text()).toContain('Stop the timer first')
-    await wrapper.find('[data-test="wheel-spin"]').trigger('click')
-    await wrapper.find('[data-test="wheel-pause-timer"]').trigger('click')
+    // The main button does what helps (WH-05); the hub still says why it does nothing.
+    expect(wrapper.find('[data-test="wheel-spin"]').exists()).toBe(false)
+    await wrapper.find('[data-test="wheel-hub"]').trigger('click')
+    const pause = wrapper.find('[data-test="wheel-pause-timer"]')
+    expect(pause.attributes('aria-describedby')).toBe(reason().attributes('id'))
+    await pause.trigger('click')
     await flushPromises()
     expect(commands(api.requests)).toEqual([{ type: 'timer.pause', payload: {} }])
-    expect(wrapper.find('[data-test="wheel-spin"]').attributes('aria-describedby')).toBe(
-      reason().attributes('id'),
-    )
 
     fake.events(state.auction.id, [
       {
@@ -150,7 +151,7 @@ describe('WheelView — auction wheel', () => {
       },
     ])
     await flushPromises()
-    expect(reason().text()).toContain('2 bids are still waiting')
+    expect(reason().text()).toContain('2 bids are waiting')
     expect(wrapper.find('[data-test="wheel-go-queue"]').exists()).toBe(true)
   })
 

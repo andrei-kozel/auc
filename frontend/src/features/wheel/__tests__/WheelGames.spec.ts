@@ -161,7 +161,7 @@ describe('a Dropout on the auction wheel (M7-01)', () => {
     expect(w.text('game-round')).toBe('Round 1 of 2 · 3 left')
 
     await w.round(sim.play('l3', soon()))
-    expect(w.text('wheel-spin')).toBe('Spinning…')
+    expect(w.text('wheel-spin')).toMatch(/^Spinning · result in \d s$/)
     // Nothing tells the result while the wheel turns.
     await pass(5000)
     expect(w.text('game-round')).toBe('Round 1 of 2 · 3 left')
@@ -439,7 +439,10 @@ describe('verifiable random (M7-03)', () => {
     expect(w.sent()).toEqual([{ type: 'wheel.seal', payload: {} }])
     expect(w.text('wheel-seal')).toContain('Preparing')
     await w.push({ op: 'seal', seal: sealOf(1) })
-    expect(w.text('seal-hash')).toBe('111111111111…')
+    expect(w.text('wheel-seal')).toContain('Fair spin')
+    expect(w.wrapper.get('[data-test="wheel-seal"] [title]').attributes('title')).toBe(
+      sealOf(1).hash,
+    )
     expect(w.wrapper.get('[data-test="seal-ticket"]').attributes('href')).toBe('/tickets/t-1')
     expect(w.sent()).toHaveLength(1)
   })
@@ -465,7 +468,6 @@ describe('verifiable random (M7-03)', () => {
     })
     const spin = buildSpin(lots, 500, { seq: 11, ...soon(), seal: { ...sealOf(1), seed: 'ab' } })
     await w.push({ op: 'spin', spin }, { op: 'seal', seal: sealOf(2) })
-    expect(w.text('wheel-seal')).toContain('Fingerprint of this spin')
     expect(w.text('seal-ticket')).toBe('Ticket 1')
     expect(w.has('seal-check')).toBe(false)
     await pass(5600)

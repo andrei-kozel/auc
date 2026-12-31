@@ -11,9 +11,17 @@ import {
   ASkeleton,
   useReducedMotion,
   useToast,
+  type MenuItem,
 } from '@/shared/ui'
 import { getRealtimeClient } from '@/shared/api/ws'
-import type { OwnGameStart, OwnSpinResult, Seal, Spin, WheelSlot } from '@/shared/api/contract'
+import type {
+  GameFormat,
+  OwnGameStart,
+  OwnSpinResult,
+  Seal,
+  Spin,
+  WheelSlot,
+} from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import AppShell from '@/features/shell/AppShell.vue'
 import ConnectionBanner from '@/features/auction/components/ConnectionBanner.vue'
@@ -33,20 +41,28 @@ import { useClockKnown } from '../useClockKnown'
 import { useWheelCommand, type Refused } from '../useWheelCommand'
 import { useWheelGame } from '../useWheelGame'
 import { useStageTop } from '../useStageTop'
+import { useWheelLayout } from '../useWheelLayout'
 import { useWheelOptions } from '../useWheelOptions'
 import { useSpinPlayback, type PlaybackFrame } from '../useSpinPlayback'
 import WheelCanvas from '../components/WheelCanvas.vue'
 import WheelPointer from '../components/WheelPointer.vue'
 import WheelEffects from '../components/WheelEffects.vue'
 import WheelSlotList from '../components/WheelSlotList.vue'
-import SpinButton from '../components/SpinButton.vue'
+import SpinButton, { type WayOut } from '../components/SpinButton.vue'
+import WheelLine from '../components/WheelLine.vue'
+import WheelTopRow from '../components/WheelTopRow.vue'
+import WheelBar from '../components/WheelBar.vue'
+import type { WheelWinner } from '../components/WheelResult.vue'
 import WinnerReveal from '../components/WinnerReveal.vue'
 import ConfirmWinnerDialog from '../components/ConfirmWinnerDialog.vue'
 import SpinSettingsDialog from '../components/SpinSettingsDialog.vue'
 import CenterImage from '../components/CenterImage.vue'
 import OwnListEditor from '../components/OwnListEditor.vue'
 import FormatPicker from '../components/FormatPicker.vue'
+import FormatSheet from '../components/FormatSheet.vue'
 import GamePanel from '../components/GamePanel.vue'
+import GameNotes from '../components/GameNotes.vue'
+import GiveUpDialog from '../components/GiveUpDialog.vue'
 import OffWheelList from '../components/OffWheelList.vue'
 import SealPanel from '../components/SealPanel.vue'
 
@@ -54,8 +70,13 @@ import SealPanel from '../components/SealPanel.vue'
  * /wheel (M2-01…M2-05, design "3 · Wheel"). Two sources: the live auction's lots (spins are
  * auction events; the winner can be confirmed, which ends the auction) and the streamer's own
  * list (spins never touch an auction). The server draws every spin; this page only plays it on
- * the server clock. The result opens as a dialog over the wheel; spin settings open as a
- * dialog from the toolbar.
+ * the server clock. Spin settings open as a dialog.
+ *
+ * Two arrangements of the same wheel (`useWheelLayout`). Wide: a header with a toolbar, the lists
+ * beside the wheel, and the result opens as a dialog over it. On phones and narrow windows
+ * (`compact`, WH-01): one row on top, one line above the wheel, the whole wheel, and a bar at the
+ * bottom in which the result comes up; the lists are under the wheel. Nothing above the wheel and
+ * nothing in the resting height of the bar depends on the state, so the wheel never moves.
  *
  * Wheel games (M7-01, M7-02) are played on either wheel, one spin per round: while a round turns
  * everything here shows the game as it was before it (`useWheelGame`), and the result dialog
@@ -74,6 +95,8 @@ const own = useOwnWheelStore()
 const settingsStore = useSettingsStore()
 const pauseCommand = useCommand()
 const reduced = useReducedMotion()
+const layout = useWheelLayout()
+const compact = computed(() => layout.value !== 'wide')
 
 /** QA overlay (?wheelDebug=1): dev builds, or builds made with VITE_WHEEL_DEBUG=1. */
 const debugAllowed = import.meta.env.DEV || import.meta.env.VITE_WHEEL_DEBUG === '1'
@@ -127,6 +150,8 @@ const activeSpin = computed<Spin | null>(() => {
 const canvas = ref<InstanceType<typeof WheelCanvas>>()
 const pointer = ref<InstanceType<typeof WheelPointer>>()
 const effects = ref<InstanceType<typeof WheelEffects>>()
+const line = ref<InstanceType<typeof WheelLine>>()
+const bar = ref<InstanceType<typeof WheelBar>>()
 const hub = ref<HTMLButtonElement>()
 const debugEl = ref<HTMLElement>()
 const announcement = ref('')
@@ -138,6 +163,7 @@ function onFrame(frame: PlaybackFrame) {
   lastRotation = frame.rotation
   canvas.value?.setRotation(frame.rotation)
   pointer.value?.follow(frame.rotation)
+  line.value?.follow(frame.rotation)
   lastDebug = `p ${frame.p.toFixed(4)}  rotation ${frame.rotation.toFixed(3)}°  serverNow−startAt ${Math.round(frame.elapsedMs)} ms`
   const el = debugEl.value
   if (el) el.textContent = lastDebug
@@ -182,9 +208,15 @@ async function showResult(name: string) {
   resultOpen.value = true
   await nextTick()
   announcement.value = t('wheel.announce', { name: name || '—' })
+  // The dialog takes the focus by itself. The bar takes it from the controls that are gone, not
+  // from somebody who is busy elsewhere (the settings, the list).
+  const active = document.activeElement
+  if (!active || active === document.body || active === hub.value || bar.value?.hasFocus())
+    bar.value?.focus()
 }
 
 function onReveal(spin: Spin) {
+  offered.add(spin.id)
   // Announce exactly what the result card shows: an own spin whose list changed meanwhile
   // shows no card, so it is not announced either.
   if (!isAuction.value && !own.spinCurrent) return
@@ -241,6 +273,7 @@ const settling = computed(() => celebrating.value || !!holding.value)
 
 const playback = useSpinPlayback(activeSpin, { onFrame, onReveal, reducedMotion: reduced })
 watch(canvas, (el) => el?.setRotation(lastRotation))
+watch(line, (el) => el?.follow(lastRotation))
 const spinning = computed(() => playback.phase.value === 'spinning')
 
 /** Auction slots carry no names: the lot's current one, empty once it is deleted. */
@@ -309,6 +342,20 @@ const roundText = computed(() => {
     : t('wheelGame.duelWon', { ...names, points: fmt.num(result.points) })
 })
 
+/** The round that turns, or the last one played (the first before it is spun). */
+const roundLabel = computed(() => {
+  const now = game.value
+  if (!now) return ''
+  const n = roundText.value ? now.round : now.round + 1
+  const round = t('wheelGame.round', {
+    round: fmt.num(Math.min(Math.max(1, n), now.rounds)),
+    rounds: fmt.num(now.rounds),
+  })
+  return `${round} · ${t('wheelGame.left', { n: fmt.num(now.left.length) })}`
+})
+
+const givingUp = ref(false)
+
 async function giveUp() {
   if (cancelling.value) return
   cancelling.value = true
@@ -326,7 +373,7 @@ function showAll() {
 
 /** The button that was pressed goes away: the main one takes the focus. */
 function focusSpin() {
-  void nextTick(() => document.querySelector<HTMLElement>('[data-test="wheel-spin"]')?.focus())
+  void nextTick(() => document.querySelector<HTMLElement>('[data-wheel-main]')?.focus())
 }
 
 // ── lots off the wheel (auction) ──
@@ -442,15 +489,33 @@ const winnerSlot = computed(() => {
   if (showSpinLayout.value) return revealed.value.spin.winnerIndex
   return game.value ? 0 : undefined
 })
-/** The result dialog; closing it keeps the result on the page (reopen from the toolbar). */
+/**
+ * The result is on show: a dialog, or the phone's bar. Hiding it keeps it on the page (reopen from
+ * the toolbar, or from "⋯").
+ */
 const resultOpen = ref(false)
+/** The phone's "Details": the same dialog over the result in the bar. */
+const detailsOpen = ref(false)
+const dialogOpen = computed({
+  get: () => (compact.value ? detailsOpen.value : resultOpen.value),
+  set: (open) => {
+    if (compact.value) detailsOpen.value = open
+    else resultOpen.value = open
+  },
+})
+/** Spins whose result was put on show by itself, once. */
+const offered = new Set<string>()
 const settle = useSettleStore()
 /** The result waits behind the settle dialog, to open when it closes. */
 let resultAfterSettle = false
 watch(revealed, (now) => {
   if (now) return
   resultOpen.value = false
+  detailsOpen.value = false
   stopCelebrating()
+})
+watch(resultOpen, (open) => {
+  if (!open) detailsOpen.value = false
 })
 // The other wheel's result is not this one's (M3 review M19).
 watch(sourceModel, () => {
@@ -463,33 +528,60 @@ const stale = computed(
   () => isAuction.value && auctionLive.value && !!revealed.value && !revealed.value.current,
 )
 
+// A phone drops pages from memory and loads them again: a winner that waits to be confirmed is
+// on show then too.
+watch(
+  () => revealed.value?.spin.id,
+  (id) => {
+    if (!id || offered.has(id)) return
+    offered.add(id)
+    if (compact.value && isAuction.value && auctionLive.value && revealed.value?.current)
+      resultOpen.value = true
+  },
+  { immediate: true },
+)
+
 // ── why the wheel cannot spin ──
 const timerRunning = computed(() => auction.timer?.state === 'running')
 const waiting = computed(() => auction.pending.length)
-const blockedReason = computed<string | undefined>(() => {
+type Way = 'queue' | 'timer' | 'history' | 'board' | 'lots' | 'addName' | 'retry'
+/** Why the wheel cannot spin, and what helps (WH-05). */
+const block = computed<{ reason: string; way?: Way } | undefined>(() => {
   if (isAuction.value) {
-    if (auction.phase === 'ended') return t('wheel.reasons.ended')
-    if (auction.phase !== 'live') return t('wheel.reasons.loading')
-    if (timerRunning.value) return t('wheel.reasons.timerRunning')
+    if (auction.phase === 'ended') return { reason: t('wheel.reasons.ended'), way: 'history' }
+    if (auction.phase !== 'live') return { reason: t('wheel.reasons.loading') }
+    if (timerRunning.value) return { reason: t('wheel.reasons.timerRunning'), way: 'timer' }
     // Bids that come in during a game wait; its rounds go on.
     if (wheelGame.playable.value) return undefined
-    if (waiting.value > 0 && revealed.value?.game && !stale.value)
-      return t('wheelGame.waitingAfter', { n: fmt.num(waiting.value) }, waiting.value)
-    if (waiting.value > 0)
-      return t('wheel.reasons.queue', { n: fmt.num(waiting.value) }, waiting.value)
+    if (waiting.value > 0) {
+      const after = revealed.value?.game && !stale.value
+      return {
+        reason: t(
+          after ? 'wheelGame.waitingAfter' : 'wheel.reasons.queue',
+          { n: fmt.num(waiting.value) },
+          waiting.value,
+        ),
+        way: 'queue',
+      }
+    }
     if (spinning.value) return undefined
-    if (onWheel.value.length === 0) return t('wheel.reasons.empty')
-    if (needsTwo.value && onWheel.value.length < 2) return t('wheelGame.needsTwo')
+    const off = offLots.value.length > 0
+    if (onWheel.value.length === 0)
+      return { reason: t('wheel.reasons.empty'), way: off ? 'lots' : 'board' }
+    if (needsTwo.value && onWheel.value.length < 2)
+      return { reason: t('wheelGame.needsTwo'), way: off ? 'lots' : undefined }
     return undefined
   }
   // The own list's own words (M3 review L20): no auction is involved here.
-  if (own.phase === 'error') return t('wheel.reasons.ownFailed')
-  if (own.phase !== 'ready') return t('wheel.reasons.ownLoading')
+  if (own.phase === 'error') return { reason: t('wheel.reasons.ownFailed'), way: 'retry' }
+  if (own.phase !== 'ready') return { reason: t('wheel.reasons.ownLoading') }
   if (wheelGame.playable.value) return undefined
-  if (own.items.length === 0) return t('wheel.reasons.ownEmpty')
-  if (needsTwo.value && own.items.length < 2) return t('wheelGame.needsTwoOwn')
+  if (own.items.length === 0) return { reason: t('wheel.reasons.ownEmpty'), way: 'addName' }
+  if (needsTwo.value && own.items.length < 2)
+    return { reason: t('wheelGame.needsTwoOwn'), way: 'addName' }
   return undefined
 })
+const blockedReason = computed(() => block.value?.reason)
 /** The next press starts a game (or starts a stopped one again). */
 const needsTwo = computed(() => gameStale.value || options.value.format !== 'normal')
 const sending = wheelGame.busy
@@ -501,6 +593,9 @@ const choiceLocked = computed(
 /** The one main action: the next round, a new game, or a normal spin. */
 async function spin() {
   if (!canSpin.value) return
+  // Pressed from down in the lists: the wheel comes into view.
+  if (compact.value && window.scrollY > 0)
+    window.scrollTo({ top: 0, behavior: reduced.value ? 'auto' : 'smooth' })
   if (wheelGame.playable.value) {
     await wheelGame.next()
     return
@@ -560,6 +655,47 @@ function goToQueue() {
   void router.push({ path: '/', query: { focus: 'queue' } })
 }
 
+const ways = computed<Record<Way, Omit<WayOut, 'id'>>>(() => ({
+  queue: { label: t('wheel.goToQueue'), test: 'wheel-go-queue' },
+  timer: {
+    label: t('wheel.pauseTimer'),
+    icon: 'pause',
+    busy: pauseCommand.busy.value,
+    test: 'wheel-pause-timer',
+  },
+  history: { label: t('wheel.openHistory'), icon: 'clock', test: 'wheel-history' },
+  board: { label: t('wheel.backToBoard'), test: 'wheel-to-board' },
+  lots: { label: t('wheelGame.bar.putLotsBack'), test: 'wheel-to-lots' },
+  addName: { label: t('wheelGame.bar.addName'), icon: 'plus', test: 'wheel-add-name' },
+  retry: { label: t('common.retry'), icon: 'refresh', test: 'wheel-retry' },
+}))
+/** What the main button does while spinning is blocked. */
+const way = computed<WayOut | undefined>(() => {
+  const id = block.value?.way
+  return id && { id, ...ways.value[id] }
+})
+
+function takeWay(id: string) {
+  const go: Record<Way, () => void> = {
+    queue: goToQueue,
+    timer: pauseTimer,
+    history: openHistory,
+    board: () => void router.push('/'),
+    lots: () => showSection('off-wheel-title'),
+    // Straight from the press: a phone opens its keyboard only then.
+    addName: () => document.querySelector<HTMLElement>('[data-test="own-add"] input')?.focus(),
+    retry: reloadOwn,
+  }
+  go[id as Way]()
+}
+
+/** Down to a list under the wheel. */
+function showSection(headingId: string) {
+  const heading = document.getElementById(headingId)
+  heading?.focus({ preventScroll: true })
+  heading?.scrollIntoView({ block: 'start', behavior: reduced.value ? 'auto' : 'smooth' })
+}
+
 /** Toolbar chip: "12 s" or "8–16 s", plus "×2" when dividing. */
 const durationChip = computed(() => {
   if (gameRunning.value || options.value.format !== 'normal')
@@ -584,20 +720,25 @@ async function openSettings() {
 }
 
 // ── verifiable random (auction wheel) ──
-/** The seal of what is on now, else of the next spin. */
-const seal = computed<{ seal: Seal | null; of: 'spin' | 'game' | 'next' } | undefined>(() => {
+/** The seal of what is on now, else of the next spin; null while it is made. */
+const seal = computed<Seal | null | undefined>(() => {
   if (!isAuction.value) return undefined
-  const used = gameRunning.value
-    ? game.value?.seal
-    : spinning.value
-      ? activeSpin.value?.seal
-      : undefined
-  if (used) return { seal: used, of: gameRunning.value ? 'game' : 'spin' }
-  // This game or spin was drawn without one.
-  if (gameRunning.value || spinning.value || !auctionLive.value) return undefined
-  return auction.seal || verifiable.value ? { seal: auction.seal, of: 'next' } : undefined
+  if (gameRunning.value) return game.value?.seal ?? undefined
+  if (spinning.value) return activeSpin.value?.seal ?? undefined
+  if (!auctionLive.value) return undefined
+  return auction.seal ?? (verifiable.value ? null : undefined)
 })
 const checkedSeal = computed(() => (isAuction.value ? revealed.value?.seal : undefined))
+
+async function copySeal() {
+  if (!seal.value) return
+  try {
+    await navigator.clipboard.writeText(seal.value.hash)
+    toast.show({ message: t('wheelGame.seal.copied'), tone: 'success' })
+  } catch {
+    toast.show({ message: t('wheelGame.seal.copyFailed'), tone: 'danger' })
+  }
+}
 
 const status = computed(() => {
   if (spinning.value) return t('wheel.status.spinning')
@@ -624,9 +765,192 @@ const reasonId = useId()
 const canSpin = computed(
   () => !blockedReason.value && !spinning.value && !settling.value && !sending.value,
 )
+/** With the result in the bar the hub waits, as under the dialog: a stray tap would lose it. */
+const hubReady = computed(() => canSpin.value && !(compact.value && resultOpen.value))
+/** Not while the wheel turns: then the main button says how long. */
+const shownReason = computed(() =>
+  spinning.value || settling.value ? undefined : blockedReason.value,
+)
+
+// ── the line above the wheel ──
+interface Line {
+  under: boolean
+  text?: string
+  tail?: string
+  test?: string
+}
+const wideLine = computed<Line>(() => {
+  const test = game.value ? 'game-result' : undefined
+  // Without motion the wheel stands still: the lot under the pointer would look like the result.
+  if (spinning.value) return { under: !reduced.value, text: '', test }
+  if (game.value) return { under: false, text: roundText.value, test }
+  return { under: settling.value || model.value.slots.length === 1 }
+})
+const phoneLine = computed<Line>(() => {
+  if ((spinning.value && !reduced.value) || settling.value) return { under: true }
+  if (resultOpen.value && revealed.value) return { under: false, text: t('wheel.showResult') }
+  if (gameRunning.value && game.value)
+    return {
+      under: false,
+      text: `${formatName(game.value.format)} · ${roundLabel.value}`,
+      test: 'game-round',
+    }
+  if (revealed.value && !stale.value)
+    return {
+      under: false,
+      text: t('wheelGame.bar.winner', { name: revealed.value.name || '—' }),
+      test: 'wheel-subtitle',
+    }
+  if (model.value.slots.length === 1 && !spinning.value) return { under: true }
+  return {
+    under: false,
+    text: isAuction.value ? (auction.meta?.name ?? '') : t('wheelGame.bar.ownList'),
+    tail: ` · ${
+      isAuction.value
+        ? fmt.count('lots', model.value.slots.length)
+        : fmt.count('items', own.items.length)
+    }`,
+    test: 'wheel-subtitle',
+  }
+})
+const topLine = computed(() => (compact.value ? phoneLine.value : wideLine.value))
+
+// ── the phone's bar ──
+const formatName = (format: GameFormat | 'normal') =>
+  t(
+    `wheelGame.format.${format === 'battle' ? 'battleShort' : format === 'dropoutClassic' ? 'dropout' : format}`,
+  )
+const formatOpen = ref(false)
+const canChooseFormat = computed(
+  () => !gameRunning.value && !shownPhase.value && (isAuction.value ? auctionLive.value : true),
+)
+const shownPhase = computed(() =>
+  spinning.value ? 'turning' : settling.value ? 'stopped' : undefined,
+)
+/** One line above the buttons. */
+const barLine = computed<{ text: string; warning?: boolean; test?: string }>(() => {
+  if (shownReason.value)
+    return { text: shownReason.value, warning: true, test: 'wheel-spin-reason' }
+  if (gameStale.value)
+    return {
+      text: t(isAuction.value ? 'wheelGame.stale' : 'wheelGame.staleOwn'),
+      warning: true,
+      test: 'game-stale',
+    }
+  // The line above the wheel shows the lot under the pointer.
+  if (gameRunning.value && spinning.value && topLine.value.under)
+    return { text: roundLabel.value, test: 'game-round' }
+  if (gameRunning.value && roundText.value) return { text: roundText.value, test: 'game-result' }
+  if (seal.value === null) return { text: t('wheelGame.seal.preparing') }
+  if (seal.value) return { text: t('wheelGame.seal.fair') }
+  return { text: isAuction.value ? t('wheel.status.weighted') : t('wheel.status.own') }
+})
+
+const winner = computed<WheelWinner | undefined>(() => {
+  const now = revealed.value
+  if (!now) return undefined
+  return {
+    source: isAuction.value ? 'auction' : 'own',
+    name: now.name,
+    weight: now.weight,
+    total: now.total,
+    hidden: hideAmounts.value,
+    canConfirm:
+      isAuction.value && auctionLive.value && now.current && !(now.game && waiting.value > 0),
+    stale: stale.value,
+    ended: isAuction.value && confirmedSpin.value,
+    respinBlocked: !!blockedReason.value,
+    respinBusy: sending.value,
+    game: now.game,
+    waiting: isAuction.value ? waiting.value : 0,
+  }
+})
+
+/** Everything that is not needed for the next spin. */
+const menu = computed<MenuItem[]>(() => {
+  const items: MenuItem[] = [
+    {
+      id: 'settings',
+      label: t('wheel.settingsOpen', { value: durationChip.value }),
+      icon: 'sliders',
+      test: 'wheel-settings-open',
+    },
+  ]
+  if (revealed.value && !settling.value && !resultOpen.value)
+    items.push({
+      id: 'result',
+      label: t('wheelGame.bar.lastResult'),
+      icon: 'trophy',
+      test: 'wheel-show-result',
+    })
+  if (!deciding.value && !editorFirst.value)
+    items.push({
+      id: 'lots',
+      label: t('wheelGame.bar.lots'),
+      icon: 'target',
+      test: 'wheel-to-slots',
+    })
+  if (seal.value)
+    items.push({ id: 'copy', label: t('wheelGame.seal.copy'), icon: 'link', test: 'seal-copy' })
+  if (gameRunning.value)
+    items.push({
+      id: 'giveUp',
+      label: t('wheelGame.giveUp'),
+      icon: 'flag',
+      danger: true,
+      disabled: cancelling.value,
+      test: 'game-give-up',
+    })
+  else if (game.value)
+    items.push({
+      id: 'showAll',
+      label: t('wheelGame.showAll'),
+      icon: 'undo',
+      test: 'game-show-all',
+    })
+  return items
+})
+
+async function act(id: string) {
+  if (id === 'settings') void openSettings()
+  else if (id === 'lots') showSection('wheel-slots-title')
+  else if (id === 'copy') void copySeal()
+  else if (id === 'giveUp') givingUp.value = true
+  else if (id === 'showAll') showAll()
+  else {
+    resultOpen.value = true
+    await nextTick()
+    bar.value?.focus()
+  }
+}
+
+// ── an empty own list ──
+/** On a phone the list to fill comes first, and no empty wheel (WH-09). */
+const editorFirst = computed(
+  () =>
+    compact.value &&
+    !isAuction.value &&
+    own.phase === 'ready' &&
+    own.items.length === 0 &&
+    model.value.segments.length === 0,
+)
+// The first name brings the wheel in above the list: the field in use stays where it is.
+watch(editorFirst, async () => {
+  const field = document.activeElement
+  if (!field?.closest('[data-test="own-list"]')) return
+  const before = field.getBoundingClientRect().top
+  await nextTick()
+  window.scrollBy({ top: field.getBoundingClientRect().top - before, behavior: 'instant' })
+})
 
 // ── confirm ──
 const confirmOpen = ref(false)
+// Safari does not focus a pressed button, so a closed dialog has nothing to give the focus back to.
+watch([detailsOpen, confirmOpen], async ([details, confirming]) => {
+  if (details || confirming || !resultOpen.value) return
+  await nextTick()
+  if (!document.activeElement || document.activeElement === document.body) bar.value?.focus()
+})
 
 // A newer spin replaces the one being confirmed: close the dialog for good (it must never
 // reopen for the next result) and put focus back on the Spin button.
@@ -636,7 +960,7 @@ watch(
     if (!confirmOpen.value) return
     confirmOpen.value = false
     await nextTick()
-    document.querySelector<HTMLElement>('[data-test="wheel-spin"]')?.focus()
+    document.querySelector<HTMLElement>('[data-wheel-main]')?.focus()
   },
 )
 
@@ -726,19 +1050,51 @@ onBeforeUnmount(() => {
 
 <template>
   <AppShell wide>
-    <div class="wheel">
-      <ConnectionBanner :status="auction.connection" @retry="retryConnection" />
-      <SettingsFailedNotice />
+    <div class="wheel" :class="[`wheel--${layout}`, { 'wheel--compact': compact }]">
+      <div class="wheel__notices">
+        <ConnectionBanner :status="auction.connection" @retry="retryConnection" />
+        <SettingsFailedNotice />
+      </div>
 
-      <header class="wheel__header">
+      <WheelTopRow
+        v-if="compact"
+        v-model="sourceModel"
+        class="wheel__top"
+        :sources="sourceOptions"
+        :menu="menu"
+        @select="act"
+      />
+      <header v-else class="wheel__header">
         <RouterLink to="/" class="wheel__back" :aria-label="t('wheel.backToBoard')">
           <AIcon name="chevron-left" :size="18" />
         </RouterLink>
         <div class="wheel__title">
           <h1 class="a-text-h1" data-testid="truncation-check">{{ t('wheel.title') }}</h1>
-          <p v-if="!deciding" class="wheel__subtitle a-num" data-test="wheel-subtitle">
-            {{ subtitle }}
-          </p>
+          <template v-if="!deciding">
+            <!-- In the subtitle's place, next to the button that helps: the wheel does not move. -->
+            <p
+              v-if="shownReason && auction.phase !== 'ended'"
+              :id="reasonId"
+              class="wheel__reason"
+              data-test="wheel-spin-reason"
+            >
+              <AIcon name="alert-triangle" :size="16" />
+              {{ shownReason }}
+            </p>
+            <template v-else>
+              <p class="wheel__subtitle a-num" :title="subtitle" data-test="wheel-subtitle">
+                {{ subtitle }}
+              </p>
+              <!-- The ended banner says why. -->
+              <span
+                v-if="shownReason"
+                :id="reasonId"
+                class="a-visually-hidden"
+                data-test="wheel-spin-reason"
+                >{{ shownReason }}</span
+              >
+            </template>
+          </template>
         </div>
         <ASegmented
           v-model="sourceModel"
@@ -746,6 +1102,19 @@ onBeforeUnmount(() => {
           :label="t('wheel.sourceLabel')"
           data-test="wheel-source"
         />
+        <!-- Its place stays free while there is no result: nothing beside it moves. -->
+        <AButton
+          v-if="!deciding"
+          variant="secondary"
+          icon-start="trophy"
+          class="wheel__result"
+          :class="{ 'wheel__result--none': !revealed || settling }"
+          :disabled="!revealed || settling"
+          data-test="wheel-show-result"
+          @click="resultOpen = true"
+        >
+          {{ t('wheel.showResult') }}
+        </AButton>
         <div
           v-if="!deciding"
           class="wheel__toolbar"
@@ -762,93 +1131,40 @@ onBeforeUnmount(() => {
             <AIcon name="sliders" :size="16" />
             {{ durationChip }}
           </button>
-          <!-- Always in its place, also without a result: coming and going would move the wheel. -->
-          <AButton
-            variant="secondary"
-            icon-start="trophy"
-            :disabled="!revealed || settling"
-            data-test="wheel-show-result"
-            @click="resultOpen = true"
-          >
-            <span class="wheel__result-label">{{ t('wheel.showResult') }}</span>
-          </AButton>
           <SpinButton
             :label="spinLabel"
             :blocked="!!blockedReason || settling"
-            :describedby="blockedReason ? reasonId : undefined"
-            :busy="sending || spinning"
+            :describedby="shownReason ? reasonId : undefined"
+            :busy="sending"
+            :way="way"
+            :phase="shownPhase"
+            :clock="playback"
             @spin="spin"
+            @way="takeWay"
           />
         </div>
       </header>
 
-      <ABanner
-        v-if="source === 'auction' && auction.phase === 'none'"
-        tone="info"
-        data-test="wheel-no-auction"
-      >
-        {{ t('wheel.noLive') }}
-      </ABanner>
-      <ABanner
-        v-if="isAuction && auction.phase === 'ended'"
-        tone="info"
-        icon="flag"
-        data-test="wheel-ended"
-      >
-        {{ t('wheel.ended') }}
-        <template #actions>
-          <AButton v-if="auction.current" variant="secondary" size="sm" @click="openHistory">
-            {{ t('wheel.openHistory') }}
-          </AButton>
-        </template>
-      </ABanner>
-      <ABanner v-if="!isAuction && own.phase === 'error'" tone="danger">
-        {{ t('wheel.loadFailed') }}
-        <template #actions>
-          <AButton variant="secondary" size="sm" @click="reloadOwn">{{
-            t('common.retry')
-          }}</AButton>
-        </template>
-      </ABanner>
-      <div
-        v-if="blockedReason && !deciding && !(isAuction && auction.phase === 'ended')"
-        :id="reasonId"
-        class="wheel__reason"
-        data-test="wheel-spin-reason"
-      >
-        <AIcon name="alert-triangle" :size="16" />
-        <p>{{ blockedReason }}</p>
-        <template v-if="isAuction && auctionLive && (timerRunning || waiting > 0)">
-          <AButton
-            v-if="timerRunning"
-            size="sm"
-            variant="secondary"
-            icon-start="pause"
-            :loading="pauseCommand.busy.value"
-            data-test="wheel-pause-timer"
-            @click="pauseTimer"
-          >
-            {{ t('wheel.pauseTimer') }}
-          </AButton>
-          <AButton
-            v-else
-            size="sm"
-            variant="secondary"
-            data-test="wheel-go-queue"
-            @click="goToQueue"
-          >
-            {{ t('wheel.goToQueue') }}
-          </AButton>
-        </template>
+      <div class="wheel__notices">
+        <ABanner
+          v-if="source === 'auction' && auction.phase === 'none'"
+          tone="info"
+          data-test="wheel-no-auction"
+        >
+          {{ t('wheel.noLive') }}
+        </ABanner>
+        <ABanner
+          v-if="!compact && isAuction && auction.phase === 'ended'"
+          tone="info"
+          icon="flag"
+          data-test="wheel-ended"
+        >
+          {{ t('wheel.ended') }}
+        </ABanner>
+        <ABanner v-if="!compact && !isAuction && own.phase === 'error'" tone="danger">
+          {{ t('wheel.loadFailed') }}
+        </ABanner>
       </div>
-      <!-- The ended banner already says why; keep the id for aria-describedby. -->
-      <span
-        v-else-if="blockedReason && !deciding"
-        :id="reasonId"
-        class="a-visually-hidden"
-        data-test="wheel-spin-reason"
-        >{{ blockedReason }}</span
-      >
 
       <section
         v-if="deciding"
@@ -857,11 +1173,15 @@ onBeforeUnmount(() => {
         :aria-label="t('wheel.loading')"
         data-test="wheel-loading"
       >
-        <ASkeleton shape="circle" width="min(600px, 100%)" height="auto" class="wheel__skeleton" />
-        <ASkeleton shape="block" height="52px" width="200px" />
+        <ASkeleton shape="circle" width="100%" height="auto" class="wheel__skeleton" />
       </section>
       <div v-else class="wheel__layout">
         <aside class="wheel__side" :class="{ 'wheel__side--own': !isAuction }">
+          <GameNotes
+            v-if="compact && game"
+            :game="game"
+            :waiting="isAuction && gameRunning ? waiting : 0"
+          />
           <section
             v-if="!isAuction && own.phase === 'loading'"
             class="wheel__loading"
@@ -876,6 +1196,7 @@ onBeforeUnmount(() => {
             :locked-reason="gameRunning ? t('wheelGame.listLocked') : undefined"
           />
           <WheelSlotList
+            v-if="!editorFirst"
             :model="model"
             :hidden="hideAmounts"
             :winner="winnerSlot"
@@ -893,14 +1214,14 @@ onBeforeUnmount(() => {
           />
         </aside>
 
-        <section class="wheel__stage-card" :aria-label="t('wheel.title')">
+        <section v-if="!editorFirst" class="wheel__stage-card" :aria-label="t('wheel.title')">
           <GamePanel
-            v-if="game || (isAuction ? auctionLive : own.phase === 'ready')"
+            v-if="!compact && (game || (isAuction ? auctionLive : own.phase === 'ready'))"
             :options="options"
             :game="game"
             :over="!!game && !gameRunning"
             :stale="gameStale"
-            :result="roundText"
+            :round="roundLabel"
             :waiting="isAuction ? waiting : 0"
             :auto="wheelGame.auto.value"
             :own="!isAuction"
@@ -908,8 +1229,15 @@ onBeforeUnmount(() => {
             :giving-up="cancelling"
             @change="wheelOptions.change"
             @toggle-auto="wheelGame.toggleAuto"
-            @give-up="giveUp"
+            @give-up="givingUp = true"
             @show-all="showAll"
+          />
+          <WheelLine
+            ref="line"
+            class="wheel__line"
+            :model="model"
+            missing-name="—"
+            v-bind="topLine"
           />
           <div
             ref="stage"
@@ -931,14 +1259,14 @@ onBeforeUnmount(() => {
               type="button"
               class="wheel__hub"
               :class="{
-                'wheel__hub--ready': canSpin,
+                'wheel__hub--ready': hubReady,
                 'wheel__hub--text': wheelSettings.centerImage.kind === 'none',
               }"
               :aria-label="spinLabel"
-              :aria-disabled="canSpin ? undefined : 'true'"
-              :aria-describedby="blockedReason ? reasonId : undefined"
+              :aria-disabled="hubReady ? undefined : 'true'"
+              :aria-describedby="shownReason ? reasonId : undefined"
               data-test="wheel-hub"
-              @click="spin"
+              @click="hubReady && spin()"
             >
               <span v-if="wheelSettings.centerImage.kind === 'none'" aria-hidden="true">
                 {{ spinning ? '' : t('wheel.hubLabel') }}
@@ -946,13 +1274,6 @@ onBeforeUnmount(() => {
               <CenterImage v-else :image="wheelSettings.centerImage" />
             </button>
             <WheelEffects ref="effects" :reduced="reduced" />
-            <p
-              v-if="reduced && spinning"
-              class="wheel__countdown a-num"
-              data-test="wheel-countdown"
-            >
-              {{ t('wheel.resultIn', { n: fmt.num(playback.secondsLeft.value) }) }}
-            </p>
             <pre
               v-if="debug"
               ref="debugEl"
@@ -961,47 +1282,69 @@ onBeforeUnmount(() => {
               data-test="wheel-debug"
             />
           </div>
-          <!-- Under the wheel: above it, the last round's stop would push the wheel down. -->
-          <FormatPicker
-            v-if="game && !gameRunning"
-            :options="options"
-            :locked="choiceLocked"
-            @change="wheelOptions.change"
-          />
-          <SealPanel
-            v-if="seal || checkedSeal"
-            :seal="seal?.seal"
-            :of="seal?.of ?? 'next'"
-            :checked="checkedSeal"
-          />
+          <template v-if="!compact">
+            <!-- Under the wheel: above it, the last round's stop would push the wheel down. -->
+            <FormatPicker
+              v-if="game && !gameRunning"
+              :options="options"
+              :locked="choiceLocked"
+              @change="wheelOptions.change"
+            />
+            <SealPanel
+              v-if="seal !== undefined || checkedSeal"
+              :seal="seal"
+              :checked="checkedSeal"
+              @copy="copySeal"
+            />
+          </template>
         </section>
       </div>
+
+      <WheelBar
+        v-if="compact && !deciding"
+        ref="bar"
+        class="wheel__bar"
+        :text="barLine.text"
+        :warning="barLine.warning"
+        :test="barLine.test"
+        :reason-id="reasonId"
+        :reason="shownReason"
+        :seal="seal"
+        :format="canChooseFormat ? formatName(options.format) : undefined"
+        :format-locked="choiceLocked"
+        :auto="gameRunning && !gameStale ? wheelGame.auto.value : undefined"
+        :spin-label="spinLabel"
+        :blocked="!!blockedReason || settling"
+        :busy="sending"
+        :way="way"
+        :phase="shownPhase"
+        :clock="playback"
+        :winner="resultOpen ? winner : undefined"
+        :checked="checkedSeal"
+        @spin="spin"
+        @way="takeWay"
+        @format="formatOpen = true"
+        @toggle-auto="wheelGame.toggleAuto"
+        @respin="spin"
+        @confirm="confirmOpen = true"
+        @close-result="resultOpen = false"
+        @details="detailsOpen = true"
+        @history="openHistory"
+      />
 
       <div class="a-visually-hidden" aria-live="polite" data-test="wheel-announcer">
         {{ announcement }}
       </div>
 
       <WinnerReveal
-        v-if="revealed"
-        v-model:open="resultOpen"
-        :source="isAuction ? 'auction' : 'own'"
-        :name="revealed.name"
-        :weight="revealed.weight"
-        :total="revealed.total"
+        v-if="revealed && winner"
+        v-model:open="dialogOpen"
+        v-bind="winner"
         :at-or-below="revealed.atOrBelow"
         :seq="isAuction ? revealed.spin.seq : undefined"
         :duration-ms="revealed.spin.durationMs"
-        :hidden="hideAmounts"
-        :can-confirm="
-          isAuction && auctionLive && revealed.current && !(revealed.game && waiting > 0)
-        "
-        :stale="stale"
-        :ended="isAuction && confirmedSpin"
-        :respin-blocked="!!blockedReason"
-        :respin-busy="sending"
+        :waiting="revealed.game ? winner.waiting : 0"
         :respin-label="options.format === 'normal' ? undefined : t('wheelGame.playAgain')"
-        :game="revealed.game"
-        :waiting="isAuction && revealed.game ? waiting : 0"
         @respin="spin"
         @go-to-queue="goToQueue"
         @confirm="confirmOpen = true"
@@ -1018,6 +1361,14 @@ onBeforeUnmount(() => {
         @respin="spin"
         @go-to-queue="goToQueue"
       />
+      <FormatSheet
+        v-if="compact"
+        v-model:open="formatOpen"
+        :options="options"
+        :locked="choiceLocked"
+        @change="wheelOptions.change"
+      />
+      <GiveUpDialog v-model:open="givingUp" @confirm="giveUp" />
       <SpinSettingsDialog v-model:open="settingsOpen" />
     </div>
   </AppShell>
@@ -1055,7 +1406,8 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-/* One line: a long winner name would push the wheel down (the result shows it in full). */
+/* One line: a long winner name would push the wheel down (the result shows it in full). The lots
+   and the winner come first, the auction's name may be cut (WH-12). */
 .wheel__subtitle {
   overflow: hidden;
   color: var(--color-text-2);
@@ -1095,18 +1447,27 @@ onBeforeUnmount(() => {
 
 .wheel__reason {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-2-5) var(--space-4);
-  border-radius: var(--radius-banner);
-  background: var(--color-warning-soft);
+  gap: var(--space-2);
   color: var(--color-text);
-  font-size: var(--font-size-md);
 }
 
-.wheel__reason p {
-  flex: 1 1 240px;
+.wheel__reason :deep(svg) {
+  flex: none;
+  color: var(--color-warning);
+}
+
+.wheel__result--none {
+  visibility: hidden;
+}
+
+.wheel__notices {
+  display: contents;
+}
+
+/* Closer to the wheel than to what is above it, clear of the pointer. */
+.wheel__line {
+  margin-block: calc(-1 * var(--space-3)) calc(-1 * var(--space-1));
 }
 
 .wheel__layout {
@@ -1200,20 +1561,6 @@ onBeforeUnmount(() => {
     0 0 0 8px var(--color-accent-soft);
 }
 
-.wheel__countdown {
-  position: absolute;
-  bottom: 8%;
-  left: 50%;
-  padding: var(--space-1) var(--space-4);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-1);
-  font-family: var(--font-display);
-  font-size: var(--font-size-5xl);
-  font-weight: var(--font-weight-medium);
-  transform: translateX(-50%);
-}
-
 .wheel__debug {
   position: absolute;
   bottom: 0;
@@ -1249,65 +1596,195 @@ onBeforeUnmount(() => {
   background: var(--color-surface);
 }
 
-/* Narrow screens: the wheel first, the list under it. */
-@media (width < 900px) {
-  /* Two lines, also when one is enough: a result must not push the wheel down. */
-  .wheel__subtitle {
-    display: -webkit-box;
-    min-height: 2lh;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-  }
-
-  .wheel__side {
-    order: 1;
-    max-width: none;
-  }
-
-  .wheel__stage-card {
-    padding: var(--space-4);
-  }
-
-  /* One column: the page scrolls anyway, and the wheel takes the width. */
-  .wheel__stage {
-    width: min(100%, calc(100dvh - 200px));
-  }
+/*
+ * Phones and narrow windows (WH-01). `--wheel-bar` is the height of the bar at rest: its two lines
+ * of text and its buttons. `svh` is the window with all of the browser's bars: the wheel keeps its
+ * size when Safari hides them.
+ */
+.wheel--compact {
+  --wheel-gutter: var(--space-5);
+  --wheel-below: 0px;
+  --wheel-bar-end: max(var(--space-2-5), env(safe-area-inset-bottom, 0px));
+  --wheel-bar: calc(
+    var(--space-2) + 36px + var(--space-1-5) + var(--control-height-lg) + var(--wheel-bar-end)
+  );
+  gap: 0;
 }
 
-/* Phones: the controls take a row of their own, with Spin on the space left. */
+.wheel--compact .wheel__notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.wheel--compact .wheel__notices:not(:empty) {
+  margin-bottom: var(--space-2);
+}
+
+.wheel--compact .wheel__stage-card {
+  gap: 0;
+  padding: 0;
+  overflow: visible;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+/* 40 px down to the wheel: the text, and under it the pointer's head. */
+.wheel--compact .wheel__line {
+  height: 26px;
+  margin-block: var(--space-1) var(--space-3-5);
+}
+
+.wheel--compact .wheel__stage {
+  min-width: 0;
+}
+
+.wheel--compact .wheel__side {
+  max-width: none;
+}
+
+.wheel--compact .wheel__bar {
+  position: sticky;
+  bottom: var(--wheel-below);
+  z-index: var(--z-sticky);
+}
+
+/*
+ * Tabbing to a control of the lists brings it out from under the bar. Not with the window's
+ * scroll-padding: the bar's own buttons would lie in it, and the page would move with each focus.
+ */
+.wheel--compact .wheel__side :deep(:is(a, button, input, textarea, summary, [tabindex])) {
+  scroll-margin-bottom: calc(var(--wheel-bar) + var(--wheel-below) + var(--space-16));
+}
+
+:global(html:has(.shell .wheel--compact)) {
+  scroll-padding-bottom: 0;
+}
+
+.wheel--compact .wheel__side :deep(h2) {
+  scroll-margin-top: var(--space-6);
+}
+
+.wheel--compact .wheel__deciding {
+  padding: 0;
+  background: none;
+}
+
+.wheel--stack {
+  /* As high as the window, so the bar is at its end also under a short page. */
+  min-height: calc(100dvh - var(--space-5) - var(--wheel-below));
+  /* The turning canvas and the confetti reach past the window. */
+  overflow-x: clip;
+  margin: 0 calc(-1 * var(--wheel-gutter)) calc(-1 * var(--space-5));
+  padding-inline: var(--wheel-gutter);
+}
+
+.wheel--stack .wheel__layout {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: var(--space-5);
+  margin-bottom: var(--space-4);
+}
+
+.wheel--stack .wheel__side {
+  flex: none;
+  order: 1;
+}
+
+.wheel--stack .wheel__stage-card {
+  flex: none;
+}
+
+/* The whole wheel, above the bar and the menu. */
+.wheel--stack .wheel__stage,
+.wheel--stack .wheel__skeleton {
+  width: max(
+    180px,
+    min(
+      100%,
+      100svh - var(--wheel-top, 108px) - var(--wheel-bar) - var(--wheel-below) - var(--space-1)
+    )
+  ) !important;
+}
+
+.wheel--stack .wheel__skeleton {
+  margin-top: var(--space-10);
+}
+
+.wheel--stack .wheel__bar {
+  margin: auto calc(-1 * var(--wheel-gutter)) 0;
+}
+
 @media (max-width: 640px) {
-  .wheel__toolbar {
-    flex: 1 1 100%;
-    flex-wrap: nowrap;
+  .wheel--compact {
+    --wheel-gutter: var(--space-3);
+    --wheel-below: var(--shell-bar-height, 0px);
+    --wheel-bar-end: var(--space-2-5);
   }
 
-  .wheel__toolbar > * {
-    padding-inline: var(--space-2-5);
-  }
-
-  .wheel__toolbar > :deep(*) {
-    min-width: var(--touch-target-min);
-  }
-
-  .wheel__toolbar > :deep(.spin-button) {
-    flex: 1 1 auto;
-    min-width: 0;
-    padding-inline: var(--space-2);
+  .wheel--stack {
+    min-height: calc(100dvh - var(--space-3) - var(--wheel-below));
+    margin-bottom: calc(-1 * var(--space-4));
   }
 }
 
-/* The smallest phones: the cup alone, so that Spin stays in the row. Its name is still read out. */
-@media (max-width: 359px) {
-  .wheel__result-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+/* A phone on its side: the wheel at full height stays on the left, the rest scrolls beside it. */
+.wheel--side {
+  --wheel-edge: var(--space-3);
+  display: grid;
+  grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+  grid-template-columns:
+    min(100svh - 2 * var(--wheel-edge) - var(--space-2) - var(--wheel-below), 54%)
+    minmax(0, 1fr);
+  column-gap: var(--space-4);
+  min-height: calc(100dvh - 2 * var(--wheel-edge) - var(--wheel-below));
+}
+
+.wheel--side > * {
+  grid-column: 2;
+}
+
+.wheel--side .wheel__layout,
+.wheel--side .wheel__stage-card {
+  display: contents;
+}
+
+.wheel--side .wheel__stage {
+  position: sticky;
+  top: calc(var(--wheel-edge) + var(--space-2));
+  grid-row: 1 / -1;
+  grid-column: 1;
+  align-self: start;
+  width: 100%;
+  margin-top: var(--space-2);
+}
+
+.wheel--side .wheel__line,
+.wheel--side .wheel__side {
+  grid-column: 2;
+}
+
+.wheel--side .wheel__deciding {
+  grid-row: 1 / -1;
+  grid-column: 1;
+}
+
+.wheel--side .wheel__line {
+  grid-row: 4;
+  margin-bottom: var(--space-1);
+}
+
+.wheel--side .wheel__side {
+  grid-row: 5;
+}
+
+.wheel--side .wheel__bar {
+  grid-row: 6;
+}
+
+.wheel--side .wheel__bar:not(.bar--result) {
+  --wheel-gutter: 0px;
 }
 </style>

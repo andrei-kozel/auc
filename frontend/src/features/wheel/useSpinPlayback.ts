@@ -5,8 +5,7 @@
  * position at once.
  *
  * Per animation frame only `onFrame` is called (the canvas sets a CSS transform): nothing
- * reactive changes while the wheel turns. `phase` changes twice per spin and `secondsLeft`
- * once a second (reduced-motion countdown).
+ * reactive changes with it. `phase` changes twice per spin and `secondsLeft` once a second.
  *
  * Reduced motion: the wheel does not turn. It stays at its rest position with a countdown and
  * jumps to the result at `EndsAt`, the same moment the other tabs reveal it.
@@ -147,10 +146,10 @@ export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinP
     restedId.value = undefined
     // The reveal fires at EndsAt even while the tab is hidden (no animation frames then).
     armReveal(next)
+    tick()
+    countdownTimer = setInterval(tick, 250)
     if (options.reducedMotion?.value) {
       options.onFrame({ p: 0, rotation: startDegOf(next), elapsedMs: t - next.startAtMs })
-      tick()
-      countdownTimer = setInterval(tick, 250)
       return
     }
     frame()
@@ -178,7 +177,7 @@ export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinP
   return {
     phase: readonly(phase),
     restedId: readonly(restedId),
-    /** Reduced motion: whole seconds until the result. */
+    /** Whole seconds until the result. */
     secondsLeft: readonly(secondsLeft),
     /** Restarts the playback of the current spin (e.g. after the canvas remounted). */
     replay: () => play(spin.value),
