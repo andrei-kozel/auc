@@ -4,6 +4,8 @@ import { createAppI18n, detectLocale, russianPlural, setLocale } from '..'
 import LocaleSwitch from '../LocaleSwitch.vue'
 import en from '../messages/en'
 import ru from '../messages/ru'
+import aiSettingsEn from '../messages/parts/aiSettings.en'
+import aiSettingsRu from '../messages/parts/aiSettings.ru'
 import dashboardEn from '../messages/parts/dashboard.en'
 import dashboardRu from '../messages/parts/dashboard.ru'
 import ticketEn from '../messages/parts/ticket.en'
@@ -34,6 +36,7 @@ afterEach(() => {
 describe('i18n', () => {
   it('has the same keys in English and Russian', () => {
     expect(keys(ru).sort()).toEqual(keys(en).sort())
+    expect(keys(aiSettingsRu).sort()).toEqual(keys(aiSettingsEn).sort())
     expect(keys(dashboardRu).sort()).toEqual(keys(dashboardEn).sort())
     expect(keys(ticketRu).sort()).toEqual(keys(ticketEn).sort())
     expect(keys(wheelGameRu).sort()).toEqual(keys(wheelGameEn).sort())
@@ -45,6 +48,7 @@ describe('i18n', () => {
       i18n.global.locale.value = locale
       for (const key of keys({
         ...en,
+        aiSettings: aiSettingsEn,
         dashboard: dashboardEn,
         ticket: ticketEn,
         wheelGame: wheelGameEn,

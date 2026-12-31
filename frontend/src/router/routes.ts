@@ -110,7 +110,10 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/settings',
     name: 'settings',
-    component: withMessages('wheelGame', () => import('@/features/settings/SettingsView.vue')),
+    component: withMessages(
+      ['wheelGame', 'aiSettings'],
+      () => import('@/features/settings/SettingsView.vue'),
+    ),
     meta: { requiresStreamer: true },
   },
   {
