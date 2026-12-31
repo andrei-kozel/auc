@@ -35,9 +35,12 @@ const text = computed(() => {
 </template>
 
 <style scoped>
+/* A line of its own, however short: not beside the button. */
 .last-auction {
   display: inline-flex;
+  flex: 1 0 100%;
   align-items: center;
+  justify-content: center;
   min-height: var(--touch-target-min);
   color: var(--color-text);
   overflow-wrap: anywhere;
