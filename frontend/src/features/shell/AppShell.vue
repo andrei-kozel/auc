@@ -74,7 +74,7 @@ function isItemActive(
       <RouterLink to="/" class="shell__logo" :aria-label="t('nav.home', { app: t('app.name') })">
         <ALogo :label="t('app.name')" tone="accent" mark-only />
       </RouterLink>
-      <ul class="shell__group">
+      <ul class="shell__group" :style="{ flexGrow: top.length }">
         <li v-for="item in top" :key="item.to">
           <RouterLink v-slot="{ href, navigate, isActive, isExactActive }" :to="item.to" custom>
             <a
@@ -92,7 +92,7 @@ function isItemActive(
         </li>
       </ul>
       <div class="shell__spacer" />
-      <ProfileMenu />
+      <div class="shell__profile"><ProfileMenu /></div>
     </nav>
     <main class="shell__main" :class="{ 'shell__main--wide': wide }">
       <div class="shell__notices">
@@ -188,22 +188,51 @@ function isItemActive(
   max-width: none;
 }
 
+/* Phones: the rail is a bar fixed to the bottom of the screen. Six destinations and the profile
+   menu fit 360 px at full touch size without the logo, which leads to the board like the first of
+   them. */
 @media (max-width: 640px) {
   .shell {
+    /* Height the bar takes from the screen; what sticks to the bottom of a page adds it. */
+    --shell-bar-height: calc(
+      var(--touch-target-min) + 2 * var(--space-2) + env(safe-area-inset-bottom, 0px)
+    );
     flex-direction: column;
     padding: var(--space-3);
+    padding-bottom: calc(var(--shell-bar-height) + var(--space-4));
   }
 
   .shell__rail {
-    position: static;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: var(--z-sticky);
     flex-direction: row;
+    gap: 0;
+    height: var(--shell-bar-height);
     min-height: 0;
-    padding: var(--space-2) var(--space-3);
-    align-self: stretch;
+    padding: var(--space-2) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
+    border-top: var(--border-width) solid var(--color-border);
+    border-radius: 0;
+    box-shadow: var(--shadow-2);
   }
 
+  .shell__logo,
+  .shell__spacer {
+    display: none;
+  }
+
+  /* Every item gets the same share of the width, the profile menu included. */
   .shell__group {
+    flex: 1 1 0;
     flex-direction: row;
+    justify-content: space-around;
+    gap: 0;
+  }
+
+  .shell__profile {
+    flex: 1 1 0;
+    display: flex;
+    justify-content: center;
   }
 
   /* In the column layout auto margins would stop main from stretching, so it grew to its
@@ -213,24 +242,10 @@ function isItemActive(
     width: 100%;
     margin: 0;
   }
-}
 
-/* The rail as a top bar: up to six destinations and the profile menu fit 360 px at full touch size
-   without the logo, which leads to the board like the first of them. */
-@media (max-width: 480px) {
-  .shell__rail {
-    gap: var(--space-0-5);
-    padding: var(--space-1-5) var(--space-1);
-  }
-
-  .shell__logo {
-    display: none;
-  }
-
-  .shell__group {
-    flex: 0 1 auto;
-    gap: var(--space-0-5);
-    min-width: 0;
+  /* Tabbing to a control under the bar scrolls it into the open. */
+  :global(html:has(.shell)) {
+    scroll-padding-bottom: calc(var(--touch-target-min) + var(--space-8));
   }
 }
 </style>

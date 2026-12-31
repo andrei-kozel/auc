@@ -499,7 +499,8 @@ onBeforeUnmount(() => {
 
 .settings__savebar {
   position: sticky;
-  bottom: var(--space-4);
+  /* Above the phone's navigation bar (AppShell). */
+  bottom: calc(var(--shell-bar-height, 0px) + var(--space-4));
   z-index: var(--z-sticky);
   display: flex;
   flex-wrap: wrap;

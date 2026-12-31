@@ -23,6 +23,8 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
+  /* index.html asks for the whole screen (viewport-fit=cover): stay clear of a notch at the side. */
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
 }
 
 /* Every theme scope paints its own background and text, so nested scopes work. */

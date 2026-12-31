@@ -108,20 +108,29 @@ export function measureLayout(page: Page, width: number): Promise<LayoutReport> 
         return el instanceof HTMLElement ? el.offsetParent : null
       }
 
+      /** The page scrolls under a fixed bar: only controls of the same layer can collide. */
+      function fixedLayer(el: Element): Element | null {
+        for (let p: Element | null = el; p; p = p.parentElement) {
+          if (getComputedStyle(p).position === 'fixed') return p
+        }
+        return null
+      }
+
       const boxes = targets.map((el) => {
         const card = stretchedOver(el)
-        return { el, stretched: card !== null, box: (card ?? el).getBoundingClientRect() }
+        const box = (card ?? el).getBoundingClientRect()
+        return { el, stretched: card !== null, fixed: fixedLayer(el), box }
       })
       const badTargets: string[] = []
       const smallTargets: string[] = []
-      for (const [i, { el, box, stretched }] of boxes.entries()) {
+      for (const [i, { el, box, stretched, fixed }] of boxes.entries()) {
         if (inSentence(el)) continue
         const least = Math.min(box.width, box.height) + 0.05
         if (least < minimum) badTargets.push(`too small: ${describe(el)}`)
         else if (least < comfortable) smallTargets.push(describe(el))
         for (const other of boxes.slice(i + 1)) {
           // Other controls of the card lie above its stretched link on purpose.
-          if (stretched || other.stretched) continue
+          if (stretched || other.stretched || other.fixed !== fixed) continue
           if (other.el.contains(el) || el.contains(other.el)) continue
           const x = Math.min(box.right, other.box.right) - Math.max(box.left, other.box.left)
           const y = Math.min(box.bottom, other.box.bottom) - Math.max(box.top, other.box.top)

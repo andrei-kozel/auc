@@ -260,6 +260,37 @@ test('navigation bar: every destination is a full 44 px target', async ({ page }
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
 })
 
+test('navigation bar: always at the bottom, never over the end of the page', async ({ page }) => {
+  await mockApi(page, settingsRoutes)
+  await mockRealtime(page, serverTime, auctionStates)
+  await page.goto('/settings')
+  await expect(page.locator(byData('settings-initial'))).toBeVisible()
+  await expect(page.locator('#account')).toBeAttached()
+  const bar = page.locator('nav.shell__rail')
+  const box = async (selector: string) => (await page.locator(selector).boundingBox())!
+  const atBottom = async () => {
+    const { y, height } = (await bar.boundingBox())!
+    expect(y + height).toBe(740)
+    return y
+  }
+  await atBottom()
+
+  // The unsaved-changes bar floats above it, not behind it.
+  await page.locator(`input${byData('settings-step')}`).fill('0:30')
+  await expect(page.locator('.settings__savebar')).toBeVisible()
+  const save = await box('.settings__savebar')
+  expect(save.y + save.height).toBeLessThanOrEqual(await atBottom())
+
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await expect(page.locator('#account')).toBeInViewport({ ratio: 1 })
+  const last = await box('#account')
+  expect(last.y + last.height).toBeLessThanOrEqual(await atBottom())
+
+  // Its menu opens upwards, in full view.
+  await page.locator(byData('profile-menu')).click()
+  await expect(page.locator('[role="dialog"] a[href="/account"]')).toBeInViewport({ ratio: 1 })
+})
+
 test('settings: the section links stay in one row on top and follow the scrolling', async ({
   page,
 }) => {
