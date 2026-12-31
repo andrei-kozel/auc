@@ -1164,8 +1164,10 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* A share of the square stage, not `aspect-ratio`: WebKit adds the border to a height worked out
+     from the width, and the hub became an oval (WH-03). */
   width: 20%;
-  aspect-ratio: 1;
+  height: 20%;
   padding: 0;
   overflow: hidden;
   border: 6px solid var(--color-surface);
