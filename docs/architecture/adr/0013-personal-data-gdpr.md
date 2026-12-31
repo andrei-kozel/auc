@@ -46,8 +46,9 @@ area; lawyer review in M8. This resolves old open question Q5.
 
 Intake: a "privacy request" form linked from every public page and the privacy policy (no email
 needed: the requester gives the handle(s) and nickname(s); a Twitch-sourced identity can be proven
-by logging in with that Twitch account). Requests land in the admin area. Verification for
-free-text donor names on tip services is unresolved (open question Q15).
+by logging in with that Twitch account). Requests land in the admin area. For
+free-text donor names an admin judges the request, for the named streamers only (decided
+2026-12-31, PD5-15 and PD5-17; the lawyer confirms in M8).
 
 Execution is one River job `privacy.erase(request_id)`, idempotent, run from the admin area:
 
@@ -85,7 +86,7 @@ to a third party in Stage 1.
 | Anthropic | AI checks | **bid message text only** (ADR-0008) | US | DPA; retention terms to record; transfer basis (DPF/SCCs) |
 | Paddle | subscriptions | buyer data collected by Paddle | UK/US | merchant of record — likely an independent controller for buyer data rather than our processor; lawyer to confirm |
 | Grafana Labs | metrics/alerts | no personal data by design | EU region | DPA anyway |
-| Off-UpCloud backup storage | encrypted DB dumps | everything (encrypted) | EU, provider TBD | **not in the owner's list — needs a DPA too** (open question Q21) |
+| Off-UpCloud backup storage | encrypted DB dumps | everything (encrypted) | Microsoft Azure storage, EU region (decided 2026-12-31) | DPA |
 
 Not processors of ours: Twitch and the tip services (they are the data sources). GlitchTip is
 self-hosted on our UpCloud server, so it adds no processor.

@@ -29,7 +29,8 @@ WebSocket on the same site.
 - **Signup:** the first login creates the user and asks the streamer for a **unique public handle**
   (`streamers.handle`, `[a-z0-9_]{3,25}`, unique on `lower(handle)`, reserved list: `admin`, `api`,
   `live`, `login`, `static`, `www`, …; the Twitch login name is the default suggestion). Handle
-  changes: open question Q17.
+  changes: once every 90 days; the old handle redirects and stays reserved for 90 days (decided
+  2026-12-31, M8-10).
 - **Sessions:** opaque 256-bit random token in a cookie `__Host-auc_session` (`Secure`,
   `HttpOnly`, `SameSite=Lax`, `Path=/`); stored as SHA-256 hash in `sessions` with user, created,
   last seen and a coarse UA summary — **no IP address** (IPs are only kept in memory for rate
@@ -56,14 +57,14 @@ WebSocket on the same site.
   Revocation increments `version`, notifies the actor, which rejects further commands and tells the
   gateway to close that user's sockets with 4403. Managing moderators is streamer-only and not
   grantable. On downgrade to Free, grants beyond the limit become `active=false` (which one stays
-  is the streamer's choice; open question Q13).
+  is the streamer's choice, else the longest-serving moderator; decided 2026-12-31, M9-07).
 - **Admin role:** `users.role = 'admin'` is set only by a CLI command on the server (never through
   the API); admin endpoints live under a separate hostname and route group (`security.md`).
 - **Data visibility:** DTO selection by permission (public / moderator / *View amounts*), enforced
   in one place (`httpapi/dto`), unit-tested per field.
 - **Service-to-service:** internal forwarding endpoints require a shared secret header and listen
   only on the private interface; webhooks are authenticated by provider signatures.
-- **Public API tokens** (if Q6 = yes): separate hashed tokens with scopes and their own rate tier.
+- **Public API tokens** (after launch, Pro only; decided 2026-12-31): separate hashed tokens with scopes and their own rate tier.
 
 ## Alternatives considered
 

@@ -1,14 +1,14 @@
 # M5 "Public pages, dashboard and admin" — binding design
 
-Status: **draft for review** (binding for M5 once the product owner settles §11; engineers build
-to the recommendations meanwhile) · Date: 2026-12-09 · Stories: `ROADMAP.md` §M5 (M5-01…M5-12)
+Status: **accepted** (binding for M5; the product owner accepted every recommendation of §13 on
+2026-12-31) · Date: 2026-12-09 · Stories: `ROADMAP.md` §M5 (M5-01…M5-12)
 Builds on: [`m1-design.md`](m1-design.md), [`m2-design.md`](m2-design.md),
 [`m3-design.md`](m3-design.md), [`m4-design.md`](m4-design.md) (template; PD-11, PD-16, PD-25),
 ADR-0001/0002/0004/0005/0009/0011/0012/0013, `SPEC.md` "Public auction history", "Streamer
 dashboard", "Who sees what", "Plans", "Personal data", "Operations", `security.md` "Admin area",
 "Reports", "Public history scraping".
-Revised ADRs: 0005, 0009, 0011, 0012, 0013 ("Revised 2026-12-09 (M5)" notes). To update when §11
-is decided: `SPEC.md` *Product decisions* (new "Public pages and admin" block), `security.md`
+Revised ADRs: 0005, 0009, 0011, 0012, 0013 ("Revised 2026-12-09 (M5)" notes). Updated when §13
+was decided (2026-12-31): `SPEC.md` *Product decisions* (new "Public pages and admin" block), `security.md`
 (§12 here), `README.md` Q9/Q11/Q13/Q15/Q18/Q19.
 
 Four engineers build against this document in parallel. A shape listed here changes only with
@@ -2011,11 +2011,12 @@ Built on B's PR 6 (merged into this branch): `httpapi.PublicResolve.Page` and
 
 ---
 
-## 13. Product decisions (recommended, pending product owner)
+## 13. Product decisions
 
-Engineers build to the recommendation; a different decision changes this file first.
+> **Decided by the product owner (2026-12-31):** every point below as recommended. Recorded in
+> `SPEC.md` *Product decisions* → Public pages, dashboard and admin.
 
-| # | Question | Alternatives considered | Recommendation (pending product owner) |
+| # | Question | Alternatives considered | Decision and reason |
 | --- | --- | --- | --- |
 | PD5-1 | Which public features show nicknames? | rankings always public (SPEC row "Per person: number of bids, auctions joined — yes") | **All of them behind *Show nicknames* (off by default):** contributors per lot, most active participants, nickname filter. A ranking without names is meaningless, and "nickname lists off by default" (ADR-0013 §6) wins |
 | PD5-2 | Lot totals on public pages (Q18) | one switch for live and history; history totals on by default | **Two switches:** live totals on by default (SPEC live board), history totals and chances off by default (SPEC "Who sees what"); the board's *Hide amounts* always hides live totals and chances |

@@ -195,9 +195,9 @@ rather than *try to hide data*:
 Internal tool with its own role, never linked from the product or public pages.
 
 - **Access path:** separate hostname (`ADMIN_BASE_URL`) served by the same binary but a separate
-  route group and SPA entry; proposed protection in front of it: Cloudflare Access (Zero Trust) so
+  route group and SPA entry, with Cloudflare Access (Zero Trust) in front so
   unauthenticated requests never reach the origin, *plus* the `admin` role on our side (set only by
-  a server CLI). Alternative: reachable only over WireGuard. Open question Q19. Admin sessions:
+  a server CLI). Decided 2026-12-31 (PD5-19). Admin sessions:
   8-hour absolute lifetime, re-login for destructive actions (erasure, blocking).
 - **Functions:** user lookup (by handle, Twitch login or internal id — no email exists), plan and
   trial changes (`plan_overrides` with reason and expiry), blocking (account → sessions revoked,
@@ -249,7 +249,7 @@ pattern; GlitchTip's `BeforeSend` scrubs request data.
   **RPO ≈ 5 min.**
 - **Independent copy**: nightly `pg_dump -Fc`, encrypted with `age`, uploaded with a write-only key
   to EU object storage at a different provider with versioning/object lock, 30-day retention
-  (Q21). Protects against UpCloud account compromise or accidental service deletion.
+  (Azure storage, EU region). Protects against UpCloud account compromise or accidental service deletion.
 - **RTO**: Stage 1 ≈ 30–60 min (PITR restore to a new service, switch `DATABASE_URL`, redeploy);
   Stage 2+ minutes (2-node automatic failover; time not published by UpCloud — *measure* in
   staging).

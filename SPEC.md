@@ -41,7 +41,7 @@ Settled on 2026-11-17. A change to any of these needs an update here and, where 
 | Payments | Paddle as merchant of record (handles VAT and sales tax); no crypto. Russian cards won't work, accepted |
 | Price | Pro €4/month or €40/year, 14-day Pro trial for new streamers |
 | Market | English and Russian UI; Russian speakers welcome, but nothing targets Russia (no ruble prices, .ru domain or Russian hosting) |
-| Name | Own name, chosen before launch; .com, fallback .gg or .app. No pointauc code or assets are reused (its licence is PolyForm Noncommercial) |
+| Name | **Bidspin** (decided 2026-12-31), subject to a trademark search and registering bidspin.gg and bidspin.app; bidspin.com is taken. The code keeps the working name `auc` until the rename (M8-09). No pointauc code or assets are reused (its licence is PolyForm Noncommercial) |
 | Team | Small team, no deadline; first target is M0–M3 |
 
 **Plans**
@@ -63,8 +63,9 @@ Every auction is capped at 10,000 bids. Viewers never pay.
 
 - Login with Twitch at launch; Kick and VK ID later. One account can link several logins later.
 - A login is required to create an auction; public pages need no login.
-- Every streamer picks a unique handle: `/@handle` and `/@handle/live`.
+- Every streamer picks a unique handle: `/@handle` and `/@handle/live`. It can be changed once every 90 days; the old address redirects and stays reserved for 90 days (decided 2026-12-31, M8-10).
 - Moderators join via a single-use invite link valid for 24 hours, or are imported from the Twitch channel.
+- After a downgrade to Free the streamer picks which moderator stays active; without a choice the longest-serving one stays. The others are paused, not removed, and a live auction is never affected (decided 2026-12-31, M9-07).
 - The streamer board is desktop-only; the moderator view, public pages and dashboard work on a phone.
 
 **Integrations**
@@ -85,6 +86,21 @@ Every auction is capped at 10,000 bids. Viewers never pay.
 - Moderators see the live auction and its log, not history. The streamer's *Hide amounts* and *Show chances* apply on their screens; *View amounts* governs per-person amounts; every preset includes it (the board is on stream anyway), and the streamer can switch it off per moderator. Everyone with access sees the log; a removed moderator keeps their name in it, a deleted account shows "Deleted user".
 - Everyone on the board sees a 5-second badge naming who changed a lot or bid (not for their own actions). Moderators can leave a streamer's team themselves.
 
+**Public pages, dashboard and admin** (decided 2026-12-31, M5; details in `docs/architecture/m5-design.md` §13)
+
+- Nicknames on public pages (contributors, most active participants, nickname filter) sit behind one *Show nicknames* switch, off by default. The nickname filter is an exact match.
+- Lot totals have two switches: live on by default, history (with chances) off by default. The board's *Hide amounts* always hides live totals. Per-person amounts are never public.
+- The public live board shows the top 100 lots and the timer; no bid queue and no wheel spin.
+- A private page says "This page is private". A hidden auction is left out of every public figure and counts in the private dashboard.
+- Public pages look the same to everyone, the owner included, and follow the device's light or dark theme; the app stays dark by default.
+- The profanity filter shows the first letter and asterisks, on by default. The report form has a bot check (Turnstile) and 5 reports per hour per IP; personal-data reports go to the privacy request form.
+- Two lots are the same when their link is the same, else when their name is.
+- The dashboard and viewer profiles are Pro. Until billing exists (M9) everyone has Pro and only an admin grants trials. Moderators with *View amounts* see the dashboard figures, never viewer profiles. One view covers at most 366 days.
+- Bids typed by the streamer or a moderator for themselves count in totals but not as a viewer. A split bid is one bid. Duration runs from creation to end. Viewers have a longest and a current streak.
+- The admin area has its own hostname behind Cloudflare Access, the admin role and an 8-hour session; erasure, export and blocking need a login from the last 10 minutes.
+- Blocking freezes an account and keeps its data. Unblocking restores it; the streamer turns listening back on.
+- Erasure: a Twitch login proves the identity and erases it at every streamer; without one an admin judges the request, for the named streamers only. The Twitch id is kept so later bids stay Anonymous. Personal fields of the request go 30 days after it is closed.
+
 **Personal data (GDPR)**
 
 | Data | Rule |
@@ -96,20 +112,22 @@ Every auction is capped at 10,000 bids. Viewers never pay.
 | Donor nicknames | Stored with bids; shown on public pages only if the streamer switches it on |
 | Erasure request | Nickname becomes "Anonymous" everywhere, messages deleted, amounts kept; logged |
 | AI | Only message text is sent to the provider, never a nickname |
-| Processors | UpCloud, Cloudflare, Anthropic, Paddle, Grafana Labs, each with a data processing agreement |
+| Processors | UpCloud, Cloudflare, Anthropic, Paddle, Grafana Labs, Microsoft Azure (encrypted backups), each with a data processing agreement |
 
 A lawyer reviews the setup before launch (M8).
 
 **Operations**
 
-- Hosting: UpCloud Helsinki, one app server plus Managed PostgreSQL; Cloudflare in front. Page load from Russia is tested before M5 ships, because Russian ISPs reportedly throttle Cloudflare.
+- Hosting: UpCloud Helsinki, one app server plus Managed PostgreSQL; Cloudflare in front. Page load from Russia is tested before M5 ships, because Russian ISPs reportedly throttle Cloudflare; accepted if pages are usable within 10 s on two Russian networks, otherwise decided on the measurements.
+- Cloudflare Pro from the public launch; Free is enough for a closed beta (decided 2026-12-31).
+- Encrypted backups are copied off UpCloud to Azure storage in the EU (decided 2026-12-31).
 - AI: Claude, Haiku first, chosen by an eval.
-- Monitoring: Grafana Cloud (EU) for metrics and alerts; self-hosted GlitchTip for errors, with personal data scrubbed.
+- Monitoring: Grafana Cloud (EU) for metrics and alerts; self-hosted GlitchTip for errors, with personal data scrubbed. Alerts from both go to Telegram (decided 2026-12-31).
 - Code: private GitHub repository, GitHub Actions CI.
 - Admin area (internal, own role): user lookup, plan and trial changes, blocking, reports, erasure requests, audit log.
 - Abuse: profanity filter on lot names and nicknames (streamer can switch it off), a *Report* link on public pages, terms of service that make streamers responsible for their pages.
 
-**Not in v1:** OBS overlays, video requests, marble auction, lucky-bid wheel, desktop app.
+**Not in v1:** OBS overlays, video requests, marble auction, lucky-bid wheel, desktop app, viewer login to see one's own amounts, public API tokens (after launch, Pro only), custom streamer themes (after launch, Pro).
 
 ## Auction board
 
@@ -360,7 +378,7 @@ Every streamer gets a public page at `/@handle` (history) and `/@handle/live` (l
 - Anyone can ask to be erased (GDPR). Their nickname becomes "Anonymous" everywhere and their bid messages are deleted; amounts stay so totals still add up. Requests are handled in the admin area and logged.
 - Every public page has a *Report* link that goes to the admin area. Lot names and nicknames pass a profanity filter the streamer can switch off.
 - The public live board (`/@handle/live`) shows lots, lot totals (the streamer can hide them), winning chances and the timer of a running auction, read-only; never per-person amounts.
-- Open question: should viewers be able to claim their nickname by logging in with Twitch, to see their own amounts across streamers?
+- Viewers cannot log in to see their own amounts across streamers in v1 (decided 2026-12-31).
 
 ## Streamer dashboard
 

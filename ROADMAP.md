@@ -18,7 +18,7 @@ This is the delivery plan for **auc** (working name). Each milestone is somethin
 | M2 | Wheel | Weighted wheel picks a winner, random drawn on the server | M1 | ✅ |
 | M3 | First integration | Twitch channel-point bids arrive in the queue with no browser open | M1 | ✅ |
 | M4 | Moderators | Invite links, permissions, event log, undo and rollback | M1 | 🟨 |
-| M5 | Public pages and admin | Public history and live board, streamer dashboard, admin area | M1, M3 | ⬜ |
+| M5 | Public pages and admin | Public history and live board, streamer dashboard, admin area | M1, M3 | 🟨 |
 | M9 | Billing | Free and Pro plans through Paddle, enforced on the server | M5 | ⬜ |
 | M6 | AI enrichment | Links and 1–10 rule scores on incoming bids (Pro) | M3, M9 | ⬜ |
 | M7 | Breadth | Dropout and battle wheels, tip services, Kick, verifiable random | M2, M3 | ⬜ |
@@ -175,7 +175,8 @@ Design: [`docs/architecture/m4-design.md`](docs/architecture/m4-design.md) (acce
 
 **Done when:** repeat visits to public pages are served from Cloudflare with no backend hit, and dashboard figures reconcile with the raw bid records.
 
-Design: [`docs/architecture/m5-design.md`](docs/architecture/m5-design.md) (draft, 2026-12-09; §13 product decisions pending the product owner).
+Design: [`docs/architecture/m5-design.md`](docs/architecture/m5-design.md) (accepted; §13 product decisions, 2026-12-31).
+- Progress (2026-12-31): the code of M5-01 to M5-10 is merged (PRs #30, #32, #33, #35, #36, #39). The stories stay open until the browser QA of §12.3; M5-11 needs Cloudflare in front of staging and Russian networks; M5-12 needs the Playwright suite of §10.2 and real phones.
 
 ## M9 — Billing
 
@@ -185,6 +186,7 @@ Design: [`docs/architecture/m5-design.md`](docs/architecture/m5-design.md) (draf
 - [ ] M9-04 Plan limits enforced on the server: integrations, moderators, AI-checked bids, dashboard, verifiable random
 - [ ] M9-05 Upgrade prompts and plan page in the UI
 - [ ] M9-06 Terms of service and privacy policy published
+- [ ] M9-07 Downgrade to Free: the streamer picks which moderator stays active, else the longest-serving one; the others are paused; live auctions are not affected
 
 **Done when:** a test subscription unlocks Pro within seconds of payment, and a cancelled one falls back to Free at the end of the period.
 
@@ -218,14 +220,15 @@ Design: [`docs/architecture/m5-design.md`](docs/architecture/m5-design.md) (draf
 ## M8 — Launch hardening
 
 - [ ] M8-01 Load tests at the capacity targets in `docs/architecture/capacity.md`
-- [ ] M8-02 Cloudflare WAF and rate rules in front of all public traffic; origin accepts Cloudflare only
+- [ ] M8-02 Cloudflare Pro: WAF and rate rules in front of all public traffic; origin accepts Cloudflare only
 - [ ] M8-03 Rate limits per IP, user and streamer; WebSocket connection caps
-- [ ] M8-04 Monitoring: Grafana Cloud (EU) metrics and alerts; GlitchTip errors with personal data scrubbed
+- [ ] M8-04 Monitoring: Grafana Cloud (EU) metrics and alerts; GlitchTip errors with personal data scrubbed; alerts to Telegram
 - [ ] M8-05 Zero-downtime deploys that keep live auctions and timers running
-- [ ] M8-06 Backups and a tested restore (Managed PostgreSQL)
+- [ ] M8-06 Backups and a tested restore (Managed PostgreSQL), with an encrypted copy in Azure storage in the EU
 - [ ] M8-07 Security review (auth, token storage, permissions)
-- [ ] M8-09 Choose the product name and domain (candidates in `docs/naming.md`), trademark search, rename module paths and UI
-- [ ] M8-08 GDPR review by a lawyer: privacy policy, records of processing, DPAs with UpCloud, Cloudflare, Anthropic, Paddle, Grafana Labs
+- [ ] M8-09 Product name **Bidspin** (chosen 2026-12-31, `docs/naming.md`): trademark search, register bidspin.gg and bidspin.app, then rename module paths and UI
+- [ ] M8-08 GDPR review by a lawyer: privacy policy, records of processing, DPAs with UpCloud, Cloudflare, Anthropic, Paddle, Grafana Labs, Microsoft Azure
+- [ ] M8-10 Handle change: once every 90 days; the old address redirects and stays reserved for 90 days
 
 ---
 
@@ -239,14 +242,14 @@ Design: [`docs/architecture/m5-design.md`](docs/architecture/m5-design.md) (draf
 | Lucky-bid wheel | Niche |
 | Desktop app | Web app is enough |
 | Crypto payments | VAT and sanctions complexity |
+| Viewer login to see one's own amounts | More pages and privacy work; revisit after launch |
+| Public API with personal tokens | After M8, Pro only, with its own rate limit |
+| Custom streamer themes | After launch, Pro |
 
 ## Open questions
 
 | Question | Blocks | Owner |
 | --- | --- | --- |
-| Product name and domain | M8-09 (before launch) | you |
-| Can viewers log in to see their own amounts across streamers? | after M5 | — |
-| Public API with personal tokens, like the original? | after M8 | — |
 | Does Cloudflare honour a 1-second edge cache on Free/Pro, and how fast is it from Russia? | M5 | test in M5-11 |
 | Which catalogue sources are allowed by their terms? | M6 | M6-01 |
 

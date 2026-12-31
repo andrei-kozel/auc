@@ -275,8 +275,7 @@ Numbers and sizing are in [`capacity.md`](capacity.md).
   to its own small server at Stage 2. Scrubbing in the SDK `BeforeSend`: drop request
   bodies, cookies, headers, query strings and IPs; user = internal id; nicknames/messages never
   attached. GlitchTip sends no alerts by email (we have none to send to) — alerts go to the same
-  channel as Grafana's (open question: which channel; a Telegram/Discord webhook is the usual
-  choice for one operator).
+  channel as Grafana's: Telegram (decided 2026-12-31).
 - **Logs**: `log/slog` JSON (already in the scaffold) with `request_id`, `auction_id`,
   `streamer_id`, `instance_id`, `role`; IPs truncated at write time; 14-day local rotation; never
   tokens, invite tokens, bid messages or nicknames at info level (ADR-0013).
@@ -411,41 +410,25 @@ Q2 (global audience, Cloudflare + UpCloud Helsinki), Q3 (Claude, Haiku first, ev
 quota by count), Q4 (donations held for the next auction by default), Q5 (retention and erasure,
 ADR-0013).
 
+Resolved by the owner on 2026-12-31: Q6 (public API tokens after launch, Pro only), Q15 (Twitch login
+proves an identity, an admin judges the rest; the lawyer confirms in M8), Q17 (handle change every
+90 days, the old one redirects and stays reserved for 90 days; M8-10), Q18 (separate switches: live
+totals on, history totals off by default), Q19 (own hostname, Cloudflare Access and the admin role),
+Q20 (Telegram), Q21 (Azure storage in the EU), Q22 (Cloudflare Pro at public launch).
+
 Product / owner decisions:
 
-- **Q6. Public API tokens** (SPEC "Public API"): offered or not, and on which plan? If yes they get
-  their own rate tier.
 - **Q12. Pro monthly AI-checked-bid quota and the trial allowance** — set after the eval
   (ADR-0008 §6). Constraint: quota × cost per uncached bid must stay well below €4 minus Paddle's
   fee.
-- **Q13. Trial and downgrade semantics** — app-side trial without card (proposed) or Paddle-managed
-  trial; on downgrade, which moderator/integration stays active, and whether a Free account with
-  two live auctions (started while Pro) keeps both until they end (proposed: yes, ADR-0012 §6).
-  Since M4 (m4-design §2.1, 2026-12-08) grants are `pending` or `active` and only active ones count
-  toward the limit; the limit comes from config `MAX_MODERATORS` (unlimited) until M9. M9 adds a
-  `suspended` status for grants over the limit after a downgrade; which ones stay active is still
-  this question.
+- **Q13. Trial and downgrade details (M9)** — decided 2026-12-31: automatic trials start with M9, and
+  after a downgrade the streamer picks which moderator stays active, else the longest-serving one;
+  the others are paused (M9-07). Still open: an app-side trial without a card (proposed) or a
+  Paddle-managed one, and which integration stays active after a downgrade.
 - **Q14. Bids beyond the 10,000-per-auction cap** — decided for channel points (2026-11-22, m3-design
   §11): refunded at once. Money donations: decided with the first tip service.
-- **Q15. Verifying erasure requests for free-text donor names** (tip services let anyone type any
-  name). Twitch-sourced identities can prove themselves by Twitch login; for the rest, who decides
-  and on what evidence? Lawyer input in M8.
 - **Q16. Held donations' lifetime** — moot for channel points (nothing is held; refunded at once,
   m3-design §11). Revisit only if money donations are held when the first tip service ships.
-- **Q17. Handle changes** — allowed? How often? Redirect from the old handle and how long the old
-  one stays reserved (proposed 90 days).
-- **Q18. Lot totals on public history** — the live board shows totals unless hidden; does the same
-  setting and default apply to history pages?
-- **Q19. Admin access path** — proposed: separate hostname behind Cloudflare Access (one-time PIN to
-  the admin's own address, held by Cloudflare, not us) plus the admin role; alternative WireGuard
-  only. Twitch-only login means we cannot enforce 2FA ourselves.
-- **Q20. Alert channel** for Grafana and GlitchTip with no email (Telegram/Discord webhook, phone
-  push via Grafana OnCall/IRM free tier?).
-- **Q21. Off-UpCloud backup destination** (EU object storage with object lock/versioning; needs its
-  own DPA, which is not in the settled list).
-- **Q22. Cloudflare Free or Pro at public launch** — recommendation Pro (skippable bot rules,
-  managed WAF rules, 2 rate rules with 1-minute windows); Free is fine for a closed beta if Bot
-  Fight Mode stays off.
 
 Technical, to verify early:
 

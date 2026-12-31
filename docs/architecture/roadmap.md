@@ -38,7 +38,7 @@ Scaffold changes listed in [README → Review of the existing scaffold](README.m
 - **UpCloud Managed PostgreSQL**, Standard plan, 1 node, 2 vCPU / 8 GiB, 15-day PITR, attached to
   the private network, public access disabled, termination protection on (ADR-0002). Confirm
   PostgreSQL 17, `pg_trgm` and `max_connections` first (Q23).
-- **Cloudflare** (Free for closed beta, Pro recommended for public launch — Q22) in front of all
+- **Cloudflare** (Free for closed beta, Pro from the public launch) in front of all
   hostnames; origin firewall to Cloudflare ranges + Authenticated Origin Pulls; Cache Rule for
   `/api/public/*`; Smart Tiered Cache; WAF rules for webhooks; rate rules from `security.md`.
 - Deploy (GitHub Actions → WireGuard/self-hosted runner): build & push image → start idle colour →
@@ -47,7 +47,7 @@ Scaffold changes listed in [README → Review of the existing scaffold](README.m
 - Production Caddyfile (M5, m5-design §4.4), as in `deploy/staging/Caddyfile`: for
   `@public_html path /@* /privacy*` add `Cloudflare-CDN-Cache-Control "max-age=86400"` and
   `Cache-Tag "html"`; HTML keeps `Cache-Control: no-cache`, `/assets/*` stays immutable.
-- Off-provider encrypted dumps (Q21); restore drill (PITR + dump) **before launch**.
+- Off-provider encrypted dumps to Azure storage in the EU; restore drill (PITR + dump) **before launch**.
 - Monitoring: Grafana Cloud free tier alerts from README §Observability; GlitchTip with scrubbing;
   external uptime check + origin-refusal probe.
 

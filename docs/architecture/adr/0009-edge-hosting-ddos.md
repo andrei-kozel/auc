@@ -68,8 +68,8 @@ The owner accepts this risk, with a page-load test from Russia before M5 ships (
 
 **Free vs Pro.** Free is acceptable for closed beta. Before public launch, Pro (managed WAF rules,
 skippable Super Bot Fight Mode, 2 rate rules with 1-minute windows) is the recommendation; Business
-only if the 1 s live-board TTL cannot be achieved with origin headers (Q9). Owner decision: open
-question Q22.
+only if the 1 s live-board TTL cannot be achieved with origin headers (Q9). Decided
+2026-12-31: Pro from the public launch.
 
 ## Alternatives considered
 
