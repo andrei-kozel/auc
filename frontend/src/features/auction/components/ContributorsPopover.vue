@@ -7,8 +7,10 @@ import type { Contributor } from '../derive'
 import ContributorList from './ContributorList.vue'
 
 /**
- * "by {top} +N" with a popover of per-person sums (design 1, M1-05). `hideAmounts` masks the sums
- * (per-bid amounts hidden); a viewer without View amounts gets no sums, only nicknames.
+ * The viewer who added most and "+N", with a popover of per-person sums (design 1, M1-05). Points
+ * the streamer or a moderator added name nobody here (DT-10): with only those the cell is empty,
+ * and the list is in the lot's menu. `hideAmounts` masks the sums (per-bid amounts hidden); a
+ * viewer without View amounts gets no sums, only nicknames.
  */
 const props = defineProps<{ lotName: string; contributors: Contributor[]; hideAmounts?: boolean }>()
 
@@ -16,8 +18,9 @@ const { t } = useI18n()
 const fmt = useFormat()
 const open = ref(false)
 
-const top = computed(() => props.contributors[0])
-const more = computed(() => Math.max(0, props.contributors.length - 1))
+const viewers = computed(() => props.contributors.filter((c) => !c.staff))
+const top = computed(() => viewers.value[0])
+const more = computed(() => Math.max(0, viewers.value.length - 1))
 const triggerLabel = computed(() =>
   more.value > 0
     ? t('contributors.open', {
@@ -30,9 +33,9 @@ const triggerLabel = computed(() =>
 </script>
 
 <template>
-  <span v-if="!top" class="contrib__none">{{ t('contributors.none') }}</span>
+  <span v-if="!contributors.length" class="contrib__none">{{ t('contributors.none') }}</span>
   <APopover
-    v-else
+    v-else-if="top"
     v-model:open="open"
     :label="t('contributors.label', { name: lotName })"
     :width="280"
@@ -48,11 +51,7 @@ const triggerLabel = computed(() =>
       >
         <AAvatar :name="top.nickname" size="xs" tone="soft" decorative class="contrib__avatar" />
         <span class="contrib__by">
-          <i18n-t keypath="contributors.by" tag="span" scope="global" class="contrib__name">
-            <template #name>
-              <strong class="contrib__top">{{ top.nickname }}</strong>
-            </template>
-          </i18n-t>
+          <strong class="contrib__name" :title="top.nickname">{{ top.nickname }}</strong>
           <span v-if="more > 0" class="contrib__more a-num">{{
             t('contributors.more', { count: more })
           }}</span>
@@ -110,6 +109,8 @@ const triggerLabel = computed(() =>
 .contrib__name {
   min-width: 0;
   overflow: hidden;
+  color: var(--color-text);
+  font-weight: var(--font-weight-medium);
   text-overflow: ellipsis;
 }
 
@@ -117,16 +118,11 @@ const triggerLabel = computed(() =>
   flex: none;
 }
 
-/* In the narrowest lot table the nickname needs the room of its initials. */
-@container lot-table (max-width: 799px) {
+/* In a narrow lot table the nickname needs the room of its initials. */
+@container lot-table (max-width: 879px) {
   .contrib__avatar {
     display: none;
   }
-}
-
-.contrib__top {
-  color: var(--color-text);
-  font-weight: var(--font-weight-medium);
 }
 
 .contrib__panel {

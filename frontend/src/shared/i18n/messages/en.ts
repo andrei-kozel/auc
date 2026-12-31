@@ -400,7 +400,6 @@ const en = {
   },
   contributors: {
     menu: 'Contributors: {name}',
-    by: 'by {name}',
     more: '+{count}',
     none: 'No bids yet',
     label: 'Contributors to {name}',

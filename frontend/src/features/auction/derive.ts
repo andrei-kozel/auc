@@ -69,6 +69,8 @@ export interface Contributor {
    */
   amount: number | undefined
   bids: number
+  /** The streamer or a moderator, who added cost by hand. */
+  staff: boolean
 }
 
 const contributorCache = new WeakMap<Lot, Contributor[]>()
@@ -121,6 +123,7 @@ function computeContributors(lot: Lot): Contributor[] {
         nickname: b.nickname,
         amount: b.amount,
         bids: 1,
+        staff: Boolean(b.staff),
       })
     }
   }

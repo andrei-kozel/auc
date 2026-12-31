@@ -386,8 +386,15 @@ function togglePin() {
   max-width: 180px;
 }
 
-/* The narrow table (LotTable): no bar beside the chance, contributors keep to their column. */
+/* The narrow table (LotTable): contributors keep to their column. */
 @container lot-table (max-width: 879px) {
+  .lot-row__contributors {
+    max-width: var(--lot-col-contributors);
+  }
+}
+
+/* The narrowest: no bar beside the chance. */
+@container lot-table (max-width: 799px) {
   .lot-row__chance {
     min-width: 0;
   }
@@ -398,10 +405,6 @@ function togglePin() {
 
   .lot-row__bar {
     display: none;
-  }
-
-  .lot-row__contributors {
-    max-width: var(--lot-col-contributors);
   }
 }
 

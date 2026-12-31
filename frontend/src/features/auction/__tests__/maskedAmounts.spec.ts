@@ -84,8 +84,8 @@ describe('contributors without amounts', () => {
       masked(bid('3', 50, { nickname: 'twice', participantId: 'p-twice' })),
     ])
     expect(contributorsOf(l)).toEqual([
-      { participantId: 'p-twice', nickname: 'twice', amount: undefined, bids: 2 },
-      { participantId: 'p-solo', nickname: 'solo', amount: undefined, bids: 1 },
+      { participantId: 'p-twice', nickname: 'twice', amount: undefined, bids: 2, staff: false },
+      { participantId: 'p-solo', nickname: 'solo', amount: undefined, bids: 1, staff: false },
     ])
   })
 

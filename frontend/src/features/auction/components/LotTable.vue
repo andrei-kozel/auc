@@ -231,10 +231,10 @@ watch(
 
 <style scoped>
 /*
- * Column widths follow the panel, not the window: from 880 px (a 1440 px window) name, chance and
- * contributors share the extra width about 2 : 1 : 1.2. Below that (740 px of table in a 1280 px
- * window, 820 px at 1360) the chance is a number without its bar and the contributors get a fixed
- * share, so everything fits beside the sticky actions without scrolling sideways.
+ * Column widths follow the panel, not the window: from 880 px (a 1440 px window) name,
+ * chance and contributors share the extra width about 3 : 1 : 1. Below that (820 px of table in a
+ * 1360 px window) the name takes what fixed columns leave, and below 800 px (740 at 1280) the
+ * chance has no bar, so everything fits beside the sticky actions without scrolling sideways.
  */
 .lot-table {
   container: lot-table / inline-size;
@@ -244,15 +244,22 @@ watch(
   --lot-col-number: 52px;
   --lot-col-total: 104px;
   --lot-col-chance: 16%;
-  --lot-col-contributors: 19%;
+  --lot-col-contributors: 16%;
 }
 
 @container lot-table (max-width: 879px) {
   .lot-table :deep(table) {
     --lot-col-number: 48px;
     --lot-col-total: 96px;
+    --lot-col-chance: 128px;
+    --lot-col-contributors: 124px;
+  }
+}
+
+@container lot-table (max-width: 799px) {
+  .lot-table :deep(table) {
     --lot-col-chance: 80px;
-    --lot-col-contributors: clamp(120px, calc(120px + (100cqw - 740px) * 0.4), 176px);
+    --lot-col-contributors: 120px;
   }
 }
 

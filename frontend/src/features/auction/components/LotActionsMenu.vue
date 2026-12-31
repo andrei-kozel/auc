@@ -193,7 +193,13 @@ function pick(close: () => void, event: 'bids' | 'merge') {
           </AButton>
         </form>
         <div class="lot-menu__links">
-          <AButton variant="ghost" size="sm" icon-start="users" @click="pick(close, 'bids')">
+          <AButton
+            variant="ghost"
+            size="sm"
+            icon-start="users"
+            data-test="lot-bids"
+            @click="pick(close, 'bids')"
+          >
             {{ t('lots.bids') }}
           </AButton>
           <AButton

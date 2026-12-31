@@ -137,6 +137,29 @@ describe('auction board', () => {
     expect(items).toEqual(['viewer_one 4,200', 'night_owl_ru 2,500', 'streamer 300'])
   })
 
+  it('names only viewers in the row; what the streamer added is in the list (DT-10)', async () => {
+    const own = bid('b-own', 900, { nickname: 'streamer', participantId: 'p-own', staff: true })
+    const viewer = bid('b-v', 100, { nickname: 'viewer_one', participantId: 'p-v' })
+    const { wrapper } = await mountBoard({
+      state: state({
+        lots: [lot('lot-1', 1, 'Own', [own]), lot('lot-2', 2, 'Both', [own, viewer])],
+      }),
+    })
+    const cell = (id: string) => wrapper.get(`[data-lot-id="${id}"] .lot-row__contributors`)
+    expect(cell('lot-1').text()).toBe('')
+    expect(cell('lot-2').get('strong').text()).toBe('viewer_one')
+    expect(cell('lot-2').text()).not.toContain('+')
+    await cell('lot-2').get('[data-test="contributors"]').trigger('click')
+    expect(
+      page()
+        .findAll('.contrib__nick')
+        .map((n) => n.text()),
+    ).toEqual(['streamer', 'viewer_one'])
+    // The empty cell's list is one click away, in the lot's menu.
+    await wrapper.get('[data-lot-id="lot-1"] [data-test="lot-actions"]').trigger('click')
+    expect(page().find('[data-test="lot-bids"]').exists()).toBe(true)
+  })
+
   it('locks a lot at a percentage (basis points) and unlocks it', async () => {
     const { wrapper, api } = await mountBoard()
     const row = wrapper.findAll('[data-test="lot-row"]')[2]!

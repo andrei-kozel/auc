@@ -409,7 +409,6 @@ const ru: MessageSchema = {
   },
   contributors: {
     menu: 'Участники: {name}',
-    by: 'от {name}',
     more: '+{count}',
     none: 'Ставок пока нет',
     label: 'Участники лота «{name}»',

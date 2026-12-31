@@ -175,3 +175,28 @@ test('with AI checks the first bid is in view with its buttons', async ({ page }
   await expect(first.locator(byData('check-reasons'))).toBeVisible()
   await expect(cards.nth(1).locator(byData('check-reasons'))).toBeHidden()
 })
+
+test('the contributors leave room for the name and for the bar of the chance', async ({ page }) => {
+  const own = bid('b-own', 900, { nickname: 'the_streamer', participantId: 'p-own', staff: true })
+  const viewer = bid('b-v', 100, { nickname: 'NightOwl_42', participantId: 'p-v' })
+  // One type for all: no Type column.
+  const { type } = boardState.auction
+  await open(page, 'streamer', [1360, 850], {
+    lots: [
+      lot('lot-1', 1, 'S.T.A.L.K.E.R. 2: Heart of Chornobyl', [own], { type }),
+      lot('lot-2', 2, 'Hades II', [viewer], { type }),
+    ],
+  })
+  const rows = page.locator(byData('lot-row'))
+  await expect(rows.first().locator('.lot-row__contributors')).toHaveText('')
+  await expect(rows.nth(1).locator(byData('contributors'))).toContainText('NightOwl_42')
+  expect((await rows.first().locator('.lot-row__contributors').boundingBox())!.width).toBeLessThan(
+    130,
+  )
+  await expect(rows.first().locator('.lot-row__bar')).toBeVisible()
+  const cut = await rows
+    .first()
+    .locator(byData('lot-name'))
+    .evaluate((el) => el.scrollWidth - el.clientWidth)
+  expect(cut).toBeLessThanOrEqual(0)
+})
