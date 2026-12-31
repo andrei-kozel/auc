@@ -127,9 +127,9 @@ describe('undo from the event log (M4-05)', () => {
     ])
     expect(rows[0]!.text()).toContain('Bob')
     expect(rows[1]!.text()).toContain('Bob: bid → lot #1 Elden Ring')
-    expect(dialog.get('[data-test="undo-confirm"]').text()).toBe('Undo 3 changes')
+    expect(page().get('[data-test="undo-confirm"]').text()).toBe('Undo 3 changes')
 
-    await dialog.get('[data-test="undo-confirm"]').trigger('click')
+    await page().get('[data-test="undo-confirm"]').trigger('click')
     await flushPromises()
     expect(undoCommands(api.requests)).toEqual([[15], [15, 18, 20]])
     expect(page().find('[data-test="undo-dialog"]').exists()).toBe(false)

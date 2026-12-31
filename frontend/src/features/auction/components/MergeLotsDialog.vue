@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, ACheckbox, AInput, AModal } from '@/shared/ui'
+import { AButton, AButtonRow, ACheckbox, AInput, AModal } from '@/shared/ui'
 import { MaxMergeSources, type Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { matchesSearch } from '../derive'
@@ -106,15 +106,18 @@ async function apply() {
       <p v-if="tooMany" class="merge__error" role="alert">
         {{ t('merge.tooMany', { max: MaxMergeSources }) }}
       </p>
-      <div class="merge__actions">
+    </div>
+
+    <template #footer>
+      <AButtonRow stack align="end">
         <AButton variant="ghost" :disabled="busy" @click="open = false">{{
           t('merge.cancel')
         }}</AButton>
         <AButton :disabled="!canApply" :loading="busy" data-test="merge-apply" @click="apply">
           {{ t('merge.apply', { lots: fmt.count('lots', chosen.length) }) }}
         </AButton>
-      </div>
-    </div>
+      </AButtonRow>
+    </template>
   </AModal>
 </template>
 
@@ -170,9 +173,11 @@ async function apply() {
   font-size: var(--font-size-md);
 }
 
-.merge__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
+/* The sheet scrolls already: no second scroll area inside it. */
+@media (max-width: 640px) {
+  .merge__list {
+    max-height: none;
+    overflow-y: visible;
+  }
 }
 </style>

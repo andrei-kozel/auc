@@ -3,7 +3,9 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AButton,
+  AButtonRow,
   ACheckbox,
+  AFilePicker,
   AInput,
   AModal,
   ASegmented,
@@ -57,6 +59,8 @@ const source = ref<Source>('file')
 const fileText = ref<string | null>(null)
 const fileTitle = ref('')
 const fileName = ref('')
+/** Names of the chosen files, shown next to their buttons. */
+const picked = ref<{ file?: string; csv?: string }>({})
 const list = ref('')
 const csvText = ref('')
 /**
@@ -104,6 +108,7 @@ const allowed = computed<Record<Destination, boolean>>(() => ({
 watch(open, (isOpen) => {
   if (!isOpen) return
   source.value = 'file'
+  picked.value = {}
   fileText.value = null
   fileTitle.value = ''
   fileName.value = ''
@@ -229,6 +234,7 @@ async function readFile(event: Event, kind: 'file' | 'csv') {
     input.value = ''
     return
   }
+  picked.value = { ...picked.value, [kind]: file.name }
   try {
     const text = await file.text()
     if (kind === 'file') {
@@ -325,15 +331,15 @@ async function runImport() {
     <div class="import">
       <ATabs v-model="source" :tabs="tabs" :label="t('importLots.tabsLabel')">
         <template #file>
-          <label class="import__file">
-            <span class="import__label">{{ t('importLots.fileLabel') }}</span>
-            <input
-              type="file"
-              accept=".json,application/json"
-              data-test="import-file"
-              @change="readFile($event, 'file')"
-            />
-          </label>
+          <AFilePicker
+            class="import__file"
+            :label="t('importLots.fileLabel')"
+            :button="t('importLots.chooseFile')"
+            :file-name="picked.file"
+            accept=".json,application/json"
+            data-test="import-file"
+            @change="readFile($event, 'file')"
+          />
         </template>
         <template #list>
           <ATextarea
@@ -346,15 +352,15 @@ async function runImport() {
         </template>
         <template #csv>
           <div class="import__csv">
-            <label class="import__file">
-              <span class="import__label">{{ t('importLots.csvLabel') }}</span>
-              <input
-                type="file"
-                accept=".csv,text/csv,text/plain"
-                data-test="import-csv-file"
-                @change="readFile($event, 'csv')"
-              />
-            </label>
+            <AFilePicker
+              class="import__file"
+              :label="t('importLots.csvLabel')"
+              :button="t('importLots.chooseFile')"
+              :file-name="picked.csv"
+              accept=".csv,text/csv,text/plain"
+              data-test="import-csv-file"
+              @change="readFile($event, 'csv')"
+            />
             <ATextarea
               v-model="csvText"
               :label="t('importLots.csvPaste')"
@@ -449,11 +455,14 @@ async function runImport() {
       </section>
 
       <div class="import__destination">
+        <p class="import__label" aria-hidden="true">{{ t('importLots.destination') }}</p>
         <ASegmented
           v-model="destination"
           :options="destinationOptions"
           :label="t('importLots.destination')"
           size="sm"
+          :stack="300"
+          class="import__where"
         />
         <div v-if="destination === 'save'" class="import__save-name">
           <AInput
@@ -465,8 +474,10 @@ async function runImport() {
           />
         </div>
       </div>
+    </div>
 
-      <div class="import__actions">
+    <template #footer>
+      <AButtonRow stack align="end">
         <AButton
           variant="ghost"
           :disabled="saving || command.busy.value"
@@ -482,8 +493,8 @@ async function runImport() {
         >
           {{ t('importLots.import', { lots: fmt.count('lots', lots.length) }) }}
         </AButton>
-      </div>
-    </div>
+      </AButtonRow>
+    </template>
   </AModal>
 </template>
 
@@ -495,15 +506,7 @@ async function runImport() {
 }
 
 .import__file {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
   padding-top: var(--space-3);
-}
-
-.import__label {
-  font-weight: var(--font-weight-medium);
-  font-size: var(--font-size-md);
 }
 
 .import__csv {
@@ -572,13 +575,23 @@ async function runImport() {
   gap: var(--space-3);
 }
 
-.import__save-name {
-  flex: 1 1 220px;
+.import__label {
+  flex: 1 1 100%;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
 }
 
-.import__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
+.import__where {
+  flex: 0 1 auto;
+}
+
+@media (max-width: 640px) {
+  .import__where {
+    flex: 1 1 100%;
+  }
+}
+
+.import__save-name {
+  flex: 1 1 220px;
 }
 </style>

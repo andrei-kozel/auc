@@ -5,6 +5,7 @@ import { mountView } from '@/__tests__/mountView'
 import type { Me } from '@/shared/api/generated/dto'
 import { defaultSettings } from '@/features/settings/store'
 import { useToast } from '@/shared/ui'
+import { menuAction } from '@/features/auction/__tests__/boardHarness'
 import OwnListEditor from '../components/OwnListEditor.vue'
 import { MaxWheelImportBytes } from '../importList'
 import { useOwnWheelStore } from '../store'
@@ -44,8 +45,7 @@ afterEach(() => {
 describe('OwnListEditor', () => {
   it('a Clear confirmed after a spin started changes nothing (M3 review L19)', async () => {
     const { wrapper } = await mountEditor()
-    await wrapper.find('[data-test="own-clear"]').trigger('click')
-    await flushPromises()
+    await menuAction(wrapper, 'own-more-actions', 'own-clear')
     expect(page().find('[data-test="own-ask"]').exists()).toBe(true)
     await wrapper.setProps({ locked: true }) // another tab spun the list
     await page().find('[data-test="own-ask-confirm"]').trigger('click')

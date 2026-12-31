@@ -3,6 +3,7 @@ import { computed, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AButton,
+  AButtonRow,
   AIconButton,
   AInput,
   AModal,
@@ -391,7 +392,9 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
           size="sm"
         />
       </template>
+    </div>
 
+    <template v-if="bid" #footer>
       <div class="split__footer">
         <p
           v-if="!unavailable"
@@ -403,21 +406,23 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
         >
           {{ why }}
         </p>
-        <AButton variant="ghost" :disabled="busy" @click="open = false">{{
-          t('split.cancel')
-        }}</AButton>
-        <AButton
-          v-if="!unavailable"
-          :disabled="Boolean(problem)"
-          :loading="busy"
-          :aria-describedby="whyId"
-          data-test="split-apply"
-          @click="apply"
-        >
-          {{ t('split.apply') }}
-        </AButton>
+        <AButtonRow stack align="end">
+          <AButton variant="ghost" :disabled="busy" @click="open = false">{{
+            t('split.cancel')
+          }}</AButton>
+          <AButton
+            v-if="!unavailable"
+            :disabled="Boolean(problem)"
+            :loading="busy"
+            :aria-describedby="whyId"
+            data-test="split-apply"
+            @click="apply"
+          >
+            {{ t('split.apply') }}
+          </AButton>
+        </AButtonRow>
       </div>
-    </div>
+    </template>
   </AModal>
 </template>
 
@@ -554,14 +559,12 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
 
 .split__footer {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
+  flex: 1 1 100%;
+  flex-direction: column;
   gap: var(--space-2);
 }
 
 .split__why {
-  flex: 1 1 200px;
   color: var(--color-warning);
   font-size: var(--font-size-md);
 }

@@ -7,7 +7,7 @@
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, AModal, ASpinner } from '@/shared/ui'
+import { AButton, AButtonRow, AModal, ASpinner } from '@/shared/ui'
 import { MaxUndoTargets } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import type { LogEntry } from '@/shared/api/generated/dto'
@@ -133,7 +133,17 @@ function onOpen(value: boolean) {
         >
           {{ t('log.undo.suggestRollback', { seq: earliest }) }}
         </p>
-        <div class="undo__actions">
+      </template>
+      <template v-else-if="ask">
+        <p class="undo__text" data-test="undo-message">
+          {{ message }}
+        </p>
+      </template>
+    </div>
+
+    <template v-if="ask" #footer>
+      <AButtonRow :stack="460" align="end">
+        <template v-if="dependents">
           <AButton variant="ghost" :disabled="busy" @click="onOpen(false)">
             {{ t('log.undo.cancel') }}
           </AButton>
@@ -154,13 +164,8 @@ function onOpen(value: boolean) {
           >
             {{ t('log.undo.confirm', { n: fmt.num(total) }, total) }}
           </AButton>
-        </div>
-      </template>
-      <template v-else-if="ask">
-        <p class="undo__text" data-test="undo-message">
-          {{ message }}
-        </p>
-        <div class="undo__actions">
+        </template>
+        <template v-else>
           <AButton variant="ghost" @click="onOpen(false)">{{ t('log.undo.close') }}</AButton>
           <AButton
             v-if="rollbackTo >= 1"
@@ -176,9 +181,9 @@ function onOpen(value: boolean) {
           >
             {{ t('log.undo.undoRollback', { seq: ask.seq }) }}
           </AButton>
-        </div>
-      </template>
-    </div>
+        </template>
+      </AButtonRow>
+    </template>
   </AModal>
 </template>
 
@@ -243,11 +248,5 @@ function onOpen(value: boolean) {
 .undo__loading {
   display: flex;
   justify-content: center;
-}
-
-.undo__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 </style>

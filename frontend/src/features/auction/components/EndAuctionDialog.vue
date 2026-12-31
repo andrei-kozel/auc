@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, AModal } from '@/shared/ui'
+import { AButton, AButtonRow, AModal } from '@/shared/ui'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import { CodeConflict, CodeQueueNotEmpty } from '@/shared/api/generated/dto'
 import { isApiError } from '@/shared/api/http'
@@ -20,6 +20,7 @@ const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ goToQueue: [] }>()
 
 const { t } = useI18n()
+const formId = useId()
 const fmt = useFormat()
 const store = useAuctionStore()
 const { run, busy } = useCommand()
@@ -121,7 +122,7 @@ async function confirm() {
     icon-tone="danger"
     :persistent="busy"
   >
-    <form class="end" data-test="end-auction-form" @submit.prevent="confirm">
+    <form :id="formId" class="end" data-test="end-auction-form" @submit.prevent="confirm">
       <div v-if="blocked || refusedCount > 0" class="end__queue" role="alert" data-test="end-queue">
         <p>{{ t('endAuction.queueNotEmpty', { n: fmt.num(waitingCount) }, waitingCount) }}</p>
         <AButton variant="secondary" size="sm" data-test="end-go-queue" @click="goToQueue">
@@ -155,12 +156,16 @@ async function confirm() {
           </span>
         </label>
       </fieldset>
-      <div class="end__actions">
+    </form>
+
+    <template #footer>
+      <AButtonRow stack align="end">
         <AButton variant="ghost" :disabled="busy" @click="open = false">{{
           t('endAuction.cancel')
         }}</AButton>
         <AButton
           type="submit"
+          :form="formId"
           variant="danger-solid"
           :loading="busy"
           :disabled="blocked"
@@ -168,8 +173,8 @@ async function confirm() {
         >
           {{ t('endAuction.confirm') }}
         </AButton>
-      </div>
-    </form>
+      </AButtonRow>
+    </template>
   </AModal>
 </template>
 
@@ -243,11 +248,5 @@ async function confirm() {
 .end__option input {
   margin-top: 3px;
   accent-color: var(--color-accent);
-}
-
-.end__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 </style>

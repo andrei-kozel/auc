@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { AButton, AInput, AModal, ASelect, ABanner } from '@/shared/ui'
+import { ABanner, AButton, AButtonRow, AInput, AModal, ASelect } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useFormat } from '@/shared/i18n/format'
@@ -24,6 +24,7 @@ const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ created: [] }>()
 
 const { t } = useI18n()
+const formId = useId()
 const fmt = useFormat()
 const store = useAuctionStore()
 const router = useRouter()
@@ -110,7 +111,13 @@ async function pickHandle() {
     :persistent="busy"
     initial-focus="input"
   >
-    <form class="new-auction" novalidate data-test="new-auction-form" @submit.prevent="submit">
+    <form
+      :id="formId"
+      class="new-auction"
+      novalidate
+      data-test="new-auction-form"
+      @submit.prevent="submit"
+    >
       <AInput
         v-model="name"
         :label="t('newAuction.name')"
@@ -148,16 +155,18 @@ async function pickHandle() {
         </template>
       </ABanner>
       <ABanner v-else-if="failure === 'other'" tone="danger" compact>{{ otherMessage }}</ABanner>
+    </form>
 
-      <div class="new-auction__actions">
+    <template #footer>
+      <AButtonRow stack align="end">
         <AButton variant="ghost" :disabled="busy" @click="open = false">{{
           t('newAuction.cancel')
         }}</AButton>
-        <AButton type="submit" :loading="busy" data-test="new-auction-submit">{{
+        <AButton type="submit" :form="formId" :loading="busy" data-test="new-auction-submit">{{
           t('newAuction.create')
         }}</AButton>
-      </div>
-    </form>
+      </AButtonRow>
+    </template>
   </AModal>
 </template>
 
@@ -166,11 +175,5 @@ async function pickHandle() {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-}
-
-.new-auction__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 </style>

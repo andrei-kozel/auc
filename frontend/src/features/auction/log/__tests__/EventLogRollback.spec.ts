@@ -103,7 +103,7 @@ describe('rollback from the event log (M4-06)', () => {
       'Timer and wheel are not changed.',
     )
 
-    await dialog.get('[data-test="rollback-confirm"]').trigger('click')
+    await page().get('[data-test="rollback-confirm"]').trigger('click')
     await flushPromises()
     expect(sent(api.requests, 'rollback')).toEqual([{ toSeq: 15, seenSeq: 30 }])
     expect(lastOf(useToast().toasts)?.message).toBe('Rolled back to #15.')
@@ -193,7 +193,7 @@ describe('rollback from the event log (M4-06)', () => {
     await page().get('[data-test="undo-open-rollback"]').trigger('click')
     await flushPromises()
     expect(page().find('[data-test="undo-dialog"]').exists()).toBe(false)
-    expect(page().get('[data-test="rollback-dialog"]').text()).toContain('Roll back to #14')
+    expect(page().get('[data-test="rollback-confirm"]').text()).toContain('Roll back to #14')
   })
 
   it('undoes the rollback from "already rolled back"', async () => {
@@ -249,7 +249,7 @@ describe('rollback from the event log (M4-06)', () => {
     await page().get('[data-test="log-rollback-14"]').trigger('click')
     await flushPromises()
 
-    expect(page().get('[data-test="rollback-dialog"]').text()).toContain('Roll back to #15')
+    expect(page().get('[data-test="rollback-confirm"]').text()).toContain('Roll back to #15')
   })
 
   it('allows confirming a queue-order-only rollback when queueChanged is true', async () => {

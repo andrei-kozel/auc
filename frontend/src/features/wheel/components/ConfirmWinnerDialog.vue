@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, AModal, useToast } from '@/shared/ui'
+import { AButton, AButtonRow, AModal, useToast } from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
 import { isApiError } from '@/shared/api/http'
 import { CodeQueueNotEmpty } from '@/shared/api/generated/dto'
@@ -28,6 +28,7 @@ const props = defineProps<{
 const emit = defineEmits<{ respin: []; goToQueue: [] }>()
 
 const { t } = useI18n()
+const formId = useId()
 const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
@@ -107,7 +108,7 @@ function goToQueue() {
     icon="trophy"
     :persistent="busy"
   >
-    <form class="confirm" data-test="wheel-confirm-form" @submit.prevent="confirm">
+    <form :id="formId" class="confirm" data-test="wheel-confirm-form" @submit.prevent="confirm">
       <p class="confirm__summary a-num">{{ summary }}</p>
       <div
         v-if="blocked || refusedCount > 0"
@@ -126,12 +127,16 @@ function goToQueue() {
           {{ t('confirmWinner.respin') }}
         </AButton>
       </div>
-      <div class="confirm__actions">
+    </form>
+
+    <template #footer>
+      <AButtonRow stack align="end">
         <AButton variant="ghost" :disabled="busy" @click="open = false">
           {{ t('confirmWinner.cancel') }}
         </AButton>
         <AButton
           type="submit"
+          :form="formId"
           variant="danger-solid"
           icon-start="flag"
           :loading="busy"
@@ -140,8 +145,8 @@ function goToQueue() {
         >
           {{ t('confirmWinner.confirm') }}
         </AButton>
-      </div>
-    </form>
+      </AButtonRow>
+    </template>
   </AModal>
 </template>
 
@@ -171,12 +176,5 @@ function goToQueue() {
 
 .confirm__block p {
   flex: 1 1 240px;
-}
-
-.confirm__actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 </style>

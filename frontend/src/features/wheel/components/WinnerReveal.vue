@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, AModal } from '@/shared/ui'
+import { AButton, AButtonRow, AModal } from '@/shared/ui'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import type { GameFormat } from '@/shared/api/contract'
 import { percentOf } from '../model'
@@ -56,6 +56,8 @@ const title = computed(() => {
     return t(`wheelGame.eyebrow.${props.game.format === 'battle' ? 'battle' : 'dropout'}`)
   return props.source === 'auction' ? t('winner.eyebrowAuction') : t('winner.eyebrowOwn')
 })
+/** An auction's spin asks for its winner to be confirmed. */
+const confirms = computed(() => props.source === 'auction' && !props.stale)
 const spunFor = computed(() =>
   props.game
     ? t('wheelGame.playedRounds', { n: fmt.num(props.game.rounds) }, props.game.rounds)
@@ -141,36 +143,44 @@ function confirm() {
     </div>
 
     <template #footer="{ close }">
-      <template v-if="ended">
-        <AButton variant="secondary" icon-start="clock" @click="emit('history')">
-          {{ t('wheel.openHistory') }}
-        </AButton>
-        <AButton data-test="wheel-winner-close" @click="close">{{ t('wheel.close') }}</AButton>
-      </template>
-      <template v-else>
-        <AButton
-          v-if="source === 'auction' && !stale"
-          variant="secondary"
-          icon-start="flag"
-          :soft-disabled="!canConfirm"
-          data-test="wheel-confirm"
-          @click="confirm"
-        >
-          {{ t('winner.confirm') }}
-        </AButton>
-        <AButton v-else variant="secondary" data-test="wheel-winner-close" @click="close">
-          {{ t('wheel.close') }}
-        </AButton>
-        <AButton
-          icon-end="arrow-right"
-          :soft-disabled="respinBlocked"
-          :loading="respinBusy"
-          data-test="wheel-respin"
-          @click="!respinBlocked && respin()"
-        >
-          {{ respinLabel ?? t('winner.respin') }}
-        </AButton>
-      </template>
+      <AButtonRow stack align="end">
+        <template v-if="ended">
+          <AButton variant="secondary" icon-start="clock" @click="emit('history')">
+            {{ t('wheel.openHistory') }}
+          </AButton>
+          <AButton data-test="wheel-winner-close" @click="close">{{ t('wheel.close') }}</AButton>
+        </template>
+        <template v-else>
+          <AButton
+            v-if="!confirms"
+            variant="secondary"
+            data-test="wheel-winner-close"
+            @click="close"
+          >
+            {{ t('wheel.close') }}
+          </AButton>
+          <AButton
+            :variant="confirms ? 'secondary' : 'primary'"
+            icon-start="refresh"
+            :soft-disabled="respinBlocked"
+            :loading="respinBusy"
+            data-test="wheel-respin"
+            @click="!respinBlocked && respin()"
+          >
+            {{ respinLabel ?? t('winner.respin') }}
+          </AButton>
+          <!-- What the spin was for: the main button, whatever else can be done. -->
+          <AButton
+            v-if="confirms"
+            icon-start="flag"
+            :soft-disabled="!canConfirm"
+            data-test="wheel-confirm"
+            @click="confirm"
+          >
+            {{ t('winner.confirm') }}
+          </AButton>
+        </template>
+      </AButtonRow>
     </template>
   </AModal>
 </template>

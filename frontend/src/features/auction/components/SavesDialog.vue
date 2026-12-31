@@ -1,7 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABadge, ABanner, AButton, AInput, AModal, ASkeleton, useToast } from '@/shared/ui'
+import {
+  ABadge,
+  ABanner,
+  AButton,
+  AButtonRow,
+  AInput,
+  AMenu,
+  AModal,
+  ASkeleton,
+  useToast,
+  type MenuItem,
+} from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import {
   CodeInvalid,
@@ -138,11 +149,39 @@ async function overwrite(save: SaveSummary) {
   }
 }
 
+/** Behind a save's "⋯": what is not loading it. */
+function menuOf(save: SaveSummary): MenuItem[] {
+  const own = save.kind === SaveKindNamed
+  return [
+    { id: 'export', label: t('saves.exportOne'), icon: 'external-link', test: 'save-export' },
+    ...(own
+      ? [
+          {
+            id: 'overwrite',
+            label: t('saves.overwrite'),
+            icon: 'refresh' as const,
+            disabled: !canWrite.value,
+            test: 'save-overwrite',
+          },
+          {
+            id: 'delete',
+            label: t('saves.delete'),
+            icon: 'trash' as const,
+            danger: true,
+            test: 'save-delete',
+          },
+        ]
+      : []),
+  ]
+}
+
+function act(save: SaveSummary, id: string) {
+  if (id === 'export') void exportSave(save)
+  else if (id === 'overwrite') void overwrite(save)
+  else confirmDelete.value = save.id
+}
+
 async function remove(save: SaveSummary) {
-  if (confirmDelete.value !== save.id) {
-    confirmDelete.value = save.id
-    return
-  }
   busy.value = save.id
   try {
     await savesApi.remove(save.id)
@@ -311,7 +350,7 @@ async function exportSave(save: SaveSummary) {
             role="group"
             :aria-label="t('saves.actionsFor', { name: save.name })"
           >
-            <template v-if="expanded === save.id">
+            <AButtonRow v-if="expanded === save.id" stack>
               <AButton
                 size="sm"
                 :loading="busy === save.id"
@@ -329,49 +368,46 @@ async function exportSave(save: SaveSummary) {
               >
                 {{ t('saves.loadAppend') }}
               </AButton>
-            </template>
-            <AButton
-              v-else
-              size="sm"
-              :disabled="!canLoad"
-              :soft-disabled="busy !== null"
-              data-test="save-load"
-              @click="expanded = save.id"
-            >
-              {{ t('saves.load') }}
-            </AButton>
-            <AButton
-              size="sm"
-              variant="ghost"
-              icon-start="external-link"
-              :soft-disabled="busy !== null"
-              @click="exportSave(save)"
-            >
-              {{ t('saves.exportOne') }}
-            </AButton>
-            <template v-if="save.kind === SaveKindNamed">
+            </AButtonRow>
+            <AButtonRow v-else-if="confirmDelete === save.id" stack align="end">
               <AButton
                 size="sm"
                 variant="ghost"
-                :disabled="!canWrite"
-                :soft-disabled="busy !== null"
-                data-test="save-overwrite"
-                @click="overwrite(save)"
+                :disabled="busy === save.id"
+                @click="confirmDelete = null"
               >
-                {{ t('saves.overwrite') }}
+                {{ t('tableTools.cancel') }}
               </AButton>
               <AButton
                 size="sm"
-                :variant="confirmDelete === save.id ? 'danger-solid' : 'danger'"
+                variant="danger-solid"
                 icon-start="trash"
-                :soft-disabled="busy !== null && busy !== save.id"
-                :loading="busy === save.id && confirmDelete === save.id"
-                data-test="save-delete"
+                :loading="busy === save.id"
+                data-test="save-confirm-delete"
                 @click="remove(save)"
               >
-                {{ confirmDelete === save.id ? t('saves.confirmDelete') : t('saves.delete') }}
+                {{ t('saves.confirmDelete') }}
               </AButton>
-            </template>
+            </AButtonRow>
+            <AButtonRow v-else fill>
+              <AButton
+                size="sm"
+                :disabled="!canLoad"
+                :soft-disabled="busy !== null"
+                data-test="save-load"
+                @click="expanded = save.id"
+              >
+                {{ t('saves.load') }}
+              </AButton>
+              <AMenu
+                :items="menuOf(save)"
+                :label="t('saves.actionsFor', { name: save.name })"
+                size="sm"
+                :soft-disabled="busy !== null"
+                data-test="save-more"
+                @select="(id) => act(save, id)"
+              />
+            </AButtonRow>
           </div>
           <p v-if="expanded === save.id" class="saves__hint">{{ t('saves.loadHint') }}</p>
         </li>
@@ -445,8 +481,19 @@ async function exportSave(save: SaveSummary) {
 }
 
 .saves__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
+  flex: 0 1 320px;
+  min-width: 0;
+}
+
+/* A phone: the save's words, then its buttons over the whole width; one scroll area, the sheet. */
+@media (max-width: 640px) {
+  .saves__actions {
+    flex-basis: 100%;
+  }
+
+  .saves__list {
+    max-height: none;
+    overflow-y: visible;
+  }
 }
 </style>

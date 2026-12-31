@@ -297,9 +297,9 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
         checked: r.attributes('aria-checked') === 'true',
       }))
     expect(options).toEqual([
-      { label: 'Add to the table', disabled: false, checked: true },
+      { label: 'Add', disabled: false, checked: true },
       // Replacing deletes the lots there: it needs delete as well.
-      { label: 'Replace the table', disabled: true, checked: false },
+      { label: 'Replace', disabled: true, checked: false },
     ])
   })
 

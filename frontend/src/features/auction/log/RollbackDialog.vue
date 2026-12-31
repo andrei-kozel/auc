@@ -8,7 +8,7 @@
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABanner, AButton, AModal, ASpinner } from '@/shared/ui'
+import { ABanner, AButton, AButtonRow, AModal, ASpinner } from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import type { RollbackPreview } from '@/shared/api/generated/dto'
@@ -123,8 +123,10 @@ function onOpen(value: boolean) {
           {{ t(`rollback.blocked.${preview.blocked}`) }}
         </ABanner>
       </template>
+    </div>
 
-      <div class="rollback__actions">
+    <template #footer>
+      <AButtonRow stack align="end">
         <AButton variant="ghost" :disabled="busy" @click="onOpen(false)">
           {{ t('rollback.cancel') }}
         </AButton>
@@ -137,8 +139,8 @@ function onOpen(value: boolean) {
         >
           {{ t('rollback.confirm', { seq: toSeq }) }}
         </AButton>
-      </div>
-    </div>
+      </AButtonRow>
+    </template>
   </AModal>
 </template>
 
@@ -169,12 +171,5 @@ function onOpen(value: boolean) {
 .rollback__loading {
   display: flex;
   justify-content: center;
-}
-
-.rollback__actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 </style>

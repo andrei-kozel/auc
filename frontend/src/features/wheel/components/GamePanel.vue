@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, AIcon, AModal } from '@/shared/ui'
+import { AButton, AButtonRow, AIcon, AModal } from '@/shared/ui'
 import type { WheelGame } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import type { WheelOptions } from '../useWheelOptions'
@@ -126,12 +126,14 @@ function giveUp() {
       initial-focus="[data-test='game-keep']"
     >
       <template #footer="{ close }">
-        <AButton variant="secondary" data-test="game-keep" @click="close">
-          {{ t('wheelGame.keepPlaying') }}
-        </AButton>
-        <AButton variant="danger-solid" data-test="game-give-up-confirm" @click="giveUp">
-          {{ t('wheelGame.giveUpConfirm') }}
-        </AButton>
+        <AButtonRow stack align="end">
+          <AButton variant="secondary" data-test="game-keep" @click="close">
+            {{ t('wheelGame.keepPlaying') }}
+          </AButton>
+          <AButton variant="danger-solid" data-test="game-give-up-confirm" @click="giveUp">
+            {{ t('wheelGame.giveUpConfirm') }}
+          </AButton>
+        </AButtonRow>
       </template>
     </AModal>
   </section>

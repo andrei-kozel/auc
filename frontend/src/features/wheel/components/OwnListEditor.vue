@@ -1,7 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, AIconButton, AInput, AModal, ASwitch, ATextarea, useToast } from '@/shared/ui'
+import {
+  AButton,
+  AButtonRow,
+  AFilePicker,
+  AIconButton,
+  AInput,
+  AMenu,
+  AModal,
+  ASwitch,
+  ATextarea,
+  useToast,
+  type MenuItem,
+} from '@/shared/ui'
 import { MaxBidAmount, MaxWheelItems, type WheelItem } from '@/shared/api/contract'
 import { parseAmount } from '@/shared/lib/amount'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
@@ -229,6 +241,24 @@ const askOpen = computed({
   },
 })
 
+const tools = computed<MenuItem[]>(() => [
+  {
+    id: 'add',
+    label: t('ownList.addToAuction'),
+    icon: 'gavel',
+    disabled: !canUseAuction.value || items.value.length === 0 || props.locked,
+    test: 'own-add-to-auction',
+  },
+  {
+    id: 'clear',
+    label: t('ownList.clear'),
+    icon: 'trash',
+    danger: true,
+    disabled: items.value.length === 0 || props.locked,
+    test: 'own-clear',
+  },
+])
+
 const lotsWithPoints = computed(() => auction.orderedLots.filter((lot) => lot.effective > 0))
 const auctionItems = computed<WheelItem[]>(() =>
   lotsWithPoints.value
@@ -334,22 +364,24 @@ const status = computed(() => {
     </p>
 
     <form class="own__add" data-test="own-add" @submit.prevent="addOne">
-      <AInput
-        ref="nameInput"
-        v-model="newName"
-        :label="t('ownList.addName')"
-        size="sm"
-        maxlength="200"
-        class="own__add-name"
-      />
-      <AInput
-        v-model="newAmount"
-        :label="t('ownList.addAmount')"
-        size="sm"
-        numeric
-        inputmode="numeric"
-        class="own__add-amount"
-      />
+      <div class="own__add-name">
+        <AInput
+          ref="nameInput"
+          v-model="newName"
+          :label="t('ownList.addName')"
+          size="sm"
+          maxlength="200"
+        />
+      </div>
+      <div class="own__add-amount">
+        <AInput
+          v-model="newAmount"
+          :label="t('ownList.addAmount')"
+          size="sm"
+          numeric
+          inputmode="numeric"
+        />
+      </div>
       <AButton
         type="submit"
         size="sm"
@@ -486,16 +518,14 @@ const status = computed(() => {
         >
           {{ t('ownList.pasteAdd') }}
         </AButton>
-        <label class="own__file">
-          <span>{{ t('ownList.fileLabel') }}</span>
-          <input
-            type="file"
-            accept=".txt,.csv,text/plain,text/csv"
-            :disabled="locked"
-            data-test="own-file"
-            @change="readFile"
-          />
-        </label>
+        <AFilePicker
+          :label="t('ownList.fileLabel')"
+          :button="t('importLots.chooseFile')"
+          accept=".txt,.csv,text/plain,text/csv"
+          :disabled="locked"
+          data-test="own-file"
+          @change="readFile"
+        />
         <p v-if="pasteTooBig" class="own__error" role="alert" data-test="own-paste-too-big">
           {{ t('ownList.pasteTooBig', { size: fmt.num(MaxWheelImportBytes / 1024) }) }}
         </p>
@@ -527,38 +557,26 @@ const status = computed(() => {
       </div>
     </details>
 
-    <div class="own__tools">
+    <AButtonRow fill class="own__tools">
       <AButton
         size="sm"
         variant="secondary"
         icon-start="split"
+        truncate
         :soft-disabled="!canUseAuction || locked"
         data-test="own-copy"
         @click="canUseAuction && copyFromAuction()"
       >
         {{ t('ownList.copyFromAuction') }}
       </AButton>
-      <AButton
+      <AMenu
+        :items="tools"
+        :label="t('ownList.more')"
         size="sm"
-        variant="secondary"
-        icon-start="gavel"
-        :soft-disabled="!canUseAuction || items.length === 0 || locked"
-        data-test="own-add-to-auction"
-        @click="canUseAuction && items.length > 0 && !locked && (asking = 'add')"
-      >
-        {{ t('ownList.addToAuction') }}
-      </AButton>
-      <AButton
-        size="sm"
-        variant="ghost"
-        icon-start="trash"
-        :soft-disabled="items.length === 0 || locked"
-        data-test="own-clear"
-        @click="items.length > 0 && !locked && (asking = 'clear')"
-      >
-        {{ t('ownList.clear') }}
-      </AButton>
-    </div>
+        data-test="own-more-actions"
+        @select="(id) => (asking = id as Ask)"
+      />
+    </AButtonRow>
     <p v-if="!canUseAuction" class="own__hint">{{ t('ownList.noAuction') }}</p>
 
     <AModal
@@ -643,7 +661,9 @@ const status = computed(() => {
             {{ t('ownList.addOverBids', { max: fmt.num(limits.maxBids) }) }}
           </p>
         </template>
-        <div class="own__ask-actions">
+      </div>
+      <template #footer>
+        <AButtonRow stack align="end">
           <AButton variant="ghost" :disabled="addCommand.busy.value" @click="asking = null">
             {{ t('ownList.cancel') }}
           </AButton>
@@ -667,8 +687,8 @@ const status = computed(() => {
           >
             {{ t('ownList.addConfirm', { items: fmt.count('items', items.length) }) }}
           </AButton>
-        </div>
-      </div>
+        </AButtonRow>
+      </template>
     </AModal>
   </section>
 </template>
@@ -715,11 +735,13 @@ const status = computed(() => {
 }
 
 .own__add-name {
-  flex: 1 1 180px;
+  flex: 1 1 100%;
 }
 
+/* The weight and "Add" share the second row. */
 .own__add-amount {
-  flex: 0 1 96px;
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .own__locked,
@@ -831,14 +853,6 @@ const status = computed(() => {
   align-self: stretch;
 }
 
-.own__file {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-medium);
-}
-
 .own__issues {
   margin: 0;
   padding-left: var(--space-5);
@@ -846,22 +860,9 @@ const status = computed(() => {
   font-size: var(--font-size-md);
 }
 
-.own__tools {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
 .own__ask {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-}
-
-.own__ask-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 </style>

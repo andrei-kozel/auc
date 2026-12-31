@@ -186,7 +186,7 @@ describe('WheelView — auction wheel', () => {
 
     await page().find('[data-test="wheel-confirm"]').trigger('click')
     await flushPromises()
-    await page().find('[data-test="wheel-confirm-submit"]').trigger('submit')
+    await page().find('[data-test="wheel-confirm-submit"]').trigger('click')
     await flushPromises()
     expect(commands(api.requests)).toContainEqual({
       type: 'wheel.confirm',
@@ -395,7 +395,7 @@ describe('WheelView — review regressions', () => {
     await openResult(wrapper)
     await page().find('[data-test="wheel-confirm"]').trigger('click')
     await flushPromises()
-    await page().find('[data-test="wheel-confirm-submit"]').trigger('submit')
+    await page().find('[data-test="wheel-confirm-submit"]').trigger('click')
     await flushPromises()
     expect(page().find('[data-test="wheel-confirm-queue"]').exists()).toBe(true)
     const queued = bid('q1', 5, { fromQueue: true })
@@ -439,7 +439,7 @@ describe('WheelView — review regressions', () => {
     await openResult(wrapper)
     await page().find('[data-test="wheel-confirm"]').trigger('click')
     await flushPromises()
-    await page().find('[data-test="wheel-confirm-submit"]').trigger('submit')
+    await page().find('[data-test="wheel-confirm-submit"]').trigger('click')
     await flushPromises()
     useAuctionStore().leave() // back to the board: the wheel page leaves the auction
     await flushPromises()

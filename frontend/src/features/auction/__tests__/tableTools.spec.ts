@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
+import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
 import { deferred, json, lastOf, type RecordedRequest } from '@/__tests__/fetchMock'
 import type { SaveSummary } from '@/shared/api/contract'
-import { cleanup, commands, mountBoard } from './boardHarness'
+import { cleanup, commands, menuAction, menuItems, mountBoard, page } from './boardHarness'
 import { useAuctionStore } from '../store'
 import { bid, lot, meta, state } from '../__fixtures__/builders'
 
@@ -229,9 +229,10 @@ describe('saves', () => {
       'Autosave',
       'Thursday',
     ])
-    expect(items[0]?.querySelector('[data-test="save-delete"]')).not.toBeNull()
-    expect(items[1]?.querySelector('[data-test="save-delete"]')).toBeNull()
-    expect(items[2]?.querySelector('[data-test="save-overwrite"]')).toBeNull()
+    const behind = (item: HTMLElement) => menuItems(new DOMWrapper<Element>(item), 'save-more')
+    expect(await behind(items[0]!)).toEqual(['save-export', 'save-overwrite', 'save-delete'])
+    expect(await behind(items[1]!)).toEqual(['save-export'])
+    expect(await behind(items[2]!)).toEqual(['save-export'])
   })
 
   it('saves the current table; a taken name offers overwrite', async () => {
@@ -348,10 +349,9 @@ describe('saves', () => {
     const { api } = await openSaves({
       'DELETE /api/v1/saves/s1': () => new Response(null, { status: 204 }),
     })
-    one('[data-test="save-delete"]')?.click()
-    await flushPromises()
+    await menuAction(page(), 'save-more', 'save-delete')
     expect(writes(api.requests)).toEqual([])
-    one('[data-test="save-delete"]')?.click()
+    one('[data-test="save-confirm-delete"]')?.click()
     await flushPromises()
     expect(writes(api.requests).map((w) => `${w.method} ${w.url}`)).toEqual([
       'DELETE /api/v1/saves/s1',
@@ -451,7 +451,7 @@ describe('import and export', () => {
     expect(one('[data-test="import-too-many-bids"]')?.textContent).toContain('would make 5')
     expect(one<HTMLButtonElement>('[data-test="import-submit"]')?.disabled).toBe(true)
     all('[role="radio"]')
-      .find((r) => r.textContent?.trim() === 'Replace the table')
+      .find((r) => r.textContent?.trim() === 'Replace')
       ?.click()
     await flushPromises()
     expect(one('[data-test="import-too-many-bids"]')).toBeNull()
@@ -476,7 +476,7 @@ describe('import and export', () => {
         ?.checked,
     ).toBe(true)
     all('[role="radio"]')
-      .find((r) => r.textContent?.trim() === 'Keep as a save')
+      .find((r) => r.textContent?.trim() === 'To saves')
       ?.click()
     await flushPromises()
     type(one<HTMLInputElement>('input[data-test="import-save-name"]'), 'From CSV')
@@ -552,7 +552,7 @@ describe('import and export', () => {
     expect(one<HTMLButtonElement>('[data-test="import-submit"]')?.disabled).toBe(true)
     type(one<HTMLTextAreaElement>('textarea[data-test="import-list"]'), 'A, 5')
     all('[role="radio"]')
-      .find((r) => r.textContent?.trim() === 'Keep as a save')
+      .find((r) => r.textContent?.trim() === 'To saves')
       ?.click()
     await flushPromises()
     const nameInput = one<HTMLInputElement>('input[data-test="import-save-name"]')!
