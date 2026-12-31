@@ -76,7 +76,7 @@ describe('history', () => {
     const first = wrapper.get('[data-test="history-item"]')
     expect(first.text()).toContain('Friday')
     expect(first.text()).toContain('Board games')
-    expect(first.text()).toContain('Winner: Catan · 900\u00a0pts')
+    expect(first.text()).toContain('Winner: Catan\u00a0· 900 pts')
     expect(first.text()).toContain('3 lots · 12 bids · 1,500 pts')
     await wrapper.get('[data-test="history-more"]').trigger('click')
     await flushPromises()
@@ -458,7 +458,7 @@ describe('history', () => {
       settings.resolve(json(200, defaultSettings()))
       await flushPromises()
       expect(wrapper.get('[data-test="history-item"]').text()).toContain(
-        'Winner: Catan · 900\u00a0pts',
+        'Winner: Catan\u00a0· 900 pts',
       )
     })
   })
@@ -482,7 +482,7 @@ describe('history', () => {
     await flushPromises()
     expect(wrapper.find('[data-test="settings-failed"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="history-item"]').text()).toContain(
-      'Winner: Catan · 900\u00a0pts',
+      'Winner: Catan\u00a0· 900 pts',
     )
   })
 

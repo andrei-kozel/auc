@@ -104,8 +104,12 @@ function act(id: string) {
         <span class="row__type row__cut" :title="type">{{ type }}</span>
         <span v-if="item.endedAt" class="row__date">{{ shortDate(item.endedAt) }}</span>
       </p>
-      <p v-if="winner" class="row__won row__cut a-num" :title="winner" data-test="history-winner">
-        <span class="a-visually-hidden">{{ t('history.winnerLabel') }}: </span>{{ winner }}
+      <p v-if="winner" class="row__won a-num" :title="winner" data-test="history-winner">
+        <span class="a-visually-hidden">{{ t('history.winnerLabel') }}: </span>
+        <span class="row__cut">{{ item.winner?.lotName }}</span>
+        <span v-if="!hideAmounts" class="row__points"
+          >&nbsp;· {{ t('public.points', { n: fmt.num(item.winner?.total ?? 0) }) }}</span
+        >
       </p>
       <p v-else class="row__won row__won--none">{{ t('history.noWinner') }}</p>
       <p class="row__counts a-num" data-test="history-counts">{{ counts }}</p>
@@ -274,6 +278,17 @@ function act(id: string) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A long name is cut, the points after it are not. */
+.row__won {
+  display: flex;
+  min-width: 0;
+}
+
+.row__points {
+  flex: none;
   white-space: nowrap;
 }
 

@@ -85,7 +85,7 @@ describe('an ended auction on a wide screen (DT-05)', () => {
   it('has the counts in the row, and what the row cuts in its menu', async () => {
     wrapper = await open({ hidden: true }, { wide: true })
     expect(wrapper.get('h2').attributes('title')).toBe('Friday')
-    expect(wrapper.get('[data-test="history-winner"]').text()).toMatch(/^Winner:.*Catan · 900/)
+    expect(wrapper.get('[data-test="history-winner"]').text()).toMatch(/^Winner: Catan\u00a0· 900/)
     expect(wrapper.get('[data-test="history-counts"]').text()).toBe('3 lots · 12 bids · 1,500 pts')
     expect(wrapper.get('[data-test="history-hidden"]').text()).toBe('Hidden')
     await menu(wrapper)
