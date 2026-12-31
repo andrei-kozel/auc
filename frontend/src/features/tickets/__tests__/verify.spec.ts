@@ -103,7 +103,7 @@ describe('checkTicket', () => {
     for (const weight of ['0', '-1', '1.5', '1e3', '', '01']) {
       const claim = claimOf(spin)
       claim.draw.slots = [{ key: spin.winner, weight }]
-      expect(await checkTicket(claim), weight).toEqual({ seed: true, result: false })
+      expect(await checkTicket(claim)).toEqual({ seed: true, result: false })
     }
     const twice = claimOf(game)
     twice.draw.slots = [...twice.draw.slots, twice.draw.slots[0]!]
@@ -115,6 +115,20 @@ describe('checkTicket', () => {
     delete claim.draw.winner
     claim.draw.out = []
     expect(await checkTicket(claim)).toEqual({ seed: true })
+  })
+})
+
+describe('repeatDraw', () => {
+  it('a duel that would end the game unseen is spun, not opened', async () => {
+    // Three lots, duels of three, two to spin for: nothing opens, one spin decides.
+    const seed = vectors[0]!.seed
+    const slots = [1, 2, 3].map((n) => ({ key: `k${n}`, weight: BigInt(n) }))
+    const ticket = await (await drawsOf(seed, slots))('round/1')(6n)
+    const winner = ticket < 1n ? 'k1' : ticket < 3n ? 'k2' : 'k3'
+    expect(await repeatDraw(seed, { format: 'battle', group: 3, show: 2, slots })).toEqual({
+      winner,
+      out: ['k1', 'k2', 'k3'].filter((key) => key !== winner),
+    })
   })
 })
 

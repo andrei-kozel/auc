@@ -198,7 +198,12 @@ export async function repeatDraw(seed: string, input: DrawInput): Promise<DrawRe
     const wheel = game.wheel()
     out.push(...game.settle(wheel, await drawSlot(wheel, draw, winner)))
   }
-  while (game.size > input.show) await play(start)
+  // A big duel that would end the game unseen is not part of the opening: it is spun.
+  while (game.size > input.show) {
+    const leaving = format === 'battle' ? game.wheel().length - 1 : 1
+    if (game.size - leaving < 2) break
+    await play(start)
+  }
   for (let round = 1; game.size > 1; round++) await play(step(`round/${round}`))
   return { winner: game.left()[0]!.key, out }
 }

@@ -1,4 +1,5 @@
 import type { NavigationGuardWithThis, RouteRecordRaw } from 'vue-router'
+import { withMessages } from '@/shared/i18n'
 
 /** Handles are `^[a-z0-9_]{3,25}$` (ADR-0011); routes match case-insensitively. */
 const handle = ':handle([a-z0-9_]{3,25})'
@@ -74,7 +75,7 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/wheel',
     name: 'wheel',
-    component: () => import('@/features/wheel/views/WheelView.vue'),
+    component: withMessages('wheelGame', () => import('@/features/wheel/views/WheelView.vue')),
     meta: { requiresStreamer: true },
   },
   {
@@ -105,7 +106,7 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/settings',
     name: 'settings',
-    component: () => import('@/features/settings/SettingsView.vue'),
+    component: withMessages('wheelGame', () => import('@/features/settings/SettingsView.vue')),
     meta: { requiresStreamer: true },
   },
   {
@@ -137,6 +138,14 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('@/features/public/PublicLiveView.vue'),
     props: true,
     beforeEnter: lowerCaseHandle,
+    meta: { public: true },
+  },
+  {
+    // M7-03: anyone may check a verifiable spin (m7-wheels-design §4).
+    path: '/tickets/:id',
+    name: 'ticket',
+    component: withMessages('ticket', () => import('@/features/tickets/TicketView.vue')),
+    props: true,
     meta: { public: true },
   },
   {
