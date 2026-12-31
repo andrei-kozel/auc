@@ -337,6 +337,14 @@ func TestWheelGameAndOtherTabs(t *testing.T) {
 		t.Fatalf("late round: %v", err)
 	}
 	h.do(streamer, WheelCancel{})
+	// Undoing a pause would start the timer inside a game.
+	h.do(streamer, StartTimer{})
+	pause := h.do(streamer, PauseTimer{})
+	h.do(streamer, WheelStart{Format: "battle"})
+	if _, err := h.try(streamer, Undo{Seqs: []int64{pause[0].Seq}}); CodeOf(err) != CodeGameRunning {
+		t.Fatalf("undo of a pause during a game: %v", err)
+	}
+	h.do(streamer, WheelCancel{})
 	if _, err := h.try(streamer, WheelSpin{Game: id}); CodeOf(err) != CodeSpinStale {
 		t.Fatalf("round of a game given up: %v", err)
 	}
@@ -595,6 +603,8 @@ type gameVector struct {
 	Draws  []string `json:"draws"`
 	Out    []string `json:"out"`
 	Winner string   `json:"winner"`
+	// Drawn are all numbers of the spin or game, in order, as on the ticket.
+	Drawn []string `json:"drawn"`
 }
 
 // TestGameVectors writes and checks what frontend/src/features/tickets/verify.ts must repeat.
@@ -646,11 +656,21 @@ func TestGameVectors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			v.Winner = slots[sp.WinnerIndex].Key
+			v.Winner, v.Drawn = slots[sp.WinnerIndex].Key, []string{fmt.Sprint(sp.Ticket)}
 		} else {
 			g := mustStart(t, slots, GameOptions{Format: Format(c.f), Group: c.group, Show: c.show}, &seal, seededRandom(1))
 			g, _ = playOn(t, g, seededRandom(2))
 			v.Out, v.Winner = g.Out, g.Left[0].Key
+			for _, n := range g.drawn(seal) {
+				v.Drawn = append(v.Drawn, fmt.Sprint(n))
+			}
+			want := g.Rounds + g.Opened // a battle's opening drops several lots per draw
+			if g.Winner != "" {
+				want++
+			}
+			if len(v.Drawn) == 0 || g.Format != FormatBattle && len(v.Drawn) != want {
+				t.Fatalf("%s: %d numbers, want %d", c.name, len(v.Drawn), want)
+			}
 		}
 		raw, err := json.MarshalIndent(v, "", "  ")
 		if err != nil {

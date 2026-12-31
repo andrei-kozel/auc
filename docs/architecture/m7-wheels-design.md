@@ -75,7 +75,7 @@ None can be undone, and none touches a lot. All need *Pick the winner*.
   `Game.Slots`. A change stops it (`spin_stale`): undo the change or start again. Paid bids that arrive
   meanwhile wait in the queue, whatever the auto-add setting or the AI says, and rounds may be spun
   with bids in the queue.
-- **The timer** cannot start during a game (`game_running`), and an earlier spin cannot be confirmed.
+- **The timer** cannot start during a game, also not by undoing a pause (`game_running`), and an earlier spin cannot be confirmed.
 - **After the last round (call):** the result stands while the winning lot exists. The bids that waited
   can be placed or refunded, and then the winner is confirmed (confirming needs an empty queue).
 - **Hidden winner:** `dto.Game` has no field for it, and with a seal the seed is sent only with the
@@ -91,7 +91,11 @@ None can be undone, and none touches a lot. All need *Pick the winner*.
    ⌊2⁶⁴/n⌋·n up are skipped; else mod n. `step` is `spin`, `start` or `round/<n>`; `digest` is the hex
    SHA-256 of the lines `key:weight\n` of the starting slots. The duration is not part of it.
 3. **After:** the seed is shown. `/tickets/{id}` recomputes the hash and every draw in the visitor's
-   browser and says whether they match.
+   browser and says whether they match. The ticket also lists the numbers drawn (`drawn`: the start,
+   then the rounds) and the page compares each: with the lots alone, changed weights would pass
+   whenever they hit the same lot.
+   A Dropout New round is drawn from slices of `max(1, ⌊smallest weight left × 1,000,000 / weight⌋)`;
+   the winner, drawn first, is left out of the range.
 
 What it proves: the streamer and moderators could not know or choose the result. It does not protect
 against the operator of the service, who holds the seed; the page says so. A public random beacon could

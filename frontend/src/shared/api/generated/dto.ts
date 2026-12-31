@@ -2741,6 +2741,11 @@ export interface TicketDraw {
   slots: TicketSlot[];
   out: string[]; // games: keys out, first to last
   winner?: string; // key; absent when cancelled
+  /**
+   * Drawn are the numbers drawn, as decimal strings in the order of the draws (m7-wheels-design
+   * §4); empty until the end.
+   */
+  drawn: string[];
 }
 /**
  * TicketSlot is a lot as the draw started. Weight is a decimal string: it can be larger than

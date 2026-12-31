@@ -86,6 +86,9 @@ func decideTimer(s *Auction, cmd Command, ctx DecideContext) ([]Payload, error) 
 		}
 
 	case restoreTimer:
+		if !running && c.To.State == TimerRunning && gameOn(s) {
+			return nil, errorf(CodeGameRunning, "finish the wheel game or give it up first")
+		}
 		reason = TimerReasonUndo
 		to = restorable(c.To, now)
 
