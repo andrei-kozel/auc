@@ -18,8 +18,13 @@ const props = withDefaults(
     size?: 'sm' | 'md'
     /** Stretch segments to fill the width. */
     block?: boolean
+    /**
+     * For long names: below this width of the control (px) every segment is a row of its own,
+     * instead of two in the first row and one under them.
+     */
+    stack?: number
   }>(),
-  { size: 'md' },
+  { size: 'md', stack: undefined },
 )
 
 const model = defineModel<T>({ required: true })
@@ -61,7 +66,8 @@ function isTabStop(option: SegmentedOption<T>, index: number) {
 <template>
   <div
     class="a-segmented"
-    :class="[`a-segmented--${size}`, { 'a-segmented--block': block }]"
+    :class="[`a-segmented--${size}`, { 'a-segmented--block': block, 'a-segmented--stack': stack }]"
+    :style="stack ? { '--a-segmented-line': `${stack}px` } : undefined"
     role="radiogroup"
     :aria-label="label"
   >
@@ -126,17 +132,26 @@ function isTabStop(option: SegmentedOption<T>, index: number) {
   height: 36px;
 }
 
-/* Touch screens: every segment is a full-size target, the short "%" included. */
+.a-segmented--stack {
+  display: flex;
+}
+
+/* Nothing (the segments share one line) or far more than there is (each fills a line). */
+.a-segmented--stack .a-segmented__item {
+  flex-basis: calc((var(--a-segmented-line) - 100%) * 999);
+}
+
+/* Touch screens: every segment is a full-size target, the short "%" included. The width is where a
+   segment starts, not its minimum: a minimum would let it shrink below its text. */
 @media (pointer: coarse) {
   .a-segmented__item,
   .a-segmented--sm .a-segmented__item {
     height: var(--touch-target-min);
-    min-width: var(--touch-target-min);
   }
-}
 
-.a-segmented--block .a-segmented__item {
-  flex: 1;
+  .a-segmented:not(.a-segmented--stack) .a-segmented__item {
+    flex-basis: var(--touch-target-min);
+  }
 }
 
 .a-segmented__item:hover:not(:disabled, [aria-checked='true']) {

@@ -151,7 +151,7 @@ weight. Labels and table headers are sentence case with no added tracking (unslo
 | Icon size | `--icon-size-xs` 12 · `sm` 14 · `md` 16 · `lg` 18 · `xl` 24 |
 | Logo mark | `--logo-mark-md` 30 (headers, "10b Onboarding") · `--logo-mark-lg` 36 ("10 Login" hero) |
 | Focus | 2 px solid `--focus-ring-color` (= accent-fg), offset 2 px, on `:focus-visible` |
-| Layers | `--z-raised` 1 · `sticky` 10 · `dropdown` 20 · `overlay` 40 · `modal` 50 · `popover` 60 · `toast` 70 · `tooltip` 80 |
+| Layers | `--z-raised` 1 · `sticky` 10 · `nav` 15 (the phone's bottom bar) · `dropdown` 20 · `overlay` 40 · `modal` 50 · `popover` 60 · `toast` 70 · `tooltip` 80 |
 | Layout | `--layout-max-width` 1280 · `--layout-gutter` 16 |
 
 ### Motion
@@ -193,7 +193,7 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | `ACheckbox` | `label` or slot, `description`, `indeterminate`, `card`, `disabled` | `v-model` (boolean) | Native checkbox, `accent-color` |
 | `ASwitch` | `label` or slot, `description`, `disabled` | `v-model` (boolean) | `role="switch"` button |
 | `ASlider` | `label` **req**, `min`, `max`, `step`, `format`, `hideValue` | `v-model` (number) | Native range; `format` also sets aria-valuetext |
-| `ASegmented` | `options` **req**, `label` **req**, `size`, `block` | `v-model` | `role="radiogroup"`, roving tabindex, arrow keys skip disabled |
+| `ASegmented` | `options` **req**, `label` **req**, `size`, `block`, `stack` px | `v-model` | `role="radiogroup"`, roving tabindex, arrow keys skip disabled. A segment never gets narrower than its text; `stack` puts long names one per row below that width |
 | `ATabs` | `tabs` **req** `{id,label,disabled,count}[]`, `label` **req**, `activation` auto·manual | `v-model` | One named slot per tab id = its panel; arrows, Home, End |
 | `ABadge` | `tone` neutral·accent·success·warning·danger·info, `variant` soft·solid·surface, `size` sm 22·md 24·lg 32, `icon`, `dot` solid·hollow, `dotColor`, `pulse`, `numeric` | | Base for pills |
 | `AStatusPill` | `status` **req** active·reconnecting·error·idle·info, `size` md·lg | | Integration / connection status |

@@ -120,6 +120,7 @@
   /* ── Layers ───────────────────────────────────────────── */
   --z-raised: 1;
   --z-sticky: 10;
+  --z-nav: 15; /* the phone's bottom bar, over anything that sticks on the page */
   --z-dropdown: 20;
   --z-overlay: 40;
   --z-modal: 50;

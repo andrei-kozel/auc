@@ -256,7 +256,7 @@ function onDrop(event: DragEvent) {
         <span
           class="lot-row__bar-fill"
           :class="{ 'lot-row__bar-fill--leader': leader }"
-          :style="{ width: `${barWidth}%` }"
+          :style="{ transform: `translateX(${barWidth - 100}%)` }"
         />
       </span>
     </ATd>
@@ -409,7 +409,7 @@ function onDrop(event: DragEvent) {
   height: 100%;
   border-radius: var(--radius-pill);
   background: var(--color-accent-2);
-  transition: width var(--duration-slow) var(--ease-standard);
+  transition: transform var(--duration-slow) var(--ease-standard);
 }
 
 .lot-row__bar-fill--leader {
