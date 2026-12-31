@@ -40,11 +40,18 @@ frontend/src/
 
 ## Theming
 
-- `<html data-theme="dark|light" data-palette="sage|caesar|stratos">`. Dark + Sage is the default
-  (also hard-coded in `index.html`, so the first paint is dark).
-- `initTheme()` (called in `main.ts`) applies the stored preference. `useTheme().setPreference()`
-  accepts `dark`, `light` or `system`; `system` follows `prefers-color-scheme` and keeps
-  following it when the OS setting changes. Preference and palette persist in `localStorage`.
+- `<html data-theme="dark|light" data-palette="sage|caesar|stratos">`. Sage is the default palette.
+- **Default theme** (product owner, 2026-12-31): until someone chooses, public pages (routes with
+  `meta.public`) follow the device's `prefers-color-scheme`, and the app, the login page and the
+  admin area are dark. A stored choice wins everywhere. The default is never stored, and
+  navigating between public pages and the app switches it (`router/themeDefault.ts`).
+- `initTheme()` (called in `main.ts`) applies the stored preference or that default.
+  `useTheme().setPreference()` accepts `dark`, `light` or `system`; `system` follows
+  `prefers-color-scheme` and keeps following it when the OS setting changes. Preference and
+  palette persist in `localStorage`.
+- `public/theme-init.js` sets both attributes before the first paint, so no page flashes the wrong
+  theme. It is a small blocking file because the CSP allows no inline scripts, and it repeats the
+  storage keys and the list of public addresses; a unit test compares it with the router.
 - Any element can open a nested theme scope by carrying **both** `data-theme` and
   `data-palette` (the style guide does this to show both themes side by side). Teleported
   content (`AModal`) inherits the scope only if its `to` target is inside it.
@@ -287,12 +294,10 @@ light `--text-3` set to `#666666`, 4.82:1 on surface-3). Stratos light `--text-3
 
 ## Open questions
 
-1. **Default theme vs OS preference.** Dark is forced by default; should first-time visitors of
-   public pages follow `prefers-color-scheme` instead?
-2. **Control height 44 vs 46.** Confirm 44 (board) as the standard.
-3. **Custom streamer themes.** The board describes deriving soft, fg and on-accent from a
+1. **Control height 44 vs 46.** Confirm 44 (board) as the standard.
+2. **Custom streamer themes.** The board describes deriving soft, fg and on-accent from a
    picked accent and base (soft = accent at 14 % on surface; fg nudged to 4.5:1; on-accent
    black or white). Is this in v1 (Pro?) and which milestone?
-4. **AI score thresholds.** Implemented as props defaulting to 4 / 7 from the rules editor;
+3. **AI score thresholds.** Implemented as props defaulting to 4 / 7 from the rules editor;
    confirm they are per auction type as the editor implies.
-5. **Caesar / Stratos AA.** Darken their light `--text-3` slightly, as was done for Sage?
+4. **Caesar / Stratos AA.** Darken their light `--text-3` slightly, as was done for Sage?

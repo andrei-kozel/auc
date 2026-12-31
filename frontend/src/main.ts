@@ -9,10 +9,14 @@ import './shared/ui/tokens/base.css'
 
 import App from './App.vue'
 import router from './router'
+import { followThemeDefault, themeDefaultFor } from './router/themeDefault'
 import { applyDocumentLang, i18n, loadLocaleMessages } from './shared/i18n'
 import { initTheme } from './shared/ui/composables/useTheme'
 
-initTheme()
+// Without a stored choice public pages follow the device and the app is dark; the address says
+// which one this is before the first navigation resolves.
+initTheme(themeDefaultFor(router.resolve(window.location.pathname)))
+followThemeDefault(router)
 
 const app = createApp(App)
 
