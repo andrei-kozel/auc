@@ -148,19 +148,22 @@ describe('EndAuctionDialog', () => {
   it.each([
     ['with Refunds', ['pickWinner', 'refunds'], true],
     ['without Refunds', ['pickWinner'], false],
-  ])('a moderator %s: asks for the open redemptions only if they may settle them (PD-6)', async (_name, permissions, asks) => {
-    const mounted = await mountBoard({
-      state: {
-        ...state({ seq: 9, lots: [lot('a', 1, 'A', [bid('b1', 100)])] }),
-        viewer: { role: 'moderator', permissions },
-      },
-    })
-    await mounted.wrapper.get('[data-test="top-end-auction"]').trigger('click')
-    await flushPromises()
-    submit()
-    await flushPromises()
-    expect(commands(mounted.api.requests)).toHaveLength(1)
-    const urls = mounted.api.requests.map((r) => r.url)
-    expect(urls.includes('/api/v1/auctions/auc-1/redemptions')).toBe(asks)
-  })
+  ])(
+    'a moderator %s: asks for the open redemptions only if they may settle them (PD-6)',
+    async (_name, permissions, asks) => {
+      const mounted = await mountBoard({
+        state: {
+          ...state({ seq: 9, lots: [lot('a', 1, 'A', [bid('b1', 100)])] }),
+          viewer: { role: 'moderator', permissions },
+        },
+      })
+      await mounted.wrapper.get('[data-test="top-end-auction"]').trigger('click')
+      await flushPromises()
+      submit()
+      await flushPromises()
+      expect(commands(mounted.api.requests)).toHaveLength(1)
+      const urls = mounted.api.requests.map((r) => r.url)
+      expect(urls.includes('/api/v1/auctions/auc-1/redemptions')).toBe(asks)
+    },
+  )
 })
