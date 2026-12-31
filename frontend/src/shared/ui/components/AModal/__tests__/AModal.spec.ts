@@ -48,6 +48,20 @@ describe('AModal', () => {
     wrapper.unmount()
   })
 
+  it('leaves the focus in a dialog that opened before it closed', async () => {
+    const { wrapper } = await openModal()
+    const second = mount(AModal, {
+      props: { open: true, title: 'Winner', closeLabel: 'Close it' },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    wrapper.vm.open = false
+    await flushPromises()
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close it')
+    second.unmount()
+    wrapper.unmount()
+  })
+
   it('starts on the close button, on the asked element, or where the content put the focus', async () => {
     const focused = async (template: string, props: Record<string, string> = {}) => {
       const wrapper = mount(AModal, {

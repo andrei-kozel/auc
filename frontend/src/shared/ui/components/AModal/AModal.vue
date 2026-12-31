@@ -81,6 +81,11 @@ function ownerOf(el: HTMLElement | null): string | undefined {
 }
 let locked = false
 
+function inOtherDialog(el: Element | null): boolean {
+  const dialog = el?.closest('[aria-modal="true"]')
+  return !!dialog && dialog !== panel.value && !dialog.contains(returnFocus)
+}
+
 function close() {
   if (!open.value) return
   open.value = false
@@ -164,7 +169,8 @@ watch(
       unwatchFocus()
       if (locked) unlockScroll()
       locked = false
-      returnFocus?.focus?.()
+      // Another dialog that opened meanwhile keeps the focus.
+      if (!inOtherDialog(document.activeElement)) returnFocus?.focus?.()
       returnFocus = null
     }
   },
