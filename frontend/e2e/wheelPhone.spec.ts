@@ -107,6 +107,8 @@ for (const [width, height] of [
     const ready = await fits('ready', byData('wheel-spin'))
     // As large as the window allows: its width, or its height on the shortest phones.
     expect(ready.width).toBeGreaterThanOrEqual(width - 32)
+    // Spin has the row to itself.
+    expect((await box(page, byData('wheel-spin'))).width).toBeGreaterThanOrEqual(width - 32)
 
     await page.locator(byData('wheel-spin')).click()
     await expect(page.locator(byData('wheel-countdown'))).toBeVisible()

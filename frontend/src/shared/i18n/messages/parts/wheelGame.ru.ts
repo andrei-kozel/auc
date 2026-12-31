@@ -88,7 +88,6 @@ const wheelGame: WheelGameMessages = {
     addName: 'Добавить имя',
     putLotsBack: 'Вернуть лоты',
     auto: 'Авто',
-    done: 'Готово',
   },
   seal: {
     title: 'Проверяемая случайность',
@@ -104,7 +103,7 @@ const wheelGame: WheelGameMessages = {
   },
   settings: {
     formatTitle: 'Формат',
-    formatHint: 'Выбран сразу, когда вы открываете колесо. Там его тоже можно сменить.',
+    formatHint: 'Как играет колесо, начиная со следующего вращения.',
     roundTitle: 'Раунд игры',
     roundHint: 'Сколько длится одно вращение в «Выбывании» и «Королевской битве».',
     roundLabel: 'Секунд на раунд',

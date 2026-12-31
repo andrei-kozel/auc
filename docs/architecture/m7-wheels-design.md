@@ -145,8 +145,8 @@ wheel, and nothing in the resting height of the bar, depends on the state, so th
 | Top row | Back, Auction / Own list, "⋯": spin settings, last result, lots on the wheel, copy the fingerprint, Give up or Show all lots |
 | Line | The auction and its lots; the round of a game; the lot under the pointer; "Result"; the last winner |
 | Wheel | All of it, between the line and the bar; `side`: at full height on the left |
-| Bar, ready | Fair spin and ticket · format, Spin |
-| Bar, blocked | The reason · format, the button that helps |
+| Bar, ready | Fair spin and ticket · Spin, full width ("Start · Battle" for a game) |
+| Bar, blocked | The reason · the button that helps, full width |
 | Bar, turning | Fair spin and ticket, or the round · "Spinning · result in 5 s" |
 | Bar, game | What the last round changed · Auto, Next round |
 | Bar, result | Winner, chance, points, check and details · Spin again, Confirm winner. It may cover the wheel's lowest edge |
