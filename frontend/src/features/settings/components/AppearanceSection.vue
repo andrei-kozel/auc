@@ -29,6 +29,7 @@ const palettes = computed(() => [
       :options="modes"
       :label="t('appearance.mode')"
       size="sm"
+      :stack="290"
       data-test="appearance-mode"
       @update:model-value="(v) => v && theme.setPreference(v)"
     />

@@ -73,7 +73,7 @@ onMounted(() => void store.load())
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-4);
+  gap: 0 var(--space-4);
   padding: var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
@@ -125,6 +125,12 @@ onMounted(() => void store.load())
 .admin__main :deep(:is(h1, h2, li)) {
   overflow-wrap: anywhere;
 }
+/* Links that stand alone, in tables above all, are easier to hit than their line of text. */
+.admin__main :deep(:is(section, td, li) > a) {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-xs);
+}
 /* Touch screens: the plain text links become full-size targets. */
 @media (pointer: coarse) {
   .admin__title,
@@ -136,6 +142,22 @@ onMounted(() => void store.load())
   }
   .admin__main :deep(summary) {
     padding-block: var(--space-3);
+  }
+}
+/* Phones: the name and Log out stay beside the title; the menu is one row that slides. */
+@media (max-width: 767px) {
+  .admin__bar {
+    padding: var(--space-1) var(--space-4) 0;
+  }
+  .admin__nav {
+    order: 1;
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    gap: var(--space-2);
+    position: relative;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
   }
 }
 .admin__login {

@@ -74,7 +74,7 @@ async function search() {
           </ATd>
         </ATr>
         <ATr v-if="items.length === 0">
-          <ATd muted>No participant found.</ATd>
+          <ATd muted :colspan="6">No participant found.</ATd>
         </ATr>
       </tbody>
     </ATable>

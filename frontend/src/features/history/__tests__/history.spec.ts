@@ -417,6 +417,11 @@ describe('history', () => {
         '•••••',
         '•••••',
       ])
+      // The same values under the name on a phone (UX-14).
+      expect(wrapper.findAll('[data-test="result-under"]').map((n) => n.text())).toEqual([
+        '••••• pts•••••',
+        '••••• pts•••••',
+      ])
       expect(wrapper.text()).not.toMatch(/100|300|400|25\.00|75\.00/)
       // Order and rank are standings too (M3 review H8): by number, unranked.
       expect(wrapper.findAll('[data-test="result-lot"]').map((r) => r.text())).toEqual([

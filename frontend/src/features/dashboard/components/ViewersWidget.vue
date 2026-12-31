@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import {
@@ -19,9 +19,10 @@ import { sourceLabel } from '@/features/auction/sources'
 import { dashboardApi, type ViewerSort } from '../api'
 import type { DashboardFilter } from '../range'
 import { useRequest } from '../useRequest'
+import { useShowMore } from '../useShowMore'
 
 /**
- * Most active viewers (≤ 100) with a sort. The streamer's rows link to the viewer profile; a
+ * Most active viewers (≤ 100, ten at first) with a sort. The streamer's rows link to the viewer profile; a
  * moderator's rows carry no participant id and do not (PD5-6).
  */
 const props = defineProps<{ filter: DashboardFilter }>()
@@ -32,6 +33,12 @@ const sort = ref<ViewerSort>('amount')
 const { data, error, loading, reload } = useRequest(
   (signal) => dashboardApi.viewers(props.filter, sort.value, signal),
   () => [props.filter, sort.value],
+)
+
+const rows = useTemplateRef<HTMLElement>('rows')
+const { visible, hidden, showMore } = useShowMore(
+  () => data.value?.items ?? [],
+  () => data.value,
 )
 
 const sorts = computed(() =>
@@ -84,10 +91,11 @@ const sorts = computed(() =>
           <ATh width="150px">{{ t('dashboard.viewers.streak') }}</ATh>
         </tr>
       </thead>
-      <tbody>
+      <tbody ref="rows">
         <ATr
-          v-for="(viewer, index) in data.items"
+          v-for="(viewer, index) in visible"
           :key="viewer.participantId ?? `${viewer.source}:${viewer.nickname}:${index}`"
+          tabindex="-1"
           data-test="viewer-row"
         >
           <ATd>
@@ -123,6 +131,9 @@ const sorts = computed(() =>
         </ATr>
       </tbody>
     </ATable>
+    <AButton v-if="hidden" variant="secondary" data-test="viewers-more" @click="showMore(rows)">{{
+      t('dashboard.showMore')
+    }}</AButton>
   </section>
 </template>
 

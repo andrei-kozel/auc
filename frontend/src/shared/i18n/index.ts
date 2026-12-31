@@ -1,6 +1,8 @@
 import { computed } from 'vue'
 import { createI18n, useI18n, type Composer } from 'vue-i18n'
 import type { MessageSchema } from './messages/en'
+import type { AISettingsMessages } from './messages/parts/aiSettings.en'
+import type { DashboardMessages } from './messages/parts/dashboard.en'
 import type { TicketMessages } from './messages/parts/ticket.en'
 import type { WheelGameMessages } from './messages/parts/wheelGame.en'
 
@@ -69,6 +71,8 @@ const loaders: Record<Locale, () => Promise<{ default: MessageSchema }>> = {
  * and a language switch loads the parts in use along with the language.
  */
 export interface MessageParts {
+  aiSettings: AISettingsMessages
+  dashboard: DashboardMessages
   wheelGame: WheelGameMessages
   ticket: TicketMessages
 }
@@ -78,6 +82,14 @@ export type AppMessages = MessageSchema & MessageParts
 const partLoaders: {
   [P in MessagePart]: Record<Locale, () => Promise<{ default: MessageParts[P] }>>
 } = {
+  aiSettings: {
+    en: () => import('./messages/parts/aiSettings.en'),
+    ru: () => import('./messages/parts/aiSettings.ru'),
+  },
+  dashboard: {
+    en: () => import('./messages/parts/dashboard.en'),
+    ru: () => import('./messages/parts/dashboard.ru'),
+  },
   wheelGame: {
     en: () => import('./messages/parts/wheelGame.en'),
     ru: () => import('./messages/parts/wheelGame.ru'),
@@ -162,10 +174,13 @@ export async function loadLocaleMessages(locale: Locale, instance: AppI18n = i18
   await ensureMessages(instance.global, locale)
 }
 
-/** A lazy route's view together with the message part it needs. */
-export function withMessages<T>(part: MessagePart, view: () => Promise<T>): () => Promise<T> {
+/** A lazy route's view together with the message parts it needs. */
+export function withMessages<T>(
+  parts: MessagePart | readonly MessagePart[],
+  view: () => Promise<T>,
+): () => Promise<T> {
   return async () => {
-    partsInUse.add(part)
+    for (const part of [parts].flat() as MessagePart[]) partsInUse.add(part)
     const texts = ensureMessages(i18n.global, i18n.global.locale.value)
     const [module] = await Promise.all([view(), texts])
     return module

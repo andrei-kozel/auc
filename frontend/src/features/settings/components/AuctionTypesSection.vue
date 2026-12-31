@@ -175,6 +175,15 @@ function remove(index: number) {
 
 .types__name {
   flex: 1 1 auto;
+  min-width: 0;
   max-width: 360px;
+}
+
+/* The field and its button are two full rows where they do not fit side by side. */
+@media (max-width: 379px) {
+  .types__add {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 </style>

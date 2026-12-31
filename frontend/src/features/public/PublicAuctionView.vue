@@ -151,11 +151,7 @@ usePageMeta({
           <div class="winner__text">
             <p class="winner__label">{{ t('public.winner') }}</p>
             <template v-if="detail.winner">
-              <p
-                class="winner__name"
-                data-testid="truncation-check"
-                :class="{ 'winner__name--hidden': detail.winner.nameHidden }"
-              >
+              <p class="winner__name" data-testid="truncation-check">
                 {{ lotName(detail.winner) }}
               </p>
               <p class="winner__meta">
@@ -174,7 +170,7 @@ usePageMeta({
                 </template>
               </p>
             </template>
-            <p v-else class="winner__name winner__name--hidden">{{ t('public.noWinner') }}</p>
+            <p v-else class="winner__name">{{ t('public.noWinner') }}</p>
           </div>
         </section>
       </div>
@@ -205,30 +201,18 @@ usePageMeta({
               >{{ lot.place }}</span
             >
             <div class="lot__main">
-              <p class="lot__title">
+              <p class="lot__title" data-testid="truncation-check">
                 <span class="lot__number a-lot-number">#{{ lot.number }}</span>
-                <span
-                  class="lot__name"
-                  data-testid="truncation-check"
-                  :class="{ 'lot__name--hidden': lot.nameHidden }"
-                  >{{ lotName(lot) }}</span
-                >
+                <span class="lot__name" :class="{ 'lot__name--hidden': lot.nameHidden }">{{
+                  lotName(lot)
+                }}</span>
                 <AConsoleLogo
                   v-if="lot.exclusive"
                   :console="lot.exclusive"
                   :label="t(`lots.exclusive.${lot.exclusive}`)"
                 />
                 <span v-if="lot.won" class="lot__won">{{ t('public.detail.won') }}</span>
-                <LotLinks :links="lot.links" :name="lot.name" />
-                <AIconButton
-                  icon="flag"
-                  variant="ghost"
-                  size="sm"
-                  class="lot__report"
-                  :label="t('report.lot', { name: lotName(lot) })"
-                  data-test="lot-report"
-                  @click="reportLot(lot)"
-                />
+                <LotLinks class="lot__links" :links="lot.links" :name="lot.name" />
               </p>
               <p class="lot__facts">
                 <AChip v-if="lot.type" :type="chipType(lot.type)" data-test="lot-type">{{
@@ -261,6 +245,15 @@ usePageMeta({
                 </li>
               </ul>
             </div>
+            <AIconButton
+              icon="flag"
+              variant="ghost"
+              size="sm"
+              class="lot__report"
+              :label="t('report.lot', { name: lotName(lot) })"
+              data-test="lot-report"
+              @click="reportLot(lot)"
+            />
           </li>
         </ol>
       </section>
@@ -362,10 +355,6 @@ usePageMeta({
   overflow-wrap: anywhere;
 }
 
-.winner__name--hidden {
-  font-style: italic;
-}
-
 .winner__meta {
   margin-top: var(--space-1);
   font-size: var(--font-size-md);
@@ -435,12 +424,14 @@ usePageMeta({
   min-width: 0;
 }
 
+/* Running text: the badge and the links follow the last word. */
 .lot__title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  min-height: var(--control-height-sm);
+  padding-top: var(--space-1-5);
+  overflow-wrap: anywhere;
+}
+
+.lot__title > * {
+  margin-inline-end: var(--space-2);
 }
 
 .lot__number {
@@ -448,18 +439,27 @@ usePageMeta({
 }
 
 .lot__name {
-  min-width: 0;
   font-weight: var(--font-weight-semibold);
-  overflow-wrap: anywhere;
+}
+
+/* Full-size targets that do not push the lines of the name apart. */
+.lot__links {
+  margin-block: calc(var(--space-3) * -1);
+  vertical-align: middle;
+}
+
+.lot__report {
+  margin-inline-end: calc(var(--space-2) * -1);
 }
 
 .lot__name--hidden {
   color: var(--color-text-2);
-  font-style: italic;
   font-weight: var(--font-weight-regular);
 }
 
 .lot__won {
+  display: inline-block;
+  margin-block: var(--space-0-5);
   padding: var(--space-0-5) var(--space-2);
   border-radius: var(--radius-pill);
   background: var(--color-accent-soft);

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+
 withDefaults(
   defineProps<{
     /** Visible or screen-reader caption. */
@@ -16,13 +18,41 @@ withDefaults(
   }>(),
   { caption: undefined, density: 'comfortable', minWidth: undefined, maxHeight: undefined },
 )
+
+/** Columns are hidden on that side: the edge fades out, so the table looks like it slides. */
+const before = ref(false)
+const after = ref(false)
+const scroller = useTemplateRef<HTMLElement>('scroller')
+
+function measure() {
+  const el = scroller.value
+  if (!el) return
+  before.value = el.scrollLeft > 1
+  after.value = el.scrollLeft < el.scrollWidth - el.clientWidth - 1
+}
+
+let observer: ResizeObserver | undefined
+onMounted(() => {
+  measure()
+  if (typeof ResizeObserver === 'undefined' || !scroller.value) return
+  observer = new ResizeObserver(measure)
+  // The table too: its rows come and go without the box around it changing.
+  for (const el of [scroller.value, ...scroller.value.children]) observer.observe(el)
+})
+onBeforeUnmount(() => observer?.disconnect())
 </script>
 
 <template>
   <div
+    ref="scroller"
     class="a-table-scroll"
-    :class="{ 'a-table-scroll--fill': fill }"
+    :class="{
+      'a-table-scroll--fill': fill,
+      'a-table-scroll--before': before,
+      'a-table-scroll--after': after,
+    }"
     :style="maxHeight ? { maxHeight, overflowY: 'auto' } : undefined"
+    @scroll.passive="measure"
   >
     <table
       class="a-table"
@@ -46,6 +76,28 @@ withDefaults(
   overflow-x: auto;
   /* Only maxHeight tables scroll vertically; nothing in a row may add an inner scrollbar. */
   overflow-y: hidden;
+}
+
+/* A soft edge where the table goes on (UX-14). */
+.a-table-scroll--before,
+.a-table-scroll--after {
+  --edge-before: 0px;
+  --edge-after: 0px;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--edge-before),
+    #000 calc(100% - var(--edge-after)),
+    transparent
+  );
+}
+
+.a-table-scroll--before {
+  --edge-before: var(--space-8);
+}
+
+.a-table-scroll--after {
+  --edge-after: var(--space-8);
 }
 
 .a-table-scroll--fill {

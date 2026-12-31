@@ -83,7 +83,7 @@ const tones: Record<string, 'neutral' | 'info' | 'success' | 'danger' | 'warning
           <ATd muted>{{ dateTime(r.closedAt) }}</ATd>
         </ATr>
         <ATr v-if="!busy && items.length === 0">
-          <ATd muted>Nothing here.</ATd>
+          <ATd muted :colspan="6">Nothing here.</ATd>
         </ATr>
       </tbody>
     </ATable>

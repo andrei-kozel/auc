@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ABanner,
@@ -28,6 +28,7 @@ import DraftBar from './DraftBar.vue'
  * own, each with its version. Without the plan it says what the feature does.
  */
 const props = defineProps<{ status: AIStatus }>()
+const emit = defineEmits<{ dirty: [edited: boolean] }>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -132,6 +133,11 @@ function setUnsaved(id: AIKind, dirtyNow: boolean) {
   if (dirtyNow) unsaved.add(id)
   else unsaved.delete(id)
 }
+// The settings list on a phone names the sections with unsaved edits.
+watch(
+  () => dirty.value || unsaved.size > 0,
+  (edited) => emit('dirty', edited),
+)
 /** Edits on the other tabs are easy to forget: they are named. */
 const unsavedElsewhere = computed(() =>
   AIKinds.filter((id) => id !== kind.value && unsaved.has(id))

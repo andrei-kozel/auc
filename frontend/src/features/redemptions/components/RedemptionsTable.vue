@@ -5,6 +5,7 @@ import { RouterLink } from 'vue-router'
 import {
   ABanner,
   AButton,
+  AButtonRow,
   ACheckbox,
   AEmptyState,
   AModal,
@@ -345,26 +346,28 @@ function amountText(row: Redemption): string {
         <span class="redemptions-table__selected a-num" aria-live="polite">{{
           t('redemptions.selected', { n: fmt.num(selected.size) }, selected.size)
         }}</span>
-        <AButton
-          variant="secondary"
-          size="sm"
-          icon-start="check"
-          :disabled="selected.size === 0"
-          data-test="redemptions-accept"
-          @click="ask('accept')"
-        >
-          {{ t('redemptions.accept') }}
-        </AButton>
-        <AButton
-          variant="secondary"
-          size="sm"
-          icon-start="undo"
-          :disabled="selected.size === 0"
-          data-test="redemptions-refund"
-          @click="ask('refund')"
-        >
-          {{ t('redemptions.refund') }}
-        </AButton>
+        <AButtonRow stack align="end" class="redemptions-table__do">
+          <AButton
+            variant="secondary"
+            size="sm"
+            icon-start="check"
+            :disabled="selected.size === 0"
+            data-test="redemptions-accept"
+            @click="ask('accept')"
+          >
+            {{ t('redemptions.accept') }}
+          </AButton>
+          <AButton
+            variant="secondary"
+            size="sm"
+            icon-start="undo"
+            :disabled="selected.size === 0"
+            data-test="redemptions-refund"
+            @click="ask('refund')"
+          >
+            {{ t('redemptions.refund') }}
+          </AButton>
+        </AButtonRow>
       </div>
 
       <ATable :caption="t('redemptions.caption')" hide-caption density="compact" min-width="900px">
@@ -372,6 +375,7 @@ function amountText(row: Redemption): string {
           <tr>
             <ATh width="40px">
               <ACheckbox
+                class="redemptions-table__check"
                 :model-value="allSelected"
                 :indeterminate="someSelected"
                 data-test="redemptions-select-all"
@@ -397,6 +401,7 @@ function amountText(row: Redemption): string {
           >
             <ATd>
               <ACheckbox
+                class="redemptions-table__check"
                 :model-value="selected.has(row.id)"
                 data-test="redemption-select"
                 @update:model-value="(on: boolean) => toggle(row.id, on)"
@@ -416,7 +421,7 @@ function amountText(row: Redemption): string {
             </ATd>
             <ATd class="redemptions-table__message">
               <span v-if="row.message" class="redemptions-table__wrap">{{ row.message }}</span>
-              <em v-else class="redemptions-table__muted">{{ t('redemptions.noMessage') }}</em>
+              <span v-else class="redemptions-table__muted">{{ t('redemptions.noMessage') }}</span>
             </ATd>
             <ATd>
               <RouterLink
@@ -473,14 +478,14 @@ function amountText(row: Redemption): string {
       <div class="redemptions-table__confirm" data-test="redemptions-confirm">
         <p v-if="asking">{{ t(`redemptions.confirmHint.${asking}`) }}</p>
         <p class="redemptions-table__final" role="note">{{ t('redemptions.final') }}</p>
-        <div class="redemptions-table__confirm-actions">
+        <AButtonRow stack align="end">
           <AButton variant="ghost" :disabled="acting" @click="asking = null">{{
             t('redemptions.cancel')
           }}</AButton>
           <AButton :loading="acting" data-test="redemptions-confirm-submit" @click="act">
             {{ asking === 'refund' ? t('redemptions.refund') : t('redemptions.accept') }}
           </AButton>
-        </div>
+        </AButtonRow>
       </div>
     </AModal>
   </div>
@@ -496,9 +501,31 @@ function amountText(row: Redemption): string {
 
 .redemptions-table__bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+.redemptions-table__do {
+  flex: 1 1 0;
+}
+
+@media (max-width: 479px) {
+  .redemptions-table__bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .redemptions-table__do {
+    flex: none;
+  }
+}
+
+/* The box alone is 20 px high: less than a mouse target needs (UX-22).
+   Touch screens have their own, larger size. */
+@media not (pointer: coarse) {
+  .redemptions-table__check {
+    min-height: var(--space-6);
+  }
 }
 
 .redemptions-table__selected {
@@ -553,11 +580,5 @@ function amountText(row: Redemption): string {
   background: var(--color-warning-soft);
   color: var(--color-warning);
   font-weight: var(--font-weight-medium);
-}
-
-.redemptions-table__confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 </style>

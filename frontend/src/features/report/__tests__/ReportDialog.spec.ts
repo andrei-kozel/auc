@@ -41,6 +41,20 @@ const config =
     json(200, { turnstileSiteKey: key })
 
 describe('ReportDialog (M5-07)', () => {
+  it.each([
+    [262, 'compact'],
+    [299, 'flexible'],
+  ])('asks Turnstile for a box that fits %i px (UX-31)', async (width, size) => {
+    const spy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width)
+    const turnstile = fakeTurnstile()
+    await open(lotTarget, { 'GET /api/public/config': config() })
+    expect(turnstile.render).toHaveBeenCalledWith(
+      expect.any(HTMLElement),
+      expect.objectContaining({ size }),
+    )
+    spy.mockRestore()
+  })
+
   it('reports a nickname of a lot with category, message and the Turnstile token', async () => {
     const turnstile = fakeTurnstile()
     const { page, requests } = await open(lotTarget, {

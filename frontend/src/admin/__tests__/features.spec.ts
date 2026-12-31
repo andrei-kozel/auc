@@ -55,7 +55,7 @@ describe('admin Features page (M6)', () => {
     const on = (name: string) => find(name).get('[role="switch"]').attributes('aria-checked')
     expect(on('feature-ai')).toBe('true')
     expect(on('feature-aiAutoRefund')).toBe('false')
-    expect(find('changed-ai').text()).toMatch(/^Turned on 31 Dec 2026.* by Andrei\.$/)
+    expect(find('changed-ai').text()).toMatch(/^Turned on 31\sDec\s2026.* by Andrei\.$/)
     expect(find('changed-aiAutoRefund').text()).toBe('Never changed.')
     expect(
       find('providers')

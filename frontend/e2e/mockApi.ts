@@ -21,8 +21,9 @@ export interface MockedApi {
 /** The Turnstile script's stand-in: draws a box of the real widget's size and passes at once. */
 const turnstileStub = `window.turnstile = {
   render(el, options) {
-    el.style.height = '65px'
-    el.style.minWidth = '300px'
+    const compact = options.size === 'compact'
+    el.style.height = compact ? '140px' : '65px'
+    el.style.minWidth = compact ? '150px' : '300px'
     setTimeout(() => options.callback('token'))
     return 'w'
   },

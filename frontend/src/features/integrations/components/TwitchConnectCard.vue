@@ -2,7 +2,16 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
-import { ABanner, AButton, AModal, ASkeleton, AStatusPill, ASwitch, useToast } from '@/shared/ui'
+import {
+  ABanner,
+  AButton,
+  AButtonRow,
+  AModal,
+  ASkeleton,
+  AStatusPill,
+  ASwitch,
+  useToast,
+} from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import { CodeUnsettledRedemptions } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
@@ -206,7 +215,7 @@ async function disconnect(force: boolean) {
         }}</RouterLink>
       </p>
 
-      <div class="twitch-card__actions">
+      <AButtonRow stack>
         <AButton
           v-if="!store.connected"
           :href="connectHref"
@@ -243,7 +252,7 @@ async function disconnect(force: boolean) {
             {{ t('integrations.disconnect') }}
           </AButton>
         </template>
-      </div>
+      </AButtonRow>
     </template>
 
     <AModal
@@ -283,7 +292,7 @@ async function disconnect(force: boolean) {
         >
           {{ t('integrations.disconnectInProgress', { n: fmt.num(inProgress) }, inProgress) }}
         </p>
-        <div class="twitch-card__confirm-actions">
+        <AButtonRow :stack="unsettledCount === null ? true : 600" align="end">
           <AButton variant="ghost" :disabled="disconnecting" @click="disconnectOpen = false">
             {{ t('integrations.cancel') }}
           </AButton>
@@ -315,7 +324,7 @@ async function disconnect(force: boolean) {
                 : t('integrations.disconnectAnyway')
             }}
           </AButton>
-        </div>
+        </AButtonRow>
       </div>
     </AModal>
   </article>
@@ -392,20 +401,9 @@ async function disconnect(force: boolean) {
   font-weight: var(--font-weight-medium);
 }
 
-.twitch-card__actions,
-.twitch-card__confirm-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
 .twitch-card__confirm {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-}
-
-.twitch-card__confirm-actions {
-  justify-content: flex-end;
 }
 </style>

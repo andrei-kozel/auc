@@ -216,7 +216,7 @@ async function exportData() {
               <ATd muted>{{ dateTime(c.lastAt) }}</ATd>
             </ATr>
             <ATr v-if="candidates.length === 0">
-              <ATd muted>No suggestion; look participants up below.</ATd>
+              <ATd muted :colspan="8">No suggestion; look participants up below.</ATd>
             </ATr>
           </tbody>
         </ATable>

@@ -194,6 +194,7 @@ watch(previewUrl, () => (previewState.value = 'loading'))
         :options="modeOptions"
         :label="t('wheelSettings.modeLabel')"
         size="sm"
+        :stack="290"
         data-test="wheel-duration-mode"
       />
       <AStepper
@@ -264,6 +265,7 @@ watch(previewUrl, () => (previewState.value = 'loading'))
         :options="kindOptions"
         :label="t('wheelSettings.kindLabel')"
         size="sm"
+        :stack="290"
         data-test="wheel-centre-kind"
       />
       <fieldset v-if="kind === 'builtin'" class="wheel-settings__builtins">

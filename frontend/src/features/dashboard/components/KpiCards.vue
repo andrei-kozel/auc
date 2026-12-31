@@ -96,8 +96,20 @@ const money = computed(() =>
   box-shadow: var(--shadow-1);
 }
 
+/* Two columns: the tall card stands beside two others. */
 .kpi--accent {
   grid-row: span 2;
+}
+
+/* Wider, all (four with the money) are in one row and one height. */
+@media (min-width: 768px) {
+  .kpis {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+
+  .kpi--accent {
+    grid-row: auto;
+  }
 }
 
 .kpi__label {
@@ -145,10 +157,12 @@ const money = computed(() =>
   font-size: var(--font-size-md);
 }
 
+/* A number too long to stand beside its label goes under it. */
 .kpi__part {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: 0 var(--space-3);
 }
 
 .kpi__part dt {
@@ -159,7 +173,7 @@ const money = computed(() =>
 }
 
 .kpi__part dd {
-  margin: 0;
+  margin: 0 0 0 auto;
   font-variant-numeric: tabular-nums;
 }
 

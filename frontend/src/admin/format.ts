@@ -5,10 +5,11 @@ const dateTimeFormat = new Intl.DateTimeFormat('en-GB', {
   timeStyle: 'short',
 })
 
+/** "31 Dec 2026, 19:20" with spaces that do not break: a date stays on one line in tables. */
 export function dateTime(iso?: string | null): string {
   if (!iso) return '—'
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? '—' : dateTimeFormat.format(d)
+  return Number.isNaN(d.getTime()) ? '—' : dateTimeFormat.format(d).replace(/ /g, '\u00a0')
 }
 
 /**

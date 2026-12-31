@@ -5,13 +5,21 @@ import { ABanner, AButton, AEmptyState, ASkeleton } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import { CodeForbidden, CodeNotFound, CodePlanRequired } from '@/shared/api/generated/dto'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
+import { useFormat } from '@/shared/i18n/format'
 import AppShell from '@/features/shell/AppShell.vue'
 import ModerationFrame from '@/features/moderation/components/ModerationFrame.vue'
 import ModTabs from '@/features/moderation/components/ModTabs.vue'
 import { useModerationStore } from '@/features/moderation/store'
 import { useAuthStore } from '@/features/auth/store'
 import { dashboardApi } from './api'
-import { presetDays, toFilter, type Bucket, type DayRange, type RangePreset } from './range'
+import {
+  parseDay,
+  presetDays,
+  toFilter,
+  type Bucket,
+  type DayRange,
+  type RangePreset,
+} from './range'
 import { useRequest } from './useRequest'
 import DashboardFilters from './components/DashboardFilters.vue'
 import KpiCards from './components/KpiCards.vue'
@@ -30,6 +38,7 @@ import ViewerSearch from './components/ViewerSearch.vue'
 const props = defineProps<{ handle?: string }>()
 
 const { t } = useI18n()
+const fmt = useFormat()
 const auth = useAuthStore()
 const moderation = useModerationStore()
 
@@ -44,6 +53,9 @@ const preset = ref<RangePreset>('90d')
 const range = ref<DayRange>(presetDays('90d'))
 const type = ref('')
 const bucket = ref<Bucket>('week')
+const period = computed(() =>
+  [range.value.from, range.value.to].map((day) => fmt.date(parseDay(day)!)).join(' – '),
+)
 const filter = computed(() => toFilter(range.value, type.value, handleKey.value))
 
 const summary = useRequest(
@@ -71,9 +83,8 @@ onMounted(() => {
       <ModTabs v-if="handleKey" :handle="handleKey" current="dashboard" />
       <header class="dash__head">
         <div class="dash__intro">
-          <h1 class="dash__title" data-testid="truncation-check">
-            {{ moderator ? t('dashboard.title') : t('dashboard.greeting', { name: streamerName }) }}
-          </h1>
+          <h1 class="dash__title" data-testid="truncation-check">{{ t('dashboard.title') }}</h1>
+          <p v-if="!gate" class="dash__period a-num" data-test="dashboard-period">{{ period }}</p>
           <p class="dash__lead">
             {{
               moderator ? t('dashboard.leadModerator', { name: streamerName }) : t('dashboard.lead')
@@ -114,7 +125,6 @@ onMounted(() => {
       />
       <template v-else>
         <DashboardFilters v-model:range="range" v-model:type="type" v-model:preset="preset" />
-        <p class="dash__help">{{ t('dashboard.help') }}</p>
 
         <ABanner v-if="summary.error.value" tone="danger" data-test="dashboard-error">
           {{ t('dashboard.loadFailed') }} {{ apiErrorMessage(summary.error.value, t) }}
@@ -135,13 +145,15 @@ onMounted(() => {
         </div>
         <template v-else>
           <KpiCards :summary="summary.data.value" :aria-busy="summary.loading.value" />
+          <p class="dash__help">{{ t('dashboard.help') }}</p>
           <div class="dash__row">
             <AuctionsChart v-model:bucket="bucket" :series="summary.data.value.auctions.series" />
             <ActivityPanel :activity="summary.data.value.activity" :range="range" />
           </div>
         </template>
 
-        <div class="dash__row">
+        <!-- Loads at the same time, but shows after what is above it: else it would be pushed down. -->
+        <div v-show="summary.data.value || summary.error.value" class="dash__row">
           <ViewersWidget :filter="filter" />
           <div class="dash__column">
             <LotsWidget :filter="filter" />
@@ -181,6 +193,10 @@ onMounted(() => {
   font-size: var(--font-size-5xl);
   font-weight: var(--font-weight-semibold);
   overflow-wrap: anywhere;
+}
+
+.dash__period {
+  font-weight: var(--font-weight-medium);
 }
 
 .dash__lead,

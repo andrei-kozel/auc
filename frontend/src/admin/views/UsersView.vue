@@ -72,7 +72,7 @@ if (q.value) void search()
           </ATd>
         </ATr>
         <ATr v-if="items.length === 0">
-          <ATd muted>No user found.</ATd>
+          <ATd muted :colspan="6">No user found.</ATd>
         </ATr>
       </tbody>
     </ATable>

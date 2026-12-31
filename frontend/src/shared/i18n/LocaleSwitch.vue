@@ -4,6 +4,9 @@ import { useI18n } from 'vue-i18n'
 import ASelect from '@/shared/ui/components/ASelect/ASelect.vue'
 import { useLocale, type Locale } from './index'
 
+/** `compact`: on a narrow phone the closed list shows only the language's code. */
+defineProps<{ compact?: boolean }>()
+
 const { t } = useI18n()
 const { locale, locales, localeNames } = useLocale()
 
@@ -15,7 +18,11 @@ function onChange(value: Locale | undefined) {
 </script>
 
 <template>
-  <div class="locale-switch" :class="{ 'locale-switch--latin': locale !== 'ru' }">
+  <div
+    class="locale-switch"
+    :class="{ 'locale-switch--latin': locale !== 'ru', 'locale-switch--compact': compact }"
+    :data-code="locale"
+  >
     <ASelect
       :model-value="locale"
       :options="options"
@@ -36,5 +43,33 @@ function onChange(value: Locale | undefined) {
    alone would download the Cyrillic font, so the option uses the system's. */
 .locale-switch--latin {
   font-family: var(--font-sans-latin);
+}
+
+@media (max-width: 400px) {
+  .locale-switch--compact {
+    position: relative;
+    width: var(--control-height-md);
+  }
+
+  .locale-switch--compact::before {
+    content: attr(data-code);
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-raised);
+    display: grid;
+    place-items: center;
+    font-weight: var(--font-weight-semibold);
+    text-transform: uppercase;
+    pointer-events: none;
+  }
+
+  .locale-switch--compact :deep(select) {
+    padding: 0;
+    color: transparent;
+  }
+
+  .locale-switch--compact :deep(svg) {
+    display: none;
+  }
 }
 </style>

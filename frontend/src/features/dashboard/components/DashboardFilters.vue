@@ -49,7 +49,7 @@ function apply() {
 
 <template>
   <section class="filters" :aria-label="t('dashboard.filters.label')">
-    <!-- Chips rather than a segmented control: four periods do not fit 360 px in one row. -->
+    <!-- Chips rather than a segmented control: four periods do not fit 360 px, so they slide. -->
     <div
       class="filters__chips"
       role="group"
@@ -115,9 +115,22 @@ function apply() {
   margin-top: calc(var(--font-size-md) * 1.5 + var(--space-1));
 }
 
+/* One row that slides sideways when it does not fit. The edge fades out over the padding, so the
+   last chip is clear of it once the row is at its end; the rest leaves room for focus rings. */
 .filters__chips {
+  --edge: var(--space-6);
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-2);
+  margin: calc(var(--space-1) * -1);
+  padding: var(--space-1);
+  padding-inline-end: var(--edge);
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to left, transparent, #000 var(--edge));
+}
+
+.filters__chips > * {
+  flex: none;
 }
 </style>

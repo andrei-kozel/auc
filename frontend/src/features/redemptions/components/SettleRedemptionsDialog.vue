@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABanner, AButton, AModal, ASkeleton, useToast } from '@/shared/ui'
+import { ABanner, AButton, AButtonRow, AModal, ASkeleton, useToast } from '@/shared/ui'
 import { SettleModes, type SettleGroupSummary, type SettleMode } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { useSettingsStore } from '@/features/settings/store'
@@ -248,7 +248,7 @@ async function settle() {
         </p>
         <p class="settle__final" role="note">{{ t('settleRedemptions.final') }}</p>
 
-        <div class="settle__actions">
+        <AButtonRow stack align="end">
           <AButton
             variant="ghost"
             :disabled="store.settling"
@@ -260,7 +260,7 @@ async function settle() {
           <AButton type="submit" :loading="store.settling" data-test="settle-submit">
             {{ t('settleRedemptions.settle') }}
           </AButton>
-        </div>
+        </AButtonRow>
       </form>
     </div>
   </AModal>
@@ -370,12 +370,5 @@ async function settle() {
   background: var(--color-warning-soft);
   color: var(--color-warning);
   font-weight: var(--font-weight-medium);
-}
-
-.settle__actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 </style>
