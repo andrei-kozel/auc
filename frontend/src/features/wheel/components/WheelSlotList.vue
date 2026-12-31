@@ -198,6 +198,7 @@ const totalLabel = computed(() =>
   max-height: 640px;
   margin: 0;
   padding: 0;
+  position: relative;
   overflow-y: auto;
   list-style: none;
 }

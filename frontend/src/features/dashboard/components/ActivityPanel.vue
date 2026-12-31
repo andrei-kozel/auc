@@ -190,6 +190,7 @@ const calendar = computed(() => {
 }
 
 .activity__scroll {
+  position: relative;
   overflow-x: auto;
 }
 

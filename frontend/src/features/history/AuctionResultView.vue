@@ -2,7 +2,18 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
-import { ABanner, AButton, AChip, ASkeleton, ATable, ATd, ATh, ATr, useToast } from '@/shared/ui'
+import {
+  ABanner,
+  AButton,
+  AChip,
+  AConsoleLogo,
+  ASkeleton,
+  ATable,
+  ATd,
+  ATh,
+  ATr,
+  useToast,
+} from '@/shared/ui'
 import { api, isApiError } from '@/shared/api/http'
 import { CodeAuctionNotFound, type AuctionState, type Lot } from '@/shared/api/contract'
 import { CodeNotFound } from '@/shared/api/generated/dto'
@@ -12,6 +23,7 @@ import AppShell from '@/features/shell/AppShell.vue'
 import { useSettingsStore } from '@/features/settings/store'
 import SettingsFailedNotice from '@/features/settings/components/SettingsFailedNotice.vue'
 import { auctionTypeLabel, chipType, lotTypeLabel } from '@/features/auction/auctionTypes'
+import { isStreamer } from '@/features/auction/capabilities'
 import { chanceOf, sumEffective, tableOf, visibleLots } from '@/features/auction/derive'
 import { downloadText, lotsFileName, toLotsFile } from '@/features/auction/lotsFile'
 import { methodText } from '@/shared/lib/winnerMethod'
@@ -189,6 +201,12 @@ function exportLots() {
   downloadText(lotsFileName(auction.name), JSON.stringify(file, null, 2))
 }
 
+/** On their own auction the viewer's settings also name the types it had before. */
+function lotType(lot: Lot): string {
+  const own = isStreamer(state.value?.viewer)
+  return lotTypeLabel(lot.type, meta.value, t, own ? settingsStore.settings.auctionTypes : [])
+}
+
 function chanceText(lot: Lot): string {
   if (hideAmounts.value) return maskedAmount
   const chance = chanceOf(lot, sum.value)
@@ -343,10 +361,20 @@ function chanceText(lot: Lot): string {
               >
                 <ATd v-if="!hideAmounts" muted numeric data-test="result-rank">{{ index + 1 }}</ATd>
                 <ATd muted numeric class="a-lot-number">#{{ lot.number }}</ATd>
-                <ATd class="result__name">{{ lot.name }}</ATd>
-                <ATd
-                  ><AChip :type="chipType(lot.type)">{{
-                    lotTypeLabel(lot.type, meta, t)
+                <ATd>
+                  <span class="result__name">
+                    {{ lot.name }}
+                    <AConsoleLogo
+                      v-if="lot.exclusive"
+                      class="result__console"
+                      :console="lot.exclusive"
+                      :label="t(`lots.exclusive.${lot.exclusive}`)"
+                    />
+                  </span>
+                </ATd>
+                <ATd class="result__type"
+                  ><AChip :type="chipType(lot.type)" :title="lotType(lot)">{{
+                    lotType(lot)
                   }}</AChip></ATd
                 >
                 <ATd numeric
@@ -420,6 +448,16 @@ function chanceText(lot: Lot): string {
 
 .result__name {
   overflow-wrap: anywhere;
+}
+
+.result__console {
+  margin-inline-start: var(--space-0-5);
+  vertical-align: middle;
+}
+
+/* A long custom type ends in an ellipsis and leaves the room to the lot's name. */
+.result__type {
+  max-width: 180px;
 }
 
 .result__h2 {

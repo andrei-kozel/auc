@@ -231,7 +231,7 @@ usePageMeta({
                 />
               </p>
               <p class="lot__facts">
-                <AChip v-if="lot.type" :type="chipType(lot.type)">{{
+                <AChip v-if="lot.type" :type="chipType(lot.type)" data-test="lot-type">{{
                   lotTypeLabel(lot.type, detail, t)
                 }}</AChip>
                 <span class="a-num">{{

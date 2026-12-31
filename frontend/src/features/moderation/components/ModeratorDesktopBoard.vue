@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { AEmptyState, AInput, useToast } from '@/shared/ui'
 import type { DisplayView, Moderating } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
+import { useShownChecks } from '@/features/ai/useShownChecks'
 import { defaultSettings } from '@/features/settings/store'
 import { useAuctionStore } from '@/features/auction/store'
 import { useCapabilities } from '@/features/auction/useCapabilities'
@@ -74,7 +75,7 @@ const visible = computed(() =>
     keep: editingIds.value,
   }),
 )
-const sortedQueue = computed(() => store.sortedPending(queueSort.value))
+const sortedQueue = useShownChecks(() => store.sortedPending(queueSort.value))
 
 // The viewer lost the permission a dialog acts with (an `access` message, M4-03): close it.
 watch(

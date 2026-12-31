@@ -127,6 +127,7 @@ const empty = computed(() => props.series.every((b) => b.count === 0))
   height: calc(var(--space-16) * 3);
   margin: 0;
   padding: 0 0 var(--space-6);
+  position: relative;
   overflow-x: auto;
   list-style: none;
 }

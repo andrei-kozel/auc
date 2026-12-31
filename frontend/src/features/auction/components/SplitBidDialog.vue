@@ -513,6 +513,7 @@ const sourceText = computed(() => sourceLabel(props.bid?.source ?? '', t))
   max-height: 320px;
   margin: 0;
   padding: 0;
+  position: relative;
   overflow-y: auto;
   list-style: none;
 }

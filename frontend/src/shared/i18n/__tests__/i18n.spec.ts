@@ -47,6 +47,22 @@ describe('i18n', () => {
     }
   })
 
+  it('reads naturally where texts are put together (QA)', () => {
+    // "Split into: Points | %" is a label and its choices, not one sentence with a gap.
+    expect([ru.split.splitInto, ru.split.modePoints, ru.split.modePercent]).toEqual([
+      'Как разделить',
+      'В баллах',
+      'В %',
+    ])
+    // The permission shows the amount of a bid; it does not lift the streamer's Hide amounts.
+    // The split dialog names it, so both must say the same.
+    for (const texts of [en, ru]) {
+      const name = texts.moderators.permissions.viewAmounts
+      expect(name).not.toMatch(/hidden|скрыт/i)
+      expect(texts.split.unavailable).toContain(name)
+    }
+  })
+
   it('detects the locale: localStorage, then the browser, then English', () => {
     setLanguages(['ru-RU', 'en-US'])
     expect(detectLocale()).toBe('ru')

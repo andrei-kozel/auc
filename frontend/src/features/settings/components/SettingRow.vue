@@ -53,6 +53,11 @@ defineProps<{ title?: string; description?: string }>()
   min-width: 0;
 }
 
+/* Three choices share the narrow column. */
+.setting-row__control :deep(.a-segmented__item) {
+  padding-inline: var(--space-3);
+}
+
 /* One column on a phone: the control takes the row like the text above it. */
 @media (max-width: 640px) {
   .setting-row__control {

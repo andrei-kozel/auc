@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
+import { reloadThrottle } from '@/shared/lib/reloader'
 import { json, lastOf, type Handler } from '@/__tests__/fetchMock'
+import { aiStatus } from '@/features/ai/__fixtures__/ai'
 import type { AuctionState, Bid, BidCheck } from '@/shared/api/contract'
 import type { PermissionName } from '@/shared/api/generated/commands'
 import { bid, lot, state } from '../__fixtures__/builders'
@@ -43,7 +45,11 @@ async function open(
     : {}
   const mounted = await mountBoard({
     state: board(pending, viewer),
-    routes: { 'GET /api/v1/ai/rules/games': rules('hash-1'), ...options.routes },
+    routes: {
+      'GET /api/v1/ai/status': () => json(200, aiStatus()),
+      'GET /api/v1/ai/rules/games': rules('hash-1'),
+      ...options.routes,
+    },
   })
   await flushPromises()
   const find = (name: string) => mounted.wrapper.find(`[data-test="${name}"]`)
@@ -182,7 +188,7 @@ describe('AI check on a queued bid (M6-07)', () => {
     ['timeout', 'AI took too long. This bid is yours to decide.'],
     ['provider', 'AI can’t be reached right now. This bid is yours to decide.'],
     ['allowance', 'No AI checks are left. This bid is yours to decide.'],
-    ['notFound', 'AI found no title in this message.'],
+    ['notFound', 'No matching title found.'],
     ['refused', 'AI refused to check this message.'],
     ['off', 'AI checks were turned off.'],
   ] as const)('explains in one line why there is no result: %s', async (reason, text) => {
@@ -271,6 +277,63 @@ describe('AI check on a queued bid (M6-07)', () => {
       paid('q-1', reviewCheck({ item: checkItem({ title: 'Hades II' }) })),
     ])
     expect(find('bid-to-lot').text()).toBe('To Hades II')
+  })
+})
+
+describe('AI checks switched off by the operator', () => {
+  const status =
+    (available: () => boolean): Handler =>
+    () =>
+      json(200, aiStatus({ available: available() }))
+  const nothingAboutAI = (find: (name: string) => { exists: () => boolean }) => {
+    for (const name of ['bid-check', 'queue-filter', 'check-set-score', 'check-again'])
+      expect(find(name).exists(), name).toBe(false)
+  }
+
+  it('hides results, filter and actions; the bid is an ordinary one', async () => {
+    const hades = checkItem({ title: 'Hades II' })
+    const { find, wrapper, api } = await open(
+      [paid('q-1', rejectedCheck()), paid('q-2', reviewCheck({ item: hades }))],
+      { routes: { 'GET /api/v1/ai/status': status(() => false) } },
+    )
+    nothingAboutAI(find)
+    expect(wrapper.findAll('[data-test="bid-card"]')).toHaveLength(2)
+    // No refund first, no lot and no name suggested by AI.
+    expect(find('bid-refund').exists()).toBe(false)
+    expect(find('bid-delete').exists()).toBe(true)
+    expect(find('bid-to-lot').exists()).toBe(false)
+    expect(api.requests.some((r) => r.url.includes('/ai/rules/'))).toBe(false)
+  })
+
+  it('shows nothing about AI while the switch is unknown', async () => {
+    const { find } = await open([paid('q-1', reviewCheck())], {
+      routes: { 'GET /api/v1/ai/status': () => json(503, { code: 'unavailable' }) },
+    })
+    nothingAboutAI(find)
+  })
+
+  it('follows the switch when the person returns to the tab', async () => {
+    const throttle = reloadThrottle.ms
+    reloadThrottle.ms = 0
+    let on = true
+    const { find } = await open([paid('q-1', reviewCheck())], {
+      routes: { 'GET /api/v1/ai/status': status(() => on) },
+    })
+    expect(find('bid-check').exists()).toBe(true)
+    on = false
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    nothingAboutAI(find)
+    on = true
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(find('bid-check').exists()).toBe(true)
+    reloadThrottle.ms = throttle
+  })
+
+  it('does not ask about AI while no queued bid has a result', async () => {
+    const { api } = await open([paid('q-1')])
+    expect(api.requests.some((r) => r.url.includes('/ai/'))).toBe(false)
   })
 })
 

@@ -742,6 +742,7 @@ const status = computed(() => {
 
 .own__table-wrap {
   max-height: 360px;
+  position: relative;
   overflow-y: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);

@@ -99,6 +99,7 @@ function place(lotId: string, close: () => void) {
   max-height: 260px;
   margin: 0;
   padding: 0;
+  position: relative;
   overflow-y: auto;
   list-style: none;
 }

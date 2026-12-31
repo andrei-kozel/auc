@@ -5,6 +5,7 @@ import { AButton, AEmptyState, AIconButton, AInput, AStatusPill, ATabs } from '@
 import { MaxLotNameLength, type DisplayView, type Moderating } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { useAuthStore } from '@/features/auth/store'
+import { useShownChecks } from '@/features/ai/useShownChecks'
 import { defaultSettings } from '@/features/settings/store'
 import { useAuctionStore } from '@/features/auction/store'
 import { useCapabilities } from '@/features/auction/useCapabilities'
@@ -65,7 +66,7 @@ const readonly = computed(() => store.phase !== 'live')
 const timerReadonly = computed(() => readonly.value || !caps.canCommand('timer.start'))
 const canAddLot = computed(() => !readonly.value && caps.canCommand('lot.add'))
 
-const queue = computed(() => store.sortedPending('oldest'))
+const queue = useShownChecks(() => store.sortedPending('oldest'))
 const {
   filter: queueFilter,
   available: filterShown,

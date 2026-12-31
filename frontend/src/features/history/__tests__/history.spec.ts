@@ -107,6 +107,44 @@ describe('history', () => {
     expect(methods[1]).toBe('Top bid')
   })
 
+  it('shows console exclusives and names former custom types', async () => {
+    mockApi({
+      'GET /api/v1/settings': () =>
+        json(200, { ...defaultSettings(), auctionTypes: [{ id: 'type-4', name: 'Puzzles' }] }),
+      'GET /api/v1/auctions/a1': () =>
+        json(
+          200,
+          state({
+            auction: meta({ status: 'ended', type: 'custom:c-2', typeLabel: 'Board games' }),
+            lots: [
+              lot('l1', 1, 'Bloodborne', [bid('b1', 30)], {
+                type: 'custom:c-2',
+                exclusive: 'playstation',
+              }),
+              lot('l2', 2, 'Tetris', [bid('b2', 20)], { type: 'custom:type-4' }),
+              lot('l3', 3, 'Catan', [bid('b3', 10)], { type: 'custom:gone' }),
+            ],
+          }),
+        ),
+    })
+    const { wrapper } = await mountView(AuctionResultView, '/history/a1', {
+      me,
+      props: { id: 'a1' },
+    })
+    await flushPromises()
+    const rows = wrapper.findAll('[data-test="result-lot"]')
+    expect(rows.map((row) => row.get('.a-chip').text())).toEqual([
+      'Board games',
+      'Puzzles',
+      'Other',
+    ])
+    expect(rows.map((row) => row.find('[data-test="console-logo"]').exists())).toEqual([
+      true,
+      false,
+      false,
+    ])
+  })
+
   it('shows an empty state', async () => {
     historyApi({ 'GET /api/v1/auctions?status=ended&limit=20': () => json(200, { items: [] }) })
     const { wrapper } = await mountView(HistoryListView, '/history', { me })

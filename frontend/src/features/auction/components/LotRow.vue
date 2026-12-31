@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { AChip, AConsoleLogo, AIcon, AIconButton, AInput, ATd, ATr } from '@/shared/ui'
 import { MaxLotNameLength, type Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
+import { useSettingsStore } from '@/features/settings/store'
 import { contributorsOf } from '../derive'
 import { paidCountOf } from '../paidBids'
 import { useCommand } from '../useCommand'
@@ -82,7 +83,16 @@ const hideBidAmounts = computed(() => caps.hideBidAmounts(props.hideAmounts))
 /** Channel-point bids in this lot (M3-05): removing the lot asks about them. */
 const hasPaid = computed(() => paidCountOf(props.lot) > 0)
 const store = useAuctionStore()
-const typeText = computed(() => lotTypeLabel(props.lot.type, store.meta, t))
+const settings = useSettingsStore()
+const typeText = computed(() =>
+  // On a moderated board the settings are the moderator's own, not the streamer's.
+  lotTypeLabel(
+    props.lot.type,
+    store.meta,
+    t,
+    caps.streamer() ? settings.settings.auctionTypes : [],
+  ),
+)
 // Hidden amounts also hide chances: they reveal the standings (QA BUG-12).
 const chanceText = computed(() =>
   props.hideAmounts ? '•••' : props.chance === null ? '—' : `${fmt.pct(props.chance)}%`,
@@ -232,8 +242,8 @@ function onDrop(event: DragEvent) {
         </span>
       </div>
     </ATd>
-    <ATd
-      ><AChip :type="chipType(lot.type)">{{ typeText }}</AChip></ATd
+    <ATd class="lot-row__type"
+      ><AChip :type="chipType(lot.type)" :title="typeText">{{ typeText }}</AChip></ATd
     >
     <ATd numeric class="lot-row__total">
       <span :class="{ 'a-hidden-amount': hideAmounts }" data-test="lot-total">{{
@@ -365,6 +375,12 @@ function onDrop(event: DragEvent) {
   min-width: 0;
 }
 
+/* No wider than a built-in type needs (the column's own width) while the table is narrow: a
+   custom type of up to 40 characters ends in an ellipsis and never takes room from the name. */
+.lot-row__type {
+  max-width: clamp(116px, calc(10vw - 28px), 200px);
+}
+
 .lot-row__total {
   font-size: var(--font-size-lg);
   font-weight: var(--font-weight-medium);
@@ -404,8 +420,9 @@ function onDrop(event: DragEvent) {
   background: var(--color-accent);
 }
 
+/* The column's share of the narrowest table: a long nickname is cut before the lot's name is. */
 .lot-row__contributors {
-  max-width: 200px;
+  max-width: 180px;
 }
 
 /*

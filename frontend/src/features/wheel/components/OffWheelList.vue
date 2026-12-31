@@ -69,6 +69,7 @@ const { t } = useI18n()
   max-height: 320px;
   margin: 0;
   padding: 0;
+  position: relative;
   overflow-y: auto;
   list-style: none;
 }

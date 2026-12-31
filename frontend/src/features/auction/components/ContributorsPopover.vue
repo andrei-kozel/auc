@@ -47,7 +47,7 @@ const triggerLabel = computed(() =>
       >
         <AAvatar :name="top.nickname" size="xs" tone="soft" decorative />
         <span class="contrib__by">
-          <i18n-t keypath="contributors.by" tag="span" scope="global">
+          <i18n-t keypath="contributors.by" tag="span" scope="global" class="contrib__name">
             <template #name>
               <strong class="contrib__top">{{ top.nickname }}</strong>
             </template>
@@ -107,9 +107,18 @@ const triggerLabel = computed(() =>
   display: inline-flex;
   gap: var(--space-1);
   min-width: 0;
-  overflow: hidden;
   white-space: nowrap;
+}
+
+/* A long nickname ends in an ellipsis; "+2" after it always stays. */
+.contrib__name {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.contrib__more {
+  flex: none;
 }
 
 .contrib__top {
@@ -129,6 +138,7 @@ const triggerLabel = computed(() =>
   max-height: 320px;
   margin: 0;
   padding: 0;
+  position: relative;
   overflow-y: auto;
   list-style: none;
 }

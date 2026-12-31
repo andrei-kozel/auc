@@ -393,6 +393,7 @@ async function exportSave(save: SaveSummary) {
   max-height: 50vh;
   margin: 0;
   padding: 0;
+  position: relative;
   overflow-y: auto;
   list-style: none;
 }

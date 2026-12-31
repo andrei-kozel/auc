@@ -165,8 +165,11 @@ a:hover {
 }
 
 /* Scroll areas inside panels and dialogs: vertical scroll that stays inside the box, with a
-   stable gutter so content does not shift when the scrollbar appears. */
+   stable gutter so content does not shift when the scrollbar appears. Like every scroll area it is
+   positioned: an absolute child (.a-visually-hidden) would otherwise not scroll with the content
+   and would make the whole page as tall as the list. */
 .a-scroll {
+  position: relative;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;

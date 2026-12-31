@@ -388,6 +388,7 @@ export const signedInRoutes: ApiRoutes = {
   'GET /api/v1/settings': defaultSettings(),
   'GET /api/v1/integrations': integrations,
   'GET /api/v1/moderating': moderatingList,
+  'GET /api/v1/ai/status': aiStatus(),
   [`GET /api/v1/auctions/${auctionId}`]: auctionState,
   [`GET /api/v1/auctions/${auctionId}/events`]: log,
   ...dashboardRoutes,
@@ -466,6 +467,65 @@ export const moderatorRoutes: ApiRoutes = {
   ...signedInRoutes,
   'GET /api/v1/me': { ...streamer, streamer: null } satisfies Me,
 }
+
+// The streamer's own board, after the auction went from one custom type to another: lots keep the
+// type they were added with.
+const oldType = 'Настольные игры и головоломки'
+const several = (id: string) => [
+  bid(`${id}-1`, 900, { nickname: longNick, participantId: 'p-1' }),
+  bid(`${id}-2`, 80, { nickname: 'viewer_two', participantId: 'p-2' }),
+  bid(`${id}-3`, 20, { nickname: 'viewer_three', participantId: 'p-3' }),
+]
+const retypedLots = [
+  lot('lot-1', 1, longName, several('l1'), { type: 'custom:c-2', exclusive: 'xbox' }),
+  lot('lot-2', 2, 'Каркассон', several('l2'), { type: 'custom:type-4' }),
+  lot('lot-3', 3, longWord, several('l3'), { type: 'games', pinned: true }),
+]
+const retypedMeta = meta({ name: russianName, type: 'custom:c-2', typeLabel: longType })
+
+/** The board of the signed-in streamer, with AI results in the queue. */
+export const boardState: AuctionState = {
+  ...checkedState,
+  auction: retypedMeta,
+  lots: retypedLots,
+  viewer: { role: 'streamer', permissions: [] },
+}
+export const boardRoutes: ApiRoutes = {
+  ...signedInRoutes,
+  'GET /api/v1/auctions/current': { auction: auctionSummary },
+  'GET /api/v1/settings': {
+    ...defaultSettings(),
+    auctionTypes: [
+      { id: 'type-4', name: oldType },
+      { id: 'c-2', name: longType },
+    ],
+  },
+  'GET /api/v1/ai/rules/games': longRules,
+  'GET /api/v1/ai/rules/movies': aiRules({ kind: 'movies' }),
+  'GET /api/v1/ai/rules/anime': aiRules({ kind: 'anime' }),
+}
+/** The same auction as its moderator sees it. */
+export const moderatedState: AuctionState = {
+  ...checkedState,
+  auction: retypedMeta,
+  lots: retypedLots,
+}
+/** The same auction in the streamer's history. */
+export const historyRoutes: ApiRoutes = {
+  ...boardRoutes,
+  [`GET /api/v1/auctions/${auctionId}`]: {
+    ...boardState,
+    auction: {
+      ...retypedMeta,
+      status: 'ended',
+      endedAt: '2026-11-21T22:00:00Z',
+      winner: { lotId: 'lot-1', lotName: longName, total: 1000, effective: 1000, method: 'topBid' },
+    },
+    pending: [],
+  } satisfies AuctionState,
+  [`GET /api/v1/auctions/${auctionId}/redemptions/preview`]: { count: 0 },
+}
+export const boardAuctionId = auctionId
 
 export const auctionStates = { [auctionId]: auctionState }
 export const checkedStates = { [auctionId]: checkedState }

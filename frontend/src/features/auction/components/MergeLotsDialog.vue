@@ -132,6 +132,7 @@ async function apply() {
   max-height: 320px;
   margin: 0;
   padding: 0;
+  position: relative;
   overflow-y: auto;
   border: 0;
 }

@@ -15,6 +15,7 @@ import { useFormat } from '@/shared/i18n/format'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { RoleStreamer } from '@/shared/api/contract'
 import { useSettingsStore } from '@/features/settings/store'
+import { useAiAvailability } from '@/features/ai/availability'
 import { useAuthStore } from '@/features/auth/store'
 import { useAuctionStore } from '../store'
 import { useCapabilities } from '../useCapabilities'
@@ -35,6 +36,7 @@ const store = useAuctionStore()
 const settings = useSettingsStore()
 const caps = useCapabilities()
 const auth = useAuthStore()
+const ai = useAiAvailability()
 
 const auctionId = computed(() => store.live?.meta.id)
 const log = useEventLog(auctionId)
@@ -65,7 +67,8 @@ const personOptions = computed(() => [
     label: m.name || t('log.deletedUser'),
   })),
   { value: 'integration', label: t('log.twitch') },
-  { value: 'ai', label: t('log.ai') },
+  // Not offered while AI checks are switched off, unless it is the filter in use.
+  ...(ai.available || log.actor.value === 'ai' ? [{ value: 'ai', label: t('log.ai') }] : []),
   { value: 'system', label: t('log.system') },
 ])
 
@@ -177,6 +180,14 @@ const stopEvents = store.onLiveEvents((events) => {
   lastEventSeq = events[events.length - 1]?.seq ?? lastEventSeq
   if (events.some((e) => e.type === 'UndoApplied' || e.type === 'RolledBack')) flagsChanged = true
 })
+
+watch(
+  open,
+  (isOpen) => {
+    if (isOpen) ai.refresh()
+  },
+  { immediate: true },
+)
 
 // The auction moved on while the log is open: refresh the newest page, at most every 500 ms.
 let timer: ReturnType<typeof setTimeout> | undefined

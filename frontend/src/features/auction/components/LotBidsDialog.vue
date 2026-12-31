@@ -151,6 +151,7 @@ async function removeBid(bid: Bid) {
 <style scoped>
 .lot-bids {
   max-height: 60vh;
+  position: relative;
   overflow: auto;
 }
 

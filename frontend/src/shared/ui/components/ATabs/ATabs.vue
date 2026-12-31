@@ -99,6 +99,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
   display: flex;
   gap: 18px;
   box-shadow: inset 0 calc(var(--border-width) * -1) 0 var(--color-border);
+  position: relative;
   overflow-x: auto;
   overflow-y: hidden;
 }

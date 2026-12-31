@@ -85,8 +85,11 @@ function isTabStop(option: SegmentedOption<T>, index: number) {
 </template>
 
 <style scoped>
+/* Names that do not fit side by side go to the next line instead of leaving the control. */
 .a-segmented {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: var(--space-1);
   padding: var(--space-1);
   border-radius: var(--radius-md);

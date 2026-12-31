@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { json } from '@/__tests__/fetchMock'
 import type { EventLog, LogEntry } from '@/shared/api/generated/dto'
+import { aiStatus } from '@/features/ai/__fixtures__/ai'
 import { cleanup, mountBoard, page } from '../../__tests__/boardHarness'
 import { sampleState } from '../../__fixtures__/builders'
 
@@ -188,6 +189,24 @@ describe('EventLogPanel (M4-04)', () => {
     await flushPromises()
     expect(api.requests.slice(before).map((r) => r.url)).toEqual([base])
   })
+
+  it.each([true, false])(
+    'offers AI as a person only while it is offered (%s)',
+    async (available) => {
+      await openLog({
+        routes: {
+          [`GET ${base}`]: () => json(200, logPage([entry(12)])),
+          'GET /api/v1/ai/status': () => json(200, aiStatus({ available })),
+        },
+      })
+      const people = page()
+        .get('[data-test="log-person"]')
+        .findAll('option')
+        .map((option) => option.attributes('value'))
+      expect(people).toContain('system')
+      expect(people.includes('ai')).toBe(available)
+    },
+  )
 
   it('says when the log could not be loaded, and retries', async () => {
     let fail = true

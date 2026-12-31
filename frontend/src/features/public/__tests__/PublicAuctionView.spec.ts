@@ -51,6 +51,21 @@ describe('PublicAuctionView (/@handle/auctions/:id)', () => {
     expect(requests[0]?.credentials).toBe('omit')
   })
 
+  it('names a lot’s former custom type "Other", never its id', async () => {
+    const { wrapper } = await open(() =>
+      json(
+        200,
+        publicAuctionDetail({
+          type: 'custom:c-2',
+          typeLabel: 'Board games',
+          lots: [historyLot({ type: 'custom:type-4' }), historyLot({ type: 'custom:c-2' })],
+        }),
+      ),
+    )
+    const types = wrapper.findAll('[data-test="lot-type"]').map((chip) => chip.text())
+    expect(types).toEqual(['Other', 'Board games'])
+  })
+
   it('marks a console exclusive with its logo', async () => {
     const { wrapper } = await open(() =>
       json(

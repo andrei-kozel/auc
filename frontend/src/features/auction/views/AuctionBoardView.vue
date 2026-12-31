@@ -25,6 +25,7 @@ import EndAuctionDialog from '../components/EndAuctionDialog.vue'
 import LotTools from '../components/LotTools.vue'
 import PaidBidsDialog from '../components/PaidBidsDialog.vue'
 import EventLogPanel from '../log/EventLogPanel.vue'
+import { useShownChecks } from '@/features/ai/useShownChecks'
 import { useCommand } from '../useCommand'
 import { useCapabilities } from '../useCapabilities'
 import { useFormat } from '@/shared/i18n/format'
@@ -80,7 +81,7 @@ const visible = computed(() =>
     keep: editingIds.value,
   }),
 )
-const sortedQueue = computed(() => store.sortedPending(display.value.queueSort))
+const sortedQueue = useShownChecks(() => store.sortedPending(display.value.queueSort))
 
 // Another auction replaced this one (announced from another tab): dialogs, the search and inline
 // edits belonged to the old table.

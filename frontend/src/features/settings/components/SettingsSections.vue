@@ -152,6 +152,7 @@ onBeforeUnmount(() => {
   .sections__list {
     flex-direction: row;
     padding: var(--space-2) var(--space-3);
+    position: relative;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;

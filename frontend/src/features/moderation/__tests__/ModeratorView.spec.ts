@@ -9,6 +9,7 @@ import type { Me } from '@/shared/api/generated/dto'
 import type { AuctionState, Moderating, TeamMember } from '@/shared/api/contract'
 import type { PermissionName } from '@/shared/api/generated/commands'
 import { presetPermissions } from '@/features/moderators/presets'
+import { aiStatus } from '@/features/ai/__fixtures__/ai'
 import { useSettingsStore } from '@/features/settings/store'
 import { commands, summaryOf } from '@/features/auction/__tests__/boardHarness'
 import {
@@ -63,6 +64,7 @@ async function open(
   let seq = state.seq
   const api = mockApi({
     'GET /api/v1/moderating': () => json(200, { items: options.items ? options.items() : [item] }),
+    'GET /api/v1/ai/status': () => json(200, aiStatus()),
     [`GET /api/v1/auctions/${state.auction.id}`]: () => json(200, state),
     [`POST /api/v1/auctions/${state.auction.id}/commands`]: () => {
       seq += 1
@@ -209,7 +211,23 @@ describe('ModeratorView on a phone', () => {
     await wrapper.findAll('[data-test="queue-filter"] [role="radio"]')[2]!.trigger('click')
     expect(cards()).toHaveLength(1)
     // The rules are the streamer's: a moderator's phone does not ask for them.
-    expect(api.requests.some((r) => r.url.includes('/ai/'))).toBe(false)
+    expect(api.requests.some((r) => r.url.includes('/ai/rules'))).toBe(false)
+  })
+
+  it.each([
+    ['phone', false],
+    ['desktop', true],
+  ])('shows nothing about AI while it is switched off (%s)', async (_name, wide) => {
+    screen(wide)
+    const base = sampleState()
+    base.pending = [{ ...base.pending[0]!, source: 'twitch', check: rejectedCheck() }]
+    const { wrapper } = await open({
+      state: stateFor(presetPermissions.cohost, base),
+      routes: { 'GET /api/v1/ai/status': () => json(200, aiStatus({ available: false })) },
+    })
+    expect(has(wrapper, wide ? 'bid-card' : 'phone-bid')).toBe(true)
+    const ofAI = ['bid-check', 'queue-filter', 'bid-refund', 'phone-bid-refund']
+    expect(ofAI.filter((name) => has(wrapper, name))).toEqual([])
   })
 
   it('a Moderator splits, deletes and runs the timer', async () => {

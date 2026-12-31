@@ -225,8 +225,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* Never wider than its place: a trigger with a long text can then shorten it. */
 .a-popover {
   display: inline-flex;
+  max-width: 100%;
 }
 
 .a-popover__panel {

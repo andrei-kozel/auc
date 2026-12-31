@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
 import { deferred, json, lastOf, stubLocalStorage } from '@/__tests__/fetchMock'
 import { defaultSettings } from '@/features/settings/store'
-import type { AuctionSummary } from '@/shared/api/contract'
+import type { AuctionState, AuctionSummary } from '@/shared/api/contract'
 import { cleanup, commands, mountBoard, page } from './boardHarness'
 import { bid, lot, meta, sampleState, state, timer } from '../__fixtures__/builders'
 import { checkAmount } from '../amountInput'
@@ -66,6 +66,39 @@ describe('custom type labels (BUG-06)', () => {
     const { wrapper } = await mountBoard({ state: s })
     expect(wrapper.get('[data-test="lot-row"]').text()).toContain('Board games')
     expect(wrapper.get('[data-test="lot-row"]').text()).not.toContain('board-games')
+  })
+
+  /** The auction went from one custom type to another; its first lot keeps the former type. */
+  const retyped = (viewer?: AuctionState['viewer']) =>
+    state({
+      seq: 3,
+      auction: meta({ type: 'custom:c-2', typeLabel: 'Board games' }),
+      lots: [lot('l1', 1, 'Catan', [bid('b1', 10)], { type: 'custom:type-4' })],
+      ...(viewer ? { viewer } : {}),
+    })
+  const type = (wrapper: Awaited<ReturnType<typeof mountBoard>>['wrapper']) =>
+    wrapper.get('[data-test="lot-row"] .a-chip')
+
+  it('a lot of a former type has the name from the streamer’s settings, in full as its title', async () => {
+    const { wrapper } = await mountBoard({
+      state: retyped(),
+      settings: { auctionTypes: [{ id: 'type-4', name: 'Puzzles' }] },
+    })
+    expect(type(wrapper).text()).toBe('Puzzles')
+    expect(type(wrapper).attributes('title')).toBe('Puzzles')
+  })
+
+  it('a former type nobody can name is "Other", never its id', async () => {
+    const { wrapper } = await mountBoard({ state: retyped() })
+    expect(type(wrapper).text()).toBe('Other')
+  })
+
+  it('a moderator’s own type with the same id does not name the streamer’s lot', async () => {
+    const { wrapper } = await mountBoard({
+      state: retyped({ role: 'moderator', permissions: [] }),
+      settings: { auctionTypes: [{ id: 'type-4', name: 'My own type' }] },
+    })
+    expect(type(wrapper).text()).toBe('Other')
   })
 })
 
