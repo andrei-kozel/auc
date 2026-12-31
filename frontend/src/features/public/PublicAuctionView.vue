@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
-import { AChip, AIcon, AIconButton, ASkeleton } from '@/shared/ui'
+import { AChip, AConsoleLogo, AIcon, AIconButton, ASkeleton } from '@/shared/ui'
 import type { PublicAuctionDetail, PublicHistoryLot } from '@/shared/api/generated/dto'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useFormat } from '@/shared/i18n/format'
@@ -213,6 +213,11 @@ usePageMeta({
                   :class="{ 'lot__name--hidden': lot.nameHidden }"
                   >{{ lotName(lot) }}</span
                 >
+                <AConsoleLogo
+                  v-if="lot.exclusive"
+                  :console="lot.exclusive"
+                  :label="t(`lots.exclusive.${lot.exclusive}`)"
+                />
                 <span v-if="lot.won" class="lot__won">{{ t('public.detail.won') }}</span>
                 <LotLinks :links="lot.links" :name="lot.name" />
                 <AIconButton

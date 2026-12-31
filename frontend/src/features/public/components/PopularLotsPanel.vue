@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABadge, ABanner, AButton, AEmptyState, ASkeleton, ATabs } from '@/shared/ui'
+import { ABadge, ABanner, AButton, AConsoleLogo, AEmptyState, ASkeleton, ATabs } from '@/shared/ui'
 import { BuiltinAuctionTypes, type BuiltinAuctionType } from '@/shared/api/contract'
 import type { PublicPopularLot } from '@/shared/api/generated/dto'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
@@ -82,9 +82,15 @@ onBeforeUnmount(() => request?.abort())
           <ol v-else class="popular__list" data-test="popular-lots">
             <li v-for="(item, index) in items" :key="`${index}-${item.name}`" class="lot">
               <span class="lot__rank a-num">{{ index + 1 }}</span>
-              <span class="lot__name" data-testid="truncation-check" data-test="popular-name">{{
-                item.name
-              }}</span>
+              <span class="lot__name">
+                <span data-testid="truncation-check" data-test="popular-name">{{ item.name }}</span>
+                <AConsoleLogo
+                  v-if="item.exclusive"
+                  class="lot__console"
+                  :console="item.exclusive"
+                  :label="t(`lots.exclusive.${item.exclusive}`)"
+                />
+              </span>
               <LotLinks :links="item.links" :name="item.name" />
               <span class="lot__stats a-num">
                 <span>{{
@@ -157,6 +163,10 @@ onBeforeUnmount(() => request?.abort())
   min-width: 0;
   font-weight: var(--font-weight-semibold);
   overflow-wrap: anywhere;
+}
+
+.lot__console {
+  margin-left: var(--space-1-5);
 }
 
 .lot__stats {

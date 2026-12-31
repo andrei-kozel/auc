@@ -137,7 +137,13 @@ describe('PublicHistoryView (/@handle)', () => {
   it('loads participants and popular lots when their tabs open', async () => {
     const { wrapper, requests } = await open({
       [`GET ${base}/participants`]: () => json(200, publicParticipants()),
-      [`GET ${base}/lots?type=games`]: () => json(200, publicPopularLots()),
+      [`GET ${base}/lots?type=games`]: () => {
+        const lots = publicPopularLots()
+        return json(200, {
+          ...lots,
+          items: [{ ...lots.items[0], exclusive: 'xbox' }, lots.items[1]],
+        })
+      },
       [`GET ${base}/lots?type=movies`]: () => json(200, { type: 'movies', items: [] }),
     })
     expect(requests.some((r) => r.url.includes('/participants'))).toBe(false)
@@ -153,6 +159,8 @@ describe('PublicHistoryView (/@handle)', () => {
     await flushPromises()
     const popular = wrapper.get('[data-test="popular-lots"]')
     expect(popular.text()).toContain('Elden Ring')
+    const logos = popular.findAll('[data-test="console-logo"] svg')
+    expect(logos.map((l) => l.attributes('aria-label'))).toEqual(['Xbox exclusive'])
     expect(popular.text()).toContain('in 14 auctions')
     expect(popular.text()).toContain('52 bidders')
     expect(popular.text()).toContain('won 1 time')

@@ -51,6 +51,19 @@ describe('PublicAuctionView (/@handle/auctions/:id)', () => {
     expect(requests[0]?.credentials).toBe('omit')
   })
 
+  it('marks a console exclusive with its logo', async () => {
+    const { wrapper } = await open(() =>
+      json(
+        200,
+        publicAuctionDetail({
+          lots: [historyLot({ exclusive: 'playstation' }), historyLot({ number: 4, won: false })],
+        }),
+      ),
+    )
+    const logos = wrapper.findAll('[data-test="console-logo"] svg')
+    expect(logos.map((l) => l.attributes('aria-label'))).toEqual(['PlayStation exclusive'])
+  })
+
   it('shows totals and chances when the streamer shows them, and no names when hidden', async () => {
     const { wrapper } = await open(() =>
       json(
