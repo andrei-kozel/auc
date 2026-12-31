@@ -195,12 +195,12 @@ Design: [`docs/architecture/m5-design.md`](docs/architecture/m5-design.md) (acce
 
 - [x] M6-01 Check the terms and APIs of catalogue sources (Steam, Epic, Shikimori, MyAnimeList, Kinopoisk, IMDb, TMDB, HowLongToBeat) and choose the allowed list: Wikidata and Steam's app list ([`m6-design.md`](docs/architecture/m6-design.md) §4)
 - [ ] M6-02 Eval on real bid messages to choose the Claude and OpenAI models; set the monthly AI-checked-bid count for Pro
-- [ ] M6-03 Identify title and type from the message text only (no nickname sent), with confidence
-- [ ] M6-04 Look up links from the allowed sources
-- [ ] M6-05 Rule editor: hard rules and weighted soft rules per auction type
-- [ ] M6-06 Score 1–10 with per-rule reasons; thresholds for auto-add, review and reject
-- [ ] M6-07 Review queue UI; override with an audit entry
-- [ ] M6-08 Cache per title; fall back to the manual queue on failure, timeout or used-up allowance
+- [x] M6-03 Identify title and type from the message text only (no nickname sent), with confidence
+- [x] M6-04 Look up links from the allowed sources
+- [x] M6-05 Rule editor: hard rules and weighted soft rules per auction type
+- [x] M6-06 Score 1–10 with per-rule reasons; thresholds for auto-add, review and reject
+- [x] M6-07 Review queue UI; override with an audit entry
+- [x] M6-08 Cache per title; fall back to the manual queue on failure, timeout or used-up allowance
 
 **Done when:** a bid is never lost or blocked by an AI failure, and on a labelled test set of bid messages the scores agree with the streamer's rules.
 
