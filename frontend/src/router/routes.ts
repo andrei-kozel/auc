@@ -1,5 +1,7 @@
 import type { NavigationGuardWithThis, RouteRecordRaw } from 'vue-router'
 import { withMessages } from '@/shared/i18n'
+import { askEarly } from '@/shared/api/early'
+import { currentAuctionPath } from '@/shared/api/paths'
 
 /** Handles are `^[a-z0-9_]{3,25}$` (ADR-0011); routes match case-insensitively. */
 const handle = ':handle([a-z0-9_]{3,25})'
@@ -29,11 +31,19 @@ const lowerCaseHandle: NavigationGuardWithThis<undefined> = (to) => {
   }
 }
 
+/** Asks for the current auction next to a page's code, not after it. Runs once: code is kept. */
+function withAuction<T>(load: () => Promise<T>): () => Promise<T> {
+  return () => {
+    askEarly(currentAuctionPath)
+    return load()
+  }
+}
+
 export const routes: RouteRecordRaw[] = [
   {
     path: '/',
     name: 'board',
-    component: () => import('@/features/auction/views/AuctionBoardView.vue'),
+    component: withAuction(() => import('@/features/auction/views/AuctionBoardView.vue')),
     // A user without a handle who moderates someone lands on their list (M4-08).
     meta: { requiresStreamer: true, moderatorHome: true },
   },
@@ -75,7 +85,9 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/wheel',
     name: 'wheel',
-    component: withMessages('wheelGame', () => import('@/features/wheel/views/WheelView.vue')),
+    component: withAuction(
+      withMessages('wheelGame', () => import('@/features/wheel/views/WheelView.vue')),
+    ),
     meta: { requiresStreamer: true },
   },
   {

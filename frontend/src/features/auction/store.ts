@@ -6,6 +6,8 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { api, ApiError, isApiError } from '@/shared/api/http'
+import { getEarly } from '@/shared/api/early'
+import { currentAuctionPath } from '@/shared/api/paths'
 import {
   backoffDelay,
   getRealtimeClient,
@@ -346,7 +348,7 @@ export const useAuctionStore = defineStore('auction', () => {
     phase.value = 'loading'
     failure.value = null
     try {
-      const result = await api.get<CurrentAuction>('/api/v1/auctions/current')
+      const result = await getEarly<CurrentAuction>(currentAuctionPath)
       // The user left (or loaded again) while this request was out: drop its answer.
       if (mine !== loadGeneration) return
       if (result?.auction) follow(result.auction)
