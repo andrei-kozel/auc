@@ -465,3 +465,36 @@ test.describe('public page: auctions first (DT-19)', () => {
     await expect(page.locator(byData('filter-clear'))).toBeVisible()
   })
 })
+
+test.describe('settings: a switch stands near its words (DT-20)', () => {
+  const settings: Screen = {
+    path: '/settings',
+    routes: settingsRoutes,
+    ready: byData('settings-initial'),
+  }
+
+  test('rows are at most 720 px wide, in every section', async ({ page }, testInfo) => {
+    for (const width of [960, 1024, 1360, 1920, 2560]) {
+      await open(page, settings, width, 850)
+      await page.screenshot({ path: testInfo.outputPath(`settings-${width}.png`) })
+      const rows = await page
+        .locator('.settings__content section .setting-row')
+        .evaluateAll((all) => all.map((el) => el.getBoundingClientRect().width))
+      expect(rows.length).toBeGreaterThan(10)
+      expect(Math.max(...rows), `${width} px`).toBeLessThanOrEqual(720)
+      const report = await measureLayout(page, width)
+      expect(report.scrollWidth).toBeLessThanOrEqual(width)
+      expect(report.clipped).toEqual([])
+    }
+  })
+
+  test('what holds for the three rules is said once above them', async ({ page }) => {
+    await open(page, settings)
+    const hint = page.locator(byData('settings-extend-hint'))
+    const text = (await hint.locator('p').last().innerText()).trim()
+    await expect(page.getByText(text)).toHaveCount(1)
+    const first = await box(page, byData('settings-extendOnNewLot'))
+    expect((await hint.boundingBox())!.y).toBeLessThan(first.y)
+    await expect(page.getByRole('group', { description: text })).toHaveCount(1)
+  })
+})

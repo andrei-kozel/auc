@@ -21,6 +21,7 @@ import {
   ASwitch,
   useToast,
 } from '@/shared/ui'
+import { useMediaQuery } from '@/shared/lib/useMediaQuery'
 import { MaxTimerMs, type Settings } from '@/shared/api/contract'
 import AppShell from '@/features/shell/AppShell.vue'
 import { commandErrorMessage } from '@/features/auction/commandErrors'
@@ -54,6 +55,7 @@ import { RouterLink } from 'vue-router'
  * shows one long page; a phone a list of sections with one of them open at a time (UX-29).
  */
 const { t } = useI18n()
+const wide = useMediaQuery('(min-width: 900px)')
 const fmt = useFormat()
 const toast = useToast()
 const store = useSettingsStore()
@@ -367,33 +369,48 @@ onBeforeUnmount(() => {
                   @valid="(ok) => valid('stepMs', ok)"
                 />
               </SettingRow>
-              <SettingRow v-for="rule in extendRules" :key="rule.key">
-                <div class="settings__extend">
-                  <ASwitch
-                    v-model="draft.timer[rule.key].enabled"
-                    :label="rule.label"
-                    :description="t('settings.timer.extendHint')"
-                    :data-test="`settings-${rule.key}`"
-                  />
-                  <!-- Only for a rule that is on (PG-17); hidden, not removed: a half-typed time stays. -->
-                  <div v-show="draft.timer[rule.key].enabled" class="settings__extend-ms">
-                    <!-- The field keeps the full name for screen readers; on screen the row title says it. -->
-                    <span class="settings__extend-label a-text-small" aria-hidden="true">{{
-                      t('settings.timer.extendBy')
-                    }}</span>
-                    <DurationField
-                      v-model="draft.timer[rule.key].ms"
-                      :reset-key="resetKey"
-                      :label="`${rule.label}: ${t('settings.timer.extendBy')}`"
-                      hide-label
-                      :min-ms="second"
-                      :max-ms="10 * minute"
-                      :disabled="!draft.timer[rule.key].enabled"
-                      @valid="(ok) => valid(rule.key, ok)"
-                    />
-                  </div>
+              <!-- What holds for the three rules is said once, above them (DT-20). -->
+              <div
+                role="group"
+                :aria-label="t('settings.timer.extendTitle')"
+                aria-describedby="settings-extend"
+              >
+                <div v-if="wide" class="settings__rules" data-test="settings-extend-hint">
+                  <p class="settings__rules-title" aria-hidden="true">
+                    {{ t('settings.timer.extendTitle') }}
+                  </p>
+                  <p id="settings-extend" class="a-text-small">
+                    {{ t('settings.timer.extendHint') }}
+                  </p>
                 </div>
-              </SettingRow>
+                <SettingRow v-for="rule in extendRules" :key="rule.key">
+                  <div class="settings__extend">
+                    <ASwitch
+                      v-model="draft.timer[rule.key].enabled"
+                      :label="rule.label"
+                      :description="wide ? undefined : t('settings.timer.extendHint')"
+                      :data-test="`settings-${rule.key}`"
+                    />
+                    <!-- Only for a rule that is on (PG-17); hidden, not removed: a half-typed time stays. -->
+                    <div v-show="draft.timer[rule.key].enabled" class="settings__extend-ms">
+                      <!-- The field keeps the full name for screen readers; on screen the row title says it. -->
+                      <span class="settings__extend-label a-text-small" aria-hidden="true">{{
+                        t('settings.timer.extendBy')
+                      }}</span>
+                      <DurationField
+                        v-model="draft.timer[rule.key].ms"
+                        :reset-key="resetKey"
+                        :label="`${rule.label}: ${t('settings.timer.extendBy')}`"
+                        hide-label
+                        :min-ms="second"
+                        :max-ms="10 * minute"
+                        :disabled="!draft.timer[rule.key].enabled"
+                        @valid="(ok) => valid(rule.key, ok)"
+                      />
+                    </div>
+                  </div>
+                </SettingRow>
+              </div>
               <SettingRow :title="t('settings.timer.skipAbove')">
                 <DurationField
                   v-model="draft.timer.skipAboveMs"
@@ -623,6 +640,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
+  /* Rows of 720 px inside the cards: a switch further off is hard to match with its words. */
+  max-width: calc(720px + 2 * var(--space-6));
 }
 
 .settings__card {
@@ -654,6 +673,25 @@ onBeforeUnmount(() => {
   align-self: flex-start;
   min-height: var(--touch-target-min);
   color: var(--color-accent-fg);
+  font-weight: var(--font-weight-medium);
+}
+
+/* The three rules stand under their heading, without lines between them. */
+.settings__rules {
+  padding-top: var(--space-4);
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.settings__rules ~ .setting-row {
+  padding-block: var(--space-2);
+  border-top: 0;
+}
+
+.settings__rules ~ .setting-row:last-child {
+  padding-bottom: var(--space-4);
+}
+
+.settings__rules-title {
   font-weight: var(--font-weight-medium);
 }
 
@@ -708,6 +746,7 @@ onBeforeUnmount(() => {
 
   .settings__content {
     flex: none;
+    max-width: none;
   }
 
   .settings__card {

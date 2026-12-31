@@ -514,6 +514,7 @@ const en = {
       extendLeader: 'Add time when the leader changes',
       extendBid: 'Add time when a new bid arrives',
       extendBy: 'Time added',
+      extendTitle: 'Rules that add time',
       extendHint:
         'Only while the timer runs. When several rules fire at once, the largest one counts.',
       skipAbove: 'Don’t add time above',
