@@ -232,7 +232,11 @@ describe('the board for a moderator without View amounts', () => {
     await cards(wrapper)[1]!.get('[data-test="bid-split"]').trigger('click')
     await flushPromises()
     expect(page().find('[data-test="split-row"]').exists()).toBe(false)
-    fake.snapshot(full.auction.id, { ...full, viewer: moderator(presetPermissions.moderator), team })
+    fake.snapshot(full.auction.id, {
+      ...full,
+      viewer: moderator(presetPermissions.moderator),
+      team,
+    })
     await flushPromises()
     expect(page().find('[data-test="split-unavailable"]').exists()).toBe(false)
     expect(page().get('[data-test="split-total"]').text()).not.toBe(maskedAmount)

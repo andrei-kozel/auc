@@ -262,6 +262,11 @@ func TestErasureEndToEnd(t *testing.T) {
 	if len(scope) != 3 { // Twitch at Bob; typed at Alice and at Bob
 		t.Fatalf("candidates %+v", detail.Candidates)
 	}
+	// cdn.purge empties the queue every 15 s, so note the tags as they are queued.
+	exec(`CREATE TABLE test_purges (tag text)`)
+	exec(`CREATE FUNCTION test_note_purge() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN INSERT INTO test_purges VALUES (NEW.tag); RETURN NEW; END $$`)
+	exec(`CREATE TRIGGER test_note_purge BEFORE INSERT ON cdn_purges FOR EACH ROW EXECUTE FUNCTION test_note_purge()`)
 	wantStatus(t, adminDo(t, adm, "POST", "/admin/api/privacy-requests/"+reqID+"/execute",
 		dto.PrivacyExecute{ParticipantIDs: scope, Reason: "verified by Twitch login"}), http.StatusAccepted)
 	deadline = time.Now().Add(10 * time.Second)
@@ -286,7 +291,7 @@ func TestErasureEndToEnd(t *testing.T) {
 	if n := count(`SELECT count(*) FROM erasure_log WHERE request_id = $1 AND executed_by = $2`, reqID, adminID); n != 3 {
 		t.Errorf("erasure_log = %d", n)
 	}
-	if n := count(`SELECT count(*) FROM cdn_purges WHERE tag IN ('s:erase_alice', 's:erase_bob')`); n != 2 {
+	if n := count(`SELECT count(DISTINCT tag) FROM test_purges WHERE tag IN ('s:erase_alice', 's:erase_bob')`); n != 2 {
 		t.Errorf("purge tags = %d", n)
 	}
 	if n := count(`SELECT count(*) FROM admin_audit WHERE action = 'privacy.execute' AND target_id = $1 AND admin_id = $2`, reqID, adminID); n != 1 {

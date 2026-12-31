@@ -139,7 +139,17 @@ func TestAccessVerifierRemoteKeySetTimeout(t *testing.T) {
 	if err := v.Verify(context.Background(), tok); err == nil {
 		t.Fatal("first verify with stalled body should time out")
 	}
-	if err := v.Verify(context.Background(), tok); err != nil {
-		t.Fatalf("second verify should retry after timeout and succeed: %v", err)
+	// go-oidc reports the failed fetch a moment before it lets go of it, so a verify right
+	// after can still get that error. The next one must fetch again.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := v.Verify(context.Background(), tok)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a later verify should fetch the keys again and succeed: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

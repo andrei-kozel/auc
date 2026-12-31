@@ -221,7 +221,20 @@ func TestCrossInstanceBlockAndErasure(t *testing.T) {
 	h.deliver(e1, in)
 	ctx := context.Background()
 
-	// Wait briefly for e1's LISTEN connection to subscribe.
+	// Both engines listen on their own connections; a notification sent before is lost.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var n int
+		if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query = $1`,
+			"LISTEN "+engineNotifyChannel).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of 2 engines listen", n)
+		}
+	}
 	sub := newSink()
 	cancel, err := e1.Subscribe(ctx, realtime.Principal{UserID: h.user}, id, 0, sub)
 	if err != nil {
