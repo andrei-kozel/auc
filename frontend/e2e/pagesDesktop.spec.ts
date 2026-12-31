@@ -21,6 +21,7 @@ import {
   signedInRoutes,
   viewerId,
 } from './fixtures'
+import { publicAuction } from '@/features/public/__fixtures__/public'
 import { measureLayout, settle } from './layoutChecks'
 import { mockApi, mockRealtime, type ApiRoutes } from './mockApi'
 
@@ -388,4 +389,79 @@ test('one viewer: a bid is one line, with a message under it at most (DT-16)', a
     expect(report.scrollWidth).toBeLessThanOrEqual(width)
     expect(report.clipped).toEqual([])
   }
+})
+
+test.describe('public page: auctions first (DT-19)', () => {
+  const base = `/api/public/s/${handle}/auctions`
+  const quiet = publicAuction({ id: 'p-2', winner: undefined, participantCount: 0 })
+  const publicPage: Screen = {
+    path: `/@${handle}`,
+    routes: { ...publicRoutes, [`GET ${base}`]: { items: [publicAuction({ id: 'p-1' }), quiet] } },
+    ready: byData('public-auction'),
+  }
+  const input = (page: Page, name: string) => page.locator(`input${byData(name)}`)
+
+  test('types, dates and nickname on one line, no trophy without a winner', async ({
+    page,
+  }, testInfo) => {
+    for (const width of [900, 1024, 1366, 1920]) {
+      await open(page, publicPage, width, 850)
+      await page.screenshot({ path: testInfo.outputPath(`public-${width}.png`) })
+      const first = await box(page, byData('public-auction'))
+      expect(first.y, `${width} px`).toBeLessThanOrEqual(width < 1100 ? 385 : 320)
+      const report = await measureLayout(page, width)
+      expect(report.scrollWidth).toBeLessThanOrEqual(width)
+      expect(report.clipped).toEqual([])
+      await expect(input(page, 'filter-from')).toBeHidden()
+      const cards = page.locator(byData('public-auction'))
+      await expect(cards.nth(0).locator('.card__trophy')).toBeVisible()
+      await expect(cards.nth(1).locator('.card__trophy')).toBeHidden()
+      await expect(cards.nth(1)).not.toContainText(/\b0 /, { useInnerText: true })
+    }
+  })
+
+  test('dates open from their button, and a label says them when closed', async ({
+    page,
+  }, testInfo) => {
+    await open(page, publicPage)
+    const button = page.locator(byData('filter-search'))
+    await button.focus()
+    await page.keyboard.press('Enter')
+    await expect(button).toHaveAttribute('aria-expanded', 'true')
+    await page.keyboard.press('Tab')
+    await expect(input(page, 'filter-from')).toBeFocused()
+    await input(page, 'filter-from').fill('2026-11-05')
+    await expect(page.locator(byData('active-dates'))).toBeHidden()
+    await page.screenshot({ path: testInfo.outputPath('dates.png') })
+    await button.click()
+    await expect(input(page, 'filter-from')).toBeHidden()
+    await expect(page.locator(byData('active-dates'))).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('closed.png') })
+
+    // Dates that are refused stay in view with the reason.
+    await button.click()
+    await input(page, 'filter-to').fill('2026-11-01')
+    await button.click()
+    await expect(page.locator(`${byData('filter-fields')} .a-field__error`)).toBeVisible()
+    await page.locator(byData('filter-clear')).click()
+    await expect(input(page, 'filter-from')).toBeHidden()
+    await expect(button).toBeFocused()
+  })
+
+  test('the nickname keeps the focus, and its rule moves nothing', async ({ page }, testInfo) => {
+    await open(page, publicPage)
+    const before = await box(page, byData('public-auction'))
+    const nickname = input(page, 'filter-nickname')
+    await expect(page.locator('.auctions__nick .a-field__hint')).toBeHidden()
+    await nickname.fill('Kira M')
+    await expect(page.locator('.auctions__nick .a-field__hint')).toBeVisible()
+    expect((await box(page, byData('public-auction'))).y).toBe(before.y)
+    await page.screenshot({ path: testInfo.outputPath('nickname.png') })
+    const asked = page.waitForRequest((request) => request.url().endsWith('?nickname=Kira%20M'))
+    await nickname.press('Enter')
+    await asked
+    await expect(nickname).toBeFocused()
+    await expect(page.locator(byData('active-nickname'))).toBeHidden()
+    await expect(page.locator(byData('filter-clear'))).toBeVisible()
+  })
 })

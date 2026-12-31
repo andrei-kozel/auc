@@ -1793,6 +1793,7 @@ const en = {
       find: 'Find',
       clear: 'Clear filters',
       search: 'Search',
+      dates: 'Dates',
       remove: 'Remove the filter {name}',
       shown: 'Auctions shown: {n}',
     },

@@ -1834,6 +1834,7 @@ const ru: MessageSchema = {
       find: 'Найти',
       clear: 'Сбросить фильтры',
       search: 'Поиск',
+      dates: 'Даты',
       remove: 'Убрать фильтр {name}',
       shown: 'Показано аукционов: {n}',
     },
