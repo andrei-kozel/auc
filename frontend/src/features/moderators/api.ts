@@ -1,5 +1,7 @@
 /** Moderator invites over HTTP (M4-01). The token travels in the body, never in a URL. */
 import { api } from '@/shared/api/http'
+import { getEarly } from '@/shared/api/early'
+import { moderatingPath } from '@/shared/api/paths'
 import type {
   InviteCreate,
   InviteCreated,
@@ -14,7 +16,6 @@ import type { InviteToken } from '@/shared/api/generated/dto'
 
 const moderatorsPath = '/api/v1/moderators'
 const invitesPath = '/api/v1/invites'
-const moderatingPath = '/api/v1/moderating'
 
 /**
  * Where "Import from Twitch" goes: a top-level navigation (not fetch), since it ends on Twitch's
@@ -58,7 +59,7 @@ export async function removeModerator(id: string): Promise<void> {
 
 /** The streamers the signed-in user moderates. */
 export function listModerating(): Promise<ModeratingList> {
-  return api.get<ModeratingList>(moderatingPath)
+  return getEarly<ModeratingList>(moderatingPath)
 }
 
 /** A moderator gives up moderating `streamerId`. */

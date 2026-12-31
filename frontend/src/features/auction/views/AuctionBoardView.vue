@@ -3,7 +3,7 @@ import SettingsFailedNotice from '@/features/settings/components/SettingsFailedN
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ABanner, AButton, AEmptyState, AInput, ASkeleton, useToast } from '@/shared/ui'
+import { ABanner, AButton, AEmptyState, AInput, useToast } from '@/shared/ui'
 import { getRealtimeClient } from '@/shared/api/ws'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { CodeAuctionNotFound } from '@/shared/api/contract'
@@ -13,6 +13,7 @@ import { SettingsConflictError, useSettingsStore } from '@/features/settings/sto
 import { useAuctionStore } from '../store'
 import ConnectionBanner from '../components/ConnectionBanner.vue'
 import NewAuctionDialog from '../components/NewAuctionDialog.vue'
+import BoardSkeleton from '../components/BoardSkeleton.vue'
 import BoardTopBar from '../components/BoardTopBar.vue'
 import AddLotForm from '../components/AddLotForm.vue'
 import LotTable from '../components/LotTable.vue'
@@ -238,16 +239,12 @@ watch(
       <ConnectionBanner :status="store.connection" @retry="retryConnection" />
       <SettingsFailedNotice />
 
-      <section
+      <BoardSkeleton
         v-if="store.phase === 'loading' || store.phase === 'idle'"
-        class="board__loading"
-        :aria-label="t('board.loading')"
-        aria-busy="true"
+        :label="t('board.loading')"
+        :compact="!columns"
         data-test="board-loading"
-      >
-        <ASkeleton shape="text" width="40%" height="28px" />
-        <ASkeleton v-for="n in 6" :key="n" shape="block" height="46px" />
-      </section>
+      />
 
       <AEmptyState
         v-else-if="store.phase === 'none'"
@@ -490,15 +487,6 @@ watch(
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
-}
-
-.board__loading {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-5);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
 }
 
 .board__error {

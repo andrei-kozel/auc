@@ -10,6 +10,7 @@ import { PermissionNameViewAmounts } from '@/shared/api/generated/commands'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '@/features/auction/store'
+import BoardSkeleton from '@/features/auction/components/BoardSkeleton.vue'
 import ConnectionBanner from '@/features/auction/components/ConnectionBanner.vue'
 import ModerationFrame from './components/ModerationFrame.vue'
 import ModeratorBoard from './components/ModeratorBoard.vue'
@@ -216,16 +217,20 @@ onBeforeUnmount(() => {
         @retry="retryConnection"
       />
 
-      <section
+      <!-- The tabs' place, until the list says whether there are any (most moderators see amounts). -->
+      <ASkeleton
+        v-if="view === 'loading' && !item"
+        shape="block"
+        height="52px"
+        data-test="mod-tabs-loading"
+      />
+
+      <BoardSkeleton
         v-if="view === 'loading' || view === 'leaving'"
-        class="mod-view__loading"
-        :aria-label="t('board.loading')"
-        aria-busy="true"
+        :label="t('board.loading')"
+        :compact="!wide"
         data-test="mod-loading"
-      >
-        <ASkeleton shape="text" width="50%" height="28px" />
-        <ASkeleton v-for="n in 4" :key="n" shape="block" height="64px" />
-      </section>
+      />
 
       <ABanner v-else-if="view === 'listError'" tone="danger" data-test="mod-list-error">
         {{ t('moderating.loadFailed') }} {{ apiErrorMessage(moderation.failure, t) }}
@@ -340,15 +345,6 @@ onBeforeUnmount(() => {
   min-width: 0;
   color: var(--color-text-2);
   overflow-wrap: anywhere;
-}
-
-.mod-view__loading {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
 }
 
 .mod-view__notice {
