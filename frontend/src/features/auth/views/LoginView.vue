@@ -24,10 +24,15 @@ const { t, locale } = useI18n()
 
 const app = computed(() => t('app.name'))
 const returnTo = computed(() => afterAuthTarget(route.query.returnTo))
-/** The privacy form is for viewers: they have no account "you stream from". */
-const lead = computed(() =>
-  /^\/privacy\/?(?:[?#]|$)/.test(returnTo.value) ? t('login.leadViewer') : t('login.lead'),
-)
+/**
+ * Viewers come from the privacy form and moderators from an invite: neither has an account "you
+ * stream from".
+ */
+const lead = computed(() => {
+  const [, from] = /^\/(privacy|invite)\/?(?:[?#]|$)/.exec(returnTo.value) ?? []
+  if (from === 'invite') return t('login.leadInvite')
+  return from ? t('login.leadViewer') : t('login.lead')
+})
 
 const errorMessage = computed(() => {
   const raw = route.query.error

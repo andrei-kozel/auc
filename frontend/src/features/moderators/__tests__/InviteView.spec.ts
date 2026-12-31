@@ -207,10 +207,12 @@ describe('InviteView', () => {
       api.previewInvite.mockResolvedValueOnce(fresh)
       const { wrapper, router } = await openWithGuard()
       expect(wrapper.find('[data-test="invite-invalid"]').exists()).toBe(true)
+      expect(wrapper.get('[data-test="invite-start"]').attributes('href')).toBe('/')
 
       await paste(router)
       expect(api.previewInvite).toHaveBeenLastCalledWith(newToken)
       expect(wrapper.find('[data-test="invite-invalid"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="invite-start"]').exists()).toBe(false)
       expect(wrapper.text()).toContain('Fresh')
       expect(router.currentRoute.value.fullPath).toBe('/invite')
     })

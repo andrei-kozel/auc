@@ -27,6 +27,11 @@ const en = {
     unavailable: 'The service is briefly unavailable. Try again in a moment.',
     unknown: 'Something went wrong. Try again.',
   },
+  notFound: {
+    title: 'Page not found',
+    body: 'There is nothing at this address. It may have a typo, or the page has moved.',
+    start: 'Go to the start page',
+  },
   login: {
     aboutLabel: 'About {app}',
     tagline: 'Let chat decide',
@@ -35,6 +40,7 @@ const en = {
     title: 'Log in to {app}',
     lead: 'Log in with the Twitch account you stream from.',
     leadViewer: 'Log in with your Twitch account.',
+    leadInvite: 'Log in with Twitch to accept the moderator invite.',
     button: 'Log in with Twitch',
     privacy:
       'We only receive your Twitch user ID and display name. {app} never stores your email address.',
@@ -596,6 +602,7 @@ const en = {
     back: 'All auctions',
     resultLoadFailed: 'Couldn’t load this auction.',
     notFound: 'This auction doesn’t exist.',
+    notFoundBody: 'It may have been deleted, or the link is wrong.',
     created: 'Started {date}',
     stillLive: 'This auction is still live.',
     openBoard: 'Open the board',

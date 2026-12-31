@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ABanner, AButton, ASkeleton } from '@/shared/ui'
+import { ABanner, AButton, ALogo, ASkeleton } from '@/shared/ui'
 import { isApiError, isUnauthorized } from '@/shared/api/http'
 import type { InvitePreview } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
@@ -163,6 +163,7 @@ const terminal = computed(() =>
 <template>
   <main class="invite">
     <section class="invite__card" :aria-busy="outcome === 'loading'">
+      <ALogo :label="t('app.name')" />
       <h1 class="invite__title">{{ t('invite.title') }}</h1>
 
       <div v-if="outcome === 'loading'" class="invite__loading" data-test="invite-loading">
@@ -226,6 +227,15 @@ const terminal = computed(() =>
           </template>
         </ABanner>
       </template>
+
+      <!-- An invite that leads nowhere still leads somewhere (PG-14). -->
+      <RouterLink
+        v-if="outcome === 'invalid' || outcome === 'ownInvite' || outcome === 'limit'"
+        class="invite__link"
+        to="/"
+        data-test="invite-start"
+        >{{ t('notFound.start') }}</RouterLink
+      >
 
       <template v-if="preview !== null && !terminal && outcome !== 'loading'">
         <ABanner v-if="outcome === 'rateLimited'" tone="warning" compact data-test="invite-error">
@@ -334,7 +344,11 @@ const terminal = computed(() =>
 }
 
 .invite__link {
-  color: var(--color-accent);
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: var(--touch-target-min);
+  color: var(--color-accent-fg);
   font-weight: var(--font-weight-medium);
 }
 </style>
