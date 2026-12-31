@@ -20,6 +20,7 @@ usePageMeta({ title: () => t('notFound.title'), noindex: () => true })
       :title="t('notFound.title')"
       :description="t('notFound.body')"
       :heading-level="1"
+      data-testid="truncation-check"
     >
       <RouterLink to="/" class="not-found__start" data-test="not-found-start">{{
         t('notFound.start')

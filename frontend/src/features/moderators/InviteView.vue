@@ -164,7 +164,7 @@ const terminal = computed(() =>
   <main class="invite">
     <section class="invite__card" :aria-busy="outcome === 'loading'">
       <ALogo :label="t('app.name')" />
-      <h1 class="invite__title">{{ t('invite.title') }}</h1>
+      <h1 class="invite__title" data-testid="truncation-check">{{ t('invite.title') }}</h1>
 
       <div v-if="outcome === 'loading'" class="invite__loading" data-test="invite-loading">
         <ASkeleton shape="text" width="60%" />
