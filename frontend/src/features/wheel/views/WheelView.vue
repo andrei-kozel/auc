@@ -32,6 +32,7 @@ import { pickedByWheel } from '@/shared/lib/winnerMethod'
 import { useClockKnown } from '../useClockKnown'
 import { useWheelCommand, type Refused } from '../useWheelCommand'
 import { useWheelGame } from '../useWheelGame'
+import { useStageTop } from '../useStageTop'
 import { useWheelOptions } from '../useWheelOptions'
 import { useSpinPlayback, type PlaybackFrame } from '../useSpinPlayback'
 import WheelCanvas from '../components/WheelCanvas.vue'
@@ -665,6 +666,9 @@ function openHistory() {
   if (auction.current) void router.push(`/history/${auction.current.id}`)
 }
 
+const stage = ref<HTMLElement>()
+const stageTop = useStageTop(stage, () => spinning.value || gameRunning.value)
+
 // ── lifecycle ──
 watch(
   () => own.notice,
@@ -766,7 +770,7 @@ onBeforeUnmount(() => {
             data-test="wheel-show-result"
             @click="resultOpen = true"
           >
-            {{ t('wheel.showResult') }}
+            <span class="wheel__result-label">{{ t('wheel.showResult') }}</span>
           </AButton>
           <SpinButton
             :label="spinLabel"
@@ -907,7 +911,11 @@ onBeforeUnmount(() => {
             @give-up="giveUp"
             @show-all="showAll"
           />
-          <div class="wheel__stage">
+          <div
+            ref="stage"
+            class="wheel__stage"
+            :style="stageTop === undefined ? undefined : { '--wheel-top': `${stageTop}px` }"
+          >
             <WheelCanvas
               ref="canvas"
               :model="model"
@@ -1143,7 +1151,9 @@ onBeforeUnmount(() => {
 
 .wheel__stage {
   position: relative;
-  width: min(100%, 860px, calc(100dvh - 200px));
+  /* All of it in the window, whatever stands above it (useStageTop), down to a size that still
+     shows the names. */
+  width: min(100%, 860px, max(420px, calc(100dvh - var(--wheel-top, 236px) - var(--space-6))));
   min-width: min(100%, 280px);
 }
 
@@ -1239,6 +1249,17 @@ onBeforeUnmount(() => {
 
 /* Narrow screens: the wheel first, the list under it. */
 @media (width < 900px) {
+  /* Two lines, also when one is enough: a result must not push the wheel down. */
+  .wheel__subtitle {
+    display: -webkit-box;
+    min-height: 2lh;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
   .wheel__side {
     order: 1;
     max-width: none;
@@ -1247,22 +1268,44 @@ onBeforeUnmount(() => {
   .wheel__stage-card {
     padding: var(--space-4);
   }
+
+  /* One column: the page scrolls anyway, and the wheel takes the width. */
+  .wheel__stage {
+    width: min(100%, calc(100dvh - 200px));
+  }
 }
 
 /* Phones: the controls take a row of their own, with Spin on the space left. */
 @media (max-width: 640px) {
   .wheel__toolbar {
     flex: 1 1 100%;
+    flex-wrap: nowrap;
   }
 
   .wheel__toolbar > * {
     padding-inline: var(--space-2-5);
   }
 
+  .wheel__toolbar > :deep(*) {
+    min-width: var(--touch-target-min);
+  }
+
   .wheel__toolbar > :deep(.spin-button) {
     flex: 1 1 auto;
     min-width: 0;
     padding-inline: var(--space-2);
+  }
+}
+
+/* The smallest phones: the cup alone, so that Spin stays in the row. Its name is still read out. */
+@media (max-width: 359px) {
+  .wheel__result-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 </style>

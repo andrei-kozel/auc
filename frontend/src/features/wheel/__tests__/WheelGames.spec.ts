@@ -209,7 +209,7 @@ describe('a Dropout on the auction wheel (M7-01)', () => {
     expect(page().get('[data-test="wheel-winner-chance"]').text()).toBe('20.00%')
     expect(page().get('[data-test="wheel-winner-at-or-below"]').text()).toBe('30.00%')
     await w.click('wheel-confirm')
-    await page().get('[data-test="wheel-confirm-submit"]').trigger('submit')
+    await page().get('[data-test="wheel-confirm-submit"]').trigger('click')
     await flushPromises()
     expect(last(w.sent())).toEqual({ type: 'wheel.confirm', payload: { spinSeq: 13 } })
     // The game is over: nothing plays on.
@@ -389,7 +389,7 @@ describe('format choice', () => {
   it('is used at once and remembered', async () => {
     const w = await mountWheel()
     const formats = w.wrapper.findAll('[data-test="game-format"] [role="radio"]')
-    expect(formats.map((f) => f.text())).toEqual(['Normal', 'Dropout', 'Battle Royale'])
+    expect(formats.map((f) => f.text())).toEqual(['Normal', 'Dropout', 'Battle'])
     await formats[2]!.trigger('click')
     expect(w.text('wheel-spin')).toBe('Start')
     await w.wrapper.findAll('[data-test="game-group"] [role="radio"]')[2]!.trigger('click')

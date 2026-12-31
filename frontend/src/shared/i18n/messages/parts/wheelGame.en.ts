@@ -5,6 +5,8 @@ const wheelGame = {
     normal: 'Normal',
     dropout: 'Dropout',
     battle: 'Battle Royale',
+    /** In the format switch, next to two others on a phone. */
+    battleShort: 'Battle',
     variantLabel: 'Kind of Dropout',
     variantNew: 'New',
     variantClassic: 'Classic',
@@ -17,7 +19,7 @@ const wheelGame = {
     dropoutClassic:
       'Every spin takes one lot out; the last one wins. A slice shows how likely the lot is to leave now. The chances to win are in the list.',
     battle:
-      'Lots meet in duels, the smallest first. The winner takes the points of the others. Every lot wins as often as its points say.',
+      'Battle Royale: lots meet in duels, the smallest first. The winner takes the points of the others. Every lot wins as often as its points say.',
   },
   groupLabel: 'Lots per duel',
   showLabel: 'Lots to spin for',

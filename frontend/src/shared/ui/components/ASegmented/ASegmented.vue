@@ -141,16 +141,17 @@ function isTabStop(option: SegmentedOption<T>, index: number) {
   flex-basis: calc((var(--a-segmented-line) - 100%) * 999);
 }
 
-/* Touch screens: every segment is a full-size target, the short "%" included. The width is where a
-   segment starts, not its minimum: a minimum would let it shrink below its text. */
+/* Touch screens: every segment is a full-size target, the short "%" included. Each starts at the
+   width of its text, so that the minimum counts when the control works out its own width. */
 @media (pointer: coarse) {
   .a-segmented__item,
   .a-segmented--sm .a-segmented__item {
+    min-width: var(--touch-target-min);
     height: var(--touch-target-min);
   }
 
   .a-segmented:not(.a-segmented--stack) .a-segmented__item {
-    flex-basis: var(--touch-target-min);
+    flex-basis: auto;
   }
 }
 

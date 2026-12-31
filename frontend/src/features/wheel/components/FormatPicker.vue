@@ -26,7 +26,7 @@ const family = computed<Family>({
 const families = computed(() =>
   (['normal', 'dropout', 'battle'] as const).map((value) => ({
     value,
-    label: t(`wheelGame.format.${value}`),
+    label: t(`wheelGame.format.${value === 'battle' ? 'battleShort' : value}`),
     disabled: props.locked,
   })),
 )

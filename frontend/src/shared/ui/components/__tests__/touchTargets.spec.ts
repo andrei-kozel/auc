@@ -33,12 +33,7 @@ describe('touch targets', () => {
     ['AIconButton/AIconButton.vue', '.a-icon-button--sm', ['width', 'height']],
     ['AIconButton/AIconButton.vue', '.a-icon-button--md', ['width', 'height']],
     ['field.css', '.a-field--sm .a-field__control', ['min-height']],
-    ['ASegmented/ASegmented.vue', '.a-segmented--sm .a-segmented__item', ['height']],
-    [
-      'ASegmented/ASegmented.vue',
-      '.a-segmented:not(.a-segmented--stack) .a-segmented__item',
-      ['flex-basis'],
-    ],
+    ['ASegmented/ASegmented.vue', '.a-segmented--sm .a-segmented__item', ['min-width', 'height']],
     ['ACheckbox/ACheckbox.vue', '.a-checkbox', ['min-width', 'min-height']],
     ['AChip/AChip.vue', '.a-chip--interactive', ['height']],
     ['AChip/AChip.vue', '.a-chip__remove', ['width']],
