@@ -163,6 +163,8 @@ type Config struct {
 	// erasure batches are recorded (participant IDs and timestamps only) for post-restore
 	// replay via `api privacy replay <path>` (m5-design §8.2, ADR-0013 §5).
 	ErasureLogPath string
+
+	AI
 }
 
 // Plans (PLAN_DEFAULT).
@@ -300,6 +302,7 @@ func load(lookup lookupFunc) (Config, error) {
 	}
 
 	cfg.loadM5(&e)
+	cfg.loadAI(&e)
 
 	if cfg.WSMaxConns <= 0 {
 		e.fail("WS_MAX_CONNS", errors.New("must be positive"))

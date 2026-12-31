@@ -172,8 +172,9 @@ At about 1,500 tokens in and 400 out, one uncached bid costs about $0.0004 with 
 tokens come on top; the eval measures them.
 
 **Main and backup (PD6-1).** `Router` implements `Model` over both. The main provider gets 7 s per
-call. On a timeout, connection error, 401, 403, 408, 429, 5xx or output that fails validation, the
-backup gets the same call once, with 7 s, inside the 20 s deadline. SDK retries are off, because the
+call. On a timeout, connection error, any HTTP error or output that fails validation, the backup gets
+the same call once, with 7 s, inside the 20 s deadline. That includes 400, which is also how Claude
+reports an account without credit. SDK retries are off, because the
 backup is the retry. A refusal is not passed on: the bid goes to the queue. Each provider has a
 circuit breaker (half of at least 10 calls in a minute failed → skipped for 2 minutes). A 401 or 403
 also raises an alert, since it means a broken key. With one key configured there is no backup; with
@@ -183,7 +184,8 @@ none, the AI settings are hidden.
 is checked against the schema and again in Go: known rule ids, known kinds, lengths, ranges. The worst
 a hostile message can do is name a different title, which the reasons on the card make visible.
 
-**Configuration:** `AI_PROVIDER`, `AI_BACKUP_PROVIDER` (`anthropic`, `openai` or empty),
+**Configuration:** `AI_PROVIDER`, `AI_BACKUP_PROVIDER` (`anthropic` or `openai`; unset = whichever has a
+key, Anthropic first; `none` = no backup),
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `AI_ANTHROPIC_MODEL`, `AI_OPENAI_MODEL`, `AI_ENABLED` (kill
 switch), `AI_DAILY_CAP_USD`, `AI_CHECKS_PRO`, `AI_CHECKS_TRIAL`, `STEAM_API_KEY`,
 `CATALOG_CONTACT_URL`. Keys are Container Apps secrets.
@@ -195,8 +197,8 @@ each rule the model returns `{ruleId, verdict: pass | partly | fail | unknown, f
 
 - **Basis.** If `factKey` names a fact we sent, the verdict is *from the catalogue*. Otherwise it is an
   *AI estimate* and is labelled so on the card (PD6-3).
-- **Hard rules.** `fail` from the catalogue → score 1. `fail` as an estimate, or `unknown`, never
-  triggers the rule; it sends the bid to `review` at best.
+- **Hard rules.** `fail` from the catalogue → score 1. `fail` as an estimate, `partly` or `unknown`
+  never triggers the rule; it sends the bid to `review`.
 - **Soft rules.** `score = round(1 + 9 × Σ(weight × value) / Σ weight)` with pass 1, partly 0.5,
   fail 0. `unknown` leaves both sums. With no soft verdict left and no hard rule broken, the score is 10
   when every hard rule passed, else there is no score and the bid goes to `review`.

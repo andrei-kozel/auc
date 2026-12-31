@@ -120,10 +120,10 @@ func NewOpenAI(ProviderOptions) Model // ProviderOptions{APIKey, Model, BaseURL 
 
 `CleanMessage` removes `@mentions`, e-mail addresses, phone numbers (9 or more digits) and links outside the store hosts, and collapses spaces. Both adapters share the prompts, the schemas and `validate.go`. Usage is returned with errors too when the provider reported it.
 
-- [ ] `clean_test.go`: `"@bob Сталкер 2 давай"` → `"Сталкер 2 давай"`; `"cyberpunk 2077"` and `"1984"` unchanged; `"+46 70 123 45 67"`, `"a@b.se"` and `"@bob"` → `""`; a Steam link stays, `https://evil.example/x` goes
-- [ ] Provider tests against `httptest`: the request body has the exact model, low effort, a strict schema, `store:false` (OpenAI), the message, and only the expected keys; an answer that starts with a thinking block is read correctly; refusal → `ErrRefused`; cut-off answer, wrong JSON, `schema_enforcement_failed` → `ErrInvalidOutput`; 429 → `ProviderError{Status:429}` after exactly one request; no error text contains the key or the message
-- [ ] `validate_test.go`: confidence outside 0–1, unknown kind, a fourth candidate, a 300-character title, an unknown rule id, a `FactKey` we did not send (kept as an estimate: `FactKey` becomes `""`)
-- [ ] Implement, run, commit "AI: one interface, Claude and OpenAI behind it"
+- [x] `clean_test.go`: `"@bob Сталкер 2 давай"` → `"Сталкер 2 давай"`; `"cyberpunk 2077"` and `"1984"` unchanged; `"+46 70 123 45 67"`, `"a@b.se"` and `"@bob"` → `""`; a Steam link stays, `https://evil.example/x` goes
+- [x] Provider tests against `httptest`: the request body has the exact model, low effort, a strict schema, `store:false` (OpenAI), the message, and only the expected keys; an answer that starts with a thinking block is read correctly; refusal → `ErrRefused`; cut-off answer, wrong JSON, `schema_enforcement_failed` → `ErrInvalidOutput`; 429 → `ProviderError{Status:429}` after exactly one request; no error text contains the key or the message
+- [x] `validate_test.go`: confidence outside 0–1, unknown kind, a fourth candidate, a 300-character title, an unknown rule id, a `FactKey` we did not send (kept as an estimate: `FactKey` becomes `""`)
+- [x] Implement, run, commit "AI: one interface, Claude and OpenAI behind it"
 
 ### Task 4: Main and backup
 
@@ -132,10 +132,10 @@ func NewOpenAI(ProviderOptions) Model // ProviderOptions{APIKey, Model, BaseURL 
 - Modify: `backend/internal/config/config.go`, `.env.example`
 - Test: `backend/internal/enrich/router_test.go`, `backend/internal/config/config_test.go`
 
-**Interfaces produced:** `NewRouter(RouterOptions{Primary, Backup Model; CallTimeout time.Duration; Now func() time.Time; Metrics *Metrics}) *Router` (implements `Model`), `FromConfig(config.Config) (Model, bool)`; `false` = no key configured. Settings: `AI_ENABLED` (default true), `AI_PROVIDER` (default `anthropic`), `AI_BACKUP_PROVIDER` (default the other one when it has a key), both keys, `AI_ANTHROPIC_MODEL`, `AI_OPENAI_MODEL`, `AI_DAILY_CAP_USD` (5), `AI_CHECKS_PRO` (1000), `AI_CHECKS_TRIAL` (100).
+**Interfaces produced:** `NewRouter(RouterOptions{Primary, Backup Model; CallTimeout time.Duration; Metrics *Metrics}) *Router` (implements `Model`), `FromConfig(config.Config, *Metrics) (Model, bool)`; `false` = no key configured. Settings: `AI_ENABLED` (default true), `AI_PROVIDER` (default `anthropic`), `AI_BACKUP_PROVIDER` (default the other one when it has a key), both keys, `AI_ANTHROPIC_MODEL`, `AI_OPENAI_MODEL`, `AI_DAILY_CAP_USD` (5), `AI_CHECKS_PRO` (1000), `AI_CHECKS_TRIAL` (100).
 
-- [ ] Tests: `TestRouterFailsOverOnce` for timeout, no connection, 401, 403, 408, 429, 500 and `ErrInvalidOutput`; `TestRouterKeepsRefusal` (backup not called); `TestRouterStopsWithCallerDeadline`; `TestRouterWithoutBackup`; `TestBreakerOpensAtHalfOfTen`, `TestBreakerClosesAfterTwoMinutes`; `TestRouterSumsUsage`; config: an unknown provider and the same provider twice are refused, one key only gives no backup
-- [ ] Implement, run, commit "AI: the backup provider takes over when the main one fails"
+- [x] Tests: `TestRouterFailsOverOnce` for timeout, no connection, 401, 403, 408, 429, 500 and `ErrInvalidOutput`; `TestRouterKeepsRefusal` (backup not called); `TestRouterStopsWithCallerDeadline`; `TestRouterWithoutBackup`; `TestBreakerOpensAtHalfOfTen`, `TestBreakerClosesAfterTwoMinutes`; `TestRouterSumsUsage`; config: an unknown provider and the same provider twice are refused, one key only gives no backup
+- [x] Implement, run, commit "AI: the backup provider takes over when the main one fails"
 
 ### Task 5: Score and route
 
@@ -159,9 +159,9 @@ func SureMatch(c []Candidate) bool
 func ValidateRules(rules []Rule) error
 ```
 
-- [ ] Table tests: singleplayer (5) pass and length (7) fail → 5; hard fail from a fact → 1 and `rejected`; hard fail as an estimate → `review`, never `rejected`; hard unknown with soft 10 → `review`; only hard rules, all pass → 10; all soft unknown, no hard → no score and `review`; no rules → `links`; different type with score 10 → `review`; 0.75 sure and 0.74 not; 0.90 and 0.76 not sure, 0.90 and 0.74 sure
-- [ ] Property test (1,000 random cases): improving one verdict never lowers the score; the score is always 0–10
-- [ ] Implement, run, commit "AI: score and route"
+- [x] Table tests: singleplayer (5) pass and length (7) fail → 5; hard fail from a fact → 1 and `rejected`; hard fail as an estimate → `review`, never `rejected`; hard unknown with soft 10 → `review`; only hard rules, all pass → 10; all soft unknown, no hard → no score and `review`; no rules → `links`; different type with score 10 → `review`; 0.75 sure and 0.74 not; 0.90 and 0.76 not sure, 0.90 and 0.74 sure
+- [x] Property test (1,000 random cases): improving one verdict never lowers the score; the score is always 0–10
+- [x] Implement, run, commit "AI: score and route"
 
 ## Self-review
 
