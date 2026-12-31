@@ -63,6 +63,8 @@ function moderatorPresetLabel(item: Moderator): string {
 
 /** The moderator whose editor is open; null while it is closed. */
 const editing = ref<Moderator | null>(null)
+/** The dialog's own bottom row: the editor puts its buttons there. */
+const editorActions = ref<HTMLElement | null>(null)
 const editOpen = computed({
   get: () => editing.value !== null,
   set: (isOpen: boolean) => {
@@ -288,9 +290,11 @@ onBeforeUnmount(() => {
         v-if="editing"
         :key="editing.id"
         :moderator="editing"
+        :actions="editorActions"
         @saved="saved"
         @cancel="editing = null"
       />
+      <template #footer><div ref="editorActions" class="moderators__editor-actions" /></template>
     </AModal>
 
     <AModal
@@ -356,6 +360,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.moderators__editor-actions {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
 .moderators__h2 {
   padding-bottom: var(--space-3);
   font-family: var(--font-display);

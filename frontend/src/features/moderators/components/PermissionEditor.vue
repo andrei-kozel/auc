@@ -14,7 +14,14 @@ import { invitePresets, presetPermissions } from '../presets'
  * Edits one moderator's role and permissions (M4-02). The role select and the toggles are one
  * state: the select shows the preset the toggles add up to, or Custom.
  */
-const props = defineProps<{ moderator: Moderator }>()
+const props = defineProps<{
+  moderator: Moderator
+  /**
+   * Where the buttons go: the dialog's row that stays in sight while the permissions scroll
+   * (PG-07). Without it they follow the permissions.
+   */
+  actions?: HTMLElement | null
+}>()
 const emit = defineEmits<{ saved: [moderator: Moderator]; cancel: [] }>()
 
 /** Every permission, in the bit order of the domain (the order of the generated constants). */
@@ -178,31 +185,39 @@ async function save() {
       />
     </div>
 
-    <p
-      v-if="none"
-      :id="noneHintId"
-      class="a-text-small permission-editor__hint"
-      data-test="editor-none"
-    >
-      {{ t('moderators.editor.none') }}
-    </p>
-
-    <p v-if="error" class="permission-editor__error" role="alert">{{ error }}</p>
-
-    <AButtonRow stack align="end">
-      <AButton variant="ghost" :disabled="busy" data-test="editor-cancel" @click="emit('cancel')">
-        {{ t('moderators.cancel') }}
-      </AButton>
-      <AButton
-        :loading="busy"
-        :disabled="!canSave"
-        :aria-describedby="none ? noneHintId : undefined"
-        data-test="editor-save"
-        @click="save"
-      >
-        {{ t('moderators.editor.save') }}
-      </AButton>
-    </AButtonRow>
+    <!-- Why Save is off or failed is said next to it. -->
+    <Teleport :to="actions" :disabled="!actions">
+      <div class="permission-editor__actions">
+        <p
+          v-if="none"
+          :id="noneHintId"
+          class="a-text-small permission-editor__hint"
+          data-test="editor-none"
+        >
+          {{ t('moderators.editor.none') }}
+        </p>
+        <p v-if="error" class="permission-editor__error" role="alert">{{ error }}</p>
+        <AButtonRow stack align="end">
+          <AButton
+            variant="ghost"
+            :disabled="busy"
+            data-test="editor-cancel"
+            @click="emit('cancel')"
+          >
+            {{ t('moderators.cancel') }}
+          </AButton>
+          <AButton
+            :loading="busy"
+            :disabled="!canSave"
+            :aria-describedby="none ? noneHintId : undefined"
+            data-test="editor-save"
+            @click="save"
+          >
+            {{ t('moderators.editor.save') }}
+          </AButton>
+        </AButtonRow>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -211,6 +226,12 @@ async function save() {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+.permission-editor__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
 .permission-editor__preset {
