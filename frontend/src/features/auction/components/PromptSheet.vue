@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AInput, AModal } from '@/shared/ui'
 
@@ -39,17 +39,14 @@ const open = defineModel<boolean>('open', { default: false })
 const { t } = useI18n()
 const value = ref('')
 const tried = ref(false)
-const field = ref<InstanceType<typeof AInput>>()
 
 // Immediate: a card mounts its sheet when it is first asked for, already open.
 watch(
   open,
-  async (isOpen) => {
+  (isOpen) => {
     if (!isOpen) return
     value.value = props.initial
     tried.value = false
-    await nextTick()
-    field.value?.focus()
   },
   { immediate: true },
 )
@@ -63,10 +60,15 @@ function submit() {
 </script>
 
 <template>
-  <AModal v-model:open="open" :title="title" :close-label="t('tableTools.close')" size="sm">
+  <AModal
+    v-model:open="open"
+    :title="title"
+    :close-label="t('tableTools.close')"
+    size="sm"
+    initial-focus="input"
+  >
     <form class="prompt" data-test="prompt-sheet" @submit.prevent="submit">
       <AInput
-        ref="field"
         v-model="value"
         :label="label"
         :numeric="numeric"

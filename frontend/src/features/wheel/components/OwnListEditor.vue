@@ -673,6 +673,7 @@ const status = computed(() => {
           <AButton
             v-else-if="asking === 'clear'"
             variant="danger"
+            icon-start="trash"
             data-test="own-ask-confirm"
             @click="doClear"
           >

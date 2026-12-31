@@ -360,7 +360,7 @@ async function applyType(close: () => void) {
         </APopover>
         <AChip v-else :type="chipType(meta.type)">{{ typeText }}</AChip>
 
-        <ABadge v-if="store.isLive" tone="danger" dot="solid" size="md">{{
+        <ABadge v-if="store.isLive" dot="solid" dot-color="var(--color-success)" size="md">{{
           t('topBar.live')
         }}</ABadge>
         <ABadge v-else tone="neutral" size="md">{{ t('topBar.ended') }}</ABadge>

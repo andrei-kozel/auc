@@ -130,6 +130,11 @@ watch(
       if (!open.value) return
       const root = panel.value
       if (!root) return
+      // The content placed the focus itself (a field asked for it): it stays there.
+      if (root.contains(document.activeElement)) {
+        watchFocus(root)
+        return
+      }
       const target =
         (props.initialFocus && root.querySelector<HTMLElement>(props.initialFocus)) ||
         focusableIn(root)[0] ||

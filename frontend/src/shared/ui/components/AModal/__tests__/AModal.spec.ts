@@ -48,6 +48,27 @@ describe('AModal', () => {
     wrapper.unmount()
   })
 
+  it('starts on the close button, on the asked element, or where the content put the focus', async () => {
+    const focused = async (template: string, props: Record<string, string> = {}) => {
+      const wrapper = mount(AModal, {
+        props: { open: true, title: 'New lot', closeLabel: 'Close', ...props },
+        slots: { default: defineComponent({ template, mounted: own }) },
+        attachTo: document.body,
+      })
+      await flushPromises()
+      const active = document.activeElement
+      const name = active?.id || active?.getAttribute('aria-label')
+      wrapper.unmount()
+      return name
+    }
+    function own() {
+      document.querySelector<HTMLElement>('.own')?.focus()
+    }
+    expect(await focused('<input id="field" />')).toBe('Close')
+    expect(await focused('<input id="field" />', { initialFocus: 'input' })).toBe('field')
+    expect(await focused('<input id="field" class="own" />')).toBe('field')
+  })
+
   it('closes on Escape and returns focus to the opener', async () => {
     const { wrapper, opener } = await openModal()
     const dialog = document.querySelector('[role="dialog"]') as HTMLElement

@@ -210,6 +210,7 @@ async function remove(target: Lot) {
         :title="t('lock.open', { name: named.name })"
         :close-label="t('tableTools.close')"
         size="sm"
+        initial-focus="input"
       >
         <LockForm :lot="named" :hide-amounts="hideAmounts" @done="locking = false" />
       </AModal>
@@ -230,6 +231,7 @@ async function remove(target: Lot) {
             }}</AButton>
             <AButton
               variant="danger-solid"
+              icon-start="trash"
               :loading="busy"
               data-test="phone-lot-confirm-delete"
               @click="remove(named)"

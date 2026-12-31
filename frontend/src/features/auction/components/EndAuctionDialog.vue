@@ -167,6 +167,7 @@ async function confirm() {
           type="submit"
           :form="formId"
           variant="danger-solid"
+          icon-start="flag"
           :loading="busy"
           :disabled="blocked"
           data-test="end-confirm"
@@ -246,7 +247,6 @@ async function confirm() {
 }
 
 .end__option input {
-  margin-top: 3px;
-  accent-color: var(--color-accent);
+  margin-top: var(--space-0-5);
 }
 </style>

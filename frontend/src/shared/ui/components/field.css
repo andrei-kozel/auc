@@ -85,6 +85,13 @@
   outline: none;
 }
 
+/* iPhone Safari zooms the page into a field whose text is under 16 px, and it stays zoomed. */
+@media (pointer: coarse) {
+  .a-field__native {
+    font-size: var(--font-size-xl);
+  }
+}
+
 .a-field__native:disabled {
   cursor: not-allowed;
 }

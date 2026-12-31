@@ -9,6 +9,10 @@ export type ButtonSize = 'sm' | 'md' | 'lg'
 
 const props = withDefaults(
   defineProps<{
+    /**
+     * `ghost` is a plain button in the text colour: an accent can be a red that reads as danger
+     * (Caesar). `danger` always has an icon, so that colour is not the only sign.
+     */
     variant?: ButtonVariant
     size?: ButtonSize
     type?: 'button' | 'submit' | 'reset'
@@ -177,11 +181,11 @@ function onClick(event: MouseEvent) {
 
 .a-button--ghost {
   background: transparent;
-  color: var(--color-accent-fg);
+  color: var(--color-text);
 }
 
 .a-button--ghost:hover:not(.a-button--inactive, .a-button--loading) {
-  background: var(--color-accent-soft);
+  background: var(--color-surface-3);
 }
 
 .a-button--danger {
