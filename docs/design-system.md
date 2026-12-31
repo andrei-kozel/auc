@@ -297,7 +297,8 @@ light `--text-3` set to `#666666`, 4.82:1 on surface-3). Stratos light `--text-3
 1. **Control height 44 vs 46.** Confirm 44 (board) as the standard.
 2. **Custom streamer themes.** The board describes deriving soft, fg and on-accent from a
    picked accent and base (soft = accent at 14 % on surface; fg nudged to 4.5:1; on-accent
-   black or white). Is this in v1 (Pro?) and which milestone?
+   black or white). Not in v1: after launch, as a Pro feature (product owner, 2026-12-31). The
+   derivation rules are settled then.
 3. **AI score thresholds.** Implemented as props defaulting to 4 / 7 from the rules editor;
    confirm they are per auction type as the editor implies.
 4. **Caesar / Stratos AA.** Darken their light `--text-3` slightly, as was done for Sage?
