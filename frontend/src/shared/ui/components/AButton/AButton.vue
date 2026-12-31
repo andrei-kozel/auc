@@ -22,6 +22,8 @@ const props = withDefaults(
     iconStart?: IconName
     iconEnd?: IconName
     block?: boolean
+    /** In a row that is too narrow the label ends in "…"; give the full text as `title`. */
+    truncate?: boolean
     /** Renders an <a> instead of a <button>. */
     href?: string
   }>(),
@@ -64,6 +66,7 @@ function onClick(event: MouseEvent) {
       `a-button--${size}`,
       {
         'a-button--block': block,
+        'a-button--truncate': truncate,
         'a-button--inactive': disabled || softDisabled,
         'a-button--loading': loading,
       },
@@ -73,7 +76,8 @@ function onClick(event: MouseEvent) {
     <ASpinner v-if="loading" class="a-button__spinner" :size="iconSize" />
     <span class="a-button__content">
       <slot name="icon-start"><AIcon v-if="iconStart" :name="iconStart" :size="iconSize" /></slot>
-      <slot />
+      <span v-if="truncate" class="a-button__label"><slot /></span>
+      <slot v-else />
       <slot name="icon-end"><AIcon v-if="iconEnd" :name="iconEnd" :size="iconSize" /></slot>
     </span>
   </component>
@@ -134,6 +138,21 @@ function onClick(event: MouseEvent) {
 .a-button--block {
   display: flex;
   width: 100%;
+}
+
+.a-button--truncate {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.a-button--truncate .a-button__content {
+  min-width: 0;
+}
+
+.a-button__label {
+  overflow: hidden;
+  line-height: var(--line-height-body);
+  text-overflow: ellipsis;
 }
 
 .a-button--primary {

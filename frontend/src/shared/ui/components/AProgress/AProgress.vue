@@ -41,7 +41,7 @@ const percent = computed(() => (props.max > 0 ? (clamped.value / props.max) * 10
         :class="{ 'a-progress__segment--done': n <= clamped }"
       />
     </template>
-    <span v-else class="a-progress__bar" :style="{ width: `${percent}%` }" />
+    <span v-else class="a-progress__bar" :style="{ transform: `translateX(${percent - 100}%)` }" />
   </div>
 </template>
 
@@ -78,11 +78,13 @@ const percent = computed(() => (props.max > 0 ? (clamped.value / props.max) * 10
   overflow: visible;
 }
 
+/* Full width and moved to the left: moving is cheaper to animate than resizing. */
 .a-progress__bar {
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
   background: var(--a-progress-fill);
-  transition: width var(--duration-slow) var(--ease-standard);
+  transition: transform var(--duration-slow) var(--ease-standard);
 }
 
 .a-progress__segment {

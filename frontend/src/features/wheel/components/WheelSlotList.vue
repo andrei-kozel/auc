@@ -146,7 +146,7 @@ const totalLabel = computed(() =>
         />
         <template v-if="!hidden && !row.out">
           <span class="slots__bar" aria-hidden="true">
-            <span class="slots__fill" :style="{ width: `${row.bar}%` }" />
+            <span class="slots__fill" :style="{ transform: `translateX(${row.bar - 100}%)` }" />
           </span>
           <span class="slots__points a-num">
             {{ t('wheel.points', { amount: fmt.num(row.weight) }) }}
@@ -294,7 +294,7 @@ const totalLabel = computed(() =>
   display: block;
   height: 100%;
   background: var(--color-accent);
-  transition: width 0.5s;
+  transition: transform 0.5s;
 }
 
 .slots__points {

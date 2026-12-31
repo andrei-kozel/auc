@@ -364,7 +364,7 @@ onBeforeUnmount(() => {
   }
 
   .a-modal--center .a-modal__panel {
-    max-height: 92vh;
+    max-height: 92dvh;
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   }
 }

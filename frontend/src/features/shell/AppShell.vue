@@ -205,7 +205,7 @@ function isItemActive(
   .shell__rail {
     position: fixed;
     inset: auto 0 0;
-    z-index: var(--z-sticky);
+    z-index: var(--z-nav);
     flex-direction: row;
     gap: 0;
     height: var(--shell-bar-height);

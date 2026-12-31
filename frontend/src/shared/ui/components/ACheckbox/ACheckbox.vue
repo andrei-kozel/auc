@@ -62,6 +62,15 @@ watchEffect(() => {
   cursor: pointer;
 }
 
+/* Touch screens: the row is a full-size target, the box and the first line in its middle. */
+@media (pointer: coarse) {
+  .a-checkbox {
+    min-width: var(--touch-target-min);
+    min-height: var(--touch-target-min);
+    padding-block: calc((var(--touch-target-min) - 22px) / 2);
+  }
+}
+
 .a-checkbox--card {
   display: flex;
   padding: var(--space-3) var(--space-3-5);
