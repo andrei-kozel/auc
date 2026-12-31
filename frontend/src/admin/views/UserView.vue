@@ -19,7 +19,7 @@ import {
 
 import { adminApi } from '../api'
 import ReasonDialog from '../components/ReasonDialog.vue'
-import { dateTime, errorText } from '../format'
+import { dateTime, errorText, overrideState } from '../format'
 import { useAdminStore } from '../store'
 
 const props = defineProps<{ id: string }>()
@@ -223,10 +223,10 @@ async function block(reason: string) {
               <ATd muted>{{ dateTime(o.startsAt) }}</ATd>
               <ATd muted>{{ dateTime(o.expiresAt) }}</ATd>
               <ATd>{{ o.reason }}</ATd>
-              <ATd>{{ o.revokedAt ? 'revoked ' + dateTime(o.revokedAt) : 'active' }}</ATd>
+              <ATd>{{ overrideState(o) }}</ATd>
               <ATd align="end">
                 <AButton
-                  v-if="!o.revokedAt"
+                  v-if="overrideState(o) === 'active'"
                   size="sm"
                   variant="ghost"
                   :disabled="!ready"

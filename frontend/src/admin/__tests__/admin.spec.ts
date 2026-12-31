@@ -13,6 +13,7 @@ import type {
 } from '@/shared/api/generated/dto'
 
 import { adminApi, isAdminApiError, loginUrl, navigation, query } from '../api'
+import { overrideState } from '../format'
 import { routes } from '../router'
 import { useAdminStore } from '../store'
 import PrivacyView from '../views/PrivacyView.vue'
@@ -348,6 +349,16 @@ describe('user view', () => {
     resolveB(json(200, makeUser('u-b', 'bob')))
     await flushPromises()
     expect(wrapper.text()).toContain('@bob')
+  })
+})
+
+describe('plan overrides', () => {
+  it('tells an active override from an expired and a revoked one', () => {
+    const now = Date.parse('2026-12-31T12:00:00Z')
+    expect(overrideState({}, now)).toBe('active')
+    expect(overrideState({ expiresAt: '2026-12-31T12:00:01Z' }, now)).toBe('active')
+    expect(overrideState({ expiresAt: '2026-12-31T12:00:00Z' }, now)).toBe('expired')
+    expect(overrideState({ revokedAt: '2026-12-30T12:00:00Z' }, now)).toContain('revoked')
   })
 })
 
