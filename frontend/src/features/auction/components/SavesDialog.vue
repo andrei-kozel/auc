@@ -396,6 +396,7 @@ async function exportSave(save: SaveSummary) {
             <AButtonRow v-else fill>
               <AButton
                 size="sm"
+                :variant="inlineForms ? 'secondary' : 'primary'"
                 :disabled="!canLoad"
                 :soft-disabled="busy !== null"
                 data-test="save-load"
@@ -487,6 +488,18 @@ async function exportSave(save: SaveSummary) {
 .saves__actions {
   flex: 0 1 320px;
   min-width: 0;
+}
+
+/* "Load" is as wide as its word; on a phone (below) it has the rest of the line. */
+@media (min-width: 641px) {
+  .saves__actions :deep(.a-button-row--fill > .a-button-row__items) {
+    justify-content: flex-end;
+  }
+
+  .saves__actions :deep(.a-button-row--fill > .a-button-row__items > .a-button) {
+    flex: none;
+    min-width: 112px;
+  }
 }
 
 /* A phone: the save's words, then its buttons over the whole width; one scroll area, the sheet. */

@@ -589,8 +589,9 @@ async function runImport() {
   font-weight: var(--font-weight-medium);
 }
 
+/* A width of its own: worked out from its names it came out under the 300 px where it stacks. */
 .import__where {
-  flex: 0 1 auto;
+  flex: 0 1 480px;
 }
 
 @media (max-width: 640px) {
