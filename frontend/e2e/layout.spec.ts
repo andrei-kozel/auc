@@ -10,6 +10,7 @@ import {
   adminRoutes,
   adminUserId,
   auctionStates,
+  checkedStates,
   handle,
   moderatorRoutes,
   privacyRoutes,
@@ -22,6 +23,7 @@ import {
   viewerId,
   wheelRoutes,
 } from './fixtures'
+import type { AuctionState } from '@/shared/api/generated/dto'
 import { expectGoodLayout, measureLayout, settle } from './layoutChecks'
 import { mockApi, mockRealtime, serveAdminHtml, type ApiRoutes } from './mockApi'
 
@@ -31,6 +33,8 @@ interface Scenario {
   name: string
   path: string
   routes: ApiRoutes
+  /** Snapshots of the auctions; the usual ones unless given. */
+  states?: Record<string, AuctionState>
   /** Shown once the page has its data. */
   ready: string
   /** Steps after that (open a tab), before measuring. */
@@ -118,6 +122,52 @@ const scenarios: Scenario[] = [
     ready: byData('phone-bid'),
   },
   {
+    name: 'moderator, queue with AI checks',
+    path: modPage,
+    routes: moderatorRoutes,
+    states: checkedStates,
+    ready: byData('bid-check'),
+  },
+  {
+    name: 'moderator, AI reasons open',
+    path: modPage,
+    routes: moderatorRoutes,
+    states: checkedStates,
+    ready: byData('bid-check'),
+    act: async (page) => {
+      const toggles = page.locator(byData('check-toggle'))
+      // Folded on a phone until asked for.
+      await expect(page.locator(byData('check-reasons')).first()).toBeHidden()
+      for (let i = 0; i < (await toggles.count()); i++) await toggles.nth(i).click()
+      await expect(page.locator(byData('check-reasons')).first()).toBeVisible()
+    },
+  },
+  {
+    name: 'moderator, AI score',
+    path: modPage,
+    routes: moderatorRoutes,
+    states: checkedStates,
+    ready: byData('bid-check'),
+    act: async (page) => {
+      await page.locator(byData('check-set-score')).first().click()
+      await expect(page.locator(byData('check-score-10'))).toBeVisible()
+    },
+  },
+  {
+    name: 'moderator, only rejected bids',
+    path: modPage,
+    routes: moderatorRoutes,
+    states: checkedStates,
+    ready: byData('bid-check'),
+    act: async (page) => {
+      await page
+        .locator(`${byData('queue-filter')} [role="radio"]`)
+        .nth(2)
+        .click()
+      await expect(page.locator(byData('phone-bid'))).toHaveCount(1)
+    },
+  },
+  {
     name: 'moderator, lots',
     path: modPage,
     routes: moderatorRoutes,
@@ -166,6 +216,19 @@ const scenarios: Scenario[] = [
     path: '/settings',
     routes: settingsRoutes,
     ready: byData('settings-initial'),
+  },
+  {
+    name: 'settings, AI rules',
+    path: '/settings',
+    routes: settingsRoutes,
+    ready: byData('ai-rule'),
+    act: async (page) => {
+      await page.locator(byData('ai-rule-add')).click()
+      await expect(page.locator(byData('draft-save'))).toBeVisible()
+      await expect(page.locator(byData('ai-rule'))).toHaveCount(3)
+      // Back up: the row of section links lies over the page only while it is scrolled.
+      await page.evaluate(() => window.scrollTo(0, 0))
+    },
   },
   {
     name: 'wheel',
@@ -224,6 +287,13 @@ const scenarios: Scenario[] = [
     ready: byData('execute'),
     admin: true,
   },
+  {
+    name: 'admin features',
+    path: '/features',
+    routes: adminRoutes,
+    ready: byData('import-progress'),
+    admin: true,
+  },
   { name: 'admin audit log', path: '/audit', routes: adminRoutes, ready: 'tbody td', admin: true },
 ]
 
@@ -234,7 +304,7 @@ for (const scenario of scenarios) {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(String(error)))
     const api = await mockApi(page, scenario.routes)
-    await mockRealtime(page, serverTime, auctionStates)
+    await mockRealtime(page, serverTime, scenario.states ?? auctionStates)
     if (scenario.admin) await serveAdminHtml(page)
 
     await page.goto(scenario.path)

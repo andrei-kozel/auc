@@ -531,5 +531,9 @@ function recheck() {
   .bid-check__score {
     min-height: var(--touch-target-min);
   }
+
+  .bid-check__link {
+    min-width: var(--touch-target-min);
+  }
 }
 </style>

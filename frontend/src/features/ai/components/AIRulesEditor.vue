@@ -230,6 +230,11 @@ async function submit() {
   min-width: 0;
 }
 
+/* Grows with a long rule where the browser can; elsewhere the field scrolls. */
+.ai-rules__text :deep(textarea) {
+  field-sizing: content;
+}
+
 .ai-rules__controls {
   display: flex;
   flex-wrap: wrap;

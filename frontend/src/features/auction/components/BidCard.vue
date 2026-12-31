@@ -178,13 +178,14 @@ function onDragEnd() {
       </AButton>
       <AButton
         v-if="canPlace && match"
+        class="bid-card__to"
         size="sm"
         icon-start="arrow-right"
         :soft-disabled="busy"
         data-test="bid-to-lot"
         @click="place(match.id)"
       >
-        {{ t('queue.toLot', { name: match.name }) }}
+        <span class="bid-card__to-name">{{ t('queue.toLot', { name: match.name }) }}</span>
       </AButton>
       <NewLotFromBidPopover v-if="canCreateLot" :bid="bid" :busy="busy" @create="createLot" />
       <PlaceInLotPopover
@@ -305,6 +306,22 @@ function onDragEnd() {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1-5);
+}
+
+/* A long lot name is cut with an ellipsis instead of leaving the card. */
+.bid-card__to {
+  max-width: 100%;
+}
+
+.bid-card__to :deep(.a-button__content) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bid-card__to-name {
+  overflow: hidden;
+  line-height: var(--line-height-body);
+  text-overflow: ellipsis;
 }
 
 .bid-card__delete {
