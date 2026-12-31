@@ -441,12 +441,15 @@ onMounted(() => {
   }
   watchPixelRatio()
   queueDraw()
-  // Fonts load after the first paint: redraw the labels once they are ready.
+  // Fonts load after the first paint: redraw the labels once they are ready, and again when a
+  // label needs another file (the first Cyrillic name loads Onest).
   void document.fonts?.ready.then(queueDraw)
+  document.fonts?.addEventListener?.('loadingdone', queueDraw)
 })
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
+  document.fonts?.removeEventListener?.('loadingdone', queueDraw)
   pixelRatioQuery?.removeEventListener('change', onPixelRatioChange)
   if (drawQueued !== undefined) cancelFrame(drawQueued)
 })

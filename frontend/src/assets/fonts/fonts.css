@@ -1,12 +1,14 @@
 /*
- * Vendored from the design file docs/ui/auc — Twitch auction UI.html, which bundled these
- * files unchanged from Google Fonts. Both families are variable fonts (they carry fvar/gvar
- * tables), so one file per character range covers every weight.
- * Licences: DMSans-OFL.txt and Outfit-OFL.txt in this folder (SIL OFL 1.1).
+ * DM Sans and Outfit: vendored from the design file docs/ui/auc — Twitch auction UI.html, which
+ * bundled these files unchanged from Google Fonts. Onest (Cyrillic only): unchanged from the
+ * Fontsource package @fontsource-variable/onest 6.0.2. All are variable fonts, so one file per
+ * character range covers every weight.
+ * Licences: DMSans-OFL.txt, Outfit-OFL.txt and Onest-OFL.txt in this folder (SIL OFL 1.1).
  *
- * Coverage gap: no Cyrillic. Neither family has Cyrillic glyphs, so the Russian UI falls back
- * to the system font stack. Outfit's latin-ext range was not bundled in the design file either.
- * See docs/design-system.md.
+ * DM Sans and Outfit have no Cyrillic glyphs. Onest fills in for both through the font stacks
+ * (tokens.css); its unicode-range is Cyrillic only, so Latin text never uses it and a page
+ * without Cyrillic never downloads it. Outfit's latin-ext range was not bundled in the design
+ * file: those letters fall back to DM Sans. See docs/design-system.md.
  */
 
 /* DM Sans — UI text */
@@ -43,4 +45,27 @@
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Onest — Cyrillic for both stacks. The ranges are Fontsource's without the spaces they list
+   (U+0D, U+20, U+A0), which must stay with the Latin fonts. */
+@font-face {
+  font-family: 'Onest';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url('./onest-cyrillic-ext.woff2') format('woff2');
+  unicode-range:
+    U+0492-049D, U+04A0-04A5, U+04AA-04AB, U+04AE-04AF, U+04B2-04B3, U+04B6-04BB, U+04C0-04C2,
+    U+04CF-04D9, U+04DC-04DF, U+04E2-04EB, U+04EE-04F5;
+}
+
+@font-face {
+  font-family: 'Onest';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url('./onest-cyrillic.woff2') format('woff2');
+  unicode-range:
+    U+0301, U+0401-040C, U+040E-044F, U+0451-045C, U+045E-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }

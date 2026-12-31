@@ -15,7 +15,7 @@ function onChange(value: Locale | undefined) {
 </script>
 
 <template>
-  <div class="locale-switch">
+  <div class="locale-switch" :class="{ 'locale-switch--latin': locale !== 'ru' }">
     <ASelect
       :model-value="locale"
       :options="options"
@@ -30,5 +30,11 @@ function onChange(value: Locale | undefined) {
 <style scoped>
 .locale-switch {
   width: fit-content;
+}
+
+/* The browser measures every option, "Русский" included: on a page in another language that
+   alone would download the Cyrillic font, so the option uses the system's. */
+.locale-switch--latin {
+  font-family: var(--font-sans-latin);
 }
 </style>

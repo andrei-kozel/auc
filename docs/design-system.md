@@ -13,7 +13,7 @@ Roadmap story M0-09 (done); it unblocks M1-05.
 | Design file | `docs/ui/auc — Twitch auction UI.html` (Claude Design export, 5.6 MB) |
 | How it was read | The `__bundler/manifest` (base64 + gzip) was decoded with a standalone Python script in a scratch directory; each board is a nested bundle with its own manifest and template. No script from the file was run. |
 | Boards in the file | Design system · Themes (Sage, Caesar, Stratos × dark/light) · 1 Auction board · 2 Split bid · 3 Wheel · 3b Winner reveal & Battle Royale · 4 AI review queue · 4b AI rules editor · 5 Moderators & permissions · 5b Event log · 6 Integrations · 7 Settings · 8 Public history · 8b Public auction detail · 8c Public history (mobile, 390 px) · 9 Streamer dashboard · 9b Dashboard (mobile) · 10 Login · 10b Onboarding · States (empty, loading, error) |
-| Fonts | DM Sans (UI) and Outfit (display, numbers), both SIL OFL 1.1, bundled unchanged from Google Fonts |
+| Fonts | DM Sans (UI) and Outfit (display, numbers), bundled unchanged from Google Fonts; Onest for Cyrillic, added by us from Fontsource. All SIL OFL 1.1 |
 
 The product screens are **not** built yet; only the system they will be built from.
 
@@ -22,7 +22,8 @@ The product screens are **not** built yet; only the system they will be built fr
 ```
 frontend/src/
 ├── assets/fonts/            dm-sans-latin.woff2, dm-sans-latin-ext.woff2, outfit-latin.woff2,
-│                            fonts.css (@font-face), DMSans-OFL.txt, Outfit-OFL.txt
+│                            onest-cyrillic.woff2, onest-cyrillic-ext.woff2,
+│                            fonts.css (@font-face), DMSans-OFL.txt, Outfit-OFL.txt, Onest-OFL.txt
 ├── shared/ui/
 │   ├── index.ts             public API — import { AButton, … } from '@/shared/ui'
 │   ├── tokens/
@@ -106,6 +107,13 @@ surfaces and text are neutral greys; its lighter steps (`accent-fg` `#F07070` da
 
 Families: `--font-sans` = DM Sans (UI), `--font-display` = Outfit (headings, timer, stats,
 anything shown on stream). Use tabular figures (`.a-num`) for every number that changes.
+
+**Cyrillic is Onest** in both stacks (product owner, 2026-12-31): DM Sans and Outfit have no
+Cyrillic glyphs. Onest comes after them in `--font-sans` and `--font-display`, and its
+`unicode-range` is Cyrillic only, so Latin letters, digits and spaces stay in DM Sans and Outfit,
+and a page downloads it (15 KB; 10 KB more for the extended range) only when it shows Cyrillic.
+Text in another language's own name must not trigger that: the language switch uses
+`--font-sans-latin`, the UI stack without Onest, unless the page is in Russian.
 
 | Role | Class | Size / weight / line height | Family |
 | --- | --- | --- | --- |
@@ -272,21 +280,19 @@ light `--text-3` set to `#666666`, 4.82:1 on surface-3). Stratos light `--text-3
   no hover or pressed states for any control, no textarea, select or checkbox styling beyond
   native `accent-color`, no avatar images, no sort indicator in tables, no toast placement or
   timing, no skeleton for cards other than lots and bids.
-- No Cyrillic. DM Sans and Outfit have no Cyrillic glyphs, and the product ships a Russian UI
-  (SPEC *Market*). Russian text falls back to the system sans-serif.
+- No Cyrillic in DM Sans and Outfit, and the product ships a Russian UI (SPEC *Market*): Onest
+  fills in, see *Typography*.
 - Outfit's latin-ext subset was not bundled (the file links it from fonts.gstatic.com), so
   Outfit covers only basic Latin; other Latin letters fall back to DM Sans.
 
 ## Open questions
 
-1. **Cyrillic font.** Keep the system fallback, or pick a family with Cyrillic (e.g. Manrope,
-   Onest, Golos UI) for both UI and display? Needs a design decision before the Russian UI ships.
-2. **Default theme vs OS preference.** Dark is forced by default; should first-time visitors of
+1. **Default theme vs OS preference.** Dark is forced by default; should first-time visitors of
    public pages follow `prefers-color-scheme` instead?
-3. **Control height 44 vs 46.** Confirm 44 (board) as the standard.
-4. **Custom streamer themes.** The board describes deriving soft, fg and on-accent from a
+2. **Control height 44 vs 46.** Confirm 44 (board) as the standard.
+3. **Custom streamer themes.** The board describes deriving soft, fg and on-accent from a
    picked accent and base (soft = accent at 14 % on surface; fg nudged to 4.5:1; on-accent
    black or white). Is this in v1 (Pro?) and which milestone?
-5. **AI score thresholds.** Implemented as props defaulting to 4 / 7 from the rules editor;
+4. **AI score thresholds.** Implemented as props defaulting to 4 / 7 from the rules editor;
    confirm they are per auction type as the editor implies.
-6. **Caesar / Stratos AA.** Darken their light `--text-3` slightly, as was done for Sage?
+5. **Caesar / Stratos AA.** Darken their light `--text-3` slightly, as was done for Sage?
