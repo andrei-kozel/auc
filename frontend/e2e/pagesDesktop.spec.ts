@@ -3,7 +3,7 @@
  * thing, and what matters above the fold.
  */
 import { expect, test, type Page } from '@playwright/test'
-import type { AuctionSummary } from '@/shared/api/contract'
+import type { AuctionSummary, Redemption } from '@/shared/api/contract'
 import {
   boardAuctionId,
   handle,
@@ -206,5 +206,94 @@ test.describe('history: one line per auction (DT-05)', () => {
     await page.locator(byData('history-menu-hide')).click()
     await expect(row.locator(byData('history-hidden'))).toBeVisible()
     expect(sent).toEqual([{ hidden: true }])
+  })
+})
+
+test.describe('redemptions: one line each, seven columns that fit (DT-04)', () => {
+  const longMessage = `${'Donaudampfschifffahrtselektrizitätenhauptbetriebswerk'} please, please`
+  const redemption = (id: string, change: Partial<Redemption> = {}): Redemption => ({
+    id,
+    source: 'twitch',
+    nickname: `viewer_${id}`,
+    message: 'Hollow Knight: Silksong',
+    amount: 1000,
+    receivedAt: '2026-12-31T19:20:00Z',
+    state: 'delivered',
+    auctionId: 'auc-1',
+    auctionName: 'Friday night games',
+    status: 'unfulfilled',
+    ...change,
+  })
+  const recent = [
+    redemption('long', {
+      nickname: 'very_long_twitch_nickname',
+      message: longMessage,
+      auctionName: longName,
+      amount: 1_000_000_000,
+    }),
+    redemption('done', { status: 'fulfilled' }),
+    redemption('dropped', {
+      state: 'dropped',
+      reason: 'cap',
+      status: 'canceled',
+      message: '',
+      auctionId: undefined,
+      auctionName: undefined,
+    }),
+    redemption('error', { statusError: 'still_counted' }),
+    ...Array.from({ length: 36 }, (_, i) => redemption(`r${i}`)),
+  ]
+  const redemptions: Screen = {
+    path: '/redemptions?tab=recent',
+    routes: { ...settingsRoutes, 'GET /api/v1/redemptions': { items: recent, unsettled: 3 } },
+    ready: `${byData('redemption-row')}:visible`,
+  }
+  const rows = (page: Page) => page.locator(`${byData('redemption-row')}:visible`)
+  const cut = (page: Page) => rows(page).first().locator('.redemptions-table__cut')
+
+  for (const width of [900, 960, 1024, 1366, 1920]) {
+    test(`${width} px: the table fits, and a row is one line`, async ({ page }, testInfo) => {
+      await open(page, redemptions, width, 850)
+      await page.screenshot({ path: testInfo.outputPath(`redemptions-${width}.png`) })
+      const room = await page
+        .locator('.a-table-scroll:visible')
+        .evaluate((el) => el.scrollWidth - el.clientWidth)
+      expect(room, 'the table scrolls sideways').toBeLessThanOrEqual(0)
+      const heights = await rows(page).evaluateAll((all) =>
+        all.map((row) => Math.round(row.getBoundingClientRect().height)),
+      )
+      // The usual ones, the one with the longest texts too; a problem may take more lines.
+      expect(Math.max(heights[0]!, heights[1]!, ...heights.slice(4))).toBeLessThanOrEqual(37)
+      const link = rows(page).first().getByRole('link')
+      expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(24)
+      expect((await measureLayout(page, width)).clipped).toEqual([])
+    })
+  }
+
+  test('what is cut has a title, and is whole in the row the keyboard is on', async ({ page }) => {
+    await open(page, redemptions)
+    await expect(cut(page)).toHaveCount(3)
+    for (const [i, text] of ['very_long_twitch_nickname', longMessage, longName].entries())
+      await expect(cut(page).nth(i)).toHaveAttribute('title', text)
+    await page.locator(`${byData('redemptions-select-all')}:visible input`).focus()
+    await page.keyboard.press('Tab')
+    const hidden = await cut(page).evaluateAll((all) =>
+      all.map((el) => el.scrollWidth - el.clientWidth),
+    )
+    expect(Math.max(...hidden)).toBeLessThanOrEqual(0)
+  })
+
+  test('the buttons come with the first tick, move nothing and stay in view', async ({ page }) => {
+    await open(page, redemptions)
+    const refund = page.locator(`${byData('redemptions-refund')}:visible`)
+    await expect(refund).toHaveCount(0)
+    const before = (await rows(page).first().boundingBox())!.y
+    await rows(page).first().locator('label').click()
+    await expect(refund).toBeEnabled()
+    expect((await rows(page).first().boundingBox())!.y).toBe(before)
+    await rows(page).last().locator('label').click()
+    await expect(refund).toBeInViewport({ ratio: 1 })
+    await refund.click()
+    await expect(page.getByRole('dialog').getByRole('heading')).toContainText('2')
   })
 })
