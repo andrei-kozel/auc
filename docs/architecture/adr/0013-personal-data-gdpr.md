@@ -84,6 +84,7 @@ to a third party in Stage 1.
 | UpCloud | servers, managed PostgreSQL | everything | Helsinki (FI) | DPA |
 | Cloudflare | edge, WAF, cache | all traffic incl. IPs in transit | global | DPA in self-serve terms; transfer basis to confirm |
 | Anthropic | AI checks | **bid message text only** (ADR-0008) | US | DPA; retention terms to record; transfer basis (DPF/SCCs) |
+| OpenAI | AI checks (added 2026-12-31, m6-design) | **bid message text only** (ADR-0008) | US | DPA; abuse logs up to 30 days by default; transfer basis (DPF/SCCs). Both AI providers must be in the privacy text before real viewers' messages are sent |
 | Paddle | subscriptions | buyer data collected by Paddle | UK/US | merchant of record — likely an independent controller for buyer data rather than our processor; lawyer to confirm |
 | Grafana Labs | metrics/alerts | no personal data by design | EU region | DPA anyway |
 | Off-UpCloud backup storage | encrypted DB dumps | everything (encrypted) | Microsoft Azure storage, EU region (decided 2026-12-31) | DPA |

@@ -17,8 +17,8 @@ resume; anonymous viewers never hold a socket — the public history (`/@handle`
 (`/@handle/live`) are **pre-serialised JSON snapshots cached by Cloudflare**, so viewer spikes and
 most layer-7 floods are absorbed at the edge, and the origin accepts traffic only from Cloudflare.
 Integrations (Twitch channel points via EventSub first) run **server-side** and write to an
-**idempotent inbox** (unique on `streamer, source, externalId`); AI checks (Claude, message text
-only) run as **Postgres-backed jobs** with caches, a monthly per-streamer quota and a hard fallback
+**idempotent inbox** (unique on `streamer, source, externalId`); AI checks (Claude and OpenAI, message
+text only) run as **Postgres-backed jobs** with caches, a monthly per-streamer quota and a hard fallback
 to the manual queue. **Paddle** is the merchant of record; its signed webhooks drive subscription
 state, and Free/Pro limits are enforced on the server. The MVP is one UpCloud server plus the
 managed database behind Cloudflare; the scale-out path adds Managed Valkey pub/sub, more `api`
@@ -60,7 +60,7 @@ flowchart LR
     TW[Twitch EventSub<br/>webhooks]
     TIP[Tip services, later:<br/>StreamElements, Streamlabs,<br/>Donation Alerts, ...]
     PAD[Paddle<br/>checkout + webhooks]
-    LLM[Claude API<br/>message text only]
+    LLM[Claude API, OpenAI API<br/>message text only]
     CAT[Store / catalogue APIs<br/>Steam, TMDB, MAL, ...]
     GC[Grafana Cloud EU<br/>metrics + alerts]
     BK[(Off-UpCloud<br/>encrypted backups)]
@@ -113,7 +113,7 @@ Decisions are recorded as ADRs:
 | [0005](adr/0005-realtime-transport-and-fanout.md) | `coder/websocket` for privileged clients; public live board via Cloudflare-cached HTTP snapshots |
 | [0006](adr/0006-redis-deferred-ephemeral-only.md) | Redis/Valkey deferred to Stage 2 and used only for ephemeral data |
 | [0007](adr/0007-integration-ingest-inbox.md) | Server-side leased listeners + idempotent inbox + backfill; Twitch EventSub first; held donations |
-| [0008](adr/0008-ai-enrichment-pipeline.md) | Claude (Haiku first, eval decides) via official Go SDK; message text only; monthly AI-checked-bid quota |
+| [0008](adr/0008-ai-enrichment-pipeline.md) | Claude and OpenAI, one main and one backup, via their official Go SDKs; message text only; AI runs after delivery; monthly AI-checked-bid quota |
 | [0009](adr/0009-edge-hosting-ddos.md) | Cloudflare edge in front of a locked-down UpCloud Helsinki origin |
 | [0010](adr/0010-zero-drop-deployments.md) | Drain-and-handoff deploys; timers stored as deadlines |
 | [0011](adr/0011-auth-sessions-permissions.md) | Twitch OIDC (more later), no emails, server-side sessions, single-use 24 h invites, permissions in the actor |
@@ -352,8 +352,8 @@ Concrete changes (in order of importance; nobody should start the engine before 
    unless the peer is trusted), `METRICS_ADDR`, `DATABASE_URL` (managed instance, `sslmode=verify-full`
    with the provider CA), `ENCRYPTION_KEY` (base64 32 bytes, with key id for rotation),
    `TWITCH_CLIENT_ID/SECRET`, `TWITCH_EVENTSUB_SECRET`, `PADDLE_ENV`, `PADDLE_API_KEY`,
-   `PADDLE_WEBHOOK_SECRET`, `PADDLE_PRICE_MONTHLY/YEARLY`, `ANTHROPIC_API_KEY`, `AI_MODEL`
-   (default Haiku), `AI_GLOBAL_DAILY_CAP_USD`, `AI_PRO_MONTHLY_QUOTA`, `CLOUDFLARE_API_TOKEN` +
+   `PADDLE_WEBHOOK_SECRET`, `PADDLE_PRICE_MONTHLY/YEARLY`, the AI and catalogue settings
+   (`m6-design.md` §5), `CLOUDFLARE_API_TOKEN` +
    `CLOUDFLARE_ZONE_ID` (purge only), `GLITCHTIP_DSN`, `WS_MAX_CONNS`, `WS_MAX_PER_IP`. Tip-service
    secrets (`DONATIONALERTS_*`, …) arrive with their adapters. Make `REDIS_URL` optional: empty
    means in-process hub and limiter (MVP).
@@ -414,7 +414,7 @@ Resolved by the owner on 2026-12-31: Q6 (public API tokens after launch, Pro onl
 proves an identity, an admin judges the rest; the lawyer confirms in M8), Q17 (handle change every
 90 days, the old one redirects and stays reserved for 90 days; M8-10), Q18 (separate switches: live
 totals on, history totals off by default), Q19 (own hostname, Cloudflare Access and the admin role),
-Q20 (Telegram), Q21 (Azure storage in the EU), Q22 (Cloudflare Pro at public launch).
+Q8 (Wikidata plus Steam's app list, m6-design §4), Q20 (Telegram), Q21 (Azure storage in the EU), Q22 (Cloudflare Pro at public launch).
 
 Product / owner decisions:
 
@@ -436,9 +436,6 @@ Technical, to verify early:
   `POST /api/v1/centrifuge/subscribe` counted against the 60 requests/minute per application limit
   ([API docs](https://www.donationalerts.com/apidoc))? If yes, reconnecting 2,000 listeners takes
   > 30 min — see ADR-0007; ask DA for a raised limit before that adapter ships.
-- **Q8. Catalogue sources**: IMDb has no free public API; Kinopoisk and HowLongToBeat have only
-  unofficial ones. Choose sources with acceptable terms (e.g. TMDB with IMDb ids, Steam store API,
-  MAL/Shikimori APIs) — legal/terms review needed.
 - **Q9. Does a 1-second edge TTL work on Cloudflare Free/Pro?** Proposed setting (ADR-0005): one
   Cache Rule marking `/api/public/*` eligible with "use origin cache-control", and the TTL from
   `Cloudflare-CDN-Cache-Control: max-age=1` — not an Edge TTL override (plan minimum 2 h Free /

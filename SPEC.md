@@ -121,7 +121,7 @@ A lawyer reviews the setup before launch (M8).
 - Hosting: UpCloud Helsinki, one app server plus Managed PostgreSQL; Cloudflare in front. Page load from Russia is tested before M5 ships, because Russian ISPs reportedly throttle Cloudflare; accepted if pages are usable within 10 s on two Russian networks, otherwise decided on the measurements.
 - Cloudflare Pro from the public launch; Free is enough for a closed beta (decided 2026-12-31).
 - Encrypted backups are copied off UpCloud to Azure storage in the EU (decided 2026-12-31).
-- AI: Claude, Haiku first, chosen by an eval.
+- AI: Claude and OpenAI, one as the main provider and the other as an automatic backup; the models are chosen by an eval. Details in `docs/architecture/m6-design.md` §12.
 - Monitoring: Grafana Cloud (EU) for metrics and alerts; self-hosted GlitchTip for errors, with personal data scrubbed. Alerts from both go to Telegram (decided 2026-12-31).
 - Code: private GitHub repository, GitHub Actions CI.
 - Admin area (internal, own role): user lookup, plan and trial changes, blocking, reports, erasure requests, audit log.
@@ -410,11 +410,11 @@ Thresholds are defaults the streamer can change; a score of 7–10 is added, 4�
 
 | Lot type | Link sources | Facts pulled for scoring |
 | --- | --- | --- |
-| Games | Steam, Epic Games Store (fallback: GOG) | Genre, tags, price, release date, rating, length (HowLongToBeat), single/multiplayer |
-| Movies | IMDb, Kinopoisk | Genre, year, runtime, rating, age rating |
-| Series | IMDb, Kinopoisk | Seasons, episodes, episode length, status |
-| Anime | MyAnimeList, Shikimori | Episodes, format, genre, rating |
-| Videos | YouTube | Length, channel |
+| Games | Steam, Epic Games Store, GOG | Genre, release year, single/multiplayer |
+| Movies | IMDb, Kinopoisk | Genre, year, runtime |
+| Series | IMDb, Kinopoisk | Seasons, episodes, episode length |
+| Anime | MyAnimeList, IMDb, Kinopoisk | Episodes, genre |
+| Videos (later, not in M6) | YouTube | Length, channel |
 
 The AI reads the bid message (typos, slang, mixed languages), picks the most likely title and type, and shows its confidence. If the found link matches an existing lot, the bid joins that lot instead of creating a duplicate. Low confidence or several candidates → the bid goes to review with the candidates listed.
 
@@ -441,7 +441,9 @@ The score is 1–10 with a short reason per rule, shown on the bid card, for exa
 - Results are cached per title, so the same game is looked up once.
 - If the AI or a store lookup fails or times out, the bid goes to the normal manual queue; bids are never lost.
 - Channel-point bids can go through the same step; a rejected Twitch redemption can be refunded. Donations cannot be refunded by the app, so they stay flagged for the streamer.
-- Provider: Claude, starting with Haiku; the model is confirmed by an eval on real bid messages. Pro includes a monthly number of AI-checked bids (set after the eval); when it runs out, bids go to the manual queue.
+- Links and facts come from our own copy of Wikidata and Steam's app list. A fact missing there (such as a game's length) is an AI estimate, labelled as one, and never triggers a hard rule.
+- The bid is in the queue before the AI starts. A low-scored channel-point bid waits for a person to confirm the refund; the streamer can turn on automatic refunds.
+- Providers: Claude and OpenAI, one main and one backup; the models are confirmed by an eval, on real bid messages once both providers are in the privacy text. Pro includes a monthly number of AI-checked bids (set after the eval); when it runs out, bids go to the manual queue.
 
 ## Moderators
 
@@ -497,7 +499,7 @@ Integrations connect from the backend, so bids keep arriving while no browser is
 | Backend | Separate service, not in this repo | Go: REST for commands and history, WebSocket for live updates |
 | Real time | Socket.IO, Centrifuge, SignalR | WebSocket hub per auction in Go; integration clients for each payment service in Go |
 | Storage | Browser storage plus account saves | PostgreSQL (UpCloud Managed PostgreSQL) for auctions, bids, events, rules and permissions |
-| AI | None | Backend calls an AI model and store APIs (Steam, IMDb, MyAnimeList, …), with a cache |
+| AI | None | Backend calls an AI model and looks titles up in its own catalogue copy (Wikidata, Steam), with a cache |
 | Auth | Twitch and service logins | Twitch login (Kick and VK ID later); moderators via invite links; public pages need no login |
 | Overlays | OBS overlay pages | Not included |
 | i18n | en, ru, ua, be | English and Russian at launch |

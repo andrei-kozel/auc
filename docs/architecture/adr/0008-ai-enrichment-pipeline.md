@@ -1,6 +1,7 @@
 # ADR-0008: AI enrichment as queued jobs with layered caches, a monthly AI-checked-bid quota and a hard manual fallback; Claude via the official Go SDK
 
-Status: accepted · Date: 2026-11-17 · **Revised 2026-11-17** (see note at the end). Start model:
+Status: accepted · Date: 2026-11-17 · **Revised 2026-11-17 and 2026-12-31**
+(see the notes at the end; where they differ from the text above them, the notes win). Start model:
 Claude Haiku; final model chosen by the eval in §6.
 
 ## Context
@@ -147,3 +148,19 @@ $5/streamer/month. Changed because the owner settled: Claude via the official Go
 Haiku, final model by eval; Pro includes a monthly **count** of AI-checked bids, exhausted ⇒
 manual queue; and a new rule that only the message text is sent to the provider. Q3 is resolved;
 the quota number (Q12) remains open until the eval.
+
+## Revised 2026-12-31 (M6)
+
+[`m6-design.md`](../m6-design.md) is binding. It changes this decision as follows:
+
+- **AI runs after delivery.** The bid enters the auction's queue at once and the result is applied by a
+  second command, instead of holding the bid for up to 15 s. An outage can then neither delay nor lose
+  a bid. The deadline for a check is 20 s.
+- **Two providers.** Claude (`claude-haiku-5-5`) and OpenAI (`gpt-6-luna`) behind the same interface:
+  one main, the other takes over when it fails. The eval compares them.
+- **No compiled rules.** The model judges each rule against the facts it was given; Go checks the basis
+  and computes the score. A hard rule counts only when it rests on a catalogue fact.
+- **Own catalogue copy** from Wikidata (CC0), plus Steam's app list. TMDB, IMDb, MyAnimeList and IGDB are
+  not called: their free terms exclude commercial use. Lookup is by exact normalised name, without
+  `pg_trgm`.
+- **The allowance** counts a bid when it first needs any model call, per calendar month until M9.

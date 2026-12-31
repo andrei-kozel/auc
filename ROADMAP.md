@@ -193,8 +193,8 @@ Design: [`docs/architecture/m5-design.md`](docs/architecture/m5-design.md) (acce
 
 ## M6 — AI enrichment (Pro)
 
-- [ ] M6-01 Check the terms and APIs of catalogue sources (Steam, Epic, Shikimori, MyAnimeList, Kinopoisk, IMDb, TMDB, HowLongToBeat) and choose the allowed list
-- [ ] M6-02 Eval on real bid messages to choose the Claude model (Haiku first); set the monthly AI-checked-bid count for Pro
+- [x] M6-01 Check the terms and APIs of catalogue sources (Steam, Epic, Shikimori, MyAnimeList, Kinopoisk, IMDb, TMDB, HowLongToBeat) and choose the allowed list: Wikidata and Steam's app list ([`m6-design.md`](docs/architecture/m6-design.md) §4)
+- [ ] M6-02 Eval on real bid messages to choose the Claude and OpenAI models; set the monthly AI-checked-bid count for Pro
 - [ ] M6-03 Identify title and type from the message text only (no nickname sent), with confidence
 - [ ] M6-04 Look up links from the allowed sources
 - [ ] M6-05 Rule editor: hard rules and weighted soft rules per auction type
