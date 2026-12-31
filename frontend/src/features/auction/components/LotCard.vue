@@ -253,6 +253,7 @@ const menu = computed<MenuItem[]>(() => {
 }
 
 .lot-card__name {
+  display: block;
   font-weight: var(--font-weight-medium);
 }
 

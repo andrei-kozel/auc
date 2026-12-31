@@ -294,6 +294,7 @@ onBeforeUnmount(() => {
 
 .a-modal__title {
   flex: 1;
+  min-width: 0;
   font-size: var(--font-size-4xl);
   font-weight: var(--font-weight-medium);
 }
@@ -301,6 +302,12 @@ onBeforeUnmount(() => {
 .a-modal__description {
   font-size: var(--font-size-base);
   color: var(--color-text-2);
+}
+
+/* A lot's name in a title can be one long word. */
+.a-modal__title,
+.a-modal__description {
+  overflow-wrap: anywhere;
 }
 
 .a-modal__header,

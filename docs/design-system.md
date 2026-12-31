@@ -245,7 +245,10 @@ AChip, initials, useTheme, and a smoke test that the style guide renders without
 9. Shared components contain no business logic or copy; features pass text and decide states.
 10. A row of buttons is an `AButtonRow`: a button never drops to a second line by accident. What does
    not fit goes into an `AMenu` at the end of the row.
+   `e2e/buttonRows.spec.ts` checks it at 320, 360 and 390 px in both languages.
 11. Don't animate without a duration token; reduced motion must still work.
+12. Loading blocks have the places and sizes of what they stand for (`BoardSkeleton`), so nothing
+   moves when the content comes.
 
 ## Inconsistencies and gaps in the design
 

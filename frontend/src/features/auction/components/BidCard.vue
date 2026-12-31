@@ -257,9 +257,12 @@ function onDragEnd() {
       >
         <AIcon name="grip" :size="16" />
       </span>
-      <span class="bid-card__amount a-num" :class="{ 'a-hidden-amount': hidden }">{{
-        hidden ? maskedAmount : amount
-      }}</span>
+      <span
+        class="bid-card__amount a-num"
+        :class="{ 'a-hidden-amount': hidden }"
+        data-testid="truncation-check"
+        >{{ hidden ? maskedAmount : amount }}</span
+      >
       <span class="bid-card__unit">{{ t('queue.pts') }}</span>
       <span class="bid-card__spacer" />
       <ActorBadge v-if="badge" :badge="badge" />
@@ -392,8 +395,10 @@ function onDragEnd() {
 
 .bid-card__head {
   display: flex;
+  /* A million points and a long source on the smallest phone: the source goes under them. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
 }
 
 .bid-card__grip {

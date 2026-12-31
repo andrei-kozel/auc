@@ -149,10 +149,12 @@ test('board: the import dialog fits a phone', async ({ page }, testInfo) => {
     routes: boardRoutes,
     state: boardState,
     width: 360,
-    ready: byData('tools-import'),
+    ready: byData('bid-card'),
   })
+  await page.getByRole('tab').nth(1).click()
+  await page.locator(byData('tools-more')).click()
   await page.locator(byData('tools-import')).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.locator('[role="dialog"][aria-modal="true"]')
   await expect(dialog).toBeVisible()
   await dialog.getByRole('tab').nth(1).click()
   await dialog

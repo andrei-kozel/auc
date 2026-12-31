@@ -67,7 +67,7 @@ function giveUp() {
         <p class="game__round a-num" data-test="game-round">
           {{ round }} · {{ t('wheelGame.left', { n: fmt.num(game.left.length) }) }}
         </p>
-        <div class="game__actions">
+        <AButtonRow stack align="end" class="game__actions">
           <AButton
             v-if="running && !stale"
             size="sm"
@@ -97,7 +97,7 @@ function giveUp() {
           >
             {{ t('wheelGame.showAll') }}
           </AButton>
-        </div>
+        </AButtonRow>
       </div>
       <p v-if="stale" class="game__stale" role="status" data-test="game-stale">
         <AIcon name="alert-triangle" :size="16" />
@@ -164,11 +164,9 @@ function giveUp() {
   color: var(--color-text-2);
 }
 
+/* The rest of the line; a line of its own where that is too little. */
 .game__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-inline-start: auto;
+  flex: 1 1 260px;
 }
 
 .game__result {

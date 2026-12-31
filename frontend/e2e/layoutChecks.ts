@@ -108,22 +108,35 @@ export function measureLayout(page: Page, width: number): Promise<LayoutReport> 
         return el instanceof HTMLElement ? el.offsetParent : null
       }
 
-      /** The page scrolls under a fixed bar: only controls of the same layer can collide. */
+      /** The page scrolls under a fixed or sticky bar: only controls of one layer can collide. */
       function fixedLayer(el: Element): Element | null {
         for (let p: Element | null = el; p; p = p.parentElement) {
-          if (getComputedStyle(p).position === 'fixed') return p
+          if (['fixed', 'sticky'].includes(getComputedStyle(p).position)) return p
         }
         return null
+      }
+
+      /** The part that can be touched: a list or dialog that scrolls hides the rest. */
+      function visiblePart(el: Element, box: DOMRect) {
+        let { top, bottom } = box
+        for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+          if (getComputedStyle(p).overflowY === 'visible') continue
+          const area = p.getBoundingClientRect()
+          top = Math.max(top, area.top)
+          bottom = Math.min(bottom, area.bottom)
+        }
+        return { top, bottom }
       }
 
       const boxes = targets.map((el) => {
         const card = stretchedOver(el)
         const box = (card ?? el).getBoundingClientRect()
-        return { el, stretched: card !== null, fixed: fixedLayer(el), box }
+        const part = visiblePart(card ?? el, box)
+        return { el, stretched: card !== null, fixed: fixedLayer(el), box, part }
       })
       const badTargets: string[] = []
       const smallTargets: string[] = []
-      for (const [i, { el, box, stretched, fixed }] of boxes.entries()) {
+      for (const [i, { el, box, part, stretched, fixed }] of boxes.entries()) {
         if (inSentence(el)) continue
         const least = Math.min(box.width, box.height) + 0.05
         if (least < minimum) badTargets.push(`too small: ${describe(el)}`)
@@ -133,7 +146,7 @@ export function measureLayout(page: Page, width: number): Promise<LayoutReport> 
           if (stretched || other.stretched || other.fixed !== fixed) continue
           if (other.el.contains(el) || el.contains(other.el)) continue
           const x = Math.min(box.right, other.box.right) - Math.max(box.left, other.box.left)
-          const y = Math.min(box.bottom, other.box.bottom) - Math.max(box.top, other.box.top)
+          const y = Math.min(part.bottom, other.part.bottom) - Math.max(part.top, other.part.top)
           if (x > 1 && y > 1) badTargets.push(`overlap: ${describe(el)} and ${describe(other.el)}`)
         }
       }
@@ -203,4 +216,76 @@ export function expectGoodLayout(report: LayoutReport, width: number): void {
   expect.soft(report.clipped, 'text cut off by its container').toEqual([])
   expect.soft(report.truncationChecks, `the page marks ${truncationCheck}`).toBeGreaterThan(0)
   expect.soft(report.truncated, 'shortened text that must be readable in full').toEqual([])
+}
+
+/** The narrow windows where rows of buttons break first. */
+export const phoneWidths = [320, 360, 390]
+
+/**
+ * Rows of buttons that broke by accident (UX-27): two in one line and the third under them, or two
+ * lines of buttons that do not fill them. One line is fine, and so is a stack in which every
+ * button has a full line. Chips are not buttons: a cloud of them may take several lines.
+ */
+export function brokenRows(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const button = 'button, a.a-button, label.a-button, [role="radio"], [role="tab"]'
+    const dialogs = document.querySelectorAll('[aria-modal="true"], .a-popover__panel')
+    const layer = dialogs[dialogs.length - 1] ?? document.body
+    const shown = (el: Element) => {
+      const box = el.getBoundingClientRect()
+      return box.width > 1 && box.height > 1 && el.checkVisibility({ visibilityProperty: true })
+    }
+    /** The child itself, or the one button inside its popover or tooltip. */
+    const isButton = (el: Element) =>
+      !el.matches('.a-chip') &&
+      !el.querySelector('.a-chip') &&
+      (el.matches(button) ||
+        (el.matches('.a-menu, .a-popover, .a-tooltip') && el.querySelectorAll(button).length === 1))
+
+    const broken: string[] = []
+    for (const row of new Set(
+      [...layer.querySelectorAll(button)].flatMap((el) => {
+        const wrapped = el.closest('.a-menu') ?? el.closest('.a-popover, .a-tooltip')
+        return [el.parentElement, wrapped?.parentElement].filter((parent) => !!parent)
+      }),
+    )) {
+      const style = getComputedStyle(row)
+      // A column or a grid of tiles is laid out like that on purpose.
+      if (
+        /grid/.test(style.display) ||
+        (/flex/.test(style.display) && /column/.test(style.flexDirection))
+      )
+        continue
+      const buttons = [...row.children].filter((el) => shown(el) && isButton(el))
+      if (buttons.length < 2) continue
+      const lines: DOMRect[][] = []
+      for (const box of buttons
+        .map((el) => el.getBoundingClientRect())
+        .sort((a, b) => a.top - b.top)) {
+        const line = lines.find(([first]) => first && box.top < first.bottom - 1)
+        if (line) line.push(box)
+        else lines.push([box])
+      }
+      if (lines.length < 2) continue
+      const room = row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      if (lines.every((line) => line.length === 1 && line[0]!.width >= room - 2)) continue
+      const names = buttons.map((el) =>
+        (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().replace(/\s+/g, ' '),
+      )
+      broken.push(
+        `${lines.map((line) => line.length).join('+')} in .${[...row.classList].join('.')}: ${names.join(' | ')}`,
+      )
+    }
+    return broken
+  })
+}
+
+/** No row of buttons breaks by accident at any phone width. Leaves the window at the last one. */
+export async function expectWholeRows(page: Page): Promise<void> {
+  const height = page.viewportSize()?.height ?? 740
+  for (const width of phoneWidths) {
+    await page.setViewportSize({ width, height })
+    await settle(page)
+    expect.soft(await brokenRows(page), `rows of buttons that break at ${width} px`).toEqual([])
+  }
 }

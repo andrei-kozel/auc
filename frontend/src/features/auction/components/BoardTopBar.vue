@@ -506,6 +506,8 @@ async function applyType(close: () => void) {
 }
 
 .top-bar__type {
+  min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   padding: 0;
   border: 0;

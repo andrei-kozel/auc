@@ -9,7 +9,7 @@ import { defaultSettings } from '@/features/settings/store'
 import type { WheelSettings } from '@/shared/api/contract'
 import type { WheelTicket } from '@/shared/api/generated/dto'
 import { signedInRoutes } from './fixtures'
-import { expectGoodLayout, measureLayout, settle } from './layoutChecks'
+import { expectGoodLayout, expectWholeRows, measureLayout, settle } from './layoutChecks'
 import { mockApi } from './mockApi'
 import { wheelServer } from './wheelServer'
 
@@ -80,6 +80,7 @@ test('a Battle Royale is played by hand to the end and confirmed', async ({ page
   await expect(page.locator(byData('game-result'))).toContainText('200')
   await expect(page.locator(byData('wheel-points-won'))).toHaveCount(1)
   await goodLayout(page)
+  await expectWholeRows(page)
   await button.click()
   await expect(out(page)).toHaveCount(2)
   await button.click()

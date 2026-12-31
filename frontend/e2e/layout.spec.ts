@@ -24,7 +24,7 @@ import {
   wheelRoutes,
 } from './fixtures'
 import type { AuctionState } from '@/shared/api/generated/dto'
-import { expectGoodLayout, measureLayout, settle } from './layoutChecks'
+import { expectGoodLayout, expectWholeRows, measureLayout, settle } from './layoutChecks'
 import { mockApi, mockRealtime, serveAdminHtml, type ApiRoutes } from './mockApi'
 
 const width = 360
@@ -149,6 +149,8 @@ const scenarios: Scenario[] = [
     states: checkedStates,
     ready: byData('bid-check'),
     act: async (page) => {
+      // Behind "⋯" of a bid whose check is done (the first one is still being checked).
+      await page.locator(byData('bid-more')).nth(1).click()
       await page.locator(byData('check-set-score')).first().click()
       await expect(page.locator(byData('check-score-10'))).toBeVisible()
     },
@@ -179,18 +181,7 @@ const scenarios: Scenario[] = [
     path: modPage,
     routes: moderatorRoutes,
     ready: byData('bid-card'),
-    act: openTab(2, byData('phone-log-open')),
-  },
-  {
-    name: 'moderator, log opened',
-    path: modPage,
-    routes: moderatorRoutes,
-    ready: byData('bid-card'),
-    act: async (page) => {
-      await openTab(2, byData('phone-log-open'))(page)
-      await page.locator(byData('phone-log-open')).click()
-      await expect(page.getByRole('dialog')).toContainText('Donaudampf')
-    },
+    act: openTab(2, '.log__entry, [data-test^="log-entry-"]'),
   },
   {
     name: 'moderator, team',
@@ -321,6 +312,8 @@ for (const scenario of scenarios) {
     await testInfo.attach('layout', { path: measured, contentType: 'application/json' })
 
     expectGoodLayout(report, width)
+    // The admin area is for a desk; its tables scroll sideways on a phone.
+    if (!scenario.admin) await expectWholeRows(page)
     expect(api.unmocked, 'API calls without a fixture').toEqual([])
     expect(errors, 'uncaught errors').toEqual([])
   })
