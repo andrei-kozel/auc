@@ -93,6 +93,7 @@ const ru: MessageSchema = {
     wheel: 'Колесо',
     settings: 'Настройки',
     account: 'Аккаунт: {name}',
+    accountPage: 'Аккаунт',
     redemptions: 'Покупки наград',
     moderating: 'Модерация',
   },

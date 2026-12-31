@@ -19,9 +19,12 @@ import type {
   Me,
   Moderating,
   ModeratingList,
+  ModeratorList,
   PrivacyStatus,
   PublicClientConfig,
   PublicLive,
+  PublicRedactionList,
+  PublicSettings,
   ViewerSearch,
 } from '@/shared/api/generated/dto'
 import {
@@ -44,6 +47,7 @@ import {
   viewerSearch,
   viewerStat,
 } from '@/features/dashboard/__fixtures__/dashboard'
+import { rewardSet } from '@/features/integrations/__fixtures__/integrations'
 import { moderating } from '@/features/moderation/__fixtures__/moderating'
 import { bid, lot, meta, sampleState, T0_MS } from '@/features/auction/__fixtures__/builders'
 import { presetPermissions } from '@/features/moderators/presets'
@@ -315,6 +319,40 @@ export const signedInRoutes: ApiRoutes = {
   [`GET /api/v1/auctions/${auctionId}`]: auctionState,
   [`GET /api/v1/auctions/${auctionId}/events`]: log,
   ...dashboardRoutes,
+}
+
+const moderators: ModeratorList = {
+  items: [
+    {
+      id: 'g-1',
+      userId: 'u-2',
+      name: longNick,
+      status: 'active',
+      source: 'invite',
+      preset: 'cohost',
+      permissions: presetPermissions.cohost,
+      version: 1,
+    },
+  ],
+  invites: [],
+  limit: 0,
+}
+const publicSettings: PublicSettings = {
+  version: 1,
+  private: false,
+  showNicknames: true,
+  showLiveTotals: true,
+  showHistoryTotals: false,
+  profanityFilter: true,
+}
+
+/** The settings page: everything a streamer with moderators and connected Twitch sees. */
+export const settingsRoutes: ApiRoutes = {
+  ...signedInRoutes,
+  'GET /api/v1/integrations/twitch/rewards': rewardSet(),
+  'GET /api/v1/moderators': moderators,
+  'GET /api/v1/public-settings': publicSettings,
+  'GET /api/v1/public-redactions': { items: [] } satisfies PublicRedactionList,
 }
 
 /** A moderator who does not stream: the slim header instead of the navigation rail. */

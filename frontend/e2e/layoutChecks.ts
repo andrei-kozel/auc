@@ -40,8 +40,8 @@ export function measureLayout(page: Page, width: number): Promise<LayoutReport> 
   return page.evaluate(
     ({ comfortable, minimum, truncationCheck, width }) => {
       const root = document.documentElement
-      // An open dialog covers the page: only its own controls can be reached.
-      const dialogs = document.querySelectorAll('[aria-modal="true"]')
+      // An open dialog or popover covers the page: only its own controls count.
+      const dialogs = document.querySelectorAll('[aria-modal="true"], .a-popover__panel')
       const layer = dialogs[dialogs.length - 1] ?? document.body
 
       function shown(el: Element): boolean {

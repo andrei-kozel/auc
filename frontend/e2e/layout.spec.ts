@@ -16,6 +16,7 @@ import {
   publicAuctionId,
   publicRoutes,
   serverTime,
+  settingsRoutes,
   signedInRoutes,
   viewerId,
 } from './fixtures'
@@ -158,6 +159,22 @@ const scenarios: Scenario[] = [
     routes: moderatorRoutes,
     ready: byData('winner-row'),
   },
+  {
+    name: 'settings',
+    path: '/settings',
+    routes: settingsRoutes,
+    ready: byData('settings-initial'),
+  },
+  {
+    name: 'settings, profile menu',
+    path: '/settings',
+    routes: settingsRoutes,
+    ready: byData('settings-initial'),
+    act: async (page) => {
+      await page.locator(byData('profile-menu')).click()
+      await expect(page.locator('[role="dialog"] a[href="/account"]')).toBeVisible()
+    },
+  },
   { name: 'admin home', path: '/', routes: adminRoutes, ready: '.home', admin: true },
   {
     name: 'admin users',
@@ -230,3 +247,50 @@ for (const scenario of scenarios) {
     expect(errors, 'uncaught errors').toEqual([])
   })
 }
+
+test('navigation bar: every destination is a full 44 px target', async ({ page }) => {
+  await mockApi(page, settingsRoutes)
+  await mockRealtime(page, serverTime, auctionStates)
+  await page.goto('/settings')
+  await expect(page.locator(byData('settings-initial'))).toBeVisible()
+  const targets = page.locator('nav.shell__rail :is(a, button):visible')
+  // Six pages (Moderating included) and the profile menu.
+  await expect(targets).toHaveCount(7)
+  for (const box of await targets.evaluateAll((els) => els.map((el) => el.getBoundingClientRect())))
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+})
+
+test('settings: the section links stay in one row on top and follow the scrolling', async ({
+  page,
+}) => {
+  await mockApi(page, settingsRoutes)
+  await mockRealtime(page, serverTime, auctionStates)
+  await page.goto('/settings')
+  await expect(page.locator(byData('settings-initial'))).toBeVisible()
+  const nav = page.locator(byData('settings-sections'))
+  const link = (id: string) => nav.locator(`a[href="#${id}"]`)
+  expect((await nav.boundingBox())!.height).toBeLessThanOrEqual(64)
+  await expect(link('timer')).toHaveAttribute('aria-current', 'true')
+
+  // By hand: the bar sticks, marks the section on screen and brings its link into view.
+  await page.locator('#hotkeys').evaluate((el) => {
+    window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 90)
+  })
+  await expect(link('hotkeys')).toHaveAttribute('aria-current', 'true')
+  await expect(link('hotkeys')).toBeInViewport({ ratio: 1 })
+  expect((await nav.boundingBox())!.y).toBe(0)
+
+  // By link: the heading is not hidden under the bar, and the chosen link is the marked one even
+  // when its section is too close to the end of the page to reach the top.
+  await link('account').click()
+  await expect(link('account')).toHaveAttribute('aria-current', 'true')
+  await nav
+    .locator('div')
+    .first()
+    .evaluate((el) => el.scrollTo(0, 0))
+  await link('display').click()
+  await expect(link('display')).toHaveAttribute('aria-current', 'true')
+  const bar = (await nav.boundingBox())!
+  const heading = (await page.locator('#settings-display').boundingBox())!
+  expect(heading.y).toBeGreaterThanOrEqual(bar.y + bar.height)
+})

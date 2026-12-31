@@ -95,6 +95,7 @@ const en = {
     wheel: 'Wheel',
     settings: 'Settings',
     account: 'Account: {name}',
+    accountPage: 'Account',
     redemptions: 'Redemptions',
     moderating: 'Moderating',
   },

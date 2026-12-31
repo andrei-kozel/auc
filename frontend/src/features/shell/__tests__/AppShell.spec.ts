@@ -227,3 +227,39 @@ describe('AppShell /mod navigation link', () => {
     expect(modLink(wrapper).attributes('aria-current')).toBe('page')
   })
 })
+
+describe('AppShell profile menu', () => {
+  const trigger = (wrapper: VueWrapper) => wrapper.get('[data-test="profile-menu"]')
+  const menuLink = (path: string) =>
+    document.querySelector<HTMLAnchorElement>(`[role="dialog"] a[href="${path}"]`)
+
+  it('keeps Settings and Account under the avatar, not in the bar', async () => {
+    mockApi({})
+    const { wrapper, router } = await mountShell()
+    expect(wrapper.find('nav a[href="/settings"]').exists()).toBe(false)
+    expect(wrapper.find('nav a[href="/account"]').exists()).toBe(false)
+    expect(trigger(wrapper).attributes('aria-expanded')).toBe('false')
+
+    await trigger(wrapper).trigger('click')
+    await flushPromises()
+    expect(menuLink('/account')).not.toBeNull()
+    menuLink('/settings')!.click()
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/settings')
+    expect(trigger(wrapper).attributes('aria-expanded')).toBe('false')
+  })
+
+  it('marks the avatar and the menu entry of the current page', async () => {
+    mockApi({})
+    const { wrapper, router } = await mountShell('/settings')
+    expect(trigger(wrapper).classes()).toContain('profile-menu__trigger--active')
+    await trigger(wrapper).trigger('click')
+    await flushPromises()
+    expect(menuLink('/settings')?.getAttribute('aria-current')).toBe('page')
+    expect(menuLink('/account')?.getAttribute('aria-current')).toBeNull()
+
+    await router.push('/history')
+    await flushPromises()
+    expect(trigger(wrapper).classes()).not.toContain('profile-menu__trigger--active')
+  })
+})

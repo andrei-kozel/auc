@@ -2,11 +2,11 @@
 import { computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import { AAvatar, AIcon, ALogo, type IconName } from '@/shared/ui'
-import { useAuthStore } from '@/features/auth/store'
+import { AIcon, ALogo, type IconName } from '@/shared/ui'
 import { useIntegrationsStore } from '@/features/integrations/store'
 import ReauthBanner from '@/features/integrations/components/ReauthBanner.vue'
 import { useModerationStore } from '@/features/moderation/store'
+import ProfileMenu from './ProfileMenu.vue'
 
 /**
  * Page frame for signed-in pages: the navigation rail from the board design and a main area.
@@ -15,8 +15,6 @@ import { useModerationStore } from '@/features/moderation/store'
 withDefaults(defineProps<{ wide?: boolean }>(), { wide: false })
 
 const { t } = useI18n()
-const auth = useAuthStore()
-const name = computed(() => auth.me?.user.displayName ?? '')
 
 // Every page change (a new view mounts its own shell; one view can also change its path)
 // refetches the Twitch status quietly, so a revoked token shows the Reconnect banner on pages
@@ -88,44 +86,13 @@ function isItemActive(
               :title="t(item.key)"
               @click="navigate"
             >
-              <AIcon :name="item.icon" :size="20" />
+              <AIcon :name="item.icon" :size="24" />
             </a>
           </RouterLink>
         </li>
       </ul>
       <div class="shell__spacer" />
-      <ul class="shell__group">
-        <li>
-          <RouterLink v-slot="{ href, navigate, isActive }" to="/settings" custom>
-            <a
-              :href="href"
-              class="shell__link"
-              :class="{ 'shell__link--active': isActive }"
-              :aria-current="isActive ? 'page' : undefined"
-              :aria-label="t('nav.settings')"
-              :title="t('nav.settings')"
-              @click="navigate"
-            >
-              <AIcon name="sliders" :size="20" />
-            </a>
-          </RouterLink>
-        </li>
-        <li>
-          <RouterLink v-slot="{ href, navigate, isActive }" to="/account" custom>
-            <a
-              :href="href"
-              class="shell__avatar"
-              :class="{ 'shell__avatar--active': isActive }"
-              :aria-current="isActive ? 'page' : undefined"
-              :aria-label="t('nav.account', { name })"
-              :title="name"
-              @click="navigate"
-            >
-              <AAvatar :name="name || '?'" size="sm" tone="soft" decorative />
-            </a>
-          </RouterLink>
-        </li>
-      </ul>
+      <ProfileMenu />
     </nav>
     <main class="shell__main" :class="{ 'shell__main--wide': wide }">
       <div class="shell__notices">
@@ -206,16 +173,6 @@ function isItemActive(
   color: var(--color-on-accent);
 }
 
-.shell__avatar {
-  display: flex;
-  border-radius: var(--radius-pill);
-  outline-offset: 2px;
-}
-
-.shell__avatar--active {
-  box-shadow: 0 0 0 2px var(--color-accent);
-}
-
 .shell__main {
   flex: 1 1 auto;
   min-width: 0;
@@ -258,21 +215,22 @@ function isItemActive(
   }
 }
 
-/* The rail as a top bar: up to seven destinations must fit 360 px (QA-6), the avatar included:
-   with the next larger gap it stuck out of the bar (M5-12). */
+/* The rail as a top bar: up to six destinations and the profile menu fit 360 px at full touch size
+   without the logo, which leads to the board like the first of them. */
 @media (max-width: 480px) {
   .shell__rail {
-    gap: var(--space-1);
-    padding: var(--space-1-5) var(--space-2);
+    gap: var(--space-0-5);
+    padding: var(--space-1-5) var(--space-1);
+  }
+
+  .shell__logo {
+    display: none;
   }
 
   .shell__group {
-    gap: var(--space-1);
-  }
-
-  .shell__link {
-    width: var(--control-height-sm);
-    height: var(--control-height-sm);
+    flex: 0 1 auto;
+    gap: var(--space-0-5);
+    min-width: 0;
   }
 }
 </style>

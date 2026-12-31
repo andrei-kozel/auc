@@ -19,6 +19,7 @@ import TwitchConnectCard from '@/features/integrations/components/TwitchConnectC
 import RewardsEditor from '@/features/integrations/components/RewardsEditor.vue'
 import ModeratorsSection from '@/features/moderators/components/ModeratorsSection.vue'
 import PublicPageSection from './components/PublicPageSection.vue'
+import SettingsSections from './components/SettingsSections.vue'
 import { useIntegrationsStore } from '@/features/integrations/store'
 import { useAuthStore } from '@/features/auth/store'
 import { RouterLink } from 'vue-router'
@@ -177,16 +178,12 @@ onBeforeUnmount(() => {
   <AppShell>
     <div class="settings">
       <header class="settings__header">
-        <h1 class="a-text-h1">{{ t('settings.title') }}</h1>
+        <h1 class="a-text-h1" data-testid="truncation-check">{{ t('settings.title') }}</h1>
         <p class="settings__lead">{{ t('settings.lead') }}</p>
       </header>
 
       <div class="settings__layout">
-        <nav class="settings__toc" :aria-label="t('settings.sections')">
-          <a v-for="item in toc" :key="item.id" :href="`#${item.id}`" class="settings__toc-link">{{
-            item.label
-          }}</a>
-        </nav>
+        <SettingsSections :items="toc" />
 
         <div class="settings__content">
           <ABanner v-if="store.status === 'error'" tone="danger">
@@ -438,31 +435,8 @@ onBeforeUnmount(() => {
 
 .settings__layout {
   display: flex;
-  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-5);
-}
-
-.settings__toc {
-  position: sticky;
-  top: var(--space-5);
-  display: flex;
-  flex: 0 0 200px;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.settings__toc-link {
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  color: var(--color-text-2);
-  font-weight: var(--font-weight-medium);
-  text-decoration: none;
-}
-
-.settings__toc-link:hover {
-  background: var(--color-surface);
-  color: var(--color-text);
 }
 
 .settings__content {
@@ -497,7 +471,10 @@ onBeforeUnmount(() => {
 }
 
 .settings__link {
-  margin-top: var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: var(--touch-target-min);
   color: var(--color-accent-fg);
   font-weight: var(--font-weight-medium);
 }
@@ -540,14 +517,25 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
 }
 
-@media (max-width: 640px) {
-  .settings__toc {
-    position: static;
-    flex: 1 1 100%;
-    flex-direction: row;
-    flex-wrap: wrap;
+/* Too narrow for the section links beside the content (the 72 px rail counts too): they become a
+   row on top, which the sections must clear when a link jumps to them. */
+@media (max-width: 920px) {
+  .settings__layout {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-3);
   }
 
+  .settings__content {
+    flex: none;
+  }
+
+  .settings__card {
+    scroll-margin-top: calc(var(--touch-target-min) + 2 * var(--space-2) + var(--space-2));
+  }
+}
+
+@media (max-width: 640px) {
   .settings__card {
     padding: var(--space-4);
   }

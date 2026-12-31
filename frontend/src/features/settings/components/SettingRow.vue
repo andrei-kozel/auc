@@ -52,4 +52,11 @@ defineProps<{ title?: string; description?: string }>()
   gap: var(--space-2);
   min-width: 0;
 }
+
+/* One column on a phone: the control takes the row like the text above it. */
+@media (max-width: 640px) {
+  .setting-row__control {
+    flex: 1 1 100%;
+  }
+}
 </style>
