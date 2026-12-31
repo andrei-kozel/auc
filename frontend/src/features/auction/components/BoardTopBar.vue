@@ -51,6 +51,8 @@ const caps = useCapabilities()
 const canRename = computed(() => store.isLive && caps.canCommand('auction.rename'))
 const canRetype = computed(() => store.isLive && caps.canCommand('auction.setType'))
 const canSpin = computed(() => !props.moderated && caps.canCommand('wheel.spin'))
+/** The log: a moderator reads the live auction's only (PD-16), the streamer an ended one's too. */
+const canReadLog = computed(() => store.isLive || caps.streamer())
 const canEnd = computed(() => store.isLive && caps.canCommand('auction.end'))
 
 /** The wheel spins this auction's lots (M2-01); a normal link for new tabs, routed in place. */
@@ -259,7 +261,13 @@ async function applyType(close: () => void) {
     <TeamChangeAnnouncer />
 
     <div class="top-bar__actions">
-      <AButton variant="secondary" icon-start="clock" data-test="top-log" @click="emit('log')">
+      <AButton
+        v-if="canReadLog"
+        variant="secondary"
+        icon-start="clock"
+        data-test="top-log"
+        @click="emit('log')"
+      >
         {{ t('log.open') }}
       </AButton>
       <AButton
