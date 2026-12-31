@@ -42,6 +42,7 @@ const avatars = computed(() =>
         class="board-team__trigger"
         v-bind="triggerProps"
         :aria-label="label"
+        :title="label"
         data-test="board-team"
         @click="toggle"
       >
@@ -64,6 +65,10 @@ const avatars = computed(() =>
   background: transparent;
   color: inherit;
   cursor: pointer;
+}
+
+.board-team__trigger:hover {
+  background: var(--color-surface-3);
 }
 
 .board-team__title {

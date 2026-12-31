@@ -816,7 +816,7 @@ const ru: MessageSchema = {
       timerDouble: 'Добавить два шага',
       focusAddLot: 'К полю «Добавить лот»',
       focusSearch: 'К поиску лотов',
-      focusQueue: 'Добавить ставку в очередь вручную',
+      focusQueue: 'К первой ставке, а если их нет, добавить ставку',
     },
     change: 'Изменить',
     changeLabel: 'Изменить клавиши для «{action}»',

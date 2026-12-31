@@ -6,6 +6,7 @@ import { MaxLotNameLength } from '@/shared/api/contract'
 import { useCommand } from '../useCommand'
 import { useFormat } from '@/shared/i18n/format'
 import { checkAmount } from '../amountInput'
+import { useShortcuts } from '../shortcuts'
 import { useCapabilities } from '../useCapabilities'
 
 /**
@@ -16,6 +17,7 @@ import { useCapabilities } from '../useCapabilities'
 defineProps<{ sheet?: boolean; formId?: string }>()
 const emit = defineEmits<{ done: [] }>()
 const { t } = useI18n()
+const { shortcutTitle } = useShortcuts()
 const fmt = useFormat()
 const { run, busy } = useCommand()
 const caps = useCapabilities()
@@ -67,7 +69,7 @@ defineExpose({ focus: () => nameInput.value?.focus() })
       data-test="add-lot-form"
       @submit.prevent="submit"
     >
-      <div class="add-lot__name">
+      <div class="add-lot__name" :title="shortcutTitle(t('lots.nameLabel'), 'focusAddLot')">
         <AInput
           ref="nameInput"
           v-model="name"

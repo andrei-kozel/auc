@@ -802,7 +802,7 @@ const en = {
       timerDouble: 'Add two steps',
       focusAddLot: 'Go to “Add a lot”',
       focusSearch: 'Go to lot search',
-      focusQueue: 'Add a queue bid by hand',
+      focusQueue: 'Go to the first bid, or add one',
     },
     change: 'Change',
     changeLabel: 'Change the hotkey for “{action}”',

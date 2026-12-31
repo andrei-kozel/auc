@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AIconButton, AInput, AProgress, AStatusPill, ATimer } from '@/shared/ui'
 import type { Timer } from '@/shared/api/contract'
+import { useShortcuts } from '../shortcuts'
 import { useBoardTimer } from '../useBoardTimer'
 
 /** Board timer of the wide layout (design 1, M1-03). */
@@ -15,6 +16,7 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const { shortcutTitle, iconTitle } = useShortcuts()
 const {
   seconds,
   running,
@@ -138,6 +140,7 @@ defineExpose({ toggle, reset, add })
           class="a-num"
           :soft-disabled="busy"
           :aria-label="t('timer.subtract', { time: step })"
+          :title="shortcutTitle(t('timer.subtract', { time: step }), 'timerMinus')"
           data-test="timer-minus"
           @click="add(-1)"
         >
@@ -148,6 +151,7 @@ defineExpose({ toggle, reset, add })
           class="a-num"
           :soft-disabled="busy"
           :aria-label="t('timer.add', { time: step })"
+          :title="shortcutTitle(t('timer.add', { time: step }), 'timerPlus')"
           data-test="timer-plus"
           @click="add(1)"
         >
@@ -158,6 +162,7 @@ defineExpose({ toggle, reset, add })
           class="a-num"
           :soft-disabled="busy"
           :aria-label="t('timer.addDouble', { time: doubleStep })"
+          :title="shortcutTitle(t('timer.addDouble', { time: doubleStep }), 'timerDouble')"
           data-test="timer-plus2"
           @click="add(2)"
         >
@@ -170,6 +175,7 @@ defineExpose({ toggle, reset, add })
           block
           :icon-start="running ? 'pause' : 'play'"
           :loading="busy"
+          :title="shortcutTitle(toggleText, 'timerToggle')"
           data-test="timer-toggle"
           @click="toggle"
         >
@@ -180,6 +186,7 @@ defineExpose({ toggle, reset, add })
           size="xl"
           :label="t('timer.reset')"
           :soft-disabled="busy"
+          :title="iconTitle(t('timer.reset'), 'timerReset')"
           data-test="timer-reset"
           @click="reset"
         />

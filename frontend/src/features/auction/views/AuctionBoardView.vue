@@ -32,6 +32,7 @@ import { useCapabilities } from '../useCapabilities'
 import { useFormat } from '@/shared/i18n/format'
 import { commandErrorMessage } from '../commandErrors'
 import { useHotkeys } from '@/features/settings/useHotkeys'
+import { provideShortcuts } from '../shortcuts'
 
 const { t } = useI18n()
 const store = useAuctionStore()
@@ -118,6 +119,7 @@ watch(
     if (!end) endOpen.value = false
   },
 )
+provideShortcuts()
 useHotkeys({
   timerToggle: () => board()?.toggle(),
   timerReset: () => board()?.reset(),
@@ -126,7 +128,9 @@ useHotkeys({
   timerDouble: () => board()?.add(2),
   focusAddLot: () => void board()?.focusAddLot(),
   focusSearch: () => void board()?.focusSearch(),
-  focusQueue: () => void board()?.focusAdd(),
+  // To the bids that wait; without any, and on a phone, to the form for one.
+  focusQueue: () =>
+    void (columns.value && store.pending.length ? board()?.focusQueue() : board()?.focusAdd()),
 })
 
 function openBids(lotId: string) {

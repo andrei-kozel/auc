@@ -16,6 +16,7 @@ import { useFormat } from '@/shared/i18n/format'
 import BidCard from './BidCard.vue'
 import AddQueueBidForm from './AddQueueBidForm.vue'
 import QueueFilterBar from './QueueFilterBar.vue'
+import { useShortcuts } from '../shortcuts'
 import { closeAllChecks } from '../openChecks'
 import { useCapabilities } from '../useCapabilities'
 import { useQueueFilter } from '../useQueueFilter'
@@ -37,6 +38,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:sort': [value: string]; split: [bid: Bid] }>()
 
 const { t } = useI18n()
+const { shortcutTitle, iconTitle } = useShortcuts()
 const fmt = useFormat()
 const caps = useCapabilities()
 const adding = ref(false)
@@ -103,7 +105,11 @@ function focusQueue() {
   filter.value = 'all'
   // After a dialog closes it returns focus to its opener first; move on after that.
   setTimeout(() => {
-    const first = list.value?.querySelector<HTMLElement>('li button:not([disabled])')
+    const button = 'button:not([disabled])'
+    // On a desktop the bid's own button, not the title AI found above it.
+    const first =
+      (!props.flat && list.value?.querySelector<HTMLElement>(`.bid-card__actions ${button}`)) ||
+      list.value?.querySelector<HTMLElement>(`li ${button}`)
     ;(first ?? heading.value)?.focus()
     heading.value?.scrollIntoView?.({ block: 'nearest' })
   })
@@ -131,6 +137,11 @@ const twitchConnected = computed(() => integrations.connected)
         ref="heading"
         class="queue__title"
         :class="{ 'a-visually-hidden': flat }"
+        :title="
+          flat || !bids.length
+            ? undefined
+            : shortcutTitle(t('hotkeys.actions.focusQueue'), 'focusQueue')
+        "
         tabindex="-1"
       >
         {{ t('queue.title') }}
@@ -167,7 +178,7 @@ const twitchConnected = computed(() => integrations.connected)
         variant="ghost"
         size="md"
         :label="t('queue.addToggle')"
-        :title="t('queue.addToggle')"
+        :title="bids.length ? t('queue.addToggle') : iconTitle(t('queue.addToggle'), 'focusQueue')"
         data-test="queue-add-toggle"
         @click="focusAdd"
       />

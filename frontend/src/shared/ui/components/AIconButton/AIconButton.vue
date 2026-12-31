@@ -8,7 +8,8 @@ export type IconButtonSize = 'sm' | 'md' | 'lg' | 'xl'
 const props = withDefaults(
   defineProps<{
     icon: IconName
-    /** Accessible name; required because the button has no visible text. */
+    /** Accessible name and hover title (a `title` attribute replaces the title); required because
+        the button has no visible text. */
     label: string
     variant?: IconButtonVariant
     size?: IconButtonSize
@@ -48,6 +49,7 @@ function onClick(event: MouseEvent) {
     :disabled="disabled || undefined"
     :aria-disabled="softDisabled ? 'true' : undefined"
     :aria-label="label"
+    :title="label"
     :aria-pressed="pressed"
     @click="onClick"
   >

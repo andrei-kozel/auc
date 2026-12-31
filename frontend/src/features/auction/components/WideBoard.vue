@@ -6,6 +6,7 @@ import type { Bid, Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { useAuctionStore } from '../store'
 import { useBoardTable } from '../useBoardLayout'
+import { useShortcuts } from '../shortcuts'
 import type { BoardTimerProps } from '../useBoardTimer'
 import { useCapabilities } from '../useCapabilities'
 import { useCommand } from '../useCommand'
@@ -46,6 +47,7 @@ const emit = defineEmits<{
 const search = defineModel<string>('search', { required: true })
 
 const { t } = useI18n()
+const { shortcutTitle } = useShortcuts()
 const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
@@ -93,7 +95,7 @@ defineExpose({
       <div class="desk__head">
         <h2 id="lots-title" class="desk__h2">{{ t('lots.title') }}</h2>
         <LotTools v-if="table" :hide-export="hideExport" />
-        <div class="desk__search">
+        <div class="desk__search" :title="shortcutTitle(t('lotsPanel.search'), 'focusSearch')">
           <AInput
             ref="searchInput"
             v-model="search"
