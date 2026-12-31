@@ -11,6 +11,7 @@ const sections = [
   { to: '/users', title: 'Users', text: 'Look up accounts, change plans and trials, block.' },
   { to: '/reports', title: 'Reports', text: 'The open report queue, grouped by target.' },
   { to: '/privacy', title: 'Privacy requests', text: 'Erasure and access requests.' },
+  { to: '/features', title: 'Features', text: 'Switch AI checks on or off, import titles.' },
   { to: '/audit', title: 'Audit log', text: 'Every admin write and personal-data read.' },
 ]
 </script>

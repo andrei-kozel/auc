@@ -40,21 +40,4 @@ export function daysBetween(from: string, to: string): number {
 /** The server refuses longer date ranges (m5-design §3.1). */
 export const MaxRangeDays = 366
 
-/** The host of a link for "Open on …" labels; the URL itself when it does not parse. */
-export function linkHost(url: string): string {
-  try {
-    return new URL(url).host.replace(/^www\./, '')
-  } catch {
-    return url
-  }
-}
-
-/** Only http(s) links are rendered as links (a lot link is streamer-typed data). */
-export function safeHref(url: string): string | undefined {
-  try {
-    const parsed = new URL(url)
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : undefined
-  } catch {
-    return undefined
-  }
-}
+export { linkHost, safeHref } from '@/shared/lib/links'

@@ -89,6 +89,7 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 export const adminApi = {
   get: <T>(path: string) => request<T>('GET', path),
   post: <T>(path: string, body: unknown = {}) => request<T>('POST', path, body),
+  put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),
   /** Downloads a GET response as a file (the access export). */
   async download(path: string, filename: string): Promise<void> {
     const response = await send('GET', path)

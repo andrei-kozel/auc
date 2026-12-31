@@ -18,6 +18,7 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('./views/PrivacyView.vue'),
     props: true,
   },
+  { path: '/features', name: 'features', component: () => import('./views/FeaturesView.vue') },
   { path: '/audit', name: 'audit', component: () => import('./views/AuditView.vue') },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]

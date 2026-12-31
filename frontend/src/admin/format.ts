@@ -20,6 +20,18 @@ export function overrideState(
   return o.expiresAt && Date.parse(o.expiresAt) <= now ? 'expired' : 'active'
 }
 
+const count = new Intl.NumberFormat('en-GB')
+
+export function number(value: number): string {
+  return count.format(value)
+}
+
+/** Millionths of a US dollar: cents, and finer below a dollar (one check costs $0.0004). */
+export function usd(micros: number): string {
+  const digits = micros > 0 && micros < 1_000_000 ? 4 : 2
+  return `$${(micros / 1_000_000).toFixed(digits)}`
+}
+
 /** Shortens an id for tables; the full id is in the title attribute. */
 export function shortId(id?: string): string {
   return id ? id.slice(0, 8) : '—'

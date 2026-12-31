@@ -212,7 +212,7 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | `AModal` | `title` **req**, `description`, `closeLabel`, `size` sm 440·md 640·lg 800, `placement` center·end, `icon`, `iconTone`, `persistent`, `initialFocus`, `to` | `v-model:open`, `close` | Focus moves in, Tab is trapped, Esc closes, focus returns, body scroll locked; bottom sheet under 640 px |
 | `APopover` | `label` **req**, `placement`, `width`, `to` | `v-model:open` | Panel teleported to `to` (body) with fixed position: never clipped by scrolling or overflow-hidden ancestors; flips above / shifts to stay in the viewport, follows scroll and resize, closes when the trigger scrolls out of view. Trigger slot gets `toggle` and `triggerProps`; Esc, outside click (panel included) and Tab past either end close it and return focus |
 | `ATooltip` | `text` or `content` slot, `placement`, `delay`, `open`, `width` | | Default slot gets `describedBy` — bind it to the trigger's `aria-describedby`; shows on hover (delayed) and focus, Esc hides |
-| `AIcon` | `name` **req**, `size`, `label`, `strokeWidth` | | 51 icons; decorative unless `label` is given |
+| `AIcon` | `name` **req**, `size`, `label`, `strokeWidth` | | 52 icons; decorative unless `label` is given |
 | `ASpinner` | `size`, `label` | | Used by `AButton loading` |
 | `ALogo` | `label` **req** (wordmark, from i18n), `size` md·lg, `tone` accent·inherit, `markOnly` | | Star mark from the Login/Onboarding boards; the mark is aria-hidden |
 

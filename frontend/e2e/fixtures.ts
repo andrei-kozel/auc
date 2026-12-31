@@ -13,6 +13,8 @@ import type {
   AuctionState,
   AuctionSummary,
   AuditList,
+  Bid,
+  BidCheck,
   DashboardLots,
   EventLog,
   IntegrationList,
@@ -48,6 +50,14 @@ import {
   viewerSearch,
   viewerStat,
 } from '@/features/dashboard/__fixtures__/dashboard'
+import { aiRules, aiSettings, aiStatus } from '@/features/ai/__fixtures__/ai'
+import { adminFeatures, adminImport } from '@/admin/__fixtures__/features'
+import {
+  checkItem,
+  rejectedCheck,
+  reviewCheck,
+  unsureCheck,
+} from '@/features/auction/__fixtures__/checks'
 import { rewardSet } from '@/features/integrations/__fixtures__/integrations'
 import { moderating } from '@/features/moderation/__fixtures__/moderating'
 import { bid, lot, meta, sampleState, spin, T0_MS } from '@/features/auction/__fixtures__/builders'
@@ -274,6 +284,57 @@ export const auctionState: AuctionState = {
   ],
 }
 
+/** Rules as long as they may be, of both kinds. */
+const longRules = aiRules({
+  rules: [
+    {
+      id: 'r1',
+      text: `${longWord} ${longName} ${russianName}`.slice(0, 200),
+      hard: true,
+      weight: 0,
+    },
+    { id: 'r2', text: 'Проходится быстрее 20 часов', hard: false, weight: 10 },
+  ],
+})
+
+/** The same auction with a queued bid in every state an AI check can have (M6-07). */
+const checkedBid = (id: string, message: string, check: BidCheck): Bid =>
+  bid(id, 5000, { nickname: 'viewer42', message, source: 'twitch', fromQueue: true, check })
+
+export const checkedState: AuctionState = {
+  ...auctionState,
+  pending: [
+    checkedBid('c-1', 'сталкер 2 давай', { state: 'checking' }),
+    checkedBid('c-2', 'сталкер 2 давай', reviewCheck()),
+    checkedBid(
+      'c-3',
+      longWord,
+      reviewCheck({
+        item: checkItem({ title: `${longName} ${longWord}`, type: 'movies', exclusive: 'xbox' }),
+        candidates: unsureCheck().candidates,
+        verdicts: longRules.rules.map((rule) => ({
+          ruleId: rule.id,
+          text: rule.text,
+          hard: rule.hard,
+          result: 'fail',
+          estimate: true,
+          value: 'примерно 40 часов на основной сюжет',
+        })),
+      }),
+    ),
+    checkedBid('c-4', 'дюна', unsureCheck()),
+    checkedBid('c-5', 'bloodborne плз', rejectedCheck()),
+    checkedBid('c-6', 'та самая игра про кота', { state: 'unavailable', reason: 'timeout' }),
+    checkedBid('c-7', 'hades', reviewCheck({ route: 'add', score: 9, override: 4 })),
+    checkedBid('c-8', 'frieren', {
+      state: 'done',
+      route: 'links',
+      item: checkItem({ title: 'Frieren', type: 'anime', year: 2023, links: steam }),
+    }),
+    ...auctionState.pending,
+  ],
+}
+
 const auctionSummary: AuctionSummary = {
   id: auctionId,
   name: russianName,
@@ -361,6 +422,10 @@ const publicSettings: PublicSettings = {
 export const settingsRoutes: ApiRoutes = {
   ...signedInRoutes,
   'GET /api/v1/integrations/twitch/rewards': rewardSet(),
+  'GET /api/v1/ai/status': aiStatus({ autoRefund: true, used: 12_345, total: 100_000 }),
+  'GET /api/v1/ai/settings': aiSettings({ on: true, minAmount: 1_000_000_000, autoRefund: true }),
+  'GET /api/v1/ai/rules/games': longRules,
+  'GET /api/v1/ai/rules/anime': aiRules({ kind: 'anime', version: 0, rules: [], hash: '' }),
   'GET /api/v1/moderators': moderators,
   'GET /api/v1/public-settings': publicSettings,
   'GET /api/v1/public-redactions': { items: [] } satisfies PublicRedactionList,
@@ -403,6 +468,7 @@ export const moderatorRoutes: ApiRoutes = {
 }
 
 export const auctionStates = { [auctionId]: auctionState }
+export const checkedStates = { [auctionId]: checkedState }
 export const serverTime = T0_MS
 
 // ── Admin ──
@@ -520,4 +586,20 @@ export const adminRoutes: ApiRoutes = {
   'GET /admin/api/privacy-requests': privacyRequests,
   [`GET /admin/api/privacy-requests/${adminRequestId}`]: privacyRequest,
   'GET /admin/api/audit': audit,
+  'GET /admin/api/features': adminFeatures({
+    features: [
+      { name: 'ai', on: true, changedAt: at, changedBy: longNick },
+      { name: 'aiAutoRefund', on: false },
+    ],
+    spentTodayMicros: 123_400,
+    imports: [
+      adminImport('wikidata', {
+        state: 'running',
+        done: 123_456,
+        total: 1_395_475,
+        titles: 98_765,
+      }),
+      adminImport('steam', { ready: false, finishedAt: at, titles: 12_345 }),
+    ],
+  }),
 }

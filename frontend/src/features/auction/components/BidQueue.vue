@@ -7,7 +7,10 @@ import type { Bid } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import BidCard from './BidCard.vue'
 import AddQueueBidForm from './AddQueueBidForm.vue'
+import QueueFilterBar from './QueueFilterBar.vue'
 import { useCapabilities } from '../useCapabilities'
+import { useQueueFilter } from '../useQueueFilter'
+import { useOlderRules } from '@/features/ai/useOlderRules'
 
 /** "Incoming bids" (design 1): the pending queue in the chosen order, plus manual entry. */
 const props = defineProps<{
@@ -27,9 +30,12 @@ const canAdd = computed(() => !props.readonly && caps.canCommand('queue.add'))
 /** Cards rendered at once; more on request, so 1,000 queued bids never become 1,000 cards. */
 const pageSize = 50
 const shown = ref(pageSize)
+const { filter, available: filterShown, counts, filtered } = useQueueFilter(() => props.bids)
 const visibleBids = computed(() =>
-  props.bids.length > shown.value ? props.bids.slice(0, shown.value) : props.bids,
+  filtered.value.length > shown.value ? filtered.value.slice(0, shown.value) : filtered.value,
 )
+/** Only the streamer may read the rules without asking for someone else's. */
+const { isOlder } = useOlderRules(() => props.bids, caps.streamer)
 const list = ref<HTMLElement>()
 const heading = ref<HTMLElement>()
 const addToggle = ref<InstanceType<typeof AButton>>()
@@ -41,7 +47,7 @@ useFocusRecovery(
   visibleBids,
   () => (addToggle.value?.$el as HTMLElement | undefined) ?? heading.value,
 )
-const hidden = computed(() => Math.max(0, props.bids.length - shown.value))
+const hidden = computed(() => Math.max(0, filtered.value.length - shown.value))
 const form = ref<InstanceType<typeof AddQueueBidForm>>()
 
 const sortOptions = computed(() => [
@@ -67,6 +73,8 @@ async function closeAdd() {
 
 /** Moves focus to the first queued bid (or the heading when the queue is empty). */
 function focusQueue() {
+  // "Bids are still waiting": all of them, not only the filtered ones.
+  filter.value = 'all'
   // After a dialog closes it returns focus to its opener first; move on after that.
   setTimeout(() => {
     const first = list.value?.querySelector<HTMLElement>('li button:not([disabled])')
@@ -126,6 +134,8 @@ const twitchConnected = computed(() => integrations.connected)
       <AddQueueBidForm v-else ref="form" @done="closeAdd" />
     </template>
 
+    <QueueFilterBar v-if="filterShown" v-model="filter" :counts="counts" />
+
     <!-- Only this part scrolls: the header, sort and manual entry stay in view. -->
     <div class="queue__scroll a-scroll" data-test="queue-scroll">
       <AEmptyState
@@ -138,12 +148,25 @@ const twitchConnected = computed(() => integrations.connected)
         :heading-level="3"
         compact
       />
+      <AEmptyState
+        v-else-if="filtered.length === 0"
+        :title="t('aiCheck.filter.empty')"
+        icon="check"
+        :heading-level="3"
+        compact
+        data-test="queue-filter-empty"
+      >
+        <AButton variant="secondary" size="sm" @click="filter = 'all'">{{
+          t('aiCheck.filter.showAll')
+        }}</AButton>
+      </AEmptyState>
       <ol v-else ref="list" class="queue__list" :aria-label="t('queue.listLabel')">
         <li v-for="bid in visibleBids" :key="bid.id">
           <BidCard
             :bid="bid"
             :readonly="readonly"
             :hide-amounts="hideAmounts"
+            :older-rules="isOlder(bid)"
             @split="(b) => emit('split', b)"
           />
         </li>

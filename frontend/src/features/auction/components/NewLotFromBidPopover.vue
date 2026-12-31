@@ -3,8 +3,12 @@ import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AInput, APopover } from '@/shared/ui'
 import { MaxLotNameLength, type Bid } from '@/shared/api/contract'
+import { newLotName } from '../newLot'
 
-/** "New lot" on a bid card: a lot named after the bid message, editable (M1-02). */
+/**
+ * "New lot" on a bid card: a lot named after the title AI found, else the bid message; editable
+ * (M1-02, M6-07).
+ */
 const props = defineProps<{ bid: Bid; busy?: boolean }>()
 const emit = defineEmits<{ create: [name: string] }>()
 
@@ -14,9 +18,7 @@ const name = ref('')
 
 watch(open, (isOpen) => {
   if (isOpen) {
-    // Cut by characters (code points), as the server counts them: never half an emoji.
-    const text = (props.bid.message || props.bid.nickname).trim()
-    name.value = [...text].slice(0, MaxLotNameLength).join('').trim()
+    name.value = newLotName(props.bid)
   }
 })
 
