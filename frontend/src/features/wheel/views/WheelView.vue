@@ -949,7 +949,9 @@ const confirmOpen = ref(false)
 watch([detailsOpen, confirmOpen], async ([details, confirming]) => {
   if (details || confirming || !resultOpen.value) return
   await nextTick()
-  if (!document.activeElement || document.activeElement === document.body) bar.value?.focus()
+  const active = document.activeElement
+  // Nowhere, or still in the dialog that fades out.
+  if (!active || active === document.body || active.closest('[role="dialog"]')) bar.value?.focus()
 })
 
 // A newer spin replaces the one being confirmed: close the dialog for good (it must never

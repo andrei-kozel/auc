@@ -240,11 +240,16 @@ describe('the bar', () => {
     const w = await mountWheel()
     const spin = await w.spin(500)
     await pass(7500)
+    // As in Safari: a pressed button does not get the focus.
+    ;(document.activeElement as HTMLElement).blur()
     await w.click('wheel-details')
     expect(page().get('[role="dialog"]').text()).toContain('Frieren')
     expect(w.has('wheel-winner-at-or-below')).toBe(true)
     await page().get('[role="dialog"] [aria-label="Close"]').trigger('click')
     await flushPromises()
+
+    expect(focused()).toBe('wheel-winner-name')
+    expect(document.activeElement?.closest('[role="dialog"]')).toBeNull()
 
     await w.click('wheel-winner-close')
     expect(w.has('wheel-result')).toBe(false)
