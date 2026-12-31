@@ -120,11 +120,11 @@ function reportPage() {
   color: var(--color-text-3);
 }
 
+/* A block, not a flex box: only a block shows the ellipsis of a handle that is too long. */
 .public__handle {
-  display: inline-flex;
-  align-items: center;
+  display: block;
   min-width: 0;
-  min-height: var(--control-height-md);
+  line-height: var(--control-height-md);
   overflow: hidden;
   color: var(--color-text);
   font-weight: var(--font-weight-semibold);

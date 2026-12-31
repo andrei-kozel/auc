@@ -105,7 +105,9 @@ function openCost() {
   >
     <div class="phone-lot__head">
       <span class="phone-lot__number a-num">#{{ lot.number }}</span>
-      <span class="phone-lot__name" data-test="phone-lot-name">{{ lot.name }}</span>
+      <span class="phone-lot__name" data-testid="truncation-check" data-test="phone-lot-name">{{
+        lot.name
+      }}</span>
       <AIcon
         v-if="lot.pinned"
         name="pin"

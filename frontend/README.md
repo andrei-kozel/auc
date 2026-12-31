@@ -47,6 +47,16 @@ npm run build
 npm run test:unit
 ```
 
+### Browser checks with [Playwright](https://playwright.dev/)
+
+Phone layout at 360 px, fonts and theme on the production build, with a mocked API (no backend
+needed). Screenshots land in `e2e-results/`.
+
+```sh
+npx playwright install --only-shell chromium # once
+npm run test:e2e
+```
+
 ### Lint with [ESLint](https://eslint.org/)
 
 ```sh

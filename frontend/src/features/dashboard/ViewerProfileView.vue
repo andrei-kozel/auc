@@ -118,7 +118,7 @@ const failure = computed(() => {
         <header class="viewer__head">
           <AAvatar :name="profile.data.value.nickname" size="lg" tone="soft" decorative />
           <div class="viewer__who">
-            <h1 class="viewer__name" data-test="viewer-nickname">
+            <h1 class="viewer__name" data-testid="truncation-check" data-test="viewer-nickname">
               {{ profile.data.value.nickname }}
             </h1>
             <p class="viewer__meta">
@@ -142,7 +142,9 @@ const failure = computed(() => {
         <dl class="viewer__kpis">
           <div class="viewer__kpi">
             <dt>{{ t('dashboard.viewers.amount') }}</dt>
-            <dd data-test="viewer-amount">{{ fmt.num(profile.data.value.amount) }}</dd>
+            <dd data-test="viewer-amount" data-testid="truncation-check">
+              {{ fmt.num(profile.data.value.amount) }}
+            </dd>
           </div>
           <div class="viewer__kpi">
             <dt>{{ t('dashboard.viewers.bids') }}</dt>
@@ -304,6 +306,14 @@ const failure = computed(() => {
   font-size: var(--font-size-3xl);
   font-weight: var(--font-weight-semibold);
   font-variant-numeric: tabular-nums;
+}
+
+/* Two tiles in a row at 360 px: ten digits fit at this size. */
+@media (max-width: 480px) {
+  .viewer__kpi dd {
+    font-size: var(--font-size-2xl);
+    overflow-wrap: anywhere;
+  }
 }
 
 .viewer__bids {

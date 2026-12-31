@@ -56,7 +56,7 @@ watch(request, () => void load(), { immediate: true })
 <template>
   <PublicLayout>
     <div class="status">
-      <h1 class="status__title">{{ t('privacy.status.title') }}</h1>
+      <h1 class="status__title" data-testid="truncation-check">{{ t('privacy.status.title') }}</h1>
       <div v-if="phase === 'loading'" class="status__card" aria-busy="true">
         <ASkeleton v-for="n in 3" :key="n" shape="block" height="40px" />
       </div>
@@ -108,6 +108,7 @@ watch(request, () => void load(), { immediate: true })
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+  width: 100%;
   max-width: 720px;
   margin: 0 auto;
 }

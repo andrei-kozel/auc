@@ -228,7 +228,7 @@ function winnerName(item: PublicAuctionSummary): string {
               auctionTypeLabel(item.type, item.typeLabel, t)
             }}</AChip>
           </p>
-          <h3 class="card__name">
+          <h3 class="card__name" data-testid="truncation-check">
             <RouterLink
               :to="{ name: 'public-auction', params: { handle, id: item.id } }"
               class="card__link"

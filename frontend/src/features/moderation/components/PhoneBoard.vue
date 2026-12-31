@@ -120,7 +120,9 @@ async function submitLot(name: string) {
   <div v-if="store.live" class="phone" data-test="phone-board">
     <header class="phone__top">
       <div class="phone__title-row">
-        <h1 class="phone__title" data-test="phone-auction-name">{{ store.live.meta.name }}</h1>
+        <h1 class="phone__title" data-testid="truncation-check" data-test="phone-auction-name">
+          {{ store.live.meta.name }}
+        </h1>
         <AStatusPill
           v-if="store.isLive"
           :status="connection.status"

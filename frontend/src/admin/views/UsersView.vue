@@ -35,7 +35,7 @@ if (q.value) void search()
 
 <template>
   <section class="users">
-    <h1>Users</h1>
+    <h1 data-testid="truncation-check">Users</h1>
     <form class="users__form" @submit.prevent="search">
       <AInput
         v-model="q"

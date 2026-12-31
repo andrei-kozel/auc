@@ -93,15 +93,18 @@ function remove() {
     data-test="phone-bid"
   >
     <div class="phone-bid__head">
-      <span class="phone-bid__amount a-num" :class="{ 'a-hidden-amount': hidden }">{{
-        hidden ? maskedAmount : amount
-      }}</span>
+      <span
+        class="phone-bid__amount a-num"
+        data-testid="truncation-check"
+        :class="{ 'a-hidden-amount': hidden }"
+        >{{ hidden ? maskedAmount : amount }}</span
+      >
       <span class="phone-bid__unit">{{ t('queue.pts') }}</span>
       <span class="phone-bid__spacer" />
       <ASourceBadge :source="bid.source" :label="sourceLabel(bid.source, t)" />
     </div>
     <p class="phone-bid__who">
-      <strong>{{ bid.nickname }}</strong>
+      <strong data-testid="truncation-check">{{ bid.nickname }}</strong>
       <span class="phone-bid__time a-num">{{ fmt.time(bid.createdAt) }}</span>
     </p>
     <p v-if="bid.message" class="phone-bid__message">{{ bid.message }}</p>

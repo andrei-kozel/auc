@@ -65,6 +65,7 @@ onMounted(() => void store.load())
 .admin {
   min-height: 100vh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
 }
 .admin__bar {
@@ -99,13 +100,36 @@ onMounted(() => void store.load())
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
   color: var(--color-text-2);
+  overflow-wrap: anywhere;
 }
 .admin__main {
   padding: var(--space-5);
   max-width: 1200px;
   width: 100%;
   margin: 0 auto;
+}
+/* A long name or id wraps instead of widening the page. */
+.admin__main > :deep(section) {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.admin__main :deep(:is(h1, h2, li)) {
+  overflow-wrap: anywhere;
+}
+/* Touch screens: the plain text links become full-size targets. */
+@media (pointer: coarse) {
+  .admin__title,
+  .admin__link,
+  .admin__main :deep(:is(section, td, li) > a) {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target-min);
+  }
+  .admin__main :deep(summary) {
+    padding-block: var(--space-3);
+  }
 }
 .admin__login {
   display: grid;

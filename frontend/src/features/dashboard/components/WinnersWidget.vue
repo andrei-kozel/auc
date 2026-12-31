@@ -71,7 +71,7 @@ function methodText(method: string) {
     <template v-else>
       <ul class="winners__list">
         <li v-for="row in items" :key="row.auctionId" class="winner" data-test="winner-row">
-          <span class="winner__lot">{{ row.lotName }}</span>
+          <span class="winner__lot" data-testid="truncation-check">{{ row.lotName }}</span>
           <span class="winner__meta">
             <RouterLink
               v-if="linkResults"

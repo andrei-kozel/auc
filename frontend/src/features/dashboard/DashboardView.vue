@@ -71,7 +71,7 @@ onMounted(() => {
       <ModTabs v-if="handleKey" :handle="handleKey" current="dashboard" />
       <header class="dash__head">
         <div class="dash__intro">
-          <h1 class="dash__title">
+          <h1 class="dash__title" data-testid="truncation-check">
             {{ moderator ? t('dashboard.title') : t('dashboard.greeting', { name: streamerName }) }}
           </h1>
           <p class="dash__lead">

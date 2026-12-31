@@ -142,7 +142,9 @@ async function exportData() {
     <ASpinner v-if="!request && !error" label="Loading" />
     <template v-if="request">
       <header class="request__head">
-        <h1>{{ request.kind === 'erasure' ? 'Erasure' : 'Access' }} request</h1>
+        <h1 data-testid="truncation-check">
+          {{ request.kind === 'erasure' ? 'Erasure' : 'Access' }} request
+        </h1>
         <ABadge>{{ request.status }}</ABadge>
       </header>
       <ACard>

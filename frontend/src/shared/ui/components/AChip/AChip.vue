@@ -45,7 +45,7 @@ const interactive = computed(() => props.pressed !== undefined)
       @click="interactive && emit('toggle', !pressed)"
     >
       <span v-if="dot" class="a-chip__dot" :style="{ background: dot }" aria-hidden="true" />
-      <slot />
+      <span class="a-chip__text"><slot /></span>
     </component>
     <button
       v-if="removeLabel"
@@ -61,9 +61,11 @@ const interactive = computed(() => props.pressed !== undefined)
 </template>
 
 <style scoped>
+/* A label longer than the room (a custom type has up to 40 characters) ends in an ellipsis. */
 .a-chip {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   height: 28px;
   border-radius: var(--radius-pill);
   background: var(--color-surface);
@@ -77,6 +79,7 @@ const interactive = computed(() => props.pressed !== undefined)
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
+  min-width: 0;
   height: 100%;
   padding: 0 var(--space-3);
   border: 0;
@@ -88,6 +91,12 @@ const interactive = computed(() => props.pressed !== undefined)
 
 .a-chip__body:has(+ .a-chip__remove) {
   padding-right: var(--space-1);
+}
+
+.a-chip__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .a-chip__dot {

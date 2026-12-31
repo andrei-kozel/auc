@@ -1,0 +1,11 @@
+// Playwright specs (e2e/): Node code that also passes functions to the browser and reuses the
+// unit tests' fixtures, hence the app's DOM settings plus the Node types.
+{
+  "extends": "./tsconfig.app.json",
+  "include": ["env.d.ts", "e2e/**/*"],
+  "exclude": [],
+  "compilerOptions": {
+    "types": ["node"],
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.e2e.tsbuildinfo"
+  }
+}

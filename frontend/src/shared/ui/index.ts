@@ -45,7 +45,12 @@ export { default as AToastRegion } from './components/AToast/AToastRegion.vue'
 export { useToast, type ToastOptions, type ToastTone } from './components/AToast/useToast'
 export { default as ATooltip } from './components/ATooltip/ATooltip.vue'
 export { icons, iconNames, type IconName } from './icons/icons'
-export { initTheme, useTheme, type ThemePreference } from './composables/useTheme'
+export {
+  initTheme,
+  setDefaultThemePreference,
+  useTheme,
+  type ThemePreference,
+} from './composables/useTheme'
 export { useFocusRecovery } from './composables/useFocusRecovery'
 export { useReducedMotion } from './composables/useReducedMotion'
 export * from './tokens'

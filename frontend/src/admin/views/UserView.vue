@@ -119,7 +119,9 @@ async function block(reason: string) {
     <ASpinner v-else-if="!user" label="Loading" />
     <template v-else>
       <header class="user__head">
-        <h1>{{ user.handle ? '@' + user.handle : user.displayName }}</h1>
+        <h1 data-testid="truncation-check">
+          {{ user.handle ? '@' + user.handle : user.displayName }}
+        </h1>
         <ABadge v-if="user.role === 'admin'" tone="accent">admin</ABadge>
         <ABadge v-if="user.blockedAt" tone="danger">blocked {{ dateTime(user.blockedAt) }}</ABadge>
         <AButton
@@ -287,7 +289,7 @@ async function block(reason: string) {
 }
 .user__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: var(--space-4);
 }
 .user__facts {

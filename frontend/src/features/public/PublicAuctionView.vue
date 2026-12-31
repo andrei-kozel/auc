@@ -113,7 +113,14 @@ usePageMeta({
     <template v-else-if="detail">
       <div class="top">
         <section class="head" aria-labelledby="auction-name">
-          <h1 id="auction-name" class="head__name" data-test="auction-name">{{ detail.name }}</h1>
+          <h1
+            id="auction-name"
+            class="head__name"
+            data-testid="truncation-check"
+            data-test="auction-name"
+          >
+            {{ detail.name }}
+          </h1>
           <ul class="head__facts" :aria-label="t('public.detail.facts')">
             <li class="fact a-num">
               <AIcon name="calendar" :size="14" />{{ fmt.date(detail.endedAt) }}
@@ -144,7 +151,11 @@ usePageMeta({
           <div class="winner__text">
             <p class="winner__label">{{ t('public.winner') }}</p>
             <template v-if="detail.winner">
-              <p class="winner__name" :class="{ 'winner__name--hidden': detail.winner.nameHidden }">
+              <p
+                class="winner__name"
+                data-testid="truncation-check"
+                :class="{ 'winner__name--hidden': detail.winner.nameHidden }"
+              >
                 {{ lotName(detail.winner) }}
               </p>
               <p class="winner__meta">
@@ -196,9 +207,12 @@ usePageMeta({
             <div class="lot__main">
               <p class="lot__title">
                 <span class="lot__number a-lot-number">#{{ lot.number }}</span>
-                <span class="lot__name" :class="{ 'lot__name--hidden': lot.nameHidden }">{{
-                  lotName(lot)
-                }}</span>
+                <span
+                  class="lot__name"
+                  data-testid="truncation-check"
+                  :class="{ 'lot__name--hidden': lot.nameHidden }"
+                  >{{ lotName(lot) }}</span
+                >
                 <span v-if="lot.won" class="lot__won">{{ t('public.detail.won') }}</span>
                 <LotLinks :links="lot.links" :name="lot.name" />
                 <AIconButton
@@ -309,6 +323,7 @@ usePageMeta({
 }
 
 .fact--chip {
+  min-width: 0;
   padding: 0;
   background: none;
 }
