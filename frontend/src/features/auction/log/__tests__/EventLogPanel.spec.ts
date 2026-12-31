@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { json } from '@/__tests__/fetchMock'
 import type { EventLog, LogEntry } from '@/shared/api/generated/dto'
 import { aiStatus } from '@/features/ai/__fixtures__/ai'
-import { cleanup, mountBoard, page } from '../../__tests__/boardHarness'
+import { cleanup, menuAction, mountBoard, page } from '../../__tests__/boardHarness'
 import { emitServerClockChange } from '@/shared/api/ws'
 import { sampleState, spin } from '../../__fixtures__/builders'
 
@@ -36,8 +36,7 @@ afterEach(cleanup)
 
 async function openLog(routes: Parameters<typeof mountBoard>[0] = {}) {
   const mounted = await mountBoard(routes)
-  await mounted.wrapper.get('[data-test="top-log"]').trigger('click')
-  await flushPromises()
+  await menuAction(mounted.wrapper, 'top-more', 'top-log')
   return mounted
 }
 

@@ -177,8 +177,19 @@ CSS variables cannot be used in media queries, so breakpoints live in
 The board (`features/auction/useBoardLayout.ts`) has three layouts. Below 900 px it is
 `PhoneHeader` and `PhoneBoard`: the timer and the tabs Bids · Lots · Log stay in view, bids and lots
 are low cards (`compact`), two in a row where they get 320 px each. From 900 px it has two columns
-and `BoardTopBar`, the lots still as cards. From 1100 px the lots are the table. The moderator view
-is the same board with a Team tab, two columns from 1024 px. Both roles use the same parts.
+(`WideBoard`) and `BoardTopBar`, the lots one line each (`LotCards line`). From 1100 px the lots are
+the table. A moderator has the same board at the same widths, on a phone with a Team tab. Both roles
+use the same parts.
+
+From 900 px (`e2e/boardDesk.spec.ts`):
+
+- The board is one screen where the window is at least 600 px high: the lots and the bids scroll
+  inside their cards, the timer never leaves, the page does not scroll. In a lower window the page
+  scrolls and the right column stays (sticky). A page asks for this with the `screen` prop of
+  `AppShell` or `ModerationFrame`.
+- `BoardTopBar` is one line of 44 px for both roles. What has no room is behind its "⋯", the whole
+  name and the counts first: Log, New auction, a moderator's Leave and Log out; below 1100 px also
+  the type and End auction. What needs the owner stays in the line, in words.
 
 On a phone the first bid and the first lot start within 250 px (`e2e/boardPhone.spec.ts`):
 

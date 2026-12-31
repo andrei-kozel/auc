@@ -14,13 +14,12 @@ import { useBidDrop } from '../useBidDrop'
 import { useCapabilities } from '../useCapabilities'
 import { useLotTypeText } from '../useLotTypes'
 import ActorBadge from './ActorBadge.vue'
-import ContributorsPopover from './ContributorsPopover.vue'
 
 /**
- * A lot where the table has no room (M4-08, UX-04): the name on its own lines, then total, chance
- * and contributors; what the viewer may do with the lot is behind "⋯". On a phone (`compact`,
- * PG-01) the name is on the left, points and chance on the right, and who added to the lot is
- * behind "⋯" too. Amounts and chances follow `hideAmounts` (the streamer's Hide amounts, PD-15).
+ * A lot where the table has no room (M4-08, UX-04): the name on the left, points and chance on the
+ * right; what the viewer may do with the lot and who added to it are behind "⋯". On a phone
+ * (`compact`, PG-01) it is a card and a long name takes the lines it needs; in half a window
+ * (`line`, DT-06) one line of a list, and a long name is cut. Amounts and chances follow `hideAmounts` (the streamer's Hide amounts, PD-15).
  */
 export type LotAction =
   'bids' | 'people' | 'rename' | 'pin' | 'addCost' | 'setAmount' | 'lock' | 'merge' | 'delete'
@@ -33,6 +32,7 @@ const props = defineProps<{
   showType: boolean
   leader: boolean
   compact?: boolean
+  line?: boolean
 }>()
 const emit = defineEmits<{ action: [id: LotAction]; dropBid: [bidId: string] }>()
 
@@ -50,7 +50,7 @@ const { dropping, target } = useBidDrop(
 const badge = computed(() => badges.lot(props.lot.id))
 const hasPaid = computed(() => paidCountOf(props.lot) > 0)
 const contributors = computed(() => contributorsOf(props.lot))
-/** Per-bid amounts (drop hint, per-person sums) masked; the total follows `hideAmounts`. */
+/** Per-bid amounts (the drop hint) masked; the total follows `hideAmounts`. */
 const hideBidAmounts = computed(() => caps.hideBidAmounts(props.hideAmounts))
 const chance = computed(() => store.chance(props.lot.id))
 // Hidden amounts also hide chances: they reveal the standings (as in the table).
@@ -76,7 +76,7 @@ const menu = computed<MenuItem[]>(() => {
     {
       id: 'bids',
       label: t('lots.bids'),
-      icon: props.compact ? 'coins' : 'users',
+      icon: 'coins',
       test: 'phone-lot-bids',
       can: true,
     },
@@ -85,7 +85,7 @@ const menu = computed<MenuItem[]>(() => {
       label: peopleText.value,
       icon: 'users',
       test: 'phone-lot-people',
-      can: props.compact && contributors.value.length > 0,
+      can: contributors.value.length > 0,
     },
     {
       id: 'rename',
@@ -151,15 +151,20 @@ const menu = computed<MenuItem[]>(() => {
       'lot-card--leader': leader,
       'lot-card--drop': dropping,
       'lot-card--compact': compact,
+      'lot-card--line': line,
     }"
     :aria-label="`#${lot.number} ${lot.name}`"
     :data-lot-id="lot.id"
     :data-test="`phone-lot-${lot.number}`"
     v-on="target"
   >
-    <div v-if="compact" class="lot-card__line">
+    <div class="lot-card__line">
       <div class="lot-card__about">
-        <p class="lot-card__head" data-testid="truncation-check">
+        <p
+          class="lot-card__head"
+          :title="line ? lot.name : undefined"
+          data-testid="truncation-check"
+        >
           <AIcon
             v-if="leader"
             name="crown"
@@ -193,6 +198,13 @@ const menu = computed<MenuItem[]>(() => {
         <AChip v-if="showType" :type="chipType(lot.type)" :title="typeText">{{ typeText }}</AChip>
         <ActorBadge v-if="badge" :badge="badge" />
       </div>
+      <span v-if="dropping && draggingBid" class="lot-card__drop-hint a-num">
+        {{
+          hideBidAmounts || draggingBid.amount === undefined
+            ? t('lots.dropHereHidden')
+            : t('lots.dropHere', { amount: fmt.num(draggingBid.amount) })
+        }}
+      </span>
       <div class="lot-card__sum a-num">
         <span
           class="lot-card__total"
@@ -213,75 +225,6 @@ const menu = computed<MenuItem[]>(() => {
         </span>
       </div>
     </div>
-    <div v-else class="lot-card__main">
-      <p class="lot-card__head">
-        <AIcon
-          v-if="leader"
-          name="crown"
-          :size="16"
-          class="lot-card__mark"
-          :label="t('lots.leader')"
-        />
-        <span class="lot-card__number a-num">#{{ lot.number }}</span>
-        <span class="lot-card__name" data-testid="truncation-check" data-test="phone-lot-name">{{
-          lot.name
-        }}</span>
-      </p>
-      <div class="lot-card__facts">
-        <span
-          class="lot-card__total a-num"
-          :class="{ 'a-hidden-amount': hideAmounts }"
-          data-test="phone-lot-total"
-          >{{ fmt.amount(lot.total, hideAmounts) }}</span
-        >
-        <span v-if="showChances" class="lot-card__chance a-num">
-          <AIcon
-            v-if="lot.lockedBp !== undefined"
-            name="lock"
-            :size="14"
-            class="lot-card__locked"
-            :label="t('lock.locked')"
-          />
-          <span class="a-visually-hidden">{{ t('lots.colChance') }}</span>
-          <span data-test="phone-lot-chance">{{ chanceText }}</span>
-        </span>
-        <AIcon
-          v-if="lot.pinned"
-          name="pin"
-          :size="14"
-          class="lot-card__mark"
-          :label="t('moderating.lots.pinned')"
-        />
-        <AConsoleLogo
-          v-if="lot.exclusive"
-          :console="lot.exclusive"
-          :label="t(`lots.exclusive.${lot.exclusive}`)"
-        />
-        <AIcon
-          v-if="hasPaid"
-          name="coins"
-          :size="14"
-          class="lot-card__paid"
-          :label="t('paidBids.lotMark')"
-        />
-        <AChip v-if="showType" :type="chipType(lot.type)" :title="typeText">{{ typeText }}</AChip>
-        <ActorBadge v-if="badge" :badge="badge" />
-        <span v-if="dropping && draggingBid" class="lot-card__drop-hint a-num">
-          {{
-            hideBidAmounts || draggingBid.amount === undefined
-              ? t('lots.dropHereHidden')
-              : t('lots.dropHere', { amount: fmt.num(draggingBid.amount) })
-          }}
-        </span>
-        <span v-if="contributors.length" class="lot-card__contributors">
-          <ContributorsPopover
-            :lot-name="lot.name"
-            :contributors="contributors"
-            :hide-amounts="hideBidAmounts"
-          />
-        </span>
-      </div>
-    </div>
     <AMenu
       :items="menu"
       :label="t('lots.moreActions', { name: lot.name })"
@@ -296,10 +239,9 @@ const menu = computed<MenuItem[]>(() => {
 <style scoped>
 .lot-card {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-1);
+  align-items: center;
   min-width: 0;
-  padding: var(--space-3) var(--space-1) var(--space-2) var(--space-3);
+  padding: var(--space-1) 0 var(--space-1) var(--space-3);
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-inner);
   background: var(--color-surface-2);
@@ -314,11 +256,20 @@ const menu = computed<MenuItem[]>(() => {
   background: var(--color-accent-soft);
 }
 
-.lot-card__main {
+.lot-card__line {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.lot-card__about {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
-  gap: var(--space-1);
+  align-items: flex-start;
+  gap: var(--space-0-5);
   min-width: 0;
 }
 
@@ -339,29 +290,7 @@ const menu = computed<MenuItem[]>(() => {
 }
 
 .lot-card__name {
-  display: block;
   font-weight: var(--font-weight-medium);
-}
-
-.lot-card__facts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 var(--space-2);
-  min-height: var(--space-6);
-}
-
-.lot-card__total {
-  font-family: var(--font-display);
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-medium);
-}
-
-.lot-card__chance {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--color-text-2);
 }
 
 .lot-card__mark {
@@ -369,66 +298,14 @@ const menu = computed<MenuItem[]>(() => {
   color: var(--color-accent-fg);
 }
 
-.lot-card__locked {
-  color: var(--color-warning);
+.lot-card__sign {
+  flex: none;
+  margin-inline-start: var(--space-1-5);
+  vertical-align: -2px;
 }
 
 .lot-card__paid {
-  flex: none;
   color: var(--color-accent-2);
-}
-
-.lot-card__contributors {
-  display: flex;
-  min-width: 0;
-  max-width: 100%;
-  margin-inline-start: auto;
-}
-
-/* The nickname needs the room of its initials here. */
-.lot-card__contributors :deep(.contrib__avatar) {
-  display: none;
-}
-
-.lot-card__drop-hint {
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-}
-
-.lot-card--compact {
-  align-items: center;
-  gap: 0;
-  padding: var(--space-1) 0 var(--space-1) var(--space-3);
-}
-
-.lot-card__line {
-  display: flex;
-  flex: 1 1 0;
-  align-items: center;
-  gap: var(--space-2-5);
-  min-width: 0;
-}
-
-.lot-card__about {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-0-5);
-  min-width: 0;
-}
-
-.lot-card--compact .lot-card__name {
-  display: inline;
-}
-
-.lot-card__sign {
-  margin-inline-start: var(--space-1-5);
-  vertical-align: -2px;
 }
 
 .lot-card__sum {
@@ -438,12 +315,98 @@ const menu = computed<MenuItem[]>(() => {
   align-items: flex-end;
 }
 
-.lot-card--compact .lot-card__total {
+.lot-card__total {
+  font-family: var(--font-display);
   font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-heading);
 }
 
-.lot-card--compact .lot-card__chance {
+.lot-card__chance {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text-2);
   font-size: var(--font-size-sm);
+}
+
+.lot-card__locked {
+  color: var(--color-warning);
+}
+
+.lot-card__drop-hint {
+  flex: none;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+/* One line: the same height, order and lines between as the table's rows. */
+.lot-card--line {
+  padding: 0 0 0 var(--space-2);
+  border: 0;
+  border-bottom: var(--border-width) solid var(--color-border);
+  border-radius: 0;
+  background: none;
+}
+
+.lot-card--line:hover {
+  background: var(--color-surface-2);
+}
+
+.lot-card--line.lot-card--leader,
+.lot-card--line.lot-card--drop {
+  border-radius: var(--radius-control);
+  background: var(--color-accent-soft);
+}
+
+.lot-card--line .lot-card__line {
+  min-height: 45px;
+}
+
+.lot-card--line .lot-card__about {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.lot-card--line .lot-card__head {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.lot-card--line .lot-card__number {
+  flex: none;
+}
+
+.lot-card--line .lot-card__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lot-card--line .lot-card__about > .a-chip {
+  flex: 0 1 auto;
+  min-width: 56px;
+}
+
+.lot-card--line .lot-card__sum {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.lot-card--line .lot-card__total {
+  font-family: inherit;
+  font-size: var(--font-size-lg);
+}
+
+.lot-card--line .lot-card__chance {
+  justify-content: flex-end;
+  min-width: 54px;
 }
 </style>

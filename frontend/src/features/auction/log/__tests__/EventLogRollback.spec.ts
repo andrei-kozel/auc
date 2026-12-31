@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { json, lastOf, type Handler } from '@/__tests__/fetchMock'
 import { useToast } from '@/shared/ui'
 import type { EventLog, LogEntry, RollbackPreview } from '@/shared/api/generated/dto'
-import { cleanup, commands, mountBoard, page } from '../../__tests__/boardHarness'
+import { cleanup, commands, menuAction, mountBoard, page } from '../../__tests__/boardHarness'
 import { sampleState } from '../../__fixtures__/builders'
 
 const base = '/api/v1/auctions/auc-1/events'
@@ -61,8 +61,7 @@ afterEach(cleanup)
 
 async function openLog(routes: Record<string, Handler>, state = live()) {
   const mounted = await mountBoard({ state, routes })
-  await mounted.wrapper.get('[data-test="top-log"]').trigger('click')
-  await flushPromises()
+  await menuAction(mounted.wrapper, 'top-more', 'top-log')
   return mounted
 }
 

@@ -1,23 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AEmptyState, AInput, useToast } from '@/shared/ui'
 import type { DisplayView, Moderating } from '@/shared/api/contract'
-import { useFormat } from '@/shared/i18n/format'
 import { useShownChecks } from '@/features/ai/useShownChecks'
 import { defaultSettings } from '@/features/settings/store'
 import { useAuctionStore } from '@/features/auction/store'
 import { useCapabilities } from '@/features/auction/useCapabilities'
-import { useCommand } from '@/features/auction/useCommand'
 import { useAuthStore } from '@/features/auth/store'
-import { useBoardTable } from '@/features/auction/useBoardLayout'
 import BoardTopBar from '@/features/auction/components/BoardTopBar.vue'
-import AddLotForm from '@/features/auction/components/AddLotForm.vue'
-import LotTable from '@/features/auction/components/LotTable.vue'
-import LotCards from '@/features/auction/components/LotCards.vue'
-import LotTools from '@/features/auction/components/LotTools.vue'
-import BidQueue from '@/features/auction/components/BidQueue.vue'
-import TimerPanel from '@/features/auction/components/TimerPanel.vue'
 import LotBidsDialog from '@/features/auction/components/LotBidsDialog.vue'
 import MergeLotsDialog from '@/features/auction/components/MergeLotsDialog.vue'
 import SplitBidDialog from '@/features/auction/components/SplitBidDialog.vue'
@@ -26,13 +16,15 @@ import PaidBidsDialog from '@/features/auction/components/PaidBidsDialog.vue'
 import EndedHero from '@/features/auction/components/EndedHero.vue'
 import PhoneBoard from '@/features/auction/components/PhoneBoard.vue'
 import PhoneHeader from '@/features/auction/components/PhoneHeader.vue'
+import WideBoard from '@/features/auction/components/WideBoard.vue'
 import EventLogPanel from '@/features/auction/log/EventLogPanel.vue'
 import { useLogout } from '../useLogout'
+import ModTabs from './ModTabs.vue'
 import TeamPanel from './TeamPanel.vue'
 
 /**
  * The auction a moderator follows (M4-08, m4-design §8): the streamer's board parts, each control
- * gated by the viewer's permissions (M4-03). `wide` (from 1024 px) has two columns, below that it
+ * gated by the viewer's permissions (M4-03). `wide` (from 900 px) has two columns, below that it
  * is the phone board with a Team tab. Streamer-only parts stay out: new auction, saves (LotTools
  * hides them), the wheel page and the streamer's Twitch status. Hide amounts, Show chances and
  * pinning are the streamer's (PD-15); sorting is this tab's own.
@@ -49,11 +41,8 @@ const props = defineProps<{
 const emit = defineEmits<{ leave: [] }>()
 
 const { t, te } = useI18n()
-const fmt = useFormat()
-const toast = useToast()
 const store = useAuctionStore()
 const caps = useCapabilities()
-const place = useCommand()
 const auth = useAuthStore()
 const { logout } = useLogout()
 
@@ -70,11 +59,10 @@ const mergeLotId = ref<string | null>(null)
 const mergeOpen = ref(false)
 const splitBidId = ref<string | null>(null)
 const splitOpen = ref(false)
-const queue = ref<InstanceType<typeof BidQueue>>()
 const phone = ref<InstanceType<typeof PhoneBoard>>()
-const table = useBoardTable()
+const desk = ref<InstanceType<typeof WideBoard>>()
 
-/** "you are Co-host": this user's role on the team, in the phone's header. */
+/** "you are Co-host": this user's role on the team, in the header. */
 const role = computed(() => {
   const key = `moderating.you.${props.moderating.preset}`
   return te(key) ? t(key) : t('moderating.you.custom')
@@ -89,8 +77,12 @@ const timer = computed(() => ({
   showTotalTime: false,
   readonly: timerReadonly.value,
 }))
-/** An ended auction has no timer to run and no bids to wait for (PG-10). */
-const hasSide = computed(() => store.isLive || store.pending.length > 0)
+const whose = computed(() => ({
+  streamer: props.moderating.streamerName,
+  role: role.value,
+  dashboard: props.dashboard,
+  logout: !auth.hasHandle,
+}))
 const editingIds = ref<ReadonlySet<string>>(new Set())
 function setEditing(lotId: string, on: boolean) {
   const next = new Set(editingIds.value)
@@ -138,21 +130,6 @@ function openSplit(bidId: string) {
   splitBidId.value = bidId
   splitOpen.value = true
 }
-
-async function dropBid(lotId: string, bidId: string) {
-  if (!caps.canCommand('queue.place')) return
-  const lot = store.live?.lots[lotId]
-  const bid = store.pending.find((b) => b.id === bidId)
-  const result = await place.run('queue.place', { bidId, lotId })
-  if (result && lot && bid)
-    toast.show({
-      message:
-        caps.hideBidAmounts(props.hideAmounts) || bid.amount === undefined
-          ? t('queue.placedToastHidden', { name: lot.name })
-          : t('queue.placedToast', { amount: fmt.num(bid.amount), name: lot.name }),
-      tone: 'success',
-    })
-}
 </script>
 
 <template>
@@ -161,15 +138,21 @@ async function dropBid(lotId: string, bidId: string) {
     class="mod-board"
     :data-test="wide ? 'moderator-desktop' : 'moderator-phone'"
   >
-    <BoardTopBar v-if="wide" moderated @end-auction="endOpen = true" @log="logOpen = true" />
+    <BoardTopBar
+      v-if="wide"
+      :moderated="whose"
+      @end-auction="endOpen = true"
+      @log="logOpen = true"
+      @leave="emit('leave')"
+      @logout="logout"
+    >
+      <template v-if="dashboard" #tabs>
+        <ModTabs slim :handle="moderating.streamerHandle" current="board" />
+      </template>
+    </BoardTopBar>
     <PhoneHeader
       v-else
-      :moderated="{
-        streamer: moderating.streamerName,
-        role,
-        dashboard,
-        logout: !auth.hasHandle,
-      }"
+      :moderated="whose"
       :clock="store.isLive && timerReadonly ? timer : undefined"
       @end-auction="endOpen = true"
       @logout="logout"
@@ -214,83 +197,26 @@ async function dropBid(lotId: string, bidId: string) {
       </template>
     </PhoneBoard>
 
-    <div v-else class="mod-board__grid" :class="{ 'mod-board__grid--one': !hasSide }">
-      <section class="mod-board__lots" aria-labelledby="mod-lots-title">
-        <div class="mod-board__lots-head">
-          <h2 id="mod-lots-title" class="mod-board__h2">{{ t('lots.title') }}</h2>
-          <span class="mod-board__spacer" />
-          <div class="mod-board__search">
-            <AInput
-              v-model="search"
-              type="search"
-              variant="search"
-              icon-start="search"
-              size="sm"
-              :label="t('lotsPanel.search')"
-              hide-label
-              :placeholder="t('lotsPanel.searchPlaceholder')"
-              data-test="lot-search"
-            />
-          </div>
-          <LotTools v-if="!table" compact :hide-export="hideAmounts" />
-        </div>
-
-        <LotTools v-if="table" :hide-export="hideAmounts" />
-        <AddLotForm v-if="!readonly && caps.canCommand('lot.add')" />
-
-        <LotCards
-          v-if="visible.length && !table"
-          :lots="visible"
-          :show-chances="display.showChances"
-          :hide-amounts="hideAmounts"
-          :readonly="readonly"
-          @drop-bid="dropBid"
-          @bids="openBids"
-          @merge="openMerge"
-        />
-        <LotTable
-          v-else-if="visible.length"
-          :lots="visible"
-          :show-chances="display.showChances"
-          :hide-amounts="hideAmounts"
-          :readonly="readonly"
-          :static="store.lotCount > 100"
-          @drop-bid="dropBid"
-          @bids="openBids"
-          @merge="openMerge"
-          @editing="setEditing"
-        />
-        <AEmptyState
-          v-else-if="search.trim()"
-          :title="t('lots.noMatchesTitle', { query: search.trim() })"
-          :description="t('lots.noMatchesDescription')"
-          icon="search"
-          :heading-level="3"
-        />
-        <AEmptyState
-          v-else
-          :title="t('lots.emptyTitle')"
-          :description="t('moderating.lotsEmpty')"
-          icon="gavel"
-          tone="accent"
-          :heading-level="3"
-        />
-      </section>
-
-      <aside v-if="hasSide" class="mod-board__side">
-        <TimerPanel v-if="store.isLive" v-bind="timer" />
-        <BidQueue
-          ref="queue"
-          class="mod-board__queue"
-          :bids="sortedQueue"
-          :sort="queueSort"
-          :readonly="readonly"
-          :hide-amounts="hideAmounts"
-          @update:sort="(value: string) => (queueSort = value)"
-          @split="(bid) => openSplit(bid.id)"
-        />
-      </aside>
-    </div>
+    <WideBoard
+      v-else
+      ref="desk"
+      v-model:search="search"
+      :timer="timer"
+      :bids="sortedQueue"
+      :queue-sort="queueSort"
+      :lots="visible"
+      lot-sort="amount"
+      :show-chances="display.showChances"
+      :hide-amounts="hideAmounts"
+      :readonly="readonly"
+      :hide-export="hideAmounts"
+      :lots-empty="t('moderating.lotsEmpty')"
+      @update:queue-sort="(value) => (queueSort = value)"
+      @split="(bid) => openSplit(bid.id)"
+      @bids="openBids"
+      @merge="openMerge"
+      @editing="setEditing"
+    />
 
     <LotBidsDialog
       v-model:open="bidsOpen"
@@ -298,7 +224,7 @@ async function dropBid(lotId: string, bidId: string) {
       :hide-amounts="hideAmounts"
       :readonly="readonly"
     />
-    <EndAuctionDialog v-model:open="endOpen" @go-to-queue="(phone ?? queue)?.focusQueue()" />
+    <EndAuctionDialog v-model:open="endOpen" @go-to-queue="(phone ?? desk)?.focusQueue()" />
     <SplitBidDialog
       v-model:open="splitOpen"
       :bid="store.pending.find((b) => b.id === splitBidId)"
@@ -318,7 +244,7 @@ async function dropBid(lotId: string, bidId: string) {
 .mod-board {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -326,59 +252,11 @@ async function dropBid(lotId: string, bidId: string) {
   gap: var(--space-2);
 }
 
-.mod-board__grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(320px, 28vw, 460px);
-  gap: var(--space-4);
-  min-height: 0;
-}
-
-.mod-board__grid--one {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.mod-board__lots {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-4) var(--space-4) var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-1);
-}
-
-.mod-board__lots-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2-5);
-}
-
-.mod-board__h2 {
-  font-family: var(--font-display);
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-medium);
-}
-
-.mod-board__spacer {
-  flex: 1 1 auto;
-}
-
-.mod-board__search {
-  flex: 0 1 280px;
-  min-width: 200px;
-}
-
-.mod-board__side {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.mod-board__side > .mod-board__queue {
-  flex: none;
-  max-height: 80dvh;
+/* The rest of the screen (ModerationFrame's `screen`), as the streamer's board. */
+@media (min-width: 900px) and (min-height: 600px) {
+  .mod-board {
+    flex: 1 1 0;
+    min-height: 0;
+  }
 }
 </style>

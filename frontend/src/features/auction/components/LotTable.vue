@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ATable, ATh, useFocusRecovery } from '@/shared/ui'
+import { AIcon, ATable, ATh, useFocusRecovery } from '@/shared/ui'
 import type { Lot } from '@/shared/api/contract'
 import { useAuctionStore } from '../store'
 import { useFirstRows } from '../useFirstRows'
@@ -11,6 +11,8 @@ import LotRow from './LotRow.vue'
 /** The lot table (design 1). Rows come sorted and filtered by the board. */
 const props = defineProps<{
   lots: Lot[]
+  /** "number", else by amount: its column has the arrow. */
+  lotSort?: string
   showChances: boolean
   hideAmounts: boolean
   readonly: boolean
@@ -27,6 +29,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const store = useAuctionStore()
 
+const byNumber = computed(() => props.lotSort === 'number')
 /** The Type column shows only while it tells the lots apart (UX-04). */
 const showType = useTypesDiffer()
 const maxChance = computed(() =>
@@ -167,11 +170,31 @@ watch(
   >
     <thead>
       <tr>
-        <ATh width="var(--lot-col-number)">{{ t('lots.colNumber') }}</ATh>
+        <ATh width="var(--lot-col-number)" :aria-sort="byNumber ? 'ascending' : undefined">
+          <span
+            class="lot-table__sorted"
+            :title="byNumber ? t('lotsPanel.sortedByNumber') : undefined"
+          >
+            {{ t('lots.colNumber') }}
+            <AIcon v-if="byNumber" name="chevron-down" :size="12" class="lot-table__up" />
+          </span>
+        </ATh>
         <!-- The name column takes what the others leave; their widths are in the styles below. -->
         <ATh>{{ t('lots.colLot') }}</ATh>
         <ATh v-if="showType" width="116px">{{ t('lots.colType') }}</ATh>
-        <ATh align="end" width="var(--lot-col-total)">{{ t('lots.colTotal') }}</ATh>
+        <ATh
+          align="end"
+          width="var(--lot-col-total)"
+          :aria-sort="byNumber ? undefined : 'descending'"
+        >
+          <span
+            class="lot-table__sorted"
+            :title="byNumber ? undefined : t('lotsPanel.sortedByAmount')"
+          >
+            <AIcon v-if="!byNumber" name="chevron-down" :size="12" />
+            {{ t('lots.colTotal') }}
+          </span>
+        </ATh>
         <ATh v-if="showChances" width="var(--lot-col-chance)">{{ t('lots.colChance') }}</ATh>
         <ATh width="var(--lot-col-contributors)">{{ t('lots.colContributors') }}</ATh>
         <ATh align="end" width="112px" class="lot-table__actions"
@@ -233,9 +256,21 @@ watch(
   }
 }
 
-/* Keep keyboard-focused cells clear of the sticky 112 px actions column when scrolling sideways. */
+/* Keep keyboard-focused cells clear of what sticks: the 112 px actions column and the names of the
+   columns. The scrollbar sits in the card's padding. */
 .lot-table {
-  scroll-padding-right: 112px;
+  scroll-padding: 34px 112px 0 0;
+}
+
+.lot-table__sorted {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  vertical-align: middle;
+}
+
+.lot-table__up {
+  transform: rotate(180deg);
 }
 
 /* Sticks to the right edge like the rows' action cells (LotRow), above them while scrolling. */

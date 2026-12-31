@@ -244,9 +244,9 @@ const twitchConnected = computed(() => integrations.connected)
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
-  gap: var(--space-2-5);
+  gap: var(--space-1-5);
   min-height: 0;
-  padding: var(--space-4);
+  padding: var(--space-1-5) var(--space-4) var(--space-3);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-1);

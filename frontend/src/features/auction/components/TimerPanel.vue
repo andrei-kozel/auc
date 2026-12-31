@@ -196,7 +196,7 @@ defineExpose({ toggle, reset, add })
   flex: none;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-5) var(--space-5);
+  padding: var(--space-3) var(--space-4) var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-1);
@@ -255,5 +255,34 @@ defineExpose({ toggle, reset, add })
 
 .timer__main > :first-child {
   flex: 1 1 auto;
+}
+
+/* A laptop's window: 57 px less, for the bids (DT-01). A finger keeps its full-size buttons. */
+@media (max-height: 899px) {
+  .timer {
+    --text-timer-size: 60px;
+    gap: var(--space-2);
+  }
+
+  .timer__main :deep(.a-button) {
+    height: var(--control-height-md);
+  }
+
+  .timer__main :deep(.a-icon-button) {
+    width: var(--control-height-md);
+    height: var(--control-height-md);
+  }
+}
+
+@media (max-height: 699px) {
+  .timer {
+    --text-timer-size: 46px;
+  }
+}
+
+@media (max-height: 899px) and (pointer: fine) {
+  .timer__steps :deep(.a-button) {
+    height: 36px;
+  }
 }
 </style>

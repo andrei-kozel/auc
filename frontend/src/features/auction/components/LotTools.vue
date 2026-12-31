@@ -15,8 +15,8 @@ import SavesDialog from './SavesDialog.vue'
 import ImportLotsDialog from './ImportLotsDialog.vue'
 
 /**
- * Table tools (M1-10): saves, import, export and clear all with an undo toast. `compact` puts them
- * behind one "⋯" next to the search of a phone's lots.
+ * Table tools (M1-10): saves, import, export and clear all with an undo toast, in the line of the
+ * "Lots" heading. `compact` puts them behind one "⋯" next to the search.
  */
 const props = defineProps<{ hideExport?: boolean; compact?: boolean }>()
 const { t } = useI18n()
@@ -264,7 +264,6 @@ defineExpose({ canImport, openImport: () => (importOpen.value = true) })
 <style scoped>
 .tools {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
+  flex: none;
 }
 </style>

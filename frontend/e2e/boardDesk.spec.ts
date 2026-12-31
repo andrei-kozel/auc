@@ -1,0 +1,155 @@
+/**
+ * The board on a desktop (DT-01, DT-03, DT-06, DT-07, DT-18), for the streamer and for a moderator:
+ * one screen with the timer and the bids always in view, one header line, one line per lot in half
+ * a window.
+ */
+import { expect, test, type Page } from '@playwright/test'
+import type { AuctionState } from '@/shared/api/contract'
+import { bid, lot } from '@/features/auction/__fixtures__/builders'
+import {
+  boardAuctionId,
+  boardRoutes,
+  boardState,
+  handle,
+  moderatedState,
+  moderatorRoutes,
+  serverTime,
+} from './fixtures'
+import { measureLayout, settle } from './layoutChecks'
+import { mockApi, mockRealtime } from './mockApi'
+
+test.use({ isMobile: false, hasTouch: false, deviceScaleFactor: 1 })
+
+const byData = (name: string) => `[data-test="${name}"]`
+const roles = ['streamer', 'moderator'] as const
+type Role = (typeof roles)[number]
+
+const manyLots = (count: number) =>
+  Array.from({ length: count }, (_, i) =>
+    lot(`lot-${i}`, i + 1, `Game number ${i + 1}`, [bid(`b-${i}`, 5000 - i)]),
+  )
+
+async function open(
+  page: Page,
+  role: Role,
+  size: readonly [number, number],
+  change: Partial<AuctionState> = {},
+) {
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  await page.setViewportSize({ width: size[0], height: size[1] })
+  await mockApi(page, role === 'moderator' ? moderatorRoutes : boardRoutes)
+  await mockRealtime(page, serverTime, {
+    [boardAuctionId]: { ...(role === 'moderator' ? moderatedState : boardState), ...change },
+  })
+  await page.goto(role === 'moderator' ? `/mod/${handle}` : '/')
+  await expect(page.locator(byData('wide-board'))).toBeVisible()
+  await expect(page.locator(byData('bid-card')).first()).toBeVisible()
+  await settle(page)
+}
+
+/** The box that scrolls the lots: the table's, or the list's in half a window. */
+const lotScroll = '.lot-table, [data-test="lots-scroll"]'
+const lotRows = `${byData('lot-row')}, .lot-card`
+
+const pageScrolls = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)
+
+for (const role of roles)
+  test(`${role}: one screen, and the timer and the bids never leave it`, async ({ page }) => {
+    test.setTimeout(90_000)
+    // First lot, whole lots: measured in a real browser on 2027-01-01.
+    for (const [width, height, first, whole] of [
+      [1360, 850, 232, 12],
+      [1366, 650, 232, 8],
+      [1536, 730, 232, 9],
+      [1920, 1000, 232, 15],
+      [1360, 600, 232, 6],
+      [1024, 768, 210, 11],
+      [960, 1000, 210, 16],
+    ] as const) {
+      const size = `${width}x${height}`
+      await open(page, role, [width, height], { lots: manyLots(60) })
+      expect.soft(await pageScrolls(page), `the page scrolls at ${size}`).toBeLessThanOrEqual(0)
+      const seen = await page.locator(lotRows).evaluateAll((rows, scroll) => {
+        const end = document.querySelector(scroll)!.getBoundingClientRect().bottom
+        const boxes = rows.map((row) => row.getBoundingClientRect())
+        return { top: boxes[0]!.top, whole: boxes.filter((b) => b.bottom <= end + 0.5).length }
+      }, lotScroll)
+      expect.soft(seen.top, `first lot at ${size}`).toBeLessThanOrEqual(first)
+      expect.soft(seen.whole, `whole lots at ${size}`).toBeGreaterThanOrEqual(whole)
+
+      await page.locator(lotScroll).evaluate((el) => el.scrollBy(0, 1500))
+      await expect.soft(page.locator(byData('timer-toggle'))).toBeInViewport({ ratio: 1 })
+      await expect.soft(page.locator(byData('bid-card')).first()).toBeInViewport({ ratio: 0.3 })
+      if (width >= 1100)
+        await expect.soft(page.locator('.lot-table thead th').first()).toBeInViewport({ ratio: 1 })
+      expect.soft((await measureLayout(page, width)).scrollWidth).toBeLessThanOrEqual(width)
+    }
+  })
+
+for (const role of roles)
+  test(`${role}: the header is one line, whatever the names are`, async ({ page }) => {
+    for (const width of [900, 960, 1024, 1100, 1280, 1360, 1920]) {
+      await open(page, role, [width, 850])
+      const bar = page.locator(byData('top-bar'))
+      const parts = await bar.evaluate((el) =>
+        [...el.children]
+          .filter((part) => !part.classList.contains('a-visually-hidden'))
+          .map((part) => {
+            const { top, bottom, left, right } = part.getBoundingClientRect()
+            return { top, bottom, left, right, text: part.textContent?.trim().slice(0, 30) }
+          }),
+      )
+      const box = (await bar.boundingBox())!
+      expect.soft(box.height, `header at ${width}`).toBeLessThanOrEqual(44)
+      parts.forEach((part, i) => {
+        expect.soft(part.right, `"${part.text}" at ${width}`).toBeLessThanOrEqual(width)
+        const next = parts[i + 1]
+        // The title and the way back reach into the gap with their focus rings.
+        if (next) expect.soft(part.right, `"${part.text}" at ${width}`).toBeLessThan(next.left + 9)
+      })
+      expect.soft((await measureLayout(page, width)).clipped).toEqual([])
+      // A moderator always sees whose auction it is.
+      if (role === 'moderator')
+        await expect.soft(page.locator(byData('mod-streamer'))).toBeInViewport({ ratio: 0.9 })
+    }
+  })
+
+test('what the header has no room for is behind its "⋯"', async ({ page }) => {
+  await open(page, 'streamer', [960, 850])
+  await page.locator(byData('top-more')).click()
+  const menu = page.locator('.a-popover__panel')
+  await expect(menu).toContainText(boardState.auction.name)
+  for (const name of ['top-log', 'top-new-auction', 'auction-type', 'top-end-auction'])
+    await expect(menu.locator(byData(name))).toBeVisible()
+  await menu.locator(byData('auction-type')).click()
+  await expect(page.locator(`${byData('auction-type-form')} select`)).toBeFocused()
+})
+
+test('in a low window the page scrolls, and the timer and the bids stay', async ({ page }) => {
+  // A 1360x850 window at a zoom of 150 %.
+  await open(page, 'streamer', [907, 567], { lots: manyLots(60) })
+  expect(await pageScrolls(page)).toBeGreaterThan(1000)
+  await page.evaluate(() => window.scrollBy(0, 1500))
+  await expect(page.locator(byData('timer-toggle'))).toBeInViewport({ ratio: 1 })
+  await expect(page.locator(byData('bid-card')).first()).toBeInViewport({ ratio: 0.3 })
+})
+
+test('tabbing backwards stops a row below the names of the columns', async ({ page }) => {
+  await open(page, 'streamer', [1360, 850], { lots: manyLots(60) })
+  const row = page.locator(byData('lot-row')).nth(20)
+  const table = page.locator('.lot-table')
+  await table.evaluate((el) => el.scrollTo(0, 1600))
+  await row.locator(byData('lot-actions')).focus()
+  const box = (await row.boundingBox())!
+  const head = (await page.locator('.lot-table thead th').first().boundingBox())!
+  expect(box.y).toBeGreaterThanOrEqual(head.y + head.height - 8)
+})
+
+test('300 lots are drawn a screen at a time, up to the last one', async ({ page }) => {
+  await open(page, 'streamer', [1360, 850], { lots: manyLots(300) })
+  expect(await page.locator(byData('lot-row')).count()).toBeLessThan(60)
+  await page.locator('.lot-table').evaluate((el) => el.scrollTo(0, el.scrollHeight))
+  await expect(page.getByText('Game number 300', { exact: true })).toBeInViewport({ ratio: 1 })
+  expect(await pageScrolls(page)).toBeLessThanOrEqual(0)
+})

@@ -28,17 +28,14 @@ defineProps<{
       <ASkeleton shape="block" height="44px" />
       <ASkeleton v-for="n in 3" :key="n" shape="block" height="132px" />
     </template>
-    <div v-else class="board-skeleton__head">
-      <ASkeleton shape="text" width="60%" height="28px" />
-      <ASkeleton shape="text" width="80%" height="22px" />
-      <ASkeleton shape="block" height="44px" />
-    </div>
+    <ASkeleton v-else-if="!headless" shape="block" height="44px" />
     <div v-if="!compact" class="board-skeleton__columns">
       <div class="board-skeleton__card">
         <ASkeleton v-for="n in 8" :key="n" shape="block" height="46px" />
       </div>
       <div class="board-skeleton__card">
-        <ASkeleton v-for="n in 3" :key="n" shape="block" height="150px" />
+        <ASkeleton shape="block" height="202px" />
+        <ASkeleton v-for="n in 2" :key="n" shape="block" height="170px" />
       </div>
     </div>
   </section>
@@ -49,10 +46,9 @@ defineProps<{
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
 }
 
-.board-skeleton__head,
 .board-skeleton__card {
   display: flex;
   flex-direction: column;
@@ -69,10 +65,16 @@ defineProps<{
   background: var(--color-surface);
 }
 
-/* As the board's own columns (AuctionBoardView). */
+/* As the board's own columns (WideBoard). */
 .board-skeleton__columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(360px, 23vw, 460px);
-  gap: var(--space-4);
+  gap: var(--space-3);
+}
+
+@media (max-width: 1099px) {
+  .board-skeleton__columns {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
 }
 </style>

@@ -143,16 +143,20 @@ defineExpose({ focus: () => nameInput.value?.focus() })
   min-width: 0;
 }
 
-/* Narrow: the name on its own row, amount and Add share the next (UX-18). */
+/* Half a window: still one line, the amount with less room (DT-06). */
 @container (max-width: 559px) {
   .add-lot__name {
-    flex-basis: 100%;
+    flex-basis: 140px;
   }
 
-  .add-lot__amount,
-  .add-lot__submit {
-    flex: 1 1 0;
-    min-width: 0;
+  .add-lot__amount {
+    flex-basis: 92px;
+  }
+
+  /* In a phone's sheet each field has its label and the whole line (UX-18). */
+  .add-lot--sheet > .add-lot__name,
+  .add-lot--sheet > .add-lot__amount {
+    flex: 1 1 100%;
   }
 }
 </style>

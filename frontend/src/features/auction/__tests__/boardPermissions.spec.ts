@@ -5,7 +5,15 @@ import { emitAccess } from '@/shared/api/ws'
 import type { AuctionState, TeamMember, Viewer } from '@/shared/api/contract'
 import type { PermissionName } from '@/shared/api/generated/commands'
 import { presetPermissions } from '@/features/moderators/presets'
-import { bidAction, bidActions, cleanup, commands, mountBoard, page } from './boardHarness'
+import {
+  bidAction,
+  bidActions,
+  cleanup,
+  commands,
+  menuItems,
+  mountBoard,
+  page,
+} from './boardHarness'
 import { bid, lot, sampleState, state } from '../__fixtures__/builders'
 
 /** M4-03: the board hides every control the viewer may not use (m4-design §3.1, §3.3, §8). */
@@ -85,7 +93,6 @@ const streamerControls = [
   'timer-plus2',
   'auction-rename',
   'auction-type',
-  'top-new-auction',
   'top-spin-wheel',
   'top-end-auction',
   'tools-saves',
@@ -93,6 +100,9 @@ const streamerControls = [
   'tools-export',
   'tools-clear',
 ]
+
+/** Behind the header's "⋯". */
+const streamerMenu = ['top-log', 'top-new-auction']
 
 /** The first card's, in order: its button, then its "⋯". */
 const streamerBidActions = [
@@ -144,6 +154,7 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
       'top-new-auction',
     ]
     expect(shown(wrapper, refused)).toEqual([])
+    expect(await menuItems(wrapper, 'top-more')).toEqual(['top-log'])
     const card = wrapper.get('[data-test="bid-card"]')
     expect(card.attributes('draggable')).toBe('true')
     // No split, no delete.
@@ -200,7 +211,8 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
 
   it('every permission still shows no saves and no New auction (streamer-only)', async () => {
     const { wrapper } = await mountBoard({ state: boardFor(moderator(allPermissions)) })
-    const streamerOnly = ['tools-saves', 'top-new-auction']
+    const streamerOnly = ['tools-saves']
+    expect(await menuItems(wrapper, 'top-more')).toEqual(['top-log'])
     expect(shown(wrapper, streamerControls)).toEqual(
       streamerControls.filter((test) => !streamerOnly.includes(test)),
     )
@@ -219,6 +231,7 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
   ])('%s sees every control as before', async (_name, viewer) => {
     const { wrapper } = await mountBoard({ state: boardFor(viewer) })
     expect(shown(wrapper, streamerControls)).toEqual(streamerControls)
+    expect(await menuItems(wrapper, 'top-more')).toEqual(streamerMenu)
     expect(await bidActions(wrapper.get('[data-test="bid-card"]'))).toEqual(streamerBidActions)
     expect(await lotMenu(wrapper)).toEqual({
       addCost: true,

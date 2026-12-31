@@ -30,6 +30,8 @@ const props = defineProps<{
   readonly: boolean
   /** A phone's cards: as low as the name allows, two in a row where there is room. */
   compact?: boolean
+  /** Half a window (DT-06): one line per lot, like a row of the table. */
+  line?: boolean
 }>()
 const emit = defineEmits<{
   dropBid: [lotId: string, bidId: string]
@@ -161,7 +163,7 @@ async function remove(target: Lot) {
   <div
     ref="list"
     class="lot-cards"
-    :class="{ 'lot-cards--compact': compact }"
+    :class="{ 'lot-cards--compact': compact, 'lot-cards--line': line }"
     data-test="lot-cards"
   >
     <LotCard
@@ -174,6 +176,7 @@ async function remove(target: Lot) {
       :show-type="showType"
       :leader="item.id === store.leaderId"
       :compact="compact"
+      :line="line"
       @action="(id) => act(item, id)"
       @drop-bid="(bidId) => emit('dropBid', item.id, bidId)"
     />
@@ -286,6 +289,10 @@ async function remove(target: Lot) {
 .lot-cards--compact {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+}
+
+.lot-cards--line {
+  gap: 0;
 }
 
 .lot-cards--compact > .a-button {

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
-import { ABadge, ABanner, AButton, ABackLink, AEmptyState, ASkeleton, useToast } from '@/shared/ui'
+import { ABadge, ABanner, AButton, ABackLink, AEmptyState, useToast } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import { getRealtimeClient } from '@/shared/api/ws'
 import { CodeAuctionNotFound, type DisplayView } from '@/shared/api/contract'
@@ -21,7 +21,7 @@ import { useWideLayout } from './useWideLayout'
 
 /**
  * `/mod/:handle` (M4-08, m4-design §8): the live auction of a streamer this user moderates.
- * From 1024 px the board components (desktop); below, the one-column phone layout. Follows the
+ * From 900 px the board has two columns; below, the one-column phone layout. Follows the
  * streamer's next auction by itself, shows the streamer's Hide amounts / Show chances (PD-15),
  * and offers Leave (PD-23). Access that ends while open (removed, left in another tab) shows
  * "access ended" and stops following.
@@ -183,10 +183,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <ModerationFrame :wide="wide" :bare="!wide && view === 'board'">
+  <ModerationFrame :wide="wide" :bare="view === 'board'" :screen="wide && view === 'board'">
     <div class="mod-view" :class="{ 'mod-view--wide': wide }">
-      <!-- On a phone the board's own header has all of this (PhoneHeader). -->
-      <div v-if="wide || view !== 'board'" class="mod-view__context">
+      <!-- The board's own header has all of this (BoardTopBar, PhoneHeader). -->
+      <div v-if="view !== 'board'" class="mod-view__context">
         <ABackLink
           :label="t('moderating.back')"
           to="/mod"
@@ -199,7 +199,7 @@ onBeforeUnmount(() => {
           <ABadge v-if="presetLabel" tone="neutral" size="sm">{{ presetLabel }}</ABadge>
         </p>
         <AButton
-          v-if="wide && item && view !== 'leaving'"
+          v-if="wide && item && !['loading', 'leaving'].includes(view)"
           variant="secondary"
           icon-start="log-out"
           data-test="mod-leave"
@@ -210,12 +210,7 @@ onBeforeUnmount(() => {
       </div>
 
       <ModTabs
-        v-if="
-          canSeeDashboard &&
-          view !== 'leaving' &&
-          view !== 'accessEnded' &&
-          (wide || !['board', 'loading'].includes(view))
-        "
+        v-if="canSeeDashboard && !['board', 'loading', 'leaving', 'accessEnded'].includes(view)"
         :handle="handleKey"
         current="board"
       />
@@ -224,14 +219,6 @@ onBeforeUnmount(() => {
         v-if="view === 'board'"
         :status="store.connection"
         @retry="retryConnection"
-      />
-
-      <!-- The tabs' place, until the list says whether there are any (most moderators see amounts). -->
-      <ASkeleton
-        v-if="wide && view === 'loading' && !item"
-        shape="block"
-        height="52px"
-        data-test="mod-tabs-loading"
       />
 
       <BoardSkeleton
@@ -328,7 +315,15 @@ onBeforeUnmount(() => {
 }
 
 .mod-view--wide {
-  gap: var(--space-4);
+  gap: var(--space-3);
+}
+
+/* The board takes the rest of the screen and scrolls inside. */
+@media (min-width: 900px) and (min-height: 600px) {
+  .mod-view:has(> .mod-board) {
+    flex: 1 1 0;
+    min-height: 0;
+  }
 }
 
 .mod-view__context {
