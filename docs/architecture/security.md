@@ -80,7 +80,7 @@ GDPR (ADR-0013), managed-database backups.
     privacy requests 3/day; invite page 10/min.
   - user (session): 20 req/s burst 60 REST; WS 20 msgs/s burst 40 per socket.
   - streamer/auction: commands 50/s per auction (protects the actor from a rogue moderator script),
-    AI re-runs 10/min, exports 5/hour, random.org draws per SPEC limits, invites created 20/day
+    AI re-runs 10/min, exports 5/hour, invites created 20/day
     and at most 10 open.
   - auction × user (M4, m4-design §6.5): the heavy (clear/load), undo and spin buckets are kept per
     user, with the per-auction bucket at 3× as a ceiling that the streamer's own use never counts
@@ -104,8 +104,8 @@ GDPR (ADR-0013), managed-database backups.
   (overflow ⇒ close 4008); ping 25 s, read deadline 60 s; subscribe only to auctions the user has a
   grant for.
 - **Expensive operations** are never reachable anonymously: AI runs only for Pro streamers' bids or
-  by permitted moderators within quota; wheel random.org draws require login, Pro, and are per-user
-  limited; imports/exports are size- and rate-limited.
+  by permitted moderators within quota; wheel draws need the streamer or a moderator who may pick the winner
+  and are rate limited (the seed of a verifiable draw stays on the server until the result); imports/exports are size- and rate-limited.
 - **Abuse cap:** 10,000 bids per auction for every plan, enforced by the actor; excess channel-point
   redemptions are refunded at once (m3-design §11; money donations decided with the first tip service).
 

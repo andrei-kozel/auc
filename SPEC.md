@@ -223,9 +223,8 @@ Battle Royale has a *Grouping* slider to put 3–4 lots in a round instead of 2,
 
 | Source | How it works | Limits |
 | --- | --- | --- |
-| Standard | Browser `crypto` random number generator | None; viewers must trust the streamer |
-| Random.org | API call during the spin for a true random number | Network delay |
-| Random.org+ (verifiable) | A signed random.org ticket is drawn before the spin and its ID shown; the number is revealed during the spin; anyone can verify it on a public ticket page (`/tickets/:id`) | 6 spins per day per user; login required; not available for every format |
+| Standard | The server's cryptographic random number generator | None; viewers must trust the service |
+| Verifiable (own) | The server draws a secret number before the spin and shows its fingerprint and ticket ID; the number is shown after the spin, and anyone can recompute the result on a public ticket page (`/tickets/:id`) | Lot totals are public on the ticket page; the service itself holds the number until the spin |
 
 **After the spin**
 
@@ -299,7 +298,7 @@ Some settings are saved to the account and some only in the browser, so clearing
 | Auction history | `/history` | Past auctions with winner, chance and duration; filters by date (30/90 days); activity heatmap, weekday chart, top participants leaderboard (wins, points, donations, participation, streak), points vs donations; restore or delete an auction; tags such as "Underdog Victory" or "Long Run" |
 | New auction | dialog | Names a new auction and resets the table and queue; the previous one moves to history once a winner is confirmed |
 | Video requests (**not in v1**) | `/video-player` | Viewers pay to queue YouTube videos, Twitch clips or VODs; a player with now playing, queue, history, filters and "next pick" rules; chooses which integrations feed it |
-| Ticket verification | `/tickets/info`, `/tickets/:id` | Explains and shows signed random.org tickets so anyone can check a spin |
+| Ticket verification | `/tickets/:id` | Shows a ticket of the verifiable random and repeats its draws in the browser, so anyone can check a spin |
 | Desktop app (**not in v1**) | `/desktop-sync` | A Windows (Electron) build; syncs saves, history and login with the browser |
 | Recovery | `/recovery` | Saves local data back to the server after a failure |
 | Changelog | dialog | "What's new" pop-up grouped as new functionality, improvements and fixes, crediting contributors |
