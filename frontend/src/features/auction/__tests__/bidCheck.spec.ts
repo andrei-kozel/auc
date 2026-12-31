@@ -251,7 +251,7 @@ describe('AI check on a queued bid (M6-07)', () => {
     await wrapper.get('[data-test="check-title"]').trigger('click')
     expect(commands(api.requests)).toEqual([])
     // The rules belong to the streamer: a moderator's board does not ask for them.
-    expect(api.requests.some((r) => r.url.includes('/ai/'))).toBe(false)
+    expect(api.requests.some((r) => r.url.includes('/ai/rules'))).toBe(false)
   })
 
   it('makes a lot of the title AI found, and a plain lot under another name', async () => {
@@ -285,10 +285,8 @@ describe('AI checks switched off by the operator', () => {
     (available: () => boolean): Handler =>
     () =>
       json(200, aiStatus({ available: available() }))
-  const nothingAboutAI = (find: (name: string) => { exists: () => boolean }) => {
-    for (const name of ['bid-check', 'queue-filter', 'check-set-score', 'check-again'])
-      expect(find(name).exists(), name).toBe(false)
-  }
+  const partsOfAI = (find: (name: string) => { exists: () => boolean }) =>
+    ['bid-check', 'queue-filter', 'check-set-score', 'check-again'].filter((n) => find(n).exists())
 
   it('hides results, filter and actions; the bid is an ordinary one', async () => {
     const hades = checkItem({ title: 'Hades II' })
@@ -296,7 +294,7 @@ describe('AI checks switched off by the operator', () => {
       [paid('q-1', rejectedCheck()), paid('q-2', reviewCheck({ item: hades }))],
       { routes: { 'GET /api/v1/ai/status': status(() => false) } },
     )
-    nothingAboutAI(find)
+    expect(partsOfAI(find)).toEqual([])
     expect(wrapper.findAll('[data-test="bid-card"]')).toHaveLength(2)
     // No refund first, no lot and no name suggested by AI.
     expect(find('bid-refund').exists()).toBe(false)
@@ -309,7 +307,7 @@ describe('AI checks switched off by the operator', () => {
     const { find } = await open([paid('q-1', reviewCheck())], {
       routes: { 'GET /api/v1/ai/status': () => json(503, { code: 'unavailable' }) },
     })
-    nothingAboutAI(find)
+    expect(partsOfAI(find)).toEqual([])
   })
 
   it('follows the switch when the person returns to the tab', async () => {
@@ -323,7 +321,7 @@ describe('AI checks switched off by the operator', () => {
     on = false
     document.dispatchEvent(new Event('visibilitychange'))
     await flushPromises()
-    nothingAboutAI(find)
+    expect(partsOfAI(find)).toEqual([])
     on = true
     document.dispatchEvent(new Event('visibilitychange'))
     await flushPromises()

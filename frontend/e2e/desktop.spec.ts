@@ -72,14 +72,6 @@ for (const { name, path, routes, state } of boards) {
           type: row.querySelector('.a-chip')!.getBoundingClientRect().width,
         })),
       )
-      console.log(
-        name,
-        width,
-        JSON.stringify(rows),
-        await page
-          .locator('thead th')
-          .evaluateAll((e) => e.map((x) => Math.round(x.getBoundingClientRect().width))),
-      )
       expect(rows).toHaveLength(3)
       for (const row of rows) {
         expect(row.name).toBeGreaterThanOrEqual(180)
