@@ -236,9 +236,11 @@ defineExpose({ focus })
 
 .result__name {
   max-width: 100%;
-  max-height: calc(3 * var(--line-height-tight) * 1em);
+  max-height: calc(3 * var(--line-height-tight) * 1em + 2 * var(--space-1));
   overflow: hidden auto;
-  padding-inline: var(--space-10);
+  /* Room for the tails of "g" and "y", which reach below so tight a line. */
+  margin-block: calc(-1 * var(--space-1));
+  padding: var(--space-1) var(--space-10);
   font-family: var(--font-display);
   font-size: var(--font-size-5xl);
   font-weight: var(--font-weight-semibold);
@@ -261,6 +263,7 @@ defineExpose({ focus })
 }
 
 .result__meta {
+  position: relative;
   margin-top: var(--space-1);
 }
 
