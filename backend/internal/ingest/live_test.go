@@ -323,6 +323,11 @@ func TestLiveNoAuctionAndCapAreRefunded(t *testing.T) {
 		_, reason, status, _, _ := f.inbox(f.inboxID("early"))
 		return reason == "no_auction" && status == "canceled"
 	})
+	// The row is settled before its job is: a refund asked for in between is skipped as a
+	// duplicate of the finishing job and waits for the next sweep (SweepArgs), up to a minute.
+	waitFor(t, 10*time.Second, "the first refund's job to finish", func() bool {
+		return f.count(`SELECT count(*) FROM river_job WHERE kind = 'redemptions.apply' AND finalized_at IS NULL`) == 0
+	})
 	auctionID := createAuction(t, f, eng)
 	for _, ext := range []string{"a", "b", "c"} {
 		send(ext)
