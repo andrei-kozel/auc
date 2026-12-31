@@ -5,6 +5,7 @@ import { RouterLink } from 'vue-router'
 import { ABanner, AButton, AChip, ASkeleton } from '@/shared/ui'
 import type { WinnerRow } from '@/shared/api/generated/dto'
 import { useFormat } from '@/shared/i18n/format'
+import { methodText } from '@/shared/lib/winnerMethod'
 import { isBuiltinType } from '@/features/auction/auctionTypes'
 import { dashboardApi } from '../api'
 import type { DashboardFilter } from '../range'
@@ -49,10 +50,6 @@ async function more() {
     moreLoading.value = false
   }
 }
-
-function methodText(method: string) {
-  return method === 'wheel' || method === 'topBid' ? t(`public.method.${method}`) : method
-}
 </script>
 
 <template>
@@ -86,7 +83,7 @@ function methodText(method: string) {
             }}</AChip>
           </span>
           <span class="winner__facts">
-            <span>{{ methodText(row.method) }}</span>
+            <span>{{ methodText(row.method, t) }}</span>
             <span v-if="row.chanceBp !== undefined">
               {{ t('dashboard.winners.chance', { p: fmt.pct(row.chanceBp / 100) }) }}
             </span>

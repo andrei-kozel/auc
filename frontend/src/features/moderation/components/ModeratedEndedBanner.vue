@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { ABanner } from '@/shared/ui'
 import type { Winner } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
+import { pickedByWheel } from '@/shared/lib/winnerMethod'
 import { winnerChances } from '@/features/history/winnerFacts'
 
 /**
@@ -25,15 +26,17 @@ const chance = computed(() => winnerChances(props.winner))
 const text = computed(() => {
   const winner = props.winner
   if (!winner?.lotName) return t('ended.noWinner')
+  const how = pickedByWheel(winner.method) ? t(`ended.how.${winner.method}`) : ''
   if (props.hideAmounts)
-    return winner.method === 'wheel'
-      ? t('ended.winnerWheelHidden', { name: winner.lotName })
+    return how
+      ? t('ended.winnerWheelHidden', { name: winner.lotName, how })
       : t('ended.winnerHidden', { name: winner.lotName })
-  if (winner.method === 'wheel' && props.showChances && chance.value)
+  if (how && props.showChances && chance.value)
     return t('ended.winnerWheel', {
       name: winner.lotName,
       amount: fmt.num(winner.total),
       chance: fmt.pct(chance.value.chance),
+      how,
     })
   return t('ended.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
 })

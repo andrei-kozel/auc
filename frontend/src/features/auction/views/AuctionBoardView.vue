@@ -28,6 +28,7 @@ import EventLogPanel from '../log/EventLogPanel.vue'
 import { useCommand } from '../useCommand'
 import { useCapabilities } from '../useCapabilities'
 import { useFormat } from '@/shared/i18n/format'
+import { pickedByWheel } from '@/shared/lib/winnerMethod'
 import { commandErrorMessage } from '../commandErrors'
 import { useHotkeys } from '@/features/settings/useHotkeys'
 import { winnerChances } from '@/features/history/winnerFacts'
@@ -112,6 +113,11 @@ watch(
 )
 const winner = computed(() => store.live?.meta.winner)
 const winnerChance = computed(() => winnerChances(winner.value))
+/** "picked by the wheel", "won in Dropout"; empty for a top bid. */
+const winnerHow = computed(() => {
+  const method = winner.value?.method ?? ''
+  return pickedByWheel(method) ? t(`ended.how.${method}`) : ''
+})
 
 useHotkeys({
   timerToggle: () => timerPanel.value?.toggle(),
@@ -280,14 +286,15 @@ watch(
           {{
             winner?.lotName
               ? hideAmounts
-                ? winner.method === 'wheel'
-                  ? t('ended.winnerWheelHidden', { name: winner.lotName })
+                ? winnerHow
+                  ? t('ended.winnerWheelHidden', { name: winner.lotName, how: winnerHow })
                   : t('ended.winnerHidden', { name: winner.lotName })
-                : winner.method === 'wheel' && winnerChance
+                : winnerHow && winnerChance
                   ? t('ended.winnerWheel', {
                       name: winner.lotName,
                       amount: fmt.num(winner.total),
                       chance: fmt.pct(winnerChance.chance),
+                      how: winnerHow,
                     })
                   : t('ended.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
               : t('ended.noWinner')

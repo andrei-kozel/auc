@@ -104,7 +104,11 @@ export function describeEntry(entry: LogEntry, ctx: DescribeContext): string[] {
         break
       case 'auction.winner': {
         const w = c.to as ChangeWinner
-        lines.push(w.lot ? t('log.winner', { lot: lotLabel(w.lot, ctx) }) : t('log.noWinner'))
+        const lot = lotLabel(w.lot, ctx)
+        if (!w.lot) lines.push(t('log.noWinner'))
+        else if (w.method === 'dropout' || w.method === 'battle')
+          lines.push(t('log.winnerHow', { lot, how: t(`ended.how.${w.method}`) }))
+        else lines.push(t('log.winner', { lot }))
         break
       }
       case 'auction.replace':
@@ -197,6 +201,25 @@ export function describeEntry(entry: LogEntry, ctx: DescribeContext): string[] {
         break
       case 'wheel.outcome':
         lines.push(t('log.spun', { lot: lotLabel(c.to as string, ctx) }))
+        break
+      case 'wheel.knockedOut':
+        lines.push(t('log.knockedOut', { lot: lotLabel(c.to as string, ctx) }))
+        break
+      case 'wheel.duel':
+        lines.push(t('log.duel', { lot: lotLabel(c.to as string, ctx) }))
+        break
+      case 'wheel.game': // started: to the format; given up: from it
+        lines.push(
+          c.to
+            ? t('log.gameStarted', { format: t(`log.format.${String(c.to)}`) })
+            : t('log.gameGivenUp', { format: t(`log.format.${String(c.from)}`) }),
+        )
+        break
+      case 'wheel.onWheel':
+        lines.push(t(c.to ? 'log.onWheel' : 'log.offWheel', { lot: lotLabel(c.id, ctx) }))
+        break
+      case 'wheel.seal':
+        lines.push(t('log.sealed'))
         break
       case 'event.undone':
         lines.push(count('log.undone', (c.to as number[]).length, ctx))

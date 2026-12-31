@@ -44,6 +44,7 @@ import {
   type AuctionState,
   type LiveEvent,
   type Spin,
+  type WheelGame,
   type TeamMember,
 } from './contract'
 import type { PermissionName } from './generated/commands'

@@ -14,6 +14,7 @@ import SettingsFailedNotice from '@/features/settings/components/SettingsFailedN
 import { auctionTypeLabel, chipType, lotTypeLabel } from '@/features/auction/auctionTypes'
 import { chanceOf, sumEffective, tableOf, visibleLots } from '@/features/auction/derive'
 import { downloadText, lotsFileName, toLotsFile } from '@/features/auction/lotsFile'
+import { methodText } from '@/shared/lib/winnerMethod'
 import { winnerChances } from './winnerFacts'
 import PublicNicknames from './PublicNicknames.vue'
 import { useAuthStore } from '@/features/auth/store'
@@ -277,9 +278,7 @@ function chanceText(lot: Lot): string {
               : t('history.noWinner')
           }}
           <template v-if="winner?.lotName" #meta>
-            <span data-test="result-method">{{
-              winner.method === 'wheel' ? t('history.methodWheel') : t('history.methodTopBid')
-            }}</span>
+            <span data-test="result-method">{{ methodText(winner.method, t) }}</span>
             <!-- Chances reveal the standings: hidden with the amounts. -->
             <template v-if="!hideAmounts && chances">
               ·

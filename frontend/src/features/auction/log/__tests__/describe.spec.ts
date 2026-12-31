@@ -163,3 +163,25 @@ describe('event log text (M4-04)', () => {
     ])
   })
 })
+
+describe('wheel games (M7)', () => {
+  const wheel = (field: string, change: Partial<LogEntry['changes'][number]>) =>
+    describeEntry(
+      entry([{ entity: 'wheel', field, ...change } as LogEntry['changes'][number]]),
+      ctx(),
+    )
+
+  it('tells starts, rounds, giving up, lots off the wheel and seals', () => {
+    expect(wheel('game', { to: 'dropoutClassic' })).toEqual([
+      'Started a wheel game: Dropout, classic',
+    ])
+    expect(wheel('game', { from: 'battle' })).toEqual(['Gave up the wheel game: Battle Royale'])
+    expect(wheel('knockedOut', { to: 'lot-1' })[0]).toMatch(/^Dropped out: .*Hades/)
+    expect(wheel('duel', { to: 'lot-1' })[0]).toMatch(/^Won a duel: .*Hades/)
+    expect(wheel('onWheel', { id: 'lot-1', to: false })[0]).toMatch(/^Took .*Hades.* off the wheel/)
+    expect(wheel('onWheel', { id: 'lot-1', to: true })[0]).toMatch(
+      /^Put .*Hades.* back on the wheel/,
+    )
+    expect(wheel('seal', {})).toEqual(['Prepared the number of the next verifiable spin'])
+  })
+})

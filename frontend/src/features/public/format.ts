@@ -17,13 +17,6 @@ export function bpToPercent(bp: number): number {
   return bp / 100
 }
 
-/** `topBid` | `wheel` → a label; anything else (a future method) reads as its raw value. */
-export function methodText(method: string, t: Translate): string {
-  if (method === 'wheel') return t('public.method.wheel')
-  if (method === 'topBid') return t('public.method.topBid')
-  return method
-}
-
 /** Today's date in the browser's zone as `YYYY-MM-DD` (date inputs and the API's `from`/`to`). */
 export function isoDay(date: Date): string {
   const y = date.getFullYear()
@@ -41,3 +34,4 @@ export function daysBetween(from: string, to: string): number {
 export const MaxRangeDays = 366
 
 export { linkHost, safeHref } from '@/shared/lib/links'
+export { methodText } from '@/shared/lib/winnerMethod'

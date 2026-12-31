@@ -8,6 +8,7 @@ import { api } from '@/shared/api/http'
 import type { AuctionList, AuctionSummary } from '@/shared/api/contract'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useFormat } from '@/shared/i18n/format'
+import { methodText } from '@/shared/lib/winnerMethod'
 import AppShell from '@/features/shell/AppShell.vue'
 import { useSettingsStore } from '@/features/settings/store'
 import SettingsFailedNotice from '@/features/settings/components/SettingsFailedNotice.vue'
@@ -180,10 +181,7 @@ async function setHidden(item: AuctionSummary, hidden: boolean) {
                 <template v-else>{{ t('history.noWinner') }}</template>
               </p>
               <p v-if="item.winner?.lotName" class="history__counts" data-test="history-method">
-                {{
-                  item.winner.method === 'wheel'
-                    ? t('history.methodWheel')
-                    : t('history.methodTopBid')
+                {{ methodText(item.winner.method, t)
                 }}<template v-if="!hideAmounts && winnerChances(item.winner)">
                   ·
                   <span class="a-num">{{

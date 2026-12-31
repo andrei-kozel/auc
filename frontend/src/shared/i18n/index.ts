@@ -1,6 +1,8 @@
 import { computed } from 'vue'
 import { createI18n, useI18n, type Composer } from 'vue-i18n'
 import type { MessageSchema } from './messages/en'
+import type { TicketMessages } from './messages/parts/ticket.en'
+import type { WheelGameMessages } from './messages/parts/wheelGame.en'
 
 export const locales = ['en', 'ru'] as const
 export type Locale = (typeof locales)[number]
@@ -61,36 +63,78 @@ const loaders: Record<Locale, () => Promise<{ default: MessageSchema }>> = {
   ru: () => import('./messages/ru'),
 }
 
+/**
+ * Message parts: texts of single pages that would not fit the first load of the public pages.
+ * A part is one top-level key. The routes that need it load it with their view (`withMessages`),
+ * and a language switch loads the parts in use along with the language.
+ */
+export interface MessageParts {
+  wheelGame: WheelGameMessages
+  ticket: TicketMessages
+}
+export type MessagePart = keyof MessageParts
+export type AppMessages = MessageSchema & MessageParts
+
+const partLoaders: {
+  [P in MessagePart]: Record<Locale, () => Promise<{ default: MessageParts[P] }>>
+} = {
+  wheelGame: {
+    en: () => import('./messages/parts/wheelGame.en'),
+    ru: () => import('./messages/parts/wheelGame.ru'),
+  },
+  ticket: {
+    en: () => import('./messages/parts/ticket.en'),
+    ru: () => import('./messages/parts/ticket.ru'),
+  },
+}
+const loadedParts: Record<Locale, Partial<MessageParts>> = { en: {}, ru: {} }
+/** Parts some page asked for. */
+const partsInUse = new Set<MessagePart>()
+
 type MessageTarget = Pick<Composer, 'getLocaleMessage' | 'setLocaleMessage'>
 
-function hasMessages(target: MessageTarget, locale: Locale): boolean {
-  return Object.keys(target.getLocaleMessage(locale)).length > 0
+/** Everything loaded for `locale` so far. */
+function known(locale: Locale): AppMessages {
+  return { ...loaded[locale], ...loadedParts[locale] } as AppMessages
 }
 
 /**
- * Makes `locale`'s messages available on `target`: null when they already are (switch at once),
- * else a promise that loads them (network) and resolves when they are set.
+ * Makes `locale`'s messages, and its parts in use, available on `target`: null when they already
+ * are (switch at once), else a promise that loads them (network) and resolves when they are set.
  */
 function ensureMessages(target: MessageTarget, locale: Locale): Promise<void> | null {
-  if (hasMessages(target, locale)) return null
-  const known = loaded[locale]
-  if (known) {
-    target.setLocaleMessage(locale, known)
+  const missing: Promise<unknown>[] = []
+  if (!loaded[locale])
+    missing.push(loaders[locale]().then((module) => (loaded[locale] = module.default)))
+  for (const part of partsInUse) {
+    if (loadedParts[locale][part]) continue
+    missing.push(
+      partLoaders[part][locale]().then((module) =>
+        Object.assign(loadedParts[locale], { [part]: module.default }),
+      ),
+    )
+  }
+  const set = () => {
+    const has = target.getLocaleMessage(locale)
+    const all = known(locale)
+    if (Object.keys(all).some((key) => !(key in has))) target.setLocaleMessage(locale, all)
+  }
+  if (missing.length === 0) {
+    set()
     return null
   }
-  return loaders[locale]().then((module) => {
-    loaded[locale] = module.default
-    target.setLocaleMessage(locale, module.default)
-  })
+  return Promise.all(missing).then(set)
 }
 
 export function createAppI18n(locale: Locale = detectLocale()) {
-  return createI18n<[MessageSchema], Locale, false>({
+  return createI18n<[AppMessages], Locale, false>({
     legacy: false,
     locale,
     fallbackLocale: 'en',
     // Whatever is loaded so far; `loadLocaleMessages` adds the rest.
-    messages: { ...loaded } as Record<Locale, MessageSchema>,
+    messages: Object.fromEntries(
+      locales.filter((l) => loaded[l]).map((l) => [l, known(l)]),
+    ) as Record<Locale, AppMessages>,
     missingWarn: import.meta.env.DEV,
     fallbackWarn: false,
     pluralRules: { ru: russianPlural },
@@ -103,14 +147,29 @@ export type AppI18n = ReturnType<typeof createAppI18n>
 export const i18n = createAppI18n()
 
 /** Messages known up front (tests); also given to the app's instance. */
-export function registerMessages(locale: Locale, messages: MessageSchema): void {
+export function registerMessages(
+  locale: Locale,
+  messages: MessageSchema,
+  parts: Partial<MessageParts> = {},
+): void {
   loaded[locale] = messages
-  i18n.global.setLocaleMessage(locale, messages)
+  Object.assign(loadedParts[locale], parts)
+  i18n.global.setLocaleMessage(locale, known(locale))
 }
 
 /** Loads `locale`'s messages into `instance` (main.ts awaits this before mounting). */
 export async function loadLocaleMessages(locale: Locale, instance: AppI18n = i18n): Promise<void> {
   await ensureMessages(instance.global, locale)
+}
+
+/** A lazy route's view together with the message part it needs. */
+export function withMessages<T>(part: MessagePart, view: () => Promise<T>): () => Promise<T> {
+  return async () => {
+    partsInUse.add(part)
+    const texts = ensureMessages(i18n.global, i18n.global.locale.value)
+    const [module] = await Promise.all([view(), texts])
+    return module
+  }
 }
 
 export function applyDocumentLang(locale: Locale): void {
@@ -178,5 +237,5 @@ export function useLocale() {
 declare module 'vue-i18n' {
   // Types `t()` keys against the English messages.
   // eslint-disable-next-line @typescript-eslint/no-empty-object-type
-  export interface DefineLocaleMessage extends MessageSchema {}
+  export interface DefineLocaleMessage extends AppMessages {}
 }
