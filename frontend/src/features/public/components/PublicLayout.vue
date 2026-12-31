@@ -193,10 +193,15 @@ function reportPage() {
   color: var(--color-text);
 }
 
+/* Phones: the page's links in one line, who made it under them. */
 @media (max-width: 480px) {
-  .public__footer,
-  .public__links {
+  .public__main {
+    gap: var(--space-3);
+  }
+
+  .public__footer {
     flex-direction: column;
+    gap: 0;
   }
 }
 </style>
