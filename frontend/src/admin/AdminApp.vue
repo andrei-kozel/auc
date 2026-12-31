@@ -24,6 +24,7 @@ const nav = [
   { to: '/users', label: 'Users' },
   { to: '/reports', label: 'Reports' },
   { to: '/privacy', label: 'Privacy' },
+  { to: '/features', label: 'Features' },
   { to: '/audit', label: 'Audit log' },
 ]
 
