@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { AIconButton, AModal, ASourceBadge, useFocusRecovery } from '@/shared/ui'
 import type { Bid, Lot } from '@/shared/api/contract'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
+import { useMediaQuery } from '@/shared/lib/useMediaQuery'
 import { useCommand } from '../useCommand'
 import { usePaidRemoval } from '../usePaidRemoval'
 import { CodeConflict } from '@/shared/api/generated/dto'
@@ -15,7 +16,8 @@ import ActorBadge from './ActorBadge.vue'
 
 /**
  * Every bid record of a lot (SPEC "Bid data model"): who put what in, and the remove action
- * for a single bid (`bid.remove`, M1-02).
+ * for a single bid (`bid.remove`, M1-02). On a phone the message is under the name (PG-16): a
+ * column of its own leaves no room for the amounts.
  */
 const props = defineProps<{ lot: Lot | undefined; hideAmounts?: boolean; readonly?: boolean }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -27,6 +29,8 @@ const { busy } = command
 const removal = usePaidRemoval(command)
 const caps = useCapabilities()
 const badges = useActorBadges()
+
+const wide = useMediaQuery('(min-width: 640px)')
 
 /** The remove column: live, and the viewer may delete (M4-03). */
 const canRemoveAny = computed(() => !props.readonly && caps.canCommand('bid.remove'))
@@ -84,7 +88,7 @@ async function removeBid(bid: Bid) {
           <thead>
             <tr>
               <th scope="col">{{ t('lotBids.colNickname') }}</th>
-              <th scope="col">{{ t('lotBids.colMessage') }}</th>
+              <th v-if="wide" scope="col">{{ t('lotBids.colMessage') }}</th>
               <th scope="col" class="lot-bids__num">{{ t('lotBids.colAmount') }}</th>
               <th scope="col">{{ t('lotBids.colTime') }}</th>
               <th v-if="canRemoveAny" scope="col">
@@ -100,8 +104,9 @@ async function removeBid(bid: Bid) {
                   <ASourceBadge :source="bid.source" :label="sourceLabel(bid.source, t)" />
                   <ActorBadge :badge="badges.bid(bid.id)" />
                 </span>
+                <p v-if="!wide && bid.message" class="lot-bids__under">{{ bid.message }}</p>
               </td>
-              <td class="lot-bids__message">
+              <td v-if="wide" class="lot-bids__message">
                 <span v-if="bid.message">{{ bid.message }}</span>
                 <em v-else class="lot-bids__muted">{{ t('lotBids.noMessage') }}</em>
               </td>
@@ -131,7 +136,7 @@ async function removeBid(bid: Bid) {
           </tbody>
           <tfoot>
             <tr>
-              <th scope="row" colspan="2">{{ t('lotBids.sum') }}</th>
+              <th scope="row" :colspan="wide ? 2 : 1">{{ t('lotBids.sum') }}</th>
               <td
                 class="lot-bids__num a-num"
                 :class="{ 'a-hidden-amount': hideAmounts }"
@@ -186,6 +191,16 @@ async function removeBid(bid: Bid) {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1-5);
+}
+
+.lot-bids__under {
+  margin-top: var(--space-0-5);
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
+.lot-bids__who strong {
+  overflow-wrap: anywhere;
 }
 
 .lot-bids__message {
