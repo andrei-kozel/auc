@@ -1,11 +1,12 @@
 /**
- * The board on a desktop (DT-01, DT-03, DT-06, DT-07, DT-18), for the streamer and for a moderator:
- * one screen with the timer and the bids always in view, one header line, one line per lot in half
- * a window.
+ * The board on a desktop (DT-01, 03, 06, 07, 08, 18), for the streamer and for a moderator: one
+ * screen with the timer and the bids always in view, one header line, one line per lot in half a
+ * window.
  */
 import { expect, test, type Page } from '@playwright/test'
-import type { AuctionState } from '@/shared/api/contract'
+import type { AuctionState, BidCheck } from '@/shared/api/contract'
 import { bid, lot } from '@/features/auction/__fixtures__/builders'
+import { rejectedCheck, reviewCheck } from '@/features/auction/__fixtures__/checks'
 import {
   boardAuctionId,
   boardRoutes,
@@ -152,4 +153,25 @@ test('300 lots are drawn a screen at a time, up to the last one', async ({ page 
   await page.locator('.lot-table').evaluate((el) => el.scrollTo(0, el.scrollHeight))
   await expect(page.getByText('Game number 300', { exact: true })).toBeInViewport({ ratio: 1 })
   expect(await pageScrolls(page)).toBeLessThanOrEqual(0)
+})
+
+test('with AI checks the first bid is in view with its buttons', async ({ page }) => {
+  const paid = (id: string, check: BidCheck) =>
+    bid(id, 5000, { nickname: 'viewer42', message: 'сталкер 2 давай', source: 'twitch', check })
+  const pending = [
+    paid('c-1', reviewCheck()),
+    paid('c-2', rejectedCheck()),
+    paid('c-3', reviewCheck()),
+  ]
+  await open(page, 'streamer', [1360, 850], { pending })
+  const cards = page.locator(byData('bid-card'))
+  for (const card of await cards.all())
+    expect.soft((await card.boundingBox())!.height).toBeLessThanOrEqual(245)
+  const first = cards.first()
+  await expect(first).toBeInViewport({ ratio: 1 })
+  for (const part of ['check-score', 'check-short', 'check-link', 'bid-more'])
+    await expect.soft(first.locator(byData(part)).first()).toBeInViewport({ ratio: 1 })
+  await first.locator(byData('check-toggle')).click()
+  await expect(first.locator(byData('check-reasons'))).toBeVisible()
+  await expect(cards.nth(1).locator(byData('check-reasons'))).toBeHidden()
 })

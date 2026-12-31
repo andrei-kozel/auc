@@ -160,6 +160,42 @@ describe('AI check on a queued bid (M6-07)', () => {
     expect((find('check-reasons').element as HTMLElement).style.display).toBe('')
   })
 
+  it('says the score and the reason that decided on a desktop too; the rest on a click', async () => {
+    const other = checkItem({ id: 'w-other', title: 'Call of Pripyat', year: 2009 })
+    const candidates = [checkItem(), other]
+    const { find, wrapper } = await open([
+      paid('q-1', reviewCheck({ candidates })),
+      paid('q-2', rejectedCheck()),
+      paid('q-3', unsureCheck()),
+    ])
+    const card = (at: number) => wrapper.findAll('[data-test="bid-card"]')[at]!
+    const shown = (at: number, name: string) =>
+      (card(at).get(`[data-test="${name}"]`).element as HTMLElement).style.display !== 'none'
+    // What is not met says more than what is met.
+    expect(card(0).get('[data-test="check-short"]').text()).toBe(
+      'Shorter than 20 h: about 40 h (AI estimate)',
+    )
+    expect(card(0).find('[data-test="check-link"]').exists()).toBe(true)
+    expect(shown(0, 'check-reasons')).toBe(false)
+    // Other titles than the one found fold too, and the toggle's name covers them.
+    expect(find('check-toggle').text()).toBe('Details')
+    expect(shown(0, 'check-titles')).toBe(false)
+    // Without a title found, picking one is the next step: never folded.
+    expect(shown(2, 'check-titles')).toBe(true)
+
+    await find('check-toggle').trigger('click')
+    expect(shown(0, 'check-reasons')).toBe(true)
+    expect(shown(0, 'check-titles')).toBe(true)
+    expect(card(0).find('[data-test="check-short"]').exists()).toBe(false)
+    // The choice is that bid's, and stays when its card leaves the list and comes back.
+    expect(shown(1, 'check-reasons')).toBe(false)
+    const filter = find('queue-filter').findAll('[role="radio"]')
+    await filter[2]!.trigger('click')
+    expect(wrapper.findAll('[data-test="bid-card"]')).toHaveLength(1)
+    await filter[0]!.trigger('click')
+    expect(shown(0, 'check-reasons')).toBe(true)
+  })
+
   it('never makes a link of anything but a web address, and shows markup as text', async () => {
     const item = checkItem({
       title: '<img src=x onerror=alert(1)>',
@@ -448,7 +484,7 @@ describe('queue filter (M6-07)', () => {
     paid('q-5'),
   ]
   const nicks = (wrapper: Awaited<ReturnType<typeof open>>['wrapper']) =>
-    wrapper.findAll('.bid-card__who strong').map((n) => n.text())
+    wrapper.findAll('.bid-card__by strong').map((n) => n.text())
 
   it('filters with a count for each choice', async () => {
     const { wrapper, find } = await open(mixed())

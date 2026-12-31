@@ -363,6 +363,7 @@ const en = {
     byPerson: 'Set by a person',
     olderRules: 'Older rules',
     olderRulesHint: 'Your rules changed after this check. Check again to use the new ones.',
+    details: 'Details',
     reasons: 'Reasons',
     result: { pass: 'Met', partly: 'Partly met', fail: 'Not met', unknown: 'Not known' },
     mustHave: 'must have',

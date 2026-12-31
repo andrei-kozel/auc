@@ -367,6 +367,7 @@ const ru: MessageSchema = {
     byPerson: 'Поставил человек',
     olderRules: 'Старые правила',
     olderRulesHint: 'После этой проверки правила изменились. Проверьте ещё раз по новым.',
+    details: 'Подробнее',
     reasons: 'Причины',
     result: {
       pass: 'Выполнено',

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useIntegrationsStore } from '@/features/integrations/store'
-import { computed, nextTick, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ABadge,
@@ -16,6 +16,7 @@ import { useFormat } from '@/shared/i18n/format'
 import BidCard from './BidCard.vue'
 import AddQueueBidForm from './AddQueueBidForm.vue'
 import QueueFilterBar from './QueueFilterBar.vue'
+import { closeAllChecks } from '../openChecks'
 import { useCapabilities } from '../useCapabilities'
 import { useQueueFilter } from '../useQueueFilter'
 import { useOlderRules } from '@/features/ai/useOlderRules'
@@ -107,6 +108,8 @@ function focusQueue() {
     heading.value?.scrollIntoView?.({ block: 'nearest' })
   })
 }
+
+onBeforeUnmount(closeAllChecks)
 
 defineExpose({ focusAdd, focusQueue })
 

@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue'
+import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABadge, AConsoleLogo, AIcon, ASpinner, breakpoints, type IconName } from '@/shared/ui'
+import { ABadge, AConsoleLogo, AIcon, ASpinner, type IconName } from '@/shared/ui'
 import type { Bid, CheckItem, CheckVerdict } from '@/shared/api/contract'
 import { checkScore, otherTitles } from '../check'
+import { isCheckOpen, setCheckOpen } from '../openChecks'
 import { useCapabilities } from '../useCapabilities'
 import { useCommand } from '../useCommand'
 
 /**
  * The AI check on a queued bid (M6-07, m6-design §8) under the title it found (BidRequest): the
- * score and the reasons, titles to pick from, or one quiet line when there is no result. The card's
- * "⋯" sets a score and checks again. Everything from the server is shown as text.
+ * score and one reason, all reasons on a click (DT-08), titles to pick from, or one quiet line when
+ * there is no result. The card's "⋯" sets a score and checks again. Everything from the server is shown as text.
  */
 const props = defineProps<{
   bid: Bid
@@ -36,8 +37,11 @@ const linksOnly = computed(() => check.value?.route === 'links')
 
 const canReview = computed(() => !props.readonly && caps.canCommand('ai.recheck'))
 
-/** Folded on a phone, where a card with every reason would fill the screen. */
-const open = ref(window.matchMedia?.(`(min-width: ${breakpoints.lg}px)`)?.matches ?? true)
+/** Closed at first: with every reason in it a card is higher than the queue. */
+const open = computed({
+  get: () => isCheckOpen(props.bid.id),
+  set: (on) => setCheckOpen(props.bid.id, on),
+})
 
 const titles = computed(() => {
   if (!check.value || state.value === 'checking') return []
@@ -64,6 +68,22 @@ const verdicts = computed(() =>
   state.value === 'done' && !linksOnly.value ? (check.value?.verdicts ?? []) : [],
 )
 
+/** The reason that decided most: what is not met first, and a "must have" before the rest. */
+const weight: Record<CheckVerdict['result'], number> = { fail: 0, unknown: 1, partly: 2, pass: 3 }
+const mainReason = computed(() =>
+  props.compact
+    ? undefined
+    : [...verdicts.value].sort(
+        (a, b) =>
+          (weight[a.result] ?? 1) - (weight[b.result] ?? 1) || Number(b.hard) - Number(a.hard),
+      )[0],
+)
+/** What a click unfolds. Titles to choose between when none was found are never folded. */
+const foldable = computed(() => verdicts.value.length > 0 || !!(verdict.value && props.olderRules))
+const titlesFold = computed(
+  () => !props.compact && foldable.value && !!item.value && titles.value.length > 0,
+)
+
 const signs: Record<CheckVerdict['result'], IconName> = {
   pass: 'check',
   partly: 'minus',
@@ -81,6 +101,15 @@ function facts(title: CheckItem): string {
   const key = `aiCheck.type.${title.type}`
   return [te(key) ? t(key) : '', title.year ? String(title.year) : ''].filter(Boolean).join(' · ')
 }
+
+/** A reason on one line, as the full list says it. */
+const reasonLine = (rule: CheckVerdict) =>
+  [
+    rule.value ? `${rule.text}: ${rule.value}` : rule.text,
+    rule.estimate ? t('aiCheck.estimate') : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
 
 function exclusiveLabel(title: CheckItem): string {
   const key = `lots.exclusive.${title.exclusive}`
@@ -135,7 +164,7 @@ function choose(title: CheckItem) {
           <template v-else>{{ verdict.text }}</template>
         </ABadge>
         <button
-          v-if="verdicts.length || olderRules"
+          v-if="foldable"
           type="button"
           class="bid-check__toggle"
           :aria-expanded="open"
@@ -143,7 +172,7 @@ function choose(title: CheckItem) {
           data-test="check-toggle"
           @click="open = !open"
         >
-          {{ t('aiCheck.reasons') }}
+          {{ titlesFold ? t('aiCheck.details') : t('aiCheck.reasons') }}
           <AIcon
             name="chevron-down"
             :size="14"
@@ -153,8 +182,28 @@ function choose(title: CheckItem) {
         </button>
       </div>
 
+      <p
+        v-if="!open && (mainReason || (olderRules && verdict && !compact))"
+        class="bid-check__short"
+        data-test="check-short"
+      >
+        <span v-if="olderRules" class="bid-check__old">{{ t('aiCheck.olderRules') }}</span>
+        <template v-if="mainReason">
+          <AIcon
+            :name="signs[mainReason.result] ?? 'help'"
+            :size="14"
+            class="bid-check__short-sign"
+            :class="`bid-check__sign--${mainReason.result}`"
+            :label="t(`aiCheck.result.${mainReason.result}`)"
+          />
+          <span class="bid-check__short-text" :title="reasonLine(mainReason)">{{
+            reasonLine(mainReason)
+          }}</span>
+        </template>
+      </p>
+
       <ul
-        v-if="verdicts.length || (verdict && olderRules)"
+        v-if="foldable"
         v-show="open"
         :id="`${uid}-reasons`"
         class="bid-check__reasons"
@@ -186,7 +235,12 @@ function choose(title: CheckItem) {
         </li>
       </ul>
 
-      <div v-if="titles.length" class="bid-check__titles" data-test="check-titles">
+      <div
+        v-if="titles.length"
+        v-show="open || !titlesFold"
+        class="bid-check__titles"
+        data-test="check-titles"
+      >
         <p :id="`${uid}-titles`" class="bid-check__muted">
           {{ item ? t('aiCheck.pickOther') : t('aiCheck.pick') }}
         </p>
@@ -216,19 +270,13 @@ function choose(title: CheckItem) {
 .bid-check {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
   min-width: 0;
-  padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius-control);
-  background: var(--color-surface);
   font-size: var(--font-size-md);
 }
 
 .bid-check--compact {
   gap: var(--space-1-5);
-  padding: 0;
-  border-radius: 0;
-  background: none;
 }
 
 .bid-check__quiet {
@@ -253,6 +301,31 @@ function choose(title: CheckItem) {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1-5) var(--space-2);
+}
+
+/* One line: the whole reason is in its title and under the toggle. */
+.bid-check__short {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  color: var(--color-text-2);
+}
+
+.bid-check__short-sign {
+  flex: none;
+}
+
+.bid-check__short-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bid-check__old {
+  flex: none;
+  color: var(--color-warning);
 }
 
 .bid-check__toggle {
