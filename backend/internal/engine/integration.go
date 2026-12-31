@@ -220,8 +220,42 @@ func (e *Engine) SubmitIntegration(ctx context.Context, streamerID, connectionID
 	return dto.CommandResult{}, ErrUnavailable
 }
 
+// SettleAccess is what a user may settle of an auction (Engine.SettleAccess).
+type SettleAccess struct {
+	StreamerID  string // whose redemptions they are
+	Ended       bool
+	ViewAmounts bool // false: a moderator who must not see what one person bid (§6.3)
+}
+
+// SettleAccess resolves who may settle the redemptions of an auction, live or ended (m4-design
+// §3.4, PD-6): the streamer, or a moderator with Refunds, whom PD-16 otherwise keeps out of an
+// ended auction. A moderator without Refunds gets ErrForbidden; for a user without a grant the
+// auction does not exist (ErrNotFound).
+func (e *Engine) SettleAccess(ctx context.Context, userID, auctionID string) (SettleAccess, error) {
+	if !uuidPattern.MatchString(auctionID) {
+		return SettleAccess{}, ErrNotFound
+	}
+	row, err := e.st.auction(ctx, auctionID)
+	if err != nil {
+		return SettleAccess{}, err
+	}
+	who, err := e.access(ctx, row.StreamerID, userID)
+	switch {
+	case errors.Is(err, ErrForbidden):
+		return SettleAccess{}, ErrNotFound
+	case err != nil:
+		return SettleAccess{}, err
+	case !canSettle(who):
+		return SettleAccess{}, e.m.refused(forbiddenRead, ErrForbidden)
+	case row.Blocked || e.isBlocked(row.StreamerID):
+		return SettleAccess{}, ErrBlocked
+	}
+	return SettleAccess{StreamerID: row.StreamerID, Ended: row.Status == auction.StatusEnded, ViewAmounts: canViewAmounts(who)}, nil
+}
+
 // RedemptionGroups returns auction.SettleGroups of the auction's state (live or final) and
-// its winner (nil while live). The streamer's only.
+// its winner (nil while live). The streamer's only: the settle routes admit a moderator with
+// SettleAccess and read as the streamer it returns.
 func (e *Engine) RedemptionGroups(ctx context.Context, userID, auctionID string) (map[string]auction.SettleFlags, *auction.Winner, error) {
 	var (
 		groups map[string]auction.SettleFlags

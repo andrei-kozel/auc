@@ -279,7 +279,7 @@ func (s *Service) act(ctx context.Context, uid, action string, ids []string) (dt
 		if action == dto.RedemptionRefund {
 			wanted = dto.StatusCanceled
 		}
-		done, err := s.want(ctx, s.opts.Pool, uid, direct, wanted)
+		done, err := s.want(ctx, s.opts.Pool, uid, uid, direct, wanted)
 		if err != nil {
 			return res, err
 		}
@@ -349,15 +349,15 @@ func (s *Service) act(ctx context.Context, uid, action string, ids []string) (dt
 // nothing in progress) and returns the ids it changed.
 func (s *Service) want(ctx context.Context, q interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
-}, uid string, ids []string, wanted string) ([]string, error) {
+}, streamerID, by string, ids []string, wanted string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	rows, err := q.Query(ctx, `
-		UPDATE inbox SET status_wanted = $3, status_requested_by = $1, status_requested_at = now(), status_error = NULL
+		UPDATE inbox SET status_wanted = $3, status_requested_by = $4, status_requested_at = now(), status_error = NULL
 		 WHERE streamer_id = $1 AND id = ANY($2::uuid[]) AND state = 'delivered'
 		   AND redemption_status = 'unfulfilled' AND status_wanted IS NULL
-		RETURNING id::text`, uid, ids, wanted)
+		RETURNING id::text`, streamerID, ids, wanted, by)
 	if err != nil {
 		return nil, fmt.Errorf("ingest: want: %w", err)
 	}
@@ -368,29 +368,21 @@ func (s *Service) want(ctx context.Context, q interface {
 	return done, nil
 }
 
-// endedAuction loads an auction of the user for the settle routes; ok is false when it
-// answered (404 or 409 not_ended).
-func (h *Handlers) endedAuction(w http.ResponseWriter, r *http.Request, uid string) (string, bool) {
-	id := r.PathValue("id")
-	if uuid.Validate(id) != nil {
-		httpx.WriteError(w, http.StatusNotFound, dto.CodeAuctionNotFound, "auction not found")
-		return "", false
-	}
-	var status string
-	err := h.s.opts.Pool.QueryRow(r.Context(), `SELECT status FROM auctions WHERE id = $1 AND streamer_id = $2`, id, uid).Scan(&status)
-	if db.IsNoRows(err) {
-		httpx.WriteError(w, http.StatusNotFound, dto.CodeAuctionNotFound, "auction not found")
-		return "", false
-	}
+// endedAuction admits the user to the settle routes of an auction (engine.SettleAccess: its
+// streamer or a moderator with Refunds, PD-6); ok is false when it answered (404, 403 or 409
+// not_ended).
+func (h *Handlers) endedAuction(w http.ResponseWriter, r *http.Request, uid string) (id string, access engine.SettleAccess, ok bool) {
+	id = r.PathValue("id")
+	access, err := h.s.engine.SettleAccess(r.Context(), uid, id)
 	if err != nil {
-		h.unavailable(w, r, "load auction", err)
-		return "", false
+		h.engineError(w, r, err)
+		return "", access, false
 	}
-	if status != "ended" {
+	if !access.Ended {
 		httpx.WriteError(w, http.StatusConflict, dto.CodeNotEnded, "the auction has not ended")
-		return "", false
+		return "", access, false
 	}
-	return id, true
+	return id, access, true
 }
 
 // openRow is an open redemption of an ended auction.
@@ -456,16 +448,17 @@ func (h *Handlers) Preview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	auctionID, ok := h.endedAuction(w, r, uid)
+	auctionID, access, ok := h.endedAuction(w, r, uid)
 	if !ok {
 		return
 	}
-	rows, total, err := h.s.openRows(r.Context(), uid, auctionID, 0)
+	streamerID := access.StreamerID
+	rows, total, err := h.s.openRows(r.Context(), streamerID, auctionID, 0)
 	if err != nil {
 		h.unavailable(w, r, "preview", err)
 		return
 	}
-	flags, winner, err := h.s.engine.RedemptionGroups(r.Context(), uid, auctionID)
+	flags, winner, err := h.s.engine.RedemptionGroups(r.Context(), streamerID, auctionID)
 	if err != nil {
 		h.engineError(w, r, err)
 		return
@@ -481,7 +474,7 @@ func (h *Handlers) Preview(w http.ResponseWriter, r *http.Request) {
 		g := groups[group(f, ok)]
 		g.Count++
 		g.Amount += row.amount
-		if row.amount > g.TopAmount {
+		if access.ViewAmounts && row.amount > g.TopAmount {
 			g.TopAmount, g.TopNickname = row.amount, row.nickname
 		}
 	}
@@ -535,15 +528,16 @@ func (h *Handlers) Settle(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, dto.CodeInvalid, "mode must be acceptAll, refundAll, refundAllExceptWinner or refundAllExceptFirst")
 		return
 	}
-	auctionID, ok := h.endedAuction(w, r, uid)
+	auctionID, access, ok := h.endedAuction(w, r, uid)
 	if !ok {
 		return
 	}
+	streamerID := access.StreamerID
 	var flags map[string]auction.SettleFlags
 	if body.Mode == dto.SettleRefundAllExceptWinner || body.Mode == dto.SettleRefundAllExceptFirst {
 		var winner *auction.Winner
 		var err error
-		flags, winner, err = h.s.engine.RedemptionGroups(r.Context(), uid, auctionID)
+		flags, winner, err = h.s.engine.RedemptionGroups(r.Context(), streamerID, auctionID)
 		if err != nil {
 			h.engineError(w, r, err)
 			return
@@ -553,7 +547,7 @@ func (h *Handlers) Settle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rows, _, err := h.s.openRows(r.Context(), uid, auctionID, SettleLimit)
+	rows, _, err := h.s.openRows(r.Context(), streamerID, auctionID, SettleLimit)
 	if err != nil {
 		h.unavailable(w, r, "settle", err)
 		return
@@ -570,11 +564,11 @@ func (h *Handlers) Settle(w http.ResponseWriter, r *http.Request) {
 	// review L6).
 	var res dto.SettleResult
 	err = db.InTx(r.Context(), h.s.opts.Pool, func(tx pgx.Tx) error {
-		accepted, err := h.s.want(r.Context(), tx, uid, accept, dto.StatusFulfilled)
+		accepted, err := h.s.want(r.Context(), tx, streamerID, uid, accept, dto.StatusFulfilled)
 		if err != nil {
 			return err
 		}
-		refunded, err := h.s.want(r.Context(), tx, uid, refund, dto.StatusCanceled)
+		refunded, err := h.s.want(r.Context(), tx, streamerID, uid, refund, dto.StatusCanceled)
 		if err != nil {
 			return err
 		}
@@ -586,9 +580,9 @@ func (h *Handlers) Settle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res.Accepted+res.Refunded > 0 {
-		h.s.RedemptionsWanted(uid)
+		h.s.RedemptionsWanted(streamerID)
 	}
-	_, res.Remaining, err = h.s.openRows(r.Context(), uid, auctionID, 1)
+	_, res.Remaining, err = h.s.openRows(r.Context(), streamerID, auctionID, 1)
 	if err != nil {
 		h.unavailable(w, r, "settle", err)
 		return

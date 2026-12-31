@@ -6,6 +6,7 @@ import { maskedAmount, useFormat } from '@/shared/i18n/format'
 import { CodeConflict, CodeQueueNotEmpty } from '@/shared/api/generated/dto'
 import { isApiError } from '@/shared/api/http'
 import { useAuctionStore } from '../store'
+import { useCapabilities } from '../useCapabilities'
 import { useCommand } from '../useCommand'
 import { topLots } from '../derive'
 import { useSettingsStore } from '@/features/settings/store'
@@ -22,6 +23,7 @@ const { t } = useI18n()
 const fmt = useFormat()
 const store = useAuctionStore()
 const { run, busy } = useCommand()
+const caps = useCapabilities()
 
 const settings = useSettingsStore()
 const hideAmounts = computed(() => settings.effectiveHideAmounts)
@@ -83,6 +85,8 @@ async function confirm() {
   // The auction this end is for, read before awaiting: leaving the board meanwhile clears
   // `store.current`, and another tab may start a new auction (review M25).
   const auctionId = store.current?.id
+  // Settling needs Refunds (PD-6): a moderator who may only end the auction is not offered it.
+  const maySettle = caps.can('refunds')
   const result = await run(
     'auction.end',
     { winnerLotId },
@@ -100,7 +104,7 @@ async function confirm() {
   if (result) {
     open.value = false
     // Open channel-point redemptions: offer to settle them now (M3-05).
-    if (auctionId) void useSettleStore().offer({ auctionId })
+    if (auctionId && maySettle) void useSettleStore().offer({ auctionId })
   }
   // After a conflict the user has now seen the current board: the next confirm may go through.
   else seenSeq.value = store.live?.seq

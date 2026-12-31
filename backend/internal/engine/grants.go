@@ -169,6 +169,13 @@ func canViewAmounts(a auction.Actor) bool {
 		(a.Kind == auction.ActorModerator && a.Permissions.Has(auction.PermViewAmounts))
 }
 
+// canSettle reports whether a may settle an auction's redemptions: the streamer, or a
+// moderator with Refunds (PD-6).
+func canSettle(a auction.Actor) bool {
+	return a.Kind == auction.ActorStreamer ||
+		(a.Kind == auction.ActorModerator && a.Permissions.Has(auction.PermRefunds))
+}
+
 // isStreamer reports whether a is the streamer: saves, redemptions and creating auctions are
 // theirs alone (m4-design §3.3).
 func isStreamer(a auction.Actor) bool { return a.Kind == auction.ActorStreamer }

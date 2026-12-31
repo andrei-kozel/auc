@@ -26,6 +26,7 @@ import (
 	"auc/backend/internal/httpapi/dto"
 	"auc/backend/internal/integrations"
 	"auc/backend/internal/jobs"
+	"auc/backend/internal/platform/db"
 	"auc/backend/internal/platform/db/dbtest"
 	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/twitch"
@@ -110,6 +111,7 @@ func (e *fakeEvents) AuthorizationRevoked(context.Context, eventsub.RevokeEvent)
 
 // fakeEngine answers Deliver with a fixed outcome and records calls.
 type fakeEngine struct {
+	pool      *pgxpool.Pool
 	mu        sync.Mutex
 	outcome   engine.DeliverOutcome
 	err       error
@@ -168,6 +170,16 @@ func (f *fakeEngine) SubmitIntegration(_ context.Context, _, connectionID string
 	return dto.CommandResult{}, f.err
 }
 
+// SettleAccess admits only the auction's streamer (moderators: the app's e2e test).
+func (f *fakeEngine) SettleAccess(ctx context.Context, userID, auctionID string) (engine.SettleAccess, error) {
+	var streamer, status string
+	err := f.pool.QueryRow(ctx, `SELECT streamer_id::text, status FROM auctions WHERE id::text = $1`, auctionID).Scan(&streamer, &status)
+	if db.IsNoRows(err) || err == nil && streamer != userID {
+		return engine.SettleAccess{}, engine.ErrNotFound
+	}
+	return engine.SettleAccess{StreamerID: streamer, Ended: status == "ended", ViewAmounts: true}, err
+}
+
 func (f *fakeEngine) RedemptionGroups(context.Context, string, string) (map[string]auction.SettleFlags, *auction.Winner, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -209,7 +221,7 @@ func newFixtureOn(t *testing.T, pool *pgxpool.Pool) *fixture {
 		rewards: map[string]bool{ourReward: true, "reward-2": true},
 	}
 	f.events = &fakeEvents{}
-	f.eng = &fakeEngine{outcome: engine.DeliverDelivered}
+	f.eng = &fakeEngine{pool: pool, outcome: engine.DeliverDelivered}
 	f.twitch = newFakeTwitch()
 	now := time.Now()
 	f.now.Store(&now)

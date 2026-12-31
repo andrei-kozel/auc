@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
@@ -405,4 +406,95 @@ func TestTwitchImportEndToEnd(t *testing.T) {
 	if n := fake.CountCalls(http.MethodPost, "/revoke"); n != revokes {
 		t.Fatalf("revoked %d more despite the connection", n-revokes)
 	}
+}
+
+// TestCohostSettlesTheAuctionTheyEnded: Refunds covers the end-of-auction settle dialog (PD-6,
+// m4-design §3.4), although a moderator no longer reads an ended auction. Without Refunds the
+// settle routes are forbidden; for someone without a grant the auction does not exist.
+func TestCohostSettlesTheAuctionTheyEnded(t *testing.T) {
+	alice := startApp(t)
+	alice.login("/")
+	wantStatus(t, alice.do("POST", "/api/v1/me/handle", dto.ClaimHandleRequest{Handle: "alice_streams"}, true), http.StatusCreated)
+	me := decode[dto.Me](t, alice.do("GET", "/api/v1/me", nil, false))
+	resp := alice.do("POST", "/api/v1/auctions", dto.CreateAuctionRequest{Name: "Friday games", Type: "games"}, true)
+	wantStatus(t, resp, http.StatusCreated)
+	id := decode[dto.AuctionSummary](t, resp).ID
+	path := "/api/v1/auctions/" + id
+	wantStatus(t, alice.do("POST", path+"/commands", command(auction.CmdLotAdd, 1, auction.AddLot{Name: "Silksong", Amount: 100}), true), http.StatusOK)
+
+	bob, grant := inviteModerator(t, alice, "cohost")
+	carol := alice.asNewBrowser()
+	alice.oidc.SetUser("carol-subject", "Carol")
+	carol.login("/")
+
+	wantStatus(t, bob.do("GET", path+"/redemptions", nil, false), http.StatusConflict) // still live
+	wantStatus(t, bob.do("POST", path+"/commands", command(auction.CmdAuctionEnd, 1, auction.EndAuction{}), true), http.StatusOK)
+
+	// One open redemption of the ended auction (what the webhook and the engine would leave).
+	conn, err := pgx.Connect(context.Background(), alice.dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	connID, participant, inbox := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO integration_connections (id, streamer_id, provider, provider_user_id, provider_login, status, config)
+			VALUES ($1, $2, 'twitch', 'b-777', 'alice', 'active', '{}')`, []any{connID, me.User.ID}},
+		{`INSERT INTO participants (id, streamer_id, source, source_user_key, nickname)
+			VALUES ($1, $2, 'twitch', 'v-1', 'Viewer')`, []any{participant, me.User.ID}},
+		{`INSERT INTO inbox (id, streamer_id, connection_id, source, external_id, participant_id, amount, reward_id,
+			received_at, state, auction_id, consumed_seq, redemption_status)
+			VALUES ($1, $2, $3, 'twitch', 'red-1', $4, 100, 'reward-777', now(), 'delivered', $5, 1, 'unfulfilled')`,
+			[]any{inbox, me.User.ID, connID, participant, id}},
+	} {
+		if _, err := conn.Exec(context.Background(), q.sql, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	settle := dto.SettleRequest{Mode: dto.SettleAcceptAll}
+	wantStatus(t, carol.do("GET", path+"/redemptions", nil, false), http.StatusNotFound)
+	wantStatus(t, carol.do("POST", path+"/redemptions/settle", settle, true), http.StatusNotFound)
+
+	resp = alice.do("PUT", "/api/v1/moderators/"+grant.ID, dto.ModeratorUpdate{Version: grant.Version, Preset: "moderator", Permissions: auction.Presets["moderator"].Names()}, true)
+	wantStatus(t, resp, http.StatusOK)
+	grant = decode[dto.Moderator](t, resp)
+	wantForbidden(t, bob.do("GET", path+"/redemptions", nil, false))
+	wantForbidden(t, bob.do("POST", path+"/redemptions/settle", settle, true))
+
+	wantStatus(t, alice.do("PUT", "/api/v1/moderators/"+grant.ID, dto.ModeratorUpdate{Version: grant.Version, Preset: "cohost", Permissions: auction.Presets["cohost"].Names()}, true), http.StatusOK)
+	resp = bob.do("GET", path+"/redemptions", nil, false)
+	wantStatus(t, resp, http.StatusOK)
+	if p := decode[dto.SettlePreview](t, resp); p.Count != 1 || p.Groups[2].TopNickname != "Viewer" {
+		t.Fatalf("preview = %+v, want Viewer's open redemption", p)
+	}
+	// Without View amounts the preview does not say what one person bid (§6.3).
+	list := decode[dto.ModeratorList](t, alice.do("GET", "/api/v1/moderators", nil, false))
+	masked := auction.Presets["cohost"] &^ auction.PermViewAmounts
+	wantStatus(t, alice.do("PUT", "/api/v1/moderators/"+grant.ID, dto.ModeratorUpdate{Version: list.Items[0].Version, Preset: "cohost", Permissions: masked.Names()}, true), http.StatusOK)
+	resp = bob.do("GET", path+"/redemptions", nil, false)
+	wantStatus(t, resp, http.StatusOK)
+	if p := decode[dto.SettlePreview](t, resp); p.Count != 1 || p.Groups[2].TopNickname != "" || p.Groups[2].TopAmount != 0 {
+		t.Fatalf("preview without View amounts = %+v", p)
+	}
+	// The refused attempt above took the settle budget of this user and auction.
+	for resp = bob.do("POST", path+"/redemptions/settle", settle, true); resp.StatusCode == http.StatusTooManyRequests; {
+		time.Sleep(200 * time.Millisecond)
+		resp = bob.do("POST", path+"/redemptions/settle", settle, true)
+	}
+	wantStatus(t, resp, http.StatusOK)
+	if r := decode[dto.SettleResult](t, resp); r.Accepted != 1 || r.Remaining != 0 {
+		t.Fatalf("settle = %+v", r)
+	}
+	// Bob asked for it, on Alice's row.
+	bobID := decode[dto.Me](t, bob.do("GET", "/api/v1/me", nil, false)).User.ID
+	var by string
+	if err := conn.QueryRow(context.Background(), `SELECT status_requested_by::text FROM inbox WHERE id = $1`, inbox).Scan(&by); err != nil || by != bobID {
+		t.Fatalf("requested by %q, %v; want %q", by, err, bobID)
+	}
+	// The ended auction itself stays closed to moderators (PD-16).
+	wantForbidden(t, bob.do("GET", path, nil, false))
 }
