@@ -59,7 +59,6 @@ import SpinSettingsDialog from '../components/SpinSettingsDialog.vue'
 import CenterImage from '../components/CenterImage.vue'
 import OwnListEditor from '../components/OwnListEditor.vue'
 import FormatPicker from '../components/FormatPicker.vue'
-import FormatSheet from '../components/FormatSheet.vue'
 import GamePanel from '../components/GamePanel.vue'
 import GameNotes from '../components/GameNotes.vue'
 import GiveUpDialog from '../components/GiveUpDialog.vue'
@@ -820,9 +819,11 @@ const formatName = (format: GameFormat | 'normal') =>
   t(
     `wheelGame.format.${format === 'battle' ? 'battleShort' : format === 'dropoutClassic' ? 'dropout' : format}`,
   )
-const formatOpen = ref(false)
-const canChooseFormat = computed(
-  () => !gameRunning.value && !shownPhase.value && (isAuction.value ? auctionLive.value : true),
+/** The format is chosen in the spin settings: the button that starts a game says which one. */
+const barSpinLabel = computed(() =>
+  spinLabel.value === t('wheelGame.start')
+    ? `${spinLabel.value} · ${formatName(options.value.format)}`
+    : spinLabel.value,
 )
 const shownPhase = computed(() =>
   spinning.value ? 'turning' : settling.value ? 'stopped' : undefined,
@@ -871,7 +872,9 @@ const menu = computed<MenuItem[]>(() => {
   const items: MenuItem[] = [
     {
       id: 'settings',
-      label: t('wheel.settingsOpen', { value: durationChip.value }),
+      label: t('wheel.settingsOpen', {
+        value: `${formatName(options.value.format)} · ${durationChip.value}`,
+      }),
       icon: 'sliders',
       test: 'wheel-settings-open',
     },
@@ -1312,10 +1315,8 @@ onBeforeUnmount(() => {
         :reason-id="reasonId"
         :reason="shownReason"
         :seal="seal"
-        :format="canChooseFormat ? formatName(options.format) : undefined"
-        :format-locked="choiceLocked"
         :auto="gameRunning && !gameStale ? wheelGame.auto.value : undefined"
-        :spin-label="spinLabel"
+        :spin-label="barSpinLabel"
         :blocked="!!blockedReason || settling"
         :busy="sending"
         :way="way"
@@ -1325,7 +1326,6 @@ onBeforeUnmount(() => {
         :checked="checkedSeal"
         @spin="spin"
         @way="takeWay"
-        @format="formatOpen = true"
         @toggle-auto="wheelGame.toggleAuto"
         @respin="spin"
         @confirm="confirmOpen = true"
@@ -1362,13 +1362,6 @@ onBeforeUnmount(() => {
         :hidden="hideAmounts"
         @respin="spin"
         @go-to-queue="goToQueue"
-      />
-      <FormatSheet
-        v-if="compact"
-        v-model:open="formatOpen"
-        :options="options"
-        :locked="choiceLocked"
-        @change="wheelOptions.change"
       />
       <GiveUpDialog v-model:open="givingUp" @confirm="giveUp" />
       <SpinSettingsDialog v-model:open="settingsOpen" />

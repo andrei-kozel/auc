@@ -89,7 +89,6 @@ const wheelGame = {
     addName: 'Add a name',
     putLotsBack: 'Put lots back',
     auto: 'Auto',
-    done: 'Done',
   },
   seal: {
     title: 'Verifiable random',
@@ -105,7 +104,7 @@ const wheelGame = {
   },
   settings: {
     formatTitle: 'Format',
-    formatHint: 'Chosen first when you open the wheel. You can change it there too.',
+    formatHint: 'How the wheel plays from the next spin on.',
     roundTitle: 'Round of a game',
     roundHint: 'How long each spin of a Dropout or a Battle Royale takes.',
     roundLabel: 'Seconds per round',

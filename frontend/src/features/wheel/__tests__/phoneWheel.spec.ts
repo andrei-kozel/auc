@@ -169,17 +169,30 @@ afterEach(() => {
 })
 
 describe('the bar', () => {
-  it('ready: the auction and its lots above the wheel, format and Spin under it', async () => {
+  it('ready: the auction and its lots above the wheel, only Spin under it', async () => {
     const w = await mountWheel({ state: buildState({ seq: 10, lots, seal: sealOf(1) }) })
     expect(w.text('wheel-line')).toMatch(/ · 3 lots$/)
     expect(w.text('wheel-bar')).toContain('Fair spin')
     expect(w.text('seal-ticket')).toBe('Ticket 1')
-    expect(w.text('wheel-format')).toBe('Normal')
+    expect(page().findAll(`${hook('wheel-bar')} button`)).toHaveLength(1)
     // The wide page's controls are not there twice.
     expect(w.has('wheel-game')).toBe(false)
     expect(w.has('wheel-seal')).toBe(false)
     await w.click('wheel-spin')
     expect(w.sent()).toEqual([{ type: 'wheel.spin', payload: {} }])
+  })
+
+  it('the format is chosen in the spin settings, and the button says which game starts', async () => {
+    const w = await mountWheel({ wheel: { format: 'battle' } })
+    expect(w.text('wheel-spin')).toBe('Start · Battle')
+    expect(await w.menu()).toContain('wheel-settings-open')
+    expect(w.text('wheel-settings-open')).toContain('Battle · ')
+    await w.click('wheel-settings-open')
+    const first = page().get(`${hook('wheel-settings-form')} [role="radiogroup"]`)
+    expect(first.attributes('data-test')).toBe('game-format')
+    await w.click('wheel-settings-save')
+    await w.click('wheel-spin')
+    expect(w.sent()[0]).toMatchObject({ type: 'wheel.start', payload: { format: 'battle' } })
   })
 
   it('blocked: the reason, and one button that helps (WH-05)', async () => {
@@ -220,7 +233,6 @@ describe('the bar', () => {
     await w.spin(500)
     expect(w.text('wheel-countdown')).toMatch(/^Spinning · result in \d s$/)
     expect(w.has('wheel-spin')).toBe(false)
-    expect(w.has('wheel-format')).toBe(false)
     expect(focused()).toBe('wheel-turning')
     await pass(7500)
     expect(w.text('wheel-winner-name')).toBe('Frieren')
@@ -291,7 +303,6 @@ describe('the bar', () => {
     await w.push({ op: 'game', game: sim.game })
     expect(w.text('game-round')).toBe('Dropout · Round 1 of 2 · 3 left')
     expect(w.text('game-auto')).toBe('Auto')
-    expect(w.has('wheel-format')).toBe(false)
     const one = sim.play('l1', { startAtMs: clock + 500, durationMs: 5000 })
     await w.round(one, one.game.out)
     await pass(3000)

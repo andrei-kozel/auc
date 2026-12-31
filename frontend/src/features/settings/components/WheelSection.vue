@@ -21,10 +21,10 @@ import type { WheelOptions } from '@/features/wheel/useWheelOptions'
 import SettingRow from './SettingRow.vue'
 
 /**
- * Settings → Wheel (M2-03): spin duration (fixed or random range), dividing 1–8 and the centre
- * image (built-in or an https address with a live preview); the format, rounds and list of wheel
- * games (M7-01, M7-02) and verifiable random (M7-03). Edits the settings draft; emits
- * `valid` like the other sections.
+ * Settings → Wheel (M2-03): the format first, as a phone's wheel page chooses it here (M7-01,
+ * M7-02); spin duration (fixed or random range), dividing 1–8 and the centre image (built-in or an
+ * https address with a live preview); rounds of wheel games and verifiable random (M7-03). Edits
+ * the settings draft; emits `valid` like the other sections.
  */
 const props = defineProps<{
   /** Changes when the draft is replaced wholesale (discard, use the other tab's settings). */
@@ -186,6 +186,13 @@ watch(previewUrl, () => (previewState.value = 'loading'))
 <template>
   <div class="wheel-settings">
     <SettingRow
+      :title="t('wheelGame.settings.formatTitle')"
+      :description="t('wheelGame.settings.formatHint')"
+    >
+      <FormatPicker :options="options" @change="patch((d) => Object.assign(d, $event))" />
+    </SettingRow>
+
+    <SettingRow
       :title="t('wheelSettings.durationTitle')"
       :description="t('wheelSettings.durationHint')"
     >
@@ -323,13 +330,6 @@ watch(previewUrl, () => (previewState.value = 'loading'))
           </p>
         </div>
       </template>
-    </SettingRow>
-
-    <SettingRow
-      :title="t('wheelGame.settings.formatTitle')"
-      :description="t('wheelGame.settings.formatHint')"
-    >
-      <FormatPicker :options="options" @change="patch((d) => Object.assign(d, $event))" />
     </SettingRow>
 
     <SettingRow
