@@ -29,7 +29,12 @@ function confirm() {
         <AButton variant="secondary" data-test="game-keep" @click="close">
           {{ t('wheelGame.keepPlaying') }}
         </AButton>
-        <AButton variant="danger-solid" data-test="game-give-up-confirm" @click="confirm">
+        <AButton
+          variant="danger-solid"
+          icon-start="flag"
+          data-test="game-give-up-confirm"
+          @click="confirm"
+        >
           {{ t('wheelGame.giveUpConfirm') }}
         </AButton>
       </AButtonRow>

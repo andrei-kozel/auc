@@ -246,6 +246,7 @@ async function clearAll() {
           }}</AButton>
           <AButton
             variant="danger-solid"
+            icon-start="trash"
             :loading="clear.busy.value"
             data-test="clear-confirm"
             @click="clearAll"

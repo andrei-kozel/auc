@@ -28,6 +28,7 @@ const { t } = useI18n()
         </AButton>
         <AButton
           variant="danger-solid"
+          icon-start="log-out"
           :loading="busy"
           data-test="leave-confirm"
           @click="emit('confirm')"

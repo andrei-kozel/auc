@@ -132,6 +132,7 @@ function onOpen(value: boolean) {
         </AButton>
         <AButton
           variant="danger"
+          icon-start="undo"
           :loading="busy"
           :disabled="!canConfirm || nothing"
           data-test="rollback-confirm"

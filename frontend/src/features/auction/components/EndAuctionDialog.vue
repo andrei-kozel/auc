@@ -167,6 +167,7 @@ async function confirm() {
           type="submit"
           :form="formId"
           variant="danger-solid"
+          icon-start="flag"
           :loading="busy"
           :disabled="blocked"
           data-test="end-confirm"

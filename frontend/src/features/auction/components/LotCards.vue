@@ -230,6 +230,7 @@ async function remove(target: Lot) {
             }}</AButton>
             <AButton
               variant="danger-solid"
+              icon-start="trash"
               :loading="busy"
               data-test="phone-lot-confirm-delete"
               @click="remove(named)"
