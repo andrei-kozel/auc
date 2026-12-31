@@ -26,6 +26,16 @@ function reload() {
   void store.load().catch(() => {})
 }
 
+/**
+ * The clock of the "expires in …" texts. An invite that expires while the page is open leaves
+ * the list by it: the server sends no message for that.
+ */
+const now = ref(Date.now())
+let clock: ReturnType<typeof setInterval> | undefined
+const openInvites = computed(() =>
+  store.openInvites.filter((invite) => Date.parse(invite.expiresAt) > now.value),
+)
+
 function presetLabel(preset: string): string {
   return te(`moderators.presets.${preset}`) ? t(`moderators.presets.${preset}`) : preset
 }
@@ -136,11 +146,15 @@ let stopOpen: (() => void) | undefined
 
 onMounted(() => {
   reload()
+  clock = setInterval(() => {
+    now.value = Date.now()
+  }, 15_000)
   stopMessages = onModeratorsChanged(refresh)
   stopOpen = onRealtimeOpen(refresh)
 })
 
 onBeforeUnmount(() => {
+  clearInterval(clock)
   stopMessages?.()
   stopOpen?.()
 })
@@ -192,7 +206,7 @@ onBeforeUnmount(() => {
             <template v-else-if="item.status === 'pending'">
               {{
                 item.expiresAt
-                  ? t('moderators.waitingUntil', { when: fmt.relative(item.expiresAt) })
+                  ? t('moderators.waitingUntil', { when: fmt.relative(item.expiresAt, now) })
                   : t('moderators.waitingForLogin')
               }}
             </template>
@@ -216,16 +230,16 @@ onBeforeUnmount(() => {
       <p v-else class="moderators__empty">{{ t('moderators.empty') }}</p>
 
       <h3 class="moderators__h3">{{ t('moderators.invitesTitle') }}</h3>
-      <ul v-if="store.openInvites.length" class="moderators__list">
+      <ul v-if="openInvites.length" class="moderators__list">
         <li
-          v-for="invite in store.openInvites"
+          v-for="invite in openInvites"
           :key="invite.id"
           class="moderators__row"
           data-test="invite-row"
         >
           <span class="moderators__name">{{ presetLabel(invite.preset) }}</span>
           <span class="moderators__status a-text-small">{{
-            t('moderators.expires', { when: fmt.relative(invite.expiresAt) })
+            t('moderators.expires', { when: fmt.relative(invite.expiresAt, now) })
           }}</span>
           <AButton
             variant="ghost"

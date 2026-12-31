@@ -139,6 +139,23 @@ describe('ModeratorsSection', () => {
     expect(rows[1]!.text()).toContain('Co-host')
   })
 
+  it('counts the open invites down and drops one that expires while the page is open', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      const soon = { ...invite('i1', 'open'), expiresAt: new Date(Date.now() + 170_000).toISOString() }
+      await open({ ...list, invites: [soon] })
+      const rows = () => wrapper.findAll('[data-test="invite-row"]').map((r) => r.text())
+      expect(rows()[0]).toContain('Expires in 3 minutes')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(rows()[0]).toContain('Expires in 2 minutes')
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(rows()).toEqual([])
+      expect(wrapper.text()).toContain('No open invites.')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('creates an invite, shows the link and copies it', async () => {
     await open()
     api.createInvite.mockResolvedValue({ invite: invite('i9', 'open'), url })
