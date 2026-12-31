@@ -52,7 +52,8 @@ const rest = computed(() => Math.max(0, props.items.length - props.max))
   display: inline-flex;
 }
 
+/* The rings touch, the letters stay whole. */
 .a-avatar-group > :not(:first-child) {
-  margin-left: -10px;
+  margin-left: calc(-1 * var(--space-1));
 }
 </style>
