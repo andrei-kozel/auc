@@ -59,7 +59,7 @@ function summary(row: AuditRow): string {
       <AButton type="submit" size="sm" :loading="busy">Filter</AButton>
     </form>
     <ABanner v-if="error" tone="danger">{{ error }}</ABanner>
-    <ATable caption="Audit rows" hide-caption density="compact">
+    <ATable caption="Audit rows" hide-caption density="compact" min-width="900px">
       <thead>
         <ATr>
           <ATh>When</ATh>
@@ -80,7 +80,7 @@ function summary(row: AuditRow): string {
           <ATd muted class="audit__summary">{{ summary(row) }}</ATd>
         </ATr>
         <ATr v-if="!busy && items.length === 0">
-          <ATd muted>Nothing here.</ATd>
+          <ATd muted :colspan="6">Nothing here.</ATd>
         </ATr>
       </tbody>
     </ATable>
@@ -98,6 +98,9 @@ function summary(row: AuditRow): string {
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: end;
+}
+.audit__filters > :not(:last-child) {
+  flex: 1 1 200px;
 }
 .audit__summary {
   font-family: var(--font-mono);

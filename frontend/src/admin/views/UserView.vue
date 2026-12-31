@@ -252,7 +252,7 @@ async function block(reason: string) {
               </ATd>
             </ATr>
             <ATr v-if="user.overrides.length === 0">
-              <ATd muted>No overrides.</ATd>
+              <ATd muted :colspan="7">No overrides.</ATd>
             </ATr>
           </tbody>
         </ATable>

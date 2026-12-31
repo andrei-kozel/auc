@@ -221,7 +221,7 @@ async function resolve(reason: string) {
           </ATd>
         </ATr>
         <ATr v-if="!busy && groups.length === 0">
-          <ATd muted>Nothing here.</ATd>
+          <ATd muted :colspan="7">Nothing here.</ATd>
         </ATr>
       </tbody>
     </ATable>
