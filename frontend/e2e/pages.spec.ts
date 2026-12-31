@@ -219,6 +219,7 @@ test.describe('while the data loads', () => {
     ['live page', `/@${handle}/live`, publicRoutes, byData('live-lot')],
     ['settings list', '/settings', settingsRoutes, byData('settings-list')],
     ['a settings section', '/settings#wheel', settingsRoutes, '#wheel'],
+    ['dashboard', '/dashboard', signedInRoutes, byData('winner-row')],
   ]
   for (const [name, path, routes, ready] of pages) {
     test(`${name}: nothing jumps`, async ({ page }) => {

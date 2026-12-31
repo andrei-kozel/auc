@@ -152,7 +152,8 @@ onMounted(() => {
           </div>
         </template>
 
-        <div class="dash__row">
+        <!-- Loads at the same time, but shows after what is above it: else it would be pushed down. -->
+        <div v-show="summary.data.value || summary.error.value" class="dash__row">
           <ViewersWidget :filter="filter" />
           <div class="dash__column">
             <LotsWidget :filter="filter" />
