@@ -165,6 +165,12 @@ type Config struct {
 	ErasureLogPath string
 
 	AI
+
+	// Title catalogue (docs/architecture/m6-design.md §4). CatalogContactURL is an address
+	// where Wikimedia can reach the operator; it goes into the User-Agent of requests to
+	// Wikidata. Empty = no import from Wikidata. SteamAPIKey empty = no import from Steam.
+	CatalogContactURL string
+	SteamAPIKey       string
 }
 
 // Plans (PLAN_DEFAULT).
@@ -303,6 +309,7 @@ func load(lookup lookupFunc) (Config, error) {
 
 	cfg.loadM5(&e)
 	cfg.loadAI(&e)
+	cfg.loadCatalog(&e)
 
 	if cfg.WSMaxConns <= 0 {
 		e.fail("WS_MAX_CONNS", errors.New("must be positive"))
@@ -429,6 +436,23 @@ func (c *Config) loadM5(e *envReader) {
 	}
 
 	c.ErasureLogPath = strings.TrimSpace(e.str("ERASURE_LOG_PATH", ""))
+}
+
+// loadCatalog reads the title catalogue's settings (m6-design §4, §5).
+func (c *Config) loadCatalog(e *envReader) {
+	c.CatalogContactURL = e.str("CATALOG_CONTACT_URL", "")
+	if c.CatalogContactURL != "" {
+		u, err := url.Parse(c.CatalogContactURL)
+		web := err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil
+		mail := err == nil && u.Scheme == "mailto" && strings.Contains(u.Opaque, "@")
+		if !printableToken(c.CatalogContactURL, 256) || !web && !mail {
+			e.fail("CATALOG_CONTACT_URL", errors.New("must be an http(s) or mailto: URL where the operator can be reached, without credentials"))
+		}
+	}
+	c.SteamAPIKey = e.str("STEAM_API_KEY", "")
+	if c.SteamAPIKey != "" && !printableToken(c.SteamAPIKey, 256) {
+		e.fail("STEAM_API_KEY", errors.New("must be printable ASCII without spaces, at most 256 characters"))
+	}
 }
 
 // printableToken reports whether s is 1..maxLen printable ASCII characters without spaces.

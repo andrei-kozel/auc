@@ -1,0 +1,204 @@
+i,p,v
+http://www.wikidata.org/entity/Q1079,class,Q5398426
+http://www.wikidata.org/entity/Q25191,class,Q5
+http://www.wikidata.org/entity/Q275950,class,Q7889
+http://www.wikidata.org/entity/Q437808,class,Q63952888
+http://www.wikidata.org/entity/Q1192679,class,Q11424
+http://www.wikidata.org/entity/Q4267401,class,Q7889
+http://www.wikidata.org/entity/Q10865101,class,Q7889
+http://www.wikidata.org/entity/Q13417189,class,Q11424
+http://www.wikidata.org/entity/Q63294487,class,Q7889
+http://www.wikidata.org/entity/Q112231148,class,Q7889
+http://www.wikidata.org/entity/Q275950,mode,single-player video game
+http://www.wikidata.org/entity/Q4267401,mode,single-player video game
+http://www.wikidata.org/entity/Q10865101,mode,single-player video game
+http://www.wikidata.org/entity/Q63294487,mode,single-player video game
+http://www.wikidata.org/entity/Q112231148,mode,single-player video game
+http://www.wikidata.org/entity/Q1192679,genre,drama film
+http://www.wikidata.org/entity/Q13417189,genre,drama film
+http://www.wikidata.org/entity/Q10865101,mode,multiplayer video game
+http://www.wikidata.org/entity/Q1079,alias,BB
+http://www.wikidata.org/entity/Q1079,alias,BrBa
+http://www.wikidata.org/entity/Q1079,alias,Брейкинг Бэд
+http://www.wikidata.org/entity/Q1079,alias,ВВТ
+http://www.wikidata.org/entity/Q25191,alias,Chris Nolan
+http://www.wikidata.org/entity/Q25191,alias,Christopher Edward Nolan
+http://www.wikidata.org/entity/Q25191,alias,"Нолан, Кристофер"
+http://www.wikidata.org/entity/Q25191,alias,Нолан Кристофер
+http://www.wikidata.org/entity/Q25191,alias,Sir Christopher Edward Nolan
+http://www.wikidata.org/entity/Q25191,alias,Sir Chris Nolan
+http://www.wikidata.org/entity/Q275950,alias,RE4
+http://www.wikidata.org/entity/Q275950,alias,Biohazard 4
+http://www.wikidata.org/entity/Q275950,alias,2005 Resident Evil 4
+http://www.wikidata.org/entity/Q275950,steam,254700
+http://www.wikidata.org/entity/Q4267401,steam,292030
+http://www.wikidata.org/entity/Q4267401,epic,the-witcher-3-wild-hunt
+http://www.wikidata.org/entity/Q10865101,steam,1643320
+http://www.wikidata.org/entity/Q10865101,epic,stalker-2-heart-of-chornobyl
+http://www.wikidata.org/entity/Q10865101,epic,stalker-2-heart-of-chernobyl
+http://www.wikidata.org/entity/Q63294487,steam,1030300
+http://www.wikidata.org/entity/Q112231148,steam,2050650
+http://www.wikidata.org/entity/Q1079,links,104
+http://www.wikidata.org/entity/Q1079,imdb,tt0903747
+http://www.wikidata.org/entity/Q1079,start,2008-01-20T00:00:00Z
+http://www.wikidata.org/entity/Q1079,episodes,62.0
+http://www.wikidata.org/entity/Q1079,orig,Breaking Bad
+http://www.wikidata.org/entity/Q1079,seasons,5.0
+http://www.wikidata.org/entity/Q1079,kinopoisk,404900
+http://www.wikidata.org/entity/Q25191,links,108
+http://www.wikidata.org/entity/Q25191,imdb,nm0634240
+http://www.wikidata.org/entity/Q275950,links,50
+http://www.wikidata.org/entity/Q275950,imdb,tt0397042
+http://www.wikidata.org/entity/Q275950,date,2005-01-11T00:00:00Z
+http://www.wikidata.org/entity/Q275950,date,2005-01-27T00:00:00Z
+http://www.wikidata.org/entity/Q275950,date,2005-03-18T00:00:00Z
+http://www.wikidata.org/entity/Q275950,date,2005-10-25T00:00:00Z
+http://www.wikidata.org/entity/Q275950,date,2007-05-31T00:00:00Z
+http://www.wikidata.org/entity/Q275950,date,2007-06-19T00:00:00Z
+http://www.wikidata.org/entity/Q275950,date,2007-06-29T00:00:00Z
+http://www.wikidata.org/entity/Q275950,date,2007-07-05T00:00:00Z
+http://www.wikidata.org/entity/Q275950,date,2014-02-28T00:00:00Z
+http://www.wikidata.org/entity/Q437808,links,22
+http://www.wikidata.org/entity/Q437808,imdb,tt1355642
+http://www.wikidata.org/entity/Q437808,start,2009-04-05T00:00:00Z
+http://www.wikidata.org/entity/Q437808,episodes,64.0
+http://www.wikidata.org/entity/Q437808,orig,鋼の錬金術師 FULLMETAL ALCHEMIST
+http://www.wikidata.org/entity/Q437808,seasons,1.0
+http://www.wikidata.org/entity/Q437808,kinopoisk,452838
+http://www.wikidata.org/entity/Q437808,mal,5114
+http://www.wikidata.org/entity/Q1192679,links,34
+http://www.wikidata.org/entity/Q1192679,imdb,tt0118767
+http://www.wikidata.org/entity/Q1192679,date,1997-05-17T00:00:00Z
+http://www.wikidata.org/entity/Q1192679,date,1997-12-12T00:00:00Z
+http://www.wikidata.org/entity/Q1192679,date,1998-07-08T00:00:00Z
+http://www.wikidata.org/entity/Q1192679,orig,Брат
+http://www.wikidata.org/entity/Q1192679,kinopoisk,41519
+http://www.wikidata.org/entity/Q4267401,links,54
+http://www.wikidata.org/entity/Q4267401,imdb,tt2993508
+http://www.wikidata.org/entity/Q4267401,date,2015-05-19T00:00:00Z
+http://www.wikidata.org/entity/Q4267401,date,2015-10-15T00:00:00Z
+http://www.wikidata.org/entity/Q4267401,date,2021-01-01T00:00:00Z
+http://www.wikidata.org/entity/Q4267401,date,2021-01-28T00:00:00Z
+http://www.wikidata.org/entity/Q4267401,orig,The Witcher 3: Wild Hunt
+http://www.wikidata.org/entity/Q4267401,gog,game/the_witcher_3_wild_hunt
+http://www.wikidata.org/entity/Q4267401,gog,game/the_witcher_3_wild_hunt_expansion_pass
+http://www.wikidata.org/entity/Q10865101,links,28
+http://www.wikidata.org/entity/Q10865101,imdb,tt14651308
+http://www.wikidata.org/entity/Q10865101,date,2024-11-20T00:00:00Z
+http://www.wikidata.org/entity/Q10865101,date,2025-11-20T00:00:00Z
+http://www.wikidata.org/entity/Q10865101,orig,S.T.A.L.K.E.R. 2: Heart of Chornobyl
+http://www.wikidata.org/entity/Q10865101,orig,S.T.A.L.K.E.R. 2: Сердце Чернобыля
+http://www.wikidata.org/entity/Q10865101,orig,S.T.A.L.K.E.R. 2: Серце Чорнобиля
+http://www.wikidata.org/entity/Q10865101,gog,game/stalker_2_heart_of_chornobyl_deluxe_edition
+http://www.wikidata.org/entity/Q10865101,gog,game/stalker_2_heart_of_chornobyl_standard_edition
+http://www.wikidata.org/entity/Q10865101,gog,game/stalker_2_heart_of_chornobyl_ultimate_edition
+http://www.wikidata.org/entity/Q13417189,links,98
+http://www.wikidata.org/entity/Q13417189,imdb,tt0816692
+http://www.wikidata.org/entity/Q13417189,date,2014-10-26T00:00:00Z
+http://www.wikidata.org/entity/Q13417189,date,2014-11-05T00:00:00Z
+http://www.wikidata.org/entity/Q13417189,date,2014-11-06T00:00:00Z
+http://www.wikidata.org/entity/Q13417189,date,2014-11-07T00:00:00Z
+http://www.wikidata.org/entity/Q13417189,date,2025-02-26T00:00:00Z
+http://www.wikidata.org/entity/Q13417189,orig,Interstellar
+http://www.wikidata.org/entity/Q13417189,kinopoisk,258687
+http://www.wikidata.org/entity/Q63294487,links,32
+http://www.wikidata.org/entity/Q63294487,imdb,tt10323784
+http://www.wikidata.org/entity/Q63294487,date,2025-09-04T00:00:00Z
+http://www.wikidata.org/entity/Q63294487,orig,Hollow Knight
+http://www.wikidata.org/entity/Q63294487,gog,game/hollow_knight_silksong
+http://www.wikidata.org/entity/Q112231148,links,28
+http://www.wikidata.org/entity/Q112231148,imdb,tt21047286
+http://www.wikidata.org/entity/Q112231148,date,2023-03-24T00:00:00Z
+http://www.wikidata.org/entity/Q112231148,date,2023-12-20T00:00:00Z
+http://www.wikidata.org/entity/Q112231148,orig,Resident Evil 4
+http://www.wikidata.org/entity/Q112231148,orig,バイオハザード RE:4
+http://www.wikidata.org/entity/Q1079,label.en,Breaking Bad
+http://www.wikidata.org/entity/Q63294487,alias,HK:S
+http://www.wikidata.org/entity/Q63294487,alias,HKS
+http://www.wikidata.org/entity/Q63294487,alias,Hollow Knight Silksong
+http://www.wikidata.org/entity/Q63294487,alias,Silksong
+http://www.wikidata.org/entity/Q63294487,alias,Hollow Knight : Silksong
+http://www.wikidata.org/entity/Q63294487,alias,HKSS
+http://www.wikidata.org/entity/Q112231148,alias,2023 Resident Evil 4
+http://www.wikidata.org/entity/Q112231148,alias,RE4 remake
+http://www.wikidata.org/entity/Q112231148,alias,Resident Evil 4 remake
+http://www.wikidata.org/entity/Q112231148,alias,RE 4 remake
+http://www.wikidata.org/entity/Q112231148,alias,RE4 remake
+http://www.wikidata.org/entity/Q112231148,alias,Resident Evil 4 remake
+http://www.wikidata.org/entity/Q275950,label.en,Resident Evil 4
+http://www.wikidata.org/entity/Q25191,label.ru,Кристофер Нолан
+http://www.wikidata.org/entity/Q275950,label.ru,Resident Evil 4
+http://www.wikidata.org/entity/Q25191,label.mul,Christopher Nolan
+http://www.wikidata.org/entity/Q437808,alias,FMA - B
+http://www.wikidata.org/entity/Q437808,alias,FMAB
+http://www.wikidata.org/entity/Q437808,alias,Fullmetal Alchemist - Brotherhood
+http://www.wikidata.org/entity/Q437808,alias,Fullmetal Alchemist Brotherhood
+http://www.wikidata.org/entity/Q1192679,alias,"Брат (фильм, 1997)"
+http://www.wikidata.org/entity/Q4267401,alias,TW3
+http://www.wikidata.org/entity/Q4267401,alias,Wild Hunt
+http://www.wikidata.org/entity/Q4267401,alias,The Witcher 3
+http://www.wikidata.org/entity/Q4267401,alias,The Witcher III
+http://www.wikidata.org/entity/Q4267401,alias,The Witcher III: Wild Hunt
+http://www.wikidata.org/entity/Q4267401,alias,Witcher 3
+http://www.wikidata.org/entity/Q1079,label.ru,Во все тяжкие
+http://www.wikidata.org/entity/Q10865101,alias,S.T.A.L.K.E.R. 2: Heart of Chernobyl
+http://www.wikidata.org/entity/Q10865101,alias,S.T.A.L.K.E.R. 2
+http://www.wikidata.org/entity/Q10865101,alias,Stalker 2
+http://www.wikidata.org/entity/Q10865101,alias,Stalker 2: Heart of Chornobyl
+http://www.wikidata.org/entity/Q10865101,alias,S.T.A.L.K.E.R. 2
+http://www.wikidata.org/entity/Q10865101,alias,S.T.A.L.K.E.R. 2: Heart of Chernobyl
+http://www.wikidata.org/entity/Q13417189,label.en,Interstellar
+http://www.wikidata.org/entity/Q10865101,label.mul,S.T.A.L.K.E.R. 2: Heart of Chornobyl
+http://www.wikidata.org/entity/Q13417189,label.mul,Interstellar
+http://www.wikidata.org/entity/Q63294487,label.mul,Hollow Knight: Silksong
+http://www.wikidata.org/entity/Q112231148,label.mul,Resident Evil 4
+http://www.wikidata.org/entity/Q275950,label.mul,Resident Evil 4
+http://www.wikidata.org/entity/Q10865101,label.ru,S.T.A.L.K.E.R. 2: Сердце Чернобыля
+http://www.wikidata.org/entity/Q13417189,label.ru,Интерстеллар
+http://www.wikidata.org/entity/Q1192679,seconds,5700.0
+http://www.wikidata.org/entity/Q13417189,seconds,10140.0
+http://www.wikidata.org/entity/Q437808,label.ru,Brotherhood
+http://www.wikidata.org/entity/Q1192679,label.ru,Брат
+http://www.wikidata.org/entity/Q437808,label.en,Fullmetal Alchemist: Brotherhood
+http://www.wikidata.org/entity/Q1192679,label.en,Brother
+http://www.wikidata.org/entity/Q4267401,label.en,The Witcher 3: Wild Hunt
+http://www.wikidata.org/entity/Q10865101,genre,first-person shooter
+http://www.wikidata.org/entity/Q4267401,label.mul,The Witcher 3: Wild Hunt
+http://www.wikidata.org/entity/Q4267401,label.ru,Ведьмак 3: Дикая Охота
+http://www.wikidata.org/entity/Q10865101,label.en,S.T.A.L.K.E.R. 2: Heart of Chornobyl
+http://www.wikidata.org/entity/Q275950,genre,survival horror
+http://www.wikidata.org/entity/Q10865101,genre,survival horror
+http://www.wikidata.org/entity/Q112231148,genre,survival horror
+http://www.wikidata.org/entity/Q13417189,genre,adventure film
+http://www.wikidata.org/entity/Q275950,genre,action-adventure game
+http://www.wikidata.org/entity/Q63294487,genre,action-adventure game
+http://www.wikidata.org/entity/Q275950,genre,third-person shooter
+http://www.wikidata.org/entity/Q437808,genre,steampunk
+http://www.wikidata.org/entity/Q10865101,genre,action game
+http://www.wikidata.org/entity/Q13417189,genre,science fiction film
+http://www.wikidata.org/entity/Q437808,genre,dark fantasy
+http://www.wikidata.org/entity/Q4267401,genre,action role-playing game
+http://www.wikidata.org/entity/Q1192679,genre,neo-noir
+http://www.wikidata.org/entity/Q1192679,genre,thriller film
+http://www.wikidata.org/entity/Q13417189,genre,thriller film
+http://www.wikidata.org/entity/Q13417189,genre,hard science fiction
+http://www.wikidata.org/entity/Q10865101,genre,role-playing video game
+http://www.wikidata.org/entity/Q437808,genre,action anime and manga
+http://www.wikidata.org/entity/Q437808,genre,fantasy anime and manga
+http://www.wikidata.org/entity/Q437808,genre,adventure anime and manga
+http://www.wikidata.org/entity/Q1192679,genre,crime film
+http://www.wikidata.org/entity/Q1079,genre,drama television series
+http://www.wikidata.org/entity/Q1079,genre,crime television series
+http://www.wikidata.org/entity/Q437808,genre,anti-war fiction
+http://www.wikidata.org/entity/Q10865101,genre,science fiction video game
+http://www.wikidata.org/entity/Q4267401,genre,fantasy video game
+http://www.wikidata.org/entity/Q437808,genre,supernatural anime and manga
+http://www.wikidata.org/entity/Q437808,genre,coming-of-age anime and manga
+http://www.wikidata.org/entity/Q1079,genre,thriller television series
+http://www.wikidata.org/entity/Q1079,genre,contemporary Western film
+http://www.wikidata.org/entity/Q13417189,genre,time-travel film
+http://www.wikidata.org/entity/Q63294487,genre,soulsvania
+http://www.wikidata.org/entity/Q63294487,genre,2D platform game
+http://www.wikidata.org/entity/Q63294487,genre,Metroidvania
+http://www.wikidata.org/entity/Q13417189,genre,dystopian film
+http://www.wikidata.org/entity/Q1079,genre,black comedy television series

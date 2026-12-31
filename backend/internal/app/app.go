@@ -24,6 +24,7 @@ import (
 	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
 	"auc/backend/internal/billing/plan"
+	"auc/backend/internal/catalog"
 	"auc/backend/internal/cdn"
 	"auc/backend/internal/config"
 	"auc/backend/internal/dashboard"
@@ -151,6 +152,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	if cfg.Has(config.RoleWorker) {
 		purge := a.cdnPurgeJob()
 		projector := a.historyProjector()
+		titles := catalog.NewImporter(catalog.ImporterOptions{Pool: pool, Logger: logger,
+			ContactURL: cfg.CatalogContactURL, SteamKey: cfg.SteamAPIKey})
 		retention := privacy.NewRetentionMetrics()
 		a.metrics.Registry.MustRegister(retention.Collectors()...)
 		w, err := jobs.NewWorkerClient(jobs.Deps{Pool: pool, Logger: logger, AuthStore: authStore,
@@ -158,7 +161,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			// Inbox delivery needs the engine, which only the api role builds.
 			Inbox: cfg.Has(config.RoleAPI),
 			Register: []func(*river.Workers){a.ingest.AddWorkers, a.integrations.AddWorkers,
-				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }, purge.AddWorkers, projector.AddWorkers,
+				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }, purge.AddWorkers, projector.AddWorkers, titles.AddWorkers,
 				func(w *river.Workers) { privacy.AddRetentionWorker(w, pool, retention, logger) },
 				func(w *river.Workers) {
 					var exporter privacy.ErasureExporter
@@ -172,7 +175,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 					}))
 				}},
 			Periodic: slices.Concat(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs(), moderators.PeriodicJobs(),
-				cdn.PeriodicJobs(), history.PeriodicJobs(), privacy.PeriodicJobs()),
+				cdn.PeriodicJobs(), history.PeriodicJobs(), privacy.PeriodicJobs(), titles.PeriodicJobs()),
 		})
 		if err != nil {
 			a.closeAll()

@@ -495,3 +495,25 @@ func TestTurnstileTestKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogSettings(t *testing.T) {
+	cfg, err := load(lookupFrom(nil))
+	if err != nil || cfg.CatalogContactURL != "" || cfg.SteamAPIKey != "" {
+		t.Fatalf("defaults: contact %q, key set %v, %v", cfg.CatalogContactURL, cfg.SteamAPIKey != "", err)
+	}
+	for _, contact := range []string{"https://example.com/contact", "mailto:ops@example.com"} {
+		cfg, err := load(lookupFrom(map[string]string{"CATALOG_CONTACT_URL": contact, "STEAM_API_KEY": "0123ABCD"}))
+		if err != nil || cfg.CatalogContactURL != contact || cfg.SteamAPIKey != "0123ABCD" {
+			t.Errorf("contact %q: got %q, %v", contact, cfg.CatalogContactURL, err)
+		}
+	}
+	for _, bad := range []string{"example.com", "ftp://example.com", "https://", "https://user:pw@example.com", "mailto:", "https://example.com/a b", "https://example.com/\r\nX: y"} {
+		if _, err := load(lookupFrom(map[string]string{"CATALOG_CONTACT_URL": bad})); err == nil || !strings.Contains(err.Error(), "CATALOG_CONTACT_URL") {
+			t.Errorf("contact %q: %v, want an error", bad, err)
+		}
+	}
+	_, err = load(lookupFrom(map[string]string{"STEAM_API_KEY": "SECRET KEY"}))
+	if err == nil || !strings.Contains(err.Error(), "STEAM_API_KEY") || strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("bad Steam key: %v, want an error that does not repeat it", err)
+	}
+}

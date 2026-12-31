@@ -816,3 +816,46 @@ func TestPublicAdminSchema(t *testing.T) {
 		t.Fatalf("re-apply 00013: %v", err)
 	}
 }
+
+func TestCatalogSchemaConstraints(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	insert := func(id, kind, title, source string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO catalog_items (id, kind, title_en, source) VALUES ($1, $2, $3, $4)`, id, kind, title, source)
+		return err
+	}
+	for _, bad := range [][4]string{
+		{"P31", "games", "x", "wikidata"}, {"Q1x", "games", "x", "wikidata"}, {"Q1", "videos", "x", "wikidata"},
+		{"Q1", "games", "", "wikidata"}, {"Q1", "games", "x", "imdb"},
+	} {
+		if err := insert(bad[0], bad[1], bad[2], bad[3]); err == nil {
+			t.Errorf("catalogue item %v accepted", bad)
+		}
+	}
+	for _, good := range [][4]string{{"Q1", "anime", "x", "wikidata"}, {"steam:10", "games", "y", "steam"}} {
+		if err := insert(good[0], good[1], good[2], good[3]); err != nil {
+			t.Fatalf("catalogue item %v refused: %v", good, err)
+		}
+	}
+	for _, q := range []string{`INSERT INTO catalog_names (kind, norm, item_id) VALUES ('anime', 'x', 'Q1')`,
+		`INSERT INTO catalog_ids (store, store_id, item_id) VALUES ('mal', '1', 'Q1')`, `DELETE FROM catalog_items WHERE id = 'Q1'`} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM catalog_names) + (SELECT count(*) FROM catalog_ids)`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d names and ids left after deleting the item (err %v)", n, err)
+	}
+
+	// 00016 rolls back alone and re-applies.
+	if err := migrations.DownTo(ctx, pool, quiet, 15); err != nil {
+		t.Fatalf("roll back 00016: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'catalog\_%'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("catalogue tables after rollback: %d (err %v)", n, err)
+	}
+	if err := migrations.Up(ctx, pool, quiet); err != nil {
+		t.Fatalf("re-apply 00016: %v", err)
+	}
+}
