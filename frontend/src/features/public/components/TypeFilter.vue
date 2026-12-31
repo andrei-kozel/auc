@@ -34,6 +34,7 @@ const { t } = useI18n()
    last chip is clear of it once the row is at its end; the rest leaves room for focus rings. */
 .type-filter {
   --edge: var(--space-6);
+  position: relative;
   display: flex;
   gap: var(--space-2);
   margin: calc(var(--space-1) * -1);
