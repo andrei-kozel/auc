@@ -84,7 +84,7 @@ func TestAIRefundsStopWhenSettingsCannotBeRead(t *testing.T) {
 	e.AIChanged("")
 	res := checkResult(auction.RouteRejected, 1)
 	res.Verdicts = []auction.CheckVerdict{{RuleID: "r", Text: "t", Hard: true, Result: "fail"}}
-	if ok, err := e.ApplyCheck(context.Background(), id, in.InboxID, l.reqs[0].Run, res); !ok || err != nil {
+	if ok, err := e.ApplyCheck(context.Background(), id, in.InboxID, l.reqs[0].Run, res, nil); !ok || err != nil {
 		t.Fatalf("apply: %v, %v", ok, err)
 	}
 	if st := h.state(e, id); len(st.Pending) != 1 {

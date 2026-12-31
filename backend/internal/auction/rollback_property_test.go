@@ -283,6 +283,7 @@ func checkRollbackTo(t testing.TB, h *harness, states []Auction, n int64, deep b
 	}
 	got, want := hc.state.Clone(), cur.Clone()
 	got.Seq, want.Seq = 0, 0
+	endChecks(want.Checks, got.Checks)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("undo of the rollback to %d did not restore the state\n got %+v\nwant %+v", n, got, want)
 	}

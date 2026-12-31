@@ -873,7 +873,7 @@ fill:
 			}
 		}
 		for _, t := range d.Texts {
-			a.view.texts[t.BidID] = t.Message
+			a.view.apply(t)
 		}
 		for i, ev := range d.Events {
 			ops, err := a.diff.apply(&a.state, ev)

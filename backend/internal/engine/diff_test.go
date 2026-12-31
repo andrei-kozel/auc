@@ -41,7 +41,7 @@ func newMem(t testing.TB, ents auction.Entitlements) *mem {
 		wheel:  auction.WheelRules{MinMs: 12_000, MaxMs: 12_000, Dividing: 1},
 		random: auction.RandomFrom(rand.NewChaCha8([32]byte{'a', 'u', 'c'})),
 	}
-	m.v = &view{names: map[string]string{m.self: "Streamer"}, texts: map[string]string{},
+	m.v = &view{names: map[string]string{m.self: "Streamer"}, texts: map[string]bidText{},
 		limits: dto.Limits{MaxBids: max(ents.MaxBids, auction.DefaultMaxBids), MaxLots: max(ents.MaxLots, auction.DefaultMaxLots)}}
 	ev, err := auction.Create(auction.CreateParams{ID: "0193a000-0000-7000-8000-0000000000a1", StreamerID: m.user, Name: "Friday games", Type: "games"}, m.ctx())
 	if err != nil {
@@ -104,7 +104,7 @@ func (m *mem) runCmd(cmd auction.Command) ([]dto.LiveEvent, error) {
 		return nil, err
 	}
 	for _, t := range d.Texts {
-		m.v.texts[t.BidID] = t.Message
+		m.v.apply(t)
 	}
 	var out []dto.LiveEvent
 	for _, ev := range d.Events {

@@ -133,7 +133,7 @@ func (s *Service) check(ctx context.Context, args CheckArgs) error {
 	if err != nil {
 		return fmt.Errorf("aicheck: load a check: %w", err)
 	}
-	res := unavailable(auction.ReasonTimeout)
+	res := found{BidCheck: unavailable(auction.ReasonTimeout)}
 	if left := checkDeadline - s.opts.Now().Sub(c.createdAt); left > 0 {
 		cctx, cancel := context.WithTimeout(ctx, left)
 		res, err = s.result(cctx, c)
@@ -146,13 +146,13 @@ func (s *Service) check(ctx context.Context, args CheckArgs) error {
 }
 
 // finish hands a result to the auction and closes the check.
-func (s *Service) finish(ctx context.Context, c checkRow, res auction.BidCheck) error {
-	applied, err := s.engine.ApplyCheck(ctx, c.auctionID, c.inboxID, c.run, res)
+func (s *Service) finish(ctx context.Context, c checkRow, res found) error {
+	applied, err := s.engine.ApplyCheck(ctx, c.auctionID, c.inboxID, c.run, res.BidCheck, res.guess)
 	if auction.CodeOf(err) == auction.CodeInvalid {
 		// Ours to fix, and trying again would not help: the bid must not wait for it.
 		s.log.ErrorContext(ctx, "aicheck: the auction refused a result", "inbox_id", c.inboxID, "err", err)
-		res = unavailable(auction.ReasonProvider)
-		applied, err = s.engine.ApplyCheck(ctx, c.auctionID, c.inboxID, c.run, res)
+		res = found{BidCheck: unavailable(auction.ReasonProvider)}
+		applied, err = s.engine.ApplyCheck(ctx, c.auctionID, c.inboxID, c.run, res.BidCheck, res.guess)
 	}
 	if err != nil {
 		return fmt.Errorf("aicheck: hand in a result: %w", err)
@@ -195,7 +195,7 @@ func (s *Service) sweep(ctx context.Context) error {
 	}
 	var errs []error
 	for _, c := range lost {
-		if err := s.finish(ctx, c, unavailable(auction.ReasonTimeout)); err != nil {
+		if err := s.finish(ctx, c, found{BidCheck: unavailable(auction.ReasonTimeout)}); err != nil {
 			errs = append(errs, err)
 		}
 	}

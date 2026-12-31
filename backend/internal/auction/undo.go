@@ -38,9 +38,9 @@ func Invert(e Event) ([]Command, error) {
 		return []Command{RemoveBid{LotID: p.LotID, BidID: p.Bid.ID}}, nil
 	case BidRemoved:
 		if p.LotID == "" {
-			return []Command{requeueBid{Bid: p.Bid, Index: p.Index}}, nil
+			return []Command{requeueBid{Bid: p.Bid, Index: p.Index, Check: p.Check}}, nil
 		}
-		return []Command{placeBidAt{LotID: p.LotID, Bid: p.Bid, Index: p.Index}}, nil
+		return []Command{placeBidAt{LotID: p.LotID, Bid: p.Bid, Index: p.Index, Check: p.Check}}, nil
 	case BidQueued:
 		// Only queue.add queues a bid by command; a paid bid enters the queue from outside
 		// (the M3 inbox). Undoing its arrival would delete it without the Delete permission

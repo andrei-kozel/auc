@@ -307,8 +307,8 @@ func (d *differ) ops(s *auction.Auction, touches []auction.EntityRef, before, af
 			continue
 		}
 		for _, b := range s.Pending {
-			if b.InboxID == r.ID && !added[b.ID] {
-				ops = append(ops, dto.Op{Op: dto.OpBidCheck, BidID: b.ID, Check: dto.NewBidCheck(checkOf(s, b))})
+			if b.CheckKey() == r.ID && !added[b.ID] {
+				ops = append(ops, dto.Op{Op: dto.OpBidCheck, BidID: b.ID, Check: d.v.check(s, b)})
 			}
 		}
 	}

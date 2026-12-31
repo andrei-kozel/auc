@@ -41,7 +41,7 @@ func checkTouches(before, after Auction, e Event) error {
 
 	for id := range union(before.Checks, after.Checks) {
 		// A check that leaves with its last bid needs no touch of its own.
-		if !reflect.DeepEqual(before.Checks[id], after.Checks[id]) && !touched[checkRef(id)] && after.hasRedemption(id) {
+		if !reflect.DeepEqual(before.Checks[id], after.Checks[id]) && !touched[checkRef(id)] && after.hasChecked(id) {
 			return fmt.Errorf("%s changed the check of %s without touching it", e.Type, id)
 		}
 	}
@@ -237,7 +237,7 @@ func (g *generator) checkCommand() (Actor, Command, bool) {
 	}
 	b := paid[r.IntN(len(paid))]
 	if c := g.h.state.Checks[b.InboxID]; c.State == CheckRunning {
-		return aiActor, ApplyCheckCommand(b.InboxID, c.Run, g.checkResult()), true
+		return aiActor, ApplyCheckCommand(b.InboxID, c.Run, g.checkResult(), nil), true
 	}
 	item := checkItems[r.IntN(len(checkItems))].ID
 	switch r.IntN(4) {
@@ -676,6 +676,7 @@ func undoNewestSeeds(t *testing.T, mu *sync.Mutex, undone map[EventType]int) {
 					undone[e.Type]++
 				}
 				mu.Unlock()
+				endChecks(before.Checks, g.h.state.Checks)
 				if !reflect.DeepEqual(normalize(before), normalize(g.h.state)) {
 					t.Fatalf("step %d: undo of %T did not restore the state\n got %+v\nwant %+v",
 						step, cmd, normalize(g.h.state), normalize(before))
@@ -879,3 +880,13 @@ type atomicCounter struct{ n atomic.Int64 }
 
 func (c *atomicCounter) add(d int64) { c.n.Add(d) }
 func (c *atomicCounter) load() int64 { return c.n.Load() }
+
+// endChecks allows in want what an undo does to a check that was running when its bid left: it
+// comes back as ended, or starts again.
+func endChecks(want, got map[string]BidCheck) {
+	for key, c := range want {
+		if g, ok := got[key]; ok && c.State == CheckRunning && (g.State == CheckRunning || reflect.DeepEqual(g, c.left())) {
+			want[key] = g
+		}
+	}
+}

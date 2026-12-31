@@ -2,6 +2,7 @@ package auction
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -48,6 +49,10 @@ type RolledBack struct {
 	Pending     *PendingChange `json:"pending,omitempty"` // nil = the queue is unchanged
 	Requeued    []string       `json:"requeued,omitempty"`
 	KeptRemoved []string       `json:"keptRemoved,omitempty"`
+	// ChecksRemoved are the AI checks of bids typed in after ToSeq, which leave with them;
+	// ChecksAdded is the other direction, only set while a rollback is reverted.
+	ChecksRemoved map[string]BidCheck `json:"checksRemoved,omitempty"`
+	ChecksAdded   map[string]BidCheck `json:"checksAdded,omitempty"`
 }
 
 // RollbackReverted undoes a RolledBack: the same payload, applied the other way. Produced
@@ -67,6 +72,7 @@ func (p RolledBack) reversed() RolledBack {
 	out := p
 	out.Removed, out.Added = p.Added, p.Removed
 	out.OrderFrom, out.Order = p.Order, p.OrderFrom
+	out.ChecksRemoved, out.ChecksAdded = p.ChecksAdded, p.ChecksRemoved
 	if p.Meta != nil {
 		out.Meta = &MetaChange{From: p.Meta.To, To: p.Meta.From}
 	}
@@ -148,6 +154,11 @@ func rollbackTouches(p RolledBack) []EntityRef {
 	}
 	for _, b := range qTo {
 		visit(b.ID)
+	}
+	for _, m := range []map[string]BidCheck{p.ChecksRemoved, p.ChecksAdded} {
+		for _, key := range slices.Sorted(maps.Keys(m)) {
+			refs = append(refs, checkRef(key))
+		}
 	}
 	return refs
 }
@@ -231,6 +242,12 @@ func (a *Auction) applyRollback(p RolledBack) error {
 		a.Name, a.Type, a.TypeLabel = p.Meta.To.Name, p.Meta.To.Type, p.Meta.To.TypeLabel
 	}
 	a.Lots, a.Pending, a.BidCount, a.NextLotNumber = lots, pending, count, next
+	a.dropChecks(slices.Collect(maps.Keys(p.ChecksRemoved))...)
+	for key, c := range p.ChecksAdded {
+		if err := a.setCheck(key, &c); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

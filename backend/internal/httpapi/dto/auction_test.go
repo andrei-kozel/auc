@@ -130,7 +130,8 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		// the client compute which bids a removal takes out (m3-design §7.2).
 		"Bid": {Bid{}, "id participantId nickname message amount originalAmount currency source fromQueue createdAt placedBy splitGroupId redemptionId staff check"},
 		// The AI check (M6): catalogue titles, the streamer's rules and scores; no viewer data.
-		"BidCheck":     {BidCheck{}, "state reason route score override item candidates verdicts rulesHash"},
+		"BidCheck":     {BidCheck{}, "state reason route score override item candidates verdicts rulesHash guess"},
+		"CheckGuess":   {CheckGuess{}, "title type year"},
 		"CheckItem":    {CheckItem{}, "id title type year links exclusive"},
 		"CheckVerdict": {CheckVerdict{}, "ruleId text hard result estimate value"},
 		"LotHeader":    {LotHeader{}, "id number name type links exclusive pinned lockedBp total effective"},

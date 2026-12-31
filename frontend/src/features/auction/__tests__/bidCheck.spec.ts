@@ -101,6 +101,48 @@ describe('AI check on a queued bid (M6-07)', () => {
     expect(reasons[2]?.text()).toBe('Shorter than 20 h: about 40 h (AI estimate)')
   })
 
+  it('puts the title in place of the message, which a hover or a tap shows', async () => {
+    const { find } = await open([paid('q-1', reviewCheck())])
+    expect(find('bid-message').exists()).toBe(false)
+    const title = find('bid-title')
+    const tip = find('bid-original').element.closest('[role="tooltip"]') as HTMLElement
+    expect(title.attributes('aria-describedby')).toBe(tip.id)
+    expect(tip.style.display).toBe('none')
+    await title.trigger('click')
+    expect(tip.style.display).toBe('')
+    expect(tip.textContent).toContain('сталкер 2 давай')
+    await title.trigger('blur')
+    expect(tip.style.display).toBe('none')
+  })
+
+  it('marks a title that only AI knows, with a search instead of a store page', async () => {
+    const { find } = await open([
+      paid('q-1', {
+        state: 'unavailable',
+        reason: 'notFound',
+        guess: { title: 'Grand Theft Auto VI', type: 'games' },
+      }),
+    ])
+    expect(find('bid-title').text()).toBe('Grand Theft Auto VI')
+    expect(find('check-guess').text()).toContain('Not confirmed')
+    expect(find('check-link').text()).toBe('Search on Steam')
+    expect(find('check-unavailable').exists()).toBe(false)
+  })
+
+  it('gives a bid without a check the links of its lot, or a search', async () => {
+    const links = [{ kind: 'gog', url: 'https://www.gog.com/game/hades_ii' }]
+    const own = lot('lot-1', 1, 'Hades II', [bid('b-1', 100)])
+    const mounted = await mountBoard({
+      state: state({
+        lots: [{ ...own, links }],
+        pending: [paid('q-1', undefined, { message: 'hades  ii' }), paid('q-2')],
+      }),
+    })
+    const shown = mounted.wrapper.findAll('[data-test="check-link"]')
+    expect(shown.map((a) => a.text())).toEqual(['GOG', 'Search on Steam'])
+    expect(mounted.wrapper.find('[data-test="check-item"]').exists()).toBe(false)
+  })
+
   it('folds the reasons on a phone and opens them on demand', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: false,

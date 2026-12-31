@@ -76,7 +76,7 @@ type CheckVerdict struct {
 	Value    string `json:"value,omitempty"`    // what it rests on, e.g. "about 40 h"
 }
 
-// BidCheck is the AI result of one payment.
+// BidCheck is the AI result of one bid (Bid.CheckKey).
 type BidCheck struct {
 	State CheckState `json:"state"`
 	// Run is the seq of the event that started the check. A result for another run is late
@@ -121,6 +121,15 @@ func cloneCheck(c *BidCheck) *BidCheck {
 	}
 	out := c.clone()
 	return &out
+}
+
+// left is c as it comes back when its bid does: nobody waits for the result of a check that ran
+// while the bid was gone.
+func (c BidCheck) left() BidCheck {
+	if c.State == CheckRunning {
+		return BidCheck{State: CheckUnavailable, Reason: ReasonTimeout, Run: c.Run}
+	}
+	return c.clone()
 }
 
 // title returns the item of the check with that id.
@@ -221,16 +230,20 @@ type AIIntake struct {
 	Version    int   // of the settings, recorded with an automatic refund
 }
 
+// applies reports whether AI checks a bid of amount with message in an auction of that type.
+func (r AIIntake) applies(auctionType string, amount int64, message string) bool {
+	return r.On && CheckSupported(auctionType) && amount >= r.MinAmount && CleanIncomingMessage(message) != ""
+}
+
 // checksBid reports whether AI checks an incoming bid (m6-design §3 step 1).
 func (r IntakeRules) checksBid(auctionType string, in IncomingBid) bool {
-	return r.AI.On && CheckSupported(auctionType) && in.Amount >= r.AI.MinAmount &&
-		r.NameFrom != NameFromUsername && CleanIncomingMessage(in.Message) != ""
+	return r.NameFrom != NameFromUsername && r.AI.applies(auctionType, in.Amount, in.Message)
 }
 
 // CheckRequest asks the engine to run a check: Decision.Checks, written in the commit
 // transaction.
 type CheckRequest struct {
-	InboxID string
+	InboxID string // Bid.CheckKey; so in every event and job of a check
 	Run     int64
 	ItemID  string // a title a person chose; "" = find it
 }
@@ -241,7 +254,7 @@ func checkRequests(events []Event) []CheckRequest {
 		switch p := e.Payload.(type) {
 		case BidQueued:
 			if p.Checking {
-				out = append(out, CheckRequest{InboxID: p.Bid.InboxID, Run: e.Seq})
+				out = append(out, CheckRequest{InboxID: p.Bid.CheckKey(), Run: e.Seq})
 			}
 		case CheckStarted:
 			r := CheckRequest{InboxID: p.InboxID, Run: e.Seq}
@@ -291,7 +304,7 @@ func (p CheckChanged) Touches() []EntityRef { return []EntityRef{checkRef(p.Inbo
 
 func checkRef(inboxID string) EntityRef { return EntityRef{EntityCheck, inboxID} }
 
-// setCheck stores the check of a payment that is in the auction; nil removes it.
+// setCheck stores the check of a bid that is in the auction; nil removes it.
 func (a *Auction) setCheck(inboxID string, c *BidCheck) error {
 	if c == nil {
 		delete(a.Checks, inboxID)
@@ -300,7 +313,7 @@ func (a *Auction) setCheck(inboxID string, c *BidCheck) error {
 		}
 		return nil
 	}
-	if !a.hasRedemption(inboxID) {
+	if !a.hasChecked(inboxID) {
 		return errorf(CodeConflict, "no bid of %s to check", inboxID)
 	}
 	if a.Checks == nil {
@@ -310,18 +323,19 @@ func (a *Auction) setCheck(inboxID string, c *BidCheck) error {
 	return nil
 }
 
-func (a *Auction) hasRedemption(inboxID string) bool {
-	in := func(b Bid) bool { return b.InboxID == inboxID }
-	return inboxID != "" && (slices.ContainsFunc(a.Pending, in) ||
+// hasChecked reports whether a bid with that check key is in the auction.
+func (a *Auction) hasChecked(key string) bool {
+	in := func(b Bid) bool { return b.CheckKey() == key }
+	return key != "" && (slices.ContainsFunc(a.Pending, in) ||
 		slices.ContainsFunc(a.Lots, func(l Lot) bool { return slices.ContainsFunc(l.Bids, in) }))
 }
 
-// dropChecks removes the checks of redemptions that have no bid left.
-func (a *Auction) dropChecks(removed []RemovedRedemption) {
+// dropChecks removes those of the checks that have no bid left.
+func (a *Auction) dropChecks(keys ...string) {
 	gone := map[string]bool{}
-	for _, r := range removed {
-		if _, ok := a.Checks[r.InboxID]; ok {
-			gone[r.InboxID] = true
+	for _, k := range keys {
+		if _, ok := a.Checks[k]; ok {
+			gone[k] = true
 		}
 	}
 	if len(gone) == 0 {
@@ -329,12 +343,20 @@ func (a *Auction) dropChecks(removed []RemovedRedemption) {
 	}
 	for _, list := range append(lotBidLists(a.Lots), a.Pending) {
 		for _, b := range list {
-			delete(gone, b.InboxID)
+			delete(gone, b.CheckKey())
 		}
 	}
-	for id := range gone {
-		_ = a.setCheck(id, nil)
+	for k := range gone {
+		_ = a.setCheck(k, nil)
 	}
+}
+
+// checkOf returns a copy of the check of b, or nil.
+func (a *Auction) checkOf(b Bid) *BidCheck {
+	if c, ok := a.Checks[b.CheckKey()]; ok {
+		return cloneCheck(&c)
+	}
+	return nil
 }
 
 // --- commands ---------------------------------------------------------------------------
@@ -344,6 +366,7 @@ type applyCheck struct {
 	InboxID string
 	Run     int64
 	Check   BidCheck
+	Guess   *CheckGuess
 }
 
 // restoreCheck is the inverse of CheckStarted and CheckChanged.
@@ -361,13 +384,19 @@ func (RecheckBid) permission() Permission      { return PermReviewAI }
 // ApplyCheckCommand is the internal command that hands in the result of the check that run
 // started (permission 0, run as ActorAI). It yields no events when the payment
 // is gone, the check is finished or another run took its place.
-func ApplyCheckCommand(inboxID string, run int64, c BidCheck) Command {
-	return applyCheck{InboxID: inboxID, Run: run, Check: c}
+// guess is the title AI read in the message when the catalogue does not have it, or nil.
+func ApplyCheckCommand(key string, run int64, c BidCheck, guess *CheckGuess) Command {
+	return applyCheck{InboxID: key, Run: run, Check: c, Guess: guess}
 }
 
 func decideApplyCheck(s *Auction, c applyCheck, ctx DecideContext) ([]Payload, error) {
 	if err := c.Check.validate(); err != nil {
 		return nil, err
+	}
+	if g := c.Guess; g != nil {
+		if name, err := CleanText("title", g.Title, MaxLotNameLength); err != nil || name != g.Title || !CheckSupported(g.Type) {
+			return nil, errorf(CodeInvalid, "check result: guess of type %q", g.Type)
+		}
 	}
 	cur, ok := s.Checks[c.InboxID]
 	if !ok || cur.State != CheckRunning || cur.Run != c.Run {
@@ -380,9 +409,9 @@ func decideApplyCheck(s *Auction, c applyCheck, ctx DecideContext) ([]Payload, e
 	}
 	checked := BidChecked{InboxID: c.InboxID, Check: res}
 	// Only the first check acts, and only on the whole payment waiting in the queue: a person
-	// who placed, split or removed it has decided already.
+	// who placed, split or removed it has decided already, and one who typed a bid in places it.
 	j := s.PendingIndex(c.InboxID)
-	if res.Recheck || j < 0 || res.State != CheckDone || !ctx.Intake.AI.On || gameOn(s) {
+	if res.Recheck || j < 0 || !isPaid(s.Pending[j]) || res.State != CheckDone || !ctx.Intake.AI.On || gameOn(s) {
 		return []Payload{checked}, nil
 	}
 	bid := s.Pending[j]
@@ -461,17 +490,14 @@ func (a *Auction) lotOf(it CheckItem) (lot Lot, found, nameTaken bool) {
 	return Lot{}, false, nameTaken
 }
 
-// reviewable returns the inbox id and check of a queued paid bid a person acts on. The check
+// reviewable returns the check key and check of a queued bid a person acts on. The check
 // is nil when there was none.
 func reviewable(s *Auction, bidID string) (string, *BidCheck, error) {
 	j := s.PendingIndex(bidID)
 	if j < 0 {
 		return "", nil, errorf(CodeNotFound, "pending bid %s", bidID)
 	}
-	id := s.Pending[j].InboxID
-	if id == "" {
-		return "", nil, errorf(CodeInvalid, "bid %s is not a paid bid", bidID)
-	}
+	id := s.Pending[j].CheckKey()
 	c, ok := s.Checks[id]
 	if !ok {
 		return id, nil, nil
@@ -538,7 +564,7 @@ func decideOverrideCheck(s *Auction, c OverrideCheck) ([]Payload, error) {
 }
 
 func decideRestoreCheck(s *Auction, c restoreCheck) ([]Payload, error) {
-	if !s.hasRedemption(c.InboxID) {
+	if !s.hasChecked(c.InboxID) {
 		return nil, errorf(CodeConflict, "the bid of %s is gone", c.InboxID)
 	}
 	p := CheckChanged{InboxID: c.InboxID, To: cloneCheck(c.To)}
@@ -557,7 +583,7 @@ func checkChecks(s Auction) error {
 	have := map[string]bool{}
 	for _, list := range append(lotBidLists(s.Lots), s.Pending) {
 		for _, b := range list {
-			have[b.InboxID] = true
+			have[b.CheckKey()] = true
 		}
 	}
 	for id, c := range s.Checks {

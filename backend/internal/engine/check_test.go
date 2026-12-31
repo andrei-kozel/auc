@@ -53,16 +53,16 @@ func TestApplyCheck(t *testing.T) {
 		t.Fatalf("check = %+v", c)
 	}
 	res := checkResult(auction.RouteAdd, 9)
-	if ok, err := e.ApplyCheck(ctx, id, in.InboxID, run+1, res); ok || err != nil {
+	if ok, err := e.ApplyCheck(ctx, id, in.InboxID, run+1, res, nil); ok || err != nil {
 		t.Errorf("another run: %v, %v", ok, err)
 	}
-	if _, err := e.ApplyCheck(ctx, id, in.InboxID, run, auction.BidCheck{State: auction.CheckDone}); auction.CodeOf(err) != auction.CodeInvalid {
+	if _, err := e.ApplyCheck(ctx, id, in.InboxID, run, auction.BidCheck{State: auction.CheckDone}, nil); auction.CodeOf(err) != auction.CodeInvalid {
 		t.Errorf("a broken result: %v", err)
 	}
-	if ok, err := e.ApplyCheck(ctx, id, in.InboxID, run, res); !ok || err != nil {
+	if ok, err := e.ApplyCheck(ctx, id, in.InboxID, run, res, nil); !ok || err != nil {
 		t.Fatalf("apply: %v, %v", ok, err)
 	}
-	if ok, err := e.ApplyCheck(ctx, id, in.InboxID, run, res); ok || err != nil {
+	if ok, err := e.ApplyCheck(ctx, id, in.InboxID, run, res, nil); ok || err != nil {
 		t.Errorf("twice: %v, %v", ok, err)
 	}
 	st := h.state(e, id)
@@ -72,10 +72,10 @@ func TestApplyCheck(t *testing.T) {
 	h.verify(e, id)
 
 	h.submit(e, id, cmdReq(auction.CmdAuctionEnd, auction.EndAuction{}))
-	if ok, err := e.ApplyCheck(ctx, id, in.InboxID, run, res); ok || err != nil {
+	if ok, err := e.ApplyCheck(ctx, id, in.InboxID, run, res, nil); ok || err != nil {
 		t.Errorf("after the end: %v, %v", ok, err)
 	}
-	if ok, err := e.ApplyCheck(ctx, "0193a000-0000-7000-8000-00000000dead", in.InboxID, run, res); ok || err != nil {
+	if ok, err := e.ApplyCheck(ctx, "0193a000-0000-7000-8000-00000000dead", in.InboxID, run, res, nil); ok || err != nil {
 		t.Errorf("an unknown auction: %v, %v", ok, err)
 	}
 }
@@ -110,7 +110,7 @@ func TestRechecksAreLimitedPerAuction(t *testing.T) {
 	h.deliver(e, in)
 	finish := func() {
 		t.Helper()
-		if ok, err := e.ApplyCheck(ctx, id, in.InboxID, l.reqs[len(l.reqs)-1].Run, checkResult(auction.RouteReview, 5)); !ok || err != nil {
+		if ok, err := e.ApplyCheck(ctx, id, in.InboxID, l.reqs[len(l.reqs)-1].Run, checkResult(auction.RouteReview, 5), nil); !ok || err != nil {
 			t.Fatalf("finish: %v, %v", ok, err)
 		}
 	}
@@ -148,4 +148,47 @@ func TestCheckIsOnlyOnQueuedBids(t *testing.T) {
 		}
 	}
 	var _ dto.PublicLot // has no bids at all (TestDTOFieldAllowlists)
+}
+
+// The title AI reads in a message typed in by hand: shown with the bid, there after a restart,
+// in no event, and gone when the message is erased.
+func TestGuessLivesWithTheMessage(t *testing.T) {
+	h, l, ctx := newHarness(t), &checkLog{}, context.Background()
+	e := h.engine("a", l.hook)
+	id := h.create(e, "Friday", "games")
+	aiOn(e, h)
+	h.submit(e, id, cmdReq(auction.CmdQueueAdd, auction.AddPendingBid{Nickname: "viewer", Message: "закинь на гта 6", Amount: 200}))
+	bid := h.state(e, id).Pending[0]
+	if len(l.reqs) != 1 || l.reqs[0].InboxID != bid.ID || bid.Check == nil || bid.Check.State != "checking" {
+		t.Fatalf("requests %+v, check %+v", l.reqs, bid.Check)
+	}
+	guess := &auction.CheckGuess{Title: "Grand Theft Auto VI", Type: "games", Year: 2026}
+	none := auction.BidCheck{State: auction.CheckUnavailable, Reason: auction.ReasonNotFound}
+	if ok, err := e.ApplyCheck(ctx, id, bid.ID, l.reqs[0].Run, none, guess); !ok || err != nil {
+		t.Fatalf("apply: %v, %v", ok, err)
+	}
+	want := dto.CheckGuess{Title: guess.Title, Type: guess.Type, Year: guess.Year}
+	shown := func(e *Engine) *dto.CheckGuess { return h.state(e, id).Pending[0].Check.Guess }
+	if g := shown(e); g == nil || *g != want {
+		t.Fatalf("guess = %+v", g)
+	}
+	h.verify(e, id)
+	var n int
+	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM auction_events ev WHERE ev::text ILIKE '%theft%'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d events hold the guess, %v", n, err)
+	}
+	if err := e.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e = h.engine("b", l.hook)
+	if g := shown(e); g == nil || *g != want {
+		t.Errorf("after a restart: %+v", g)
+	}
+	if _, err := h.pool.Exec(ctx, `DELETE FROM bid_texts WHERE bid_id = $1`, bid.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.ParticipantsErased(ctx, h.user, []string{bid.ParticipantID})
+	if g := shown(e); g != nil {
+		t.Errorf("after the erasure: %+v", g)
+	}
 }

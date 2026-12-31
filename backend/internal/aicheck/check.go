@@ -35,17 +35,18 @@ type running struct {
 	period   period
 	reserved bool
 	answered bool // a provider answered or charged for a call
+	guess    *auction.CheckGuess
 }
 
 // result runs the check. An error is temporary (the database): the job is tried again. Every
 // other failure is a result.
-func (s *Service) result(ctx context.Context, c checkRow) (auction.BidCheck, error) {
+func (s *Service) result(ctx context.Context, c checkRow) (found, error) {
 	set, ent, on, err := s.allowed(ctx, c.streamerID)
 	if err != nil {
-		return auction.BidCheck{}, err
+		return found{}, err
 	}
 	if !on {
-		return unavailable(auction.ReasonOff), nil
+		return found{BidCheck: unavailable(auction.ReasonOff)}, nil
 	}
 	r := &running{Service: s, c: c, ent: ent, period: periodOf(ent, s.opts.Now())}
 	res, err := r.run(ctx, set)
@@ -57,22 +58,32 @@ func (s *Service) result(ctx context.Context, c checkRow) (auction.BidCheck, err
 		}
 	}
 	var provider *providerError
+	why := auction.CheckReason("")
 	switch {
 	case err == nil:
-		return res, nil
+		return found{res, r.guess}, nil
 	case errors.Is(err, errAllowance):
-		return unavailable(auction.ReasonAllowance), nil
+		why = auction.ReasonAllowance
 	case errors.Is(err, enrich.ErrRefused):
-		return unavailable(auction.ReasonRefused), nil
+		why = auction.ReasonRefused
 	case ctx.Err() != nil:
-		return unavailable(auction.ReasonTimeout), nil
+		why = auction.ReasonTimeout
 	case errors.As(err, &provider):
+		why = auction.ReasonProvider
 		if errors.Is(err, context.DeadlineExceeded) {
-			return unavailable(auction.ReasonTimeout), nil
+			why = auction.ReasonTimeout
 		}
-		return unavailable(auction.ReasonProvider), nil
+	default:
+		return found{}, err
 	}
-	return auction.BidCheck{}, err
+	return found{unavailable(why), r.guess}, nil
+}
+
+// found is a result for the auction. guess is the title of a message the catalogue does not
+// have: made from the message, so it is kept apart from the check (rule A3).
+type found struct {
+	auction.BidCheck
+	guess *auction.CheckGuess
 }
 
 func unavailable(why auction.CheckReason) auction.BidCheck {
@@ -184,18 +195,28 @@ func (r *running) identify(ctx context.Context) (items []catalog.Item, sure bool
 			// A title left the catalogue: ask again.
 		}
 	}
-	var found enrich.Identification
+	// A message that is nothing but the name of one title needs no model.
+	if !r.c.again {
+		named, err := r.opts.Titles.Lookup(ctx, catalog.Query{Names: []string{message}, Kind: kind})
+		if err != nil {
+			return nil, false, err
+		}
+		if len(named) == 1 {
+			return named, true, nil
+		}
+	}
+	var answer enrich.Identification
 	if err := r.ask(ctx, func() (u enrich.Usage, err error) {
-		found, u, err = r.opts.Model.Identify(ctx, message, kind)
+		answer, u, err = r.opts.Model.Identify(ctx, message, kind)
 		return u, err
 	}); err != nil {
 		return nil, false, err
 	}
-	if items, sure, err = r.match(ctx, found.Candidates); err != nil {
+	if items, sure, err = r.match(ctx, answer.Candidates); err != nil {
 		return nil, false, err
 	}
 	// A title the catalogue does not have is not remembered: it may be added any time.
-	if len(items) > 0 || len(found.Candidates) == 0 {
+	if r.guess == nil && (len(items) > 0 || len(answer.Candidates) == 0) {
 		ids := make([]string, len(items))
 		for i, it := range items {
 			ids[i] = it.ID
@@ -223,6 +244,11 @@ func (r *running) match(ctx context.Context, candidates []enrich.Candidate) (ite
 			return nil, false, err
 		}
 		if len(found) == 0 {
+			if i == 0 && enrich.SureMatch(candidates) {
+				if name, err := auction.CleanText("title", c.Title, auction.MaxLotNameLength); err == nil {
+					r.guess = &auction.CheckGuess{Title: name, Type: string(c.Kind), Year: c.Year}
+				}
+			}
 			continue
 		}
 		best := found[0]

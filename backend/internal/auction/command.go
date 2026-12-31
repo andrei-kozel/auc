@@ -85,12 +85,14 @@ type placeBidAt struct {
 	LotID string
 	Bid   Bid
 	Index int
+	Check *BidCheck
 }
 
 // requeueBid is the inverse of a pending BidRemoved (queue.delete).
 type requeueBid struct {
 	Bid   Bid
 	Index int
+	Check *BidCheck
 }
 
 // removeQueued is the inverse of BidQueued.

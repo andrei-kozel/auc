@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { AButton, AIcon, AIconButton, ASourceBadge, useToast } from '@/shared/ui'
 import type { Bid } from '@/shared/api/contract'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
+import { lotNames } from '../asked'
 import { isRejected } from '../check'
 import { nameKey } from '../derive'
 import { createLotPayload } from '../newLot'
@@ -18,6 +19,7 @@ import { BidDragType } from '../amountInput'
 import { draggingBid } from '../dragState'
 import PlaceInLotPopover from './PlaceInLotPopover.vue'
 import BidCheckPanel from './BidCheckPanel.vue'
+import BidRequest from './BidRequest.vue'
 import NewLotFromBidPopover from './NewLotFromBidPopover.vue'
 import ActorBadge from './ActorBadge.vue'
 
@@ -64,15 +66,13 @@ const hidden = computed(
 const amount = computed(() => fmt.num(props.bid.amount ?? 0))
 const store = useAuctionStore()
 // O(1): the store keeps one name → lot map; this card re-renders only if its match changes.
-// A message's line breaks read as spaces, as the server's auto-add does (`intakeName`).
 const match = computed(() => {
-  const named = (name: string | undefined) => {
+  for (const name of lotNames(props.bid)) {
     const key = nameKey(name)
-    return key ? store.lotByName.get(key) : undefined
+    const lot = key ? store.lotByName.get(key) : undefined
+    if (lot) return lot
   }
-  return (
-    named(props.bid.message?.replace(/\r\n|\r|\n/g, ' ')) ?? named(props.bid.check?.item?.title)
-  )
+  return undefined
 })
 const lotCount = computed(() => store.lotCount)
 // With amounts hidden the amount stays out of the accessible name and the drag data too.
@@ -161,8 +161,7 @@ function onDragEnd() {
       <strong>{{ bid.nickname }}</strong>
       <span class="bid-card__time a-num">{{ fmt.time(bid.createdAt) }}</span>
     </p>
-    <p v-if="bid.message" class="bid-card__message">{{ bid.message }}</p>
-    <p v-else class="bid-card__message bid-card__message--empty">{{ t('queue.noMessage') }}</p>
+    <BidRequest :bid="bid" :lot="match" />
     <BidCheckPanel :bid="bid" :readonly="readonly" :older-rules="olderRules" />
     <div v-if="anyAction" class="bid-card__actions">
       <AButton
@@ -290,16 +289,6 @@ function onDragEnd() {
 
 .bid-card__time {
   color: var(--color-text-2);
-}
-
-.bid-card__message {
-  color: var(--color-text-2);
-  font-size: var(--font-size-md);
-  overflow-wrap: anywhere;
-}
-
-.bid-card__message--empty {
-  font-style: italic;
 }
 
 .bid-card__actions {

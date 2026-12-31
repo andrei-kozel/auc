@@ -224,8 +224,8 @@ func (e *Engine) SubmitIntegration(ctx context.Context, streamerID, connectionID
 // the payment inboxID. applied is false when nothing was waiting for it: the auction ended,
 // the payment is gone, or the check finished or was replaced meanwhile. An error is temporary
 // (the caller retries) or CodeInvalid.
-func (e *Engine) ApplyCheck(ctx context.Context, auctionID, inboxID string, run int64, c auction.BidCheck) (applied bool, err error) {
-	cmd := auction.ApplyCheckCommand(inboxID, run, c)
+func (e *Engine) ApplyCheck(ctx context.Context, auctionID, inboxID string, run int64, c auction.BidCheck, guess *auction.CheckGuess) (applied bool, err error) {
+	cmd := auction.ApplyCheckCommand(inboxID, run, c, guess)
 	for range attempts {
 		if e.drainFlag.Load() {
 			return false, ErrUnavailable

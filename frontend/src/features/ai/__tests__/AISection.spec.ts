@@ -72,7 +72,7 @@ describe('Settings → AI checks (M6-05)', () => {
   it('explains the feature and asks for Pro without the plan, and loads nothing', async () => {
     const { find, api, wrapper } = await open({ status: { inPlan: false } })
     expect(find('ai-needs-pro').text()).toContain('Pro plan')
-    expect(wrapper.text()).toContain('checks it against your rules')
+    expect(wrapper.text()).toContain('With rules you also get a score')
     expect(find('ai-settings').exists()).toBe(false)
     expect(api.requests).toHaveLength(0)
   })

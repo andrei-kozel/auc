@@ -393,7 +393,7 @@ func decideRemoveBid(s *Auction, c RemoveBid, ctx DecideContext) ([]Payload, err
 	if t, ok := subAmount(lot.Total, lot.Bids[j].Amount); !ok || t < 0 {
 		return nil, errorf(CodeConflict, "removing bid %s would make lot %s negative", c.BidID, c.LotID)
 	}
-	return []Payload{BidRemoved{LotID: lot.ID, Bid: cloneBid(lot.Bids[j]), Index: j}}, nil
+	return []Payload{BidRemoved{LotID: lot.ID, Bid: cloneBid(lot.Bids[j]), Index: j, Check: s.checkOf(lot.Bids[j])}}, nil
 }
 
 func decideRestoreLot(s *Auction, c restoreLot, ctx DecideContext) ([]Payload, error) {
@@ -432,8 +432,12 @@ func decidePlaceBidAt(s *Auction, c placeBidAt, ctx DecideContext) ([]Payload, e
 	if total < 0 {
 		return nil, errorf(CodeConflict, "putting bid %s back would make lot %s negative", c.Bid.ID, c.LotID)
 	}
-	pos := c.Index
-	return []Payload{BidPlaced{LotID: c.LotID, Bid: cloneBid(c.Bid), Position: &pos}}, nil
+	p := BidPlaced{LotID: c.LotID, Bid: cloneBid(c.Bid), Position: &c.Index}
+	if c.Check != nil && s.checkOf(c.Bid) == nil {
+		back := c.Check.left()
+		p.Check = &back
+	}
+	return []Payload{p}, nil
 }
 
 // --- helpers --------------------------------------------------------------------------------

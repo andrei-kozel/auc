@@ -47,7 +47,7 @@ func result(route CheckRoute, score int, item CheckItem) BidCheck {
 
 func (h *harness) finish(id string, run int64, c BidCheck) []Event {
 	h.t.Helper()
-	return h.do(aiActor, ApplyCheckCommand(id, run, c))
+	return h.do(aiActor, ApplyCheckCommand(id, run, c, nil))
 }
 
 var aiActor = Actor{Kind: ActorAI}
@@ -395,12 +395,94 @@ func TestRecheckOfAnUncheckedBid(t *testing.T) {
 	if _, err := h.undo(streamer, ev[0].Seq); err != nil || len(h.state.Checks) != 0 {
 		t.Errorf("undo: %v, %+v", err, h.state.Checks)
 	}
-	h.do(streamer, AddPendingBid{Nickname: "v", Message: "hades", Amount: 5})
-	if _, err := h.try(streamer, RecheckBid{BidID: h.state.Pending[1].ID}); CodeOf(err) != CodeInvalid {
-		t.Errorf("a manual bid: %v", err)
-	}
 	if _, err := h.try(streamer, RecheckBid{BidID: "nope"}); CodeOf(err) != CodeNotFound {
 		t.Errorf("an unknown bid: %v", err)
+	}
+}
+
+// A bid typed in by hand is checked like a paid one, but stays where the person put it.
+func TestCheckOfABidAddedByHand(t *testing.T) {
+	h := aiHarness(t)
+	add := AddPendingBid{Nickname: "v", ParticipantID: "p-v", Message: "закинь на хадес", Amount: 5}
+	d, err := DecideCommand(h.state, add, h.ctx(streamer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.applyAll(d.Events)
+	id := h.state.Pending[0].ID
+	if len(d.Checks) != 1 || d.Checks[0].InboxID != id || h.state.Checks[id].State != CheckRunning {
+		t.Fatalf("requests %+v, check %+v", d.Checks, h.state.Checks[id])
+	}
+	h.finish(id, d.Checks[0].Run, result(RouteAdd, 9, hades))
+	if len(h.state.Pending) != 1 || h.state.Checks[id].Item.ID != hades.ID {
+		t.Fatalf("pending %v, check %+v", pendingIDs(h.state), h.state.Checks[id])
+	}
+	want := h.state.Checks[id]
+	del := h.do(streamer, DeletePendingBid{BidID: id})
+	if len(h.state.Checks) != 0 {
+		t.Errorf("a check without a bid: %+v", h.state.Checks)
+	}
+	if _, err := h.undo(streamer, del[0].Seq); err != nil || !reflect.DeepEqual(h.state.Checks[id], want) {
+		t.Errorf("undo of the delete: %v, %+v", err, h.state.Checks[id])
+	}
+	// Placed, taken out of the lot and put back.
+	h.do(streamer, CreateLotFromBid{BidID: id, Name: "Hades", ItemID: hades.ID})
+	lot := h.state.Lots[0]
+	if lot.ItemID != hades.ID || len(lot.Links) != 1 {
+		t.Errorf("lot = %+v", lot)
+	}
+	rm := h.do(streamer, RemoveBid{LotID: lot.ID, BidID: id})
+	if _, err := h.undo(streamer, rm[0].Seq); err != nil || !reflect.DeepEqual(h.state.Checks[id], want) {
+		t.Errorf("undo of the removal: %v, %+v", err, h.state.Checks[id])
+	}
+
+	// Deleted while it was checked: the late result is dropped, so undo starts a new check.
+	h.do(streamer, add)
+	id = h.state.Pending[0].ID
+	run := h.state.Checks[id].Run
+	del = h.do(streamer, DeletePendingBid{BidID: id})
+	if ev := h.finish(id, run, result(RouteAdd, 9, hades)); len(ev) != 0 {
+		t.Errorf("late result: %+v", ev)
+	}
+	if _, err := h.undo(streamer, del[0].Seq); err != nil || h.state.Checks[id].State != CheckRunning || h.state.Checks[id].Run <= run {
+		t.Errorf("undo: %v, %+v", err, h.state.Checks[id])
+	}
+	// A rollback to before a bid was typed in takes its check along.
+	h.do(streamer, Rollback{ToSeq: 1, SeenSeq: h.state.Seq})
+	if len(h.state.Checks) != 0 {
+		t.Errorf("after a rollback: %+v", h.state.Checks)
+	}
+
+	h.intake.AI.MinAmount = 6
+	h.do(streamer, add)
+	h.do(streamer, AddPendingBid{Nickname: "v", Amount: 50})
+	if len(h.state.Checks) != 0 {
+		t.Errorf("too small, or without a message: %+v", h.state.Checks)
+	}
+	replayEquals(t, h)
+}
+
+// The guess is made from the viewer's message: it goes to the message's row, never to an event.
+func TestGuessStaysOutOfEvents(t *testing.T) {
+	h := aiHarness(t)
+	run := h.receiveChecked("in-1", "x")
+	guess := &CheckGuess{Title: "Secret Game", Type: "games", Year: 2027}
+	none := BidCheck{State: CheckUnavailable, Reason: ReasonNotFound}
+	d, err := DecideCommand(h.state, ApplyCheckCommand("in-1", run, none, guess), h.ctx(aiActor))
+	if err != nil || len(d.Texts) != 1 || !d.Texts[0].Checked || d.Texts[0].BidID != "in-1" || d.Texts[0].Guess != guess {
+		t.Fatalf("%v, texts %+v", err, d.Texts)
+	}
+	if raw, _ := json.Marshal(d.Events); len(d.Events) != 1 || strings.Contains(string(raw), "Secret") {
+		t.Errorf("events = %s", raw)
+	}
+	h.applyAll(d.Events)
+	if d, err := DecideCommand(h.state, ApplyCheckCommand("in-1", run, none, guess), h.ctx(aiActor)); err != nil || len(d.Texts) != 0 {
+		t.Errorf("twice: %v, %+v", err, d.Texts)
+	}
+	for _, bad := range []CheckGuess{{Title: "a\nb", Type: "games"}, {Title: "A", Type: "videos"}, {Type: "games"}} {
+		if _, err := h.try(aiActor, ApplyCheckCommand("in-1", run, none, &bad)); CodeOf(err) != CodeInvalid {
+			t.Errorf("%+v: %v", bad, err)
+		}
 	}
 }
 
@@ -436,7 +518,7 @@ func TestApplyCheckRefusesNonsense(t *testing.T) {
 		"unsafe link":         result(RouteAdd, 9, badURL),
 		"too many candidates": {State: CheckDone, Route: RouteReview, Candidates: []CheckItem{hades, stray, hades, stray}},
 	} {
-		if _, err := h.try(aiActor, ApplyCheckCommand("in-1", run, c)); CodeOf(err) != CodeInvalid {
+		if _, err := h.try(aiActor, ApplyCheckCommand("in-1", run, c, nil)); CodeOf(err) != CodeInvalid {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -476,7 +558,9 @@ func TestPropertyChecks(t *testing.T) {
 						break
 					}
 					from := len(h.log)
-					switch k := r.IntN(12); {
+					switch k := r.IntN(13); {
+					case k == 12:
+						_, _ = h.try(streamer, AddPendingBid{Nickname: "v", Amount: int64(r.IntN(90) + 1), Message: fmt.Sprint("game ", r.IntN(4))})
 					case k < 3:
 						n++
 						in := incoming(fmt.Sprint("in-", n), int64(r.IntN(900)+1), fmt.Sprint("game ", r.IntN(4)))
@@ -487,7 +571,7 @@ func TestPropertyChecks(t *testing.T) {
 						// Any check, also of a bid that has moved on; now and then for another run.
 						if ids := slices.Sorted(maps.Keys(h.state.Checks)); len(ids) > 0 {
 							id := ids[r.IntN(len(ids))]
-							h.do(aiActor, ApplyCheckCommand(id, h.state.Checks[id].Run-int64(r.IntN(6)/5), g.checkResult()))
+							h.do(aiActor, ApplyCheckCommand(id, h.state.Checks[id].Run-int64(r.IntN(6)/5), g.checkResult(), nil))
 						}
 					case k < 8:
 						if actor, cmd, ok := g.checkCommand(); ok {

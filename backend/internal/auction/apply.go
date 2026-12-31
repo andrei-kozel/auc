@@ -91,6 +91,9 @@ func (a *Auction) apply(e Event) error {
 			return errorf(CodeConflict, "bid %s would make lot %s negative", p.Bid.ID, lot.ID)
 		}
 		a.BidCount++
+		if p.Check != nil {
+			return a.setCheck(p.Bid.CheckKey(), p.Check)
+		}
 	case BidRemoved:
 		bids, lot, err := a.list(p.LotID)
 		if err != nil {
@@ -107,6 +110,7 @@ func (a *Auction) apply(e Event) error {
 		}
 		*bids = slices.Delete(*bids, j, j+1)
 		a.BidCount--
+		a.dropChecks(p.Bid.CheckKey())
 	case BidQueued:
 		if a.hasBid(p.Bid.ID) {
 			return errorf(CodeConflict, "bid %s already exists", p.Bid.ID)
@@ -114,7 +118,10 @@ func (a *Auction) apply(e Event) error {
 		a.Pending = slices.Insert(a.Pending, clamp(p.Index, len(a.Pending)), cloneBid(p.Bid))
 		a.BidCount++
 		if p.Checking {
-			return a.setCheck(p.Bid.InboxID, &BidCheck{State: CheckRunning, Run: e.Seq})
+			return a.setCheck(p.Bid.CheckKey(), &BidCheck{State: CheckRunning, Run: e.Seq})
+		}
+		if p.Check != nil {
+			return a.setCheck(p.Bid.CheckKey(), p.Check)
 		}
 	case BidMoved:
 		return a.moveBid(p)
@@ -532,7 +539,9 @@ func (a *Auction) removePaid(p PaidBidsRemoved) error {
 		}
 	}
 	a.BidCount -= n
-	a.dropChecks(p.Redemptions)
+	for _, r := range p.Redemptions {
+		a.dropChecks(r.InboxID)
+	}
 	return nil
 }
 

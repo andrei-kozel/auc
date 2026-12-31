@@ -132,14 +132,14 @@ type Bid struct {
 	// cost; m5-design §2.2). Never shown publicly, so never offered for "hide publicly".
 	// Omitted when false. Filled by the engine's view (A).
 	Staff bool `json:"staff,omitempty"`
-	// Check is the AI check of a paid bid in the queue (M6); absent when there was none, and
+	// Check is the AI check of a bid in the queue (M6); absent when there was none, and
 	// on bids in lots.
 	Check *BidCheck `json:"check,omitempty"`
 }
 
 // BidCheck is an AI result as the streamer and moderators see it. Titles come from the
 // catalogue, rule texts from the streamer; nothing here comes from the viewer or, except an
-// estimate's short value, from a model. Never public.
+// estimate's short value and the guess, from a model. Never public.
 type BidCheck struct {
 	State  string `json:"state" tstype:"'checking' | 'done' | 'unavailable'"`
 	Reason string `json:"reason,omitempty" tstype:"'timeout' | 'provider' | 'allowance' | 'notFound' | 'refused' | 'off'"`
@@ -152,6 +152,16 @@ type BidCheck struct {
 	Candidates []CheckItem    `json:"candidates,omitempty"` // at most 3, to choose from
 	Verdicts   []CheckVerdict `json:"verdicts,omitempty"`
 	RulesHash  string         `json:"rulesHash,omitempty"` // differs from the current rules' = older rules
+	// Guess is the title AI reads in the message when our catalogue does not have it: the
+	// model's own words, not confirmed, without links.
+	Guess *CheckGuess `json:"guess,omitempty"`
+}
+
+// CheckGuess is a title that is not in the catalogue.
+type CheckGuess struct {
+	Title string `json:"title"`
+	Type  string `json:"type"`
+	Year  int    `json:"year,omitempty"`
 }
 
 // CheckItem is a catalogue title.

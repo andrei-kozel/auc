@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { AButton, AIconButton, ASourceBadge, useToast } from '@/shared/ui'
 import { MaxLotNameLength, type Bid } from '@/shared/api/contract'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
+import { lotNames } from '@/features/auction/asked'
 import { isRejected } from '@/features/auction/check'
 import { nameKey } from '@/features/auction/derive'
 import { createLotPayload, newLotName } from '@/features/auction/newLot'
@@ -14,6 +15,7 @@ import { useCapabilities } from '@/features/auction/useCapabilities'
 import { isPaid } from '@/features/auction/paidBids'
 import { sourceLabel } from '@/features/auction/sources'
 import BidCheckPanel from '@/features/auction/components/BidCheckPanel.vue'
+import BidRequest from '@/features/auction/components/BidRequest.vue'
 import LotPickerSheet from './LotPickerSheet.vue'
 import PromptSheet from './PromptSheet.vue'
 
@@ -56,13 +58,12 @@ const label = computed(() =>
     : t('queue.cardLabel', { amount: amount.value, nickname: props.bid.nickname }),
 )
 const match = computed(() => {
-  const named = (name: string | undefined) => {
+  for (const name of lotNames(props.bid)) {
     const key = nameKey(name)
-    return key ? store.lotByName.get(key) : undefined
+    const lot = key ? store.lotByName.get(key) : undefined
+    if (lot) return lot
   }
-  return (
-    named(props.bid.message?.replace(/\r\n|\r|\n/g, ' ')) ?? named(props.bid.check?.item?.title)
-  )
+  return undefined
 })
 
 const pickerOpen = ref(false)
@@ -113,7 +114,7 @@ function remove() {
       <strong data-testid="truncation-check">{{ bid.nickname }}</strong>
       <span class="phone-bid__time a-num">{{ fmt.time(bid.createdAt) }}</span>
     </p>
-    <p v-if="bid.message" class="phone-bid__message">{{ bid.message }}</p>
+    <BidRequest :bid="bid" :lot="match" />
     <BidCheckPanel :bid="bid" :readonly="readonly" />
     <div v-if="anyAction" class="phone-bid__actions">
       <AButton
@@ -253,11 +254,6 @@ function remove() {
 
 .phone-bid__time {
   color: var(--color-text-2);
-}
-
-.phone-bid__message {
-  color: var(--color-text-2);
-  overflow-wrap: anywhere;
 }
 
 .phone-bid__actions {

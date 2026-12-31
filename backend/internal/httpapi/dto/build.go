@@ -103,14 +103,15 @@ func NewBid(b auction.Bid, v PrivilegedView) Bid {
 }
 
 // NewQueuedBid builds the DTO of a bid in the queue, with its AI check (nil = none).
-func NewQueuedBid(b auction.Bid, c *auction.BidCheck, v PrivilegedView) Bid {
+func NewQueuedBid(b auction.Bid, c *BidCheck, v PrivilegedView) Bid {
 	out := NewBid(b, v)
-	out.Check = NewBidCheck(c)
+	out.Check = c
 	return out
 }
 
-// NewBidCheck builds the DTO of an AI check; nil stays nil.
-func NewBidCheck(c *auction.BidCheck) *BidCheck {
+// NewBidCheck builds the DTO of an AI check; nil stays nil. The guess counts only while the
+// check has no title of its own.
+func NewBidCheck(c *auction.BidCheck, guess *auction.CheckGuess) *BidCheck {
 	if c == nil {
 		return nil
 	}
@@ -124,6 +125,9 @@ func NewBidCheck(c *auction.BidCheck) *BidCheck {
 	if c.Item != nil {
 		it := item(*c.Item)
 		out.Item = &it
+	}
+	if guess != nil && c.Item == nil && c.State != auction.CheckRunning {
+		out.Guess = &CheckGuess{Title: guess.Title, Type: guess.Type, Year: guess.Year}
 	}
 	for _, it := range c.Candidates {
 		out.Candidates = append(out.Candidates, item(it))

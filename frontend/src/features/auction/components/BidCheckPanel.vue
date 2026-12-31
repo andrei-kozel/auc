@@ -12,14 +12,12 @@ import {
   type IconName,
 } from '@/shared/ui'
 import type { Bid, CheckItem, CheckVerdict } from '@/shared/api/contract'
-import { linkHost, safeHref } from '@/shared/lib/links'
 import { checkScore, otherTitles } from '../check'
-import { useAuctionStore } from '../store'
 import { useCapabilities } from '../useCapabilities'
 import { useCommand } from '../useCommand'
 
 /**
- * The AI check on a queued bid (M6-07, m6-design §8): the title it found with its links, the
+ * The AI check on a queued bid (M6-07, m6-design §8) under the title it found (BidRequest): the
  * score and the reasons, titles to pick from, or one quiet line when there is no result. Its own
  * actions change only what is shown here; the card's buttons place and refund, and keep working
  * while a check runs. Everything from the server is shown as text.
@@ -32,7 +30,6 @@ const props = defineProps<{
 }>()
 
 const { t, te } = useI18n()
-const store = useAuctionStore()
 const caps = useCapabilities()
 const { run, busy } = useCommand()
 const uid = useId()
@@ -54,15 +51,6 @@ const titles = computed(() => {
   if (linksOnly.value && item.value) return []
   return otherTitles(check.value)
 })
-
-const links = computed(() =>
-  (item.value?.links ?? []).flatMap((link) => {
-    const href = safeHref(link.url)
-    if (!href) return []
-    const key = `aiCheck.stores.${link.kind}`
-    return [{ href, name: te(key) ? t(key) : linkHost(href) }]
-  }),
-)
 
 const score = computed(() => (check.value ? checkScore(check.value) : undefined))
 const verdict = computed<{ tone: 'success' | 'warning' | 'danger' | 'info'; text: string } | null>(
@@ -94,8 +82,6 @@ const reasonText = computed(() => {
   const key = `aiCheck.unavailable.${check.value?.reason}`
   return te(key) ? t(key) : t('aiCheck.unavailable.other')
 })
-
-const otherType = computed(() => !!item.value && item.value.type !== store.meta?.type)
 
 /** "game · 2024": the parts that are known. */
 function facts(title: CheckItem): string {
@@ -140,39 +126,13 @@ function recheck() {
     </p>
 
     <template v-else>
-      <p v-if="state === 'unavailable'" class="bid-check__quiet" data-test="check-unavailable">
+      <p
+        v-if="state === 'unavailable' && !check.guess"
+        class="bid-check__quiet"
+        data-test="check-unavailable"
+      >
         {{ reasonText }}
       </p>
-
-      <div v-if="item" class="bid-check__item" data-test="check-item">
-        <p class="bid-check__title">
-          <strong>{{ item.title }}</strong>
-          <AConsoleLogo :console="item.exclusive" :label="exclusiveLabel(item)" :size="14" />
-          <span class="bid-check__facts a-num">{{ facts(item) }}</span>
-          <ABadge
-            v-if="otherType"
-            tone="warning"
-            size="sm"
-            :title="t('aiCheck.otherTypeHint')"
-            data-test="check-other-type"
-            >{{ t('aiCheck.otherType') }}</ABadge
-          >
-        </p>
-        <p v-if="links.length" class="bid-check__links">
-          <a
-            v-for="link in links"
-            :key="link.href"
-            :href="link.href"
-            class="bid-check__link"
-            target="_blank"
-            rel="noopener noreferrer nofollow"
-            draggable="false"
-            :aria-label="t('aiCheck.linkLabel', { title: item.title, store: link.name })"
-            data-test="check-link"
-            >{{ link.name }}</a
-          >
-        </p>
-      </div>
 
       <div v-if="verdict" class="bid-check__result">
         <ABadge
@@ -338,42 +298,9 @@ function recheck() {
   min-width: 0;
 }
 
-.bid-check__item {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.bid-check__title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-1-5);
-}
-
-.bid-check__title > strong {
-  min-width: 0;
-  font-size: var(--font-size-base);
-  font-weight: var(--font-weight-medium);
-  overflow-wrap: anywhere;
-}
-
 .bid-check__facts,
 .bid-check__muted {
   color: var(--color-text-2);
-}
-
-.bid-check__links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space-3);
-}
-
-.bid-check__link {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height-xs);
-  overflow-wrap: anywhere;
 }
 
 .bid-check__result {

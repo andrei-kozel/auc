@@ -87,12 +87,18 @@ flowchart LR
    doesn't apply, the bid follows today's `autoAdd` setting exactly. If it does, `autoAdd` only does
    the exact-name match and the rest is left to AI. In the transaction that commits `BidQueued`, the
    engine inserts the job `ai.check{inboxId, auctionId}`, so a crash loses neither.
+   **Bids added by hand** with a message are checked too (owner, 2026-12-31), by the bid's own id
+   (`Bid.CheckKey`). Their result never moves them: the person who typed them in places them.
 2. The job runs on the new queue `enrich` (16 workers per process, no engine needed until step 6).
 3. **Identify.** Look up the hash of the normalised message in `ai_identify_cache`. On a miss,
    reserve one check from the allowance and ask the model for up to three candidates: title,
-   original title, type, year, confidence.
+   original title, type, year, confidence. A message that is exactly one title of the auction's type
+   needs no model.
 4. **Match.** Find each candidate in the catalogue by normalised name and type; the year breaks
    ties, then popularity. A store link in the message is resolved by its id and skips the model.
+   When the catalogue does not have a title the model is sure of, the title is the bid's **guess**:
+   shown as "Not confirmed" with a search link. It is made from the message, so it is stored in
+   `bid_texts.guess` and erased with it (A3), never in an event, a snapshot or a cache.
 5. **Judge.** With rules for this type, look up `(rules hash, item)`; on a miss ask the model for a
    verdict per rule. The score and route follow §6.
 6. **Apply.** The internal command `applyAICheck` runs as the integration actor. If a person placed the
@@ -297,18 +303,20 @@ Bid card in the queue:
 ```text
 ┌──────────────────────────────────────────┐
 │ 5,000 pts                        Twitch  │
-│ viewer42: "сталкер 2 давай"              │
-│ S.T.A.L.K.E.R. 2 · game · 2024           │
+│ viewer42  19:10                          │
+│ ✦ S.T.A.L.K.E.R. 2 · game · 2024         │  the message on hover, focus or tap
 │ Steam  Epic  GOG                         │
 │ 5/10 · Review                        ▾   │
 │   ✓ Available on Steam                   │
-│   ✓ Prefer singleplayer                  │
 │   ✗ Shorter than 20 h: about 40 h        │
 │     (AI estimate)                        │
 │ [Create lot] [Place in lot] [Delete]     │
 └──────────────────────────────────────────┘
 ```
 
+- **The title replaces the message**; without a title the message stays. Every bid of a type with a
+  catalogue has a link: the title's own, else those of the lot it matches, else a search on Steam, IMDb
+  or MyAnimeList (owner, 2026-12-31).
 - States: "Checking…" (the buttons already work), a score with its route, candidates as a short list
   to pick from, "Rejected by AI" with *Refund* first, and one quiet line when AI was unavailable.
 - Reasons are folded on phones. Score colours always come with a word.

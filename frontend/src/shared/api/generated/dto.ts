@@ -1397,7 +1397,7 @@ export interface Bid {
    */
   staff?: boolean;
   /**
-   * Check is the AI check of a paid bid in the queue (M6); absent when there was none, and
+   * Check is the AI check of a bid in the queue (M6); absent when there was none, and
    * on bids in lots.
    */
   check?: BidCheck;
@@ -1405,7 +1405,7 @@ export interface Bid {
 /**
  * BidCheck is an AI result as the streamer and moderators see it. Titles come from the
  * catalogue, rule texts from the streamer; nothing here comes from the viewer or, except an
- * estimate's short value, from a model. Never public.
+ * estimate's short value and the guess, from a model. Never public.
  */
 export interface BidCheck {
   state: 'checking' | 'done' | 'unavailable';
@@ -1421,6 +1421,19 @@ export interface BidCheck {
   candidates?: CheckItem[]; // at most 3, to choose from
   verdicts?: CheckVerdict[];
   rulesHash?: string; // differs from the current rules' = older rules
+  /**
+   * Guess is the title AI reads in the message when our catalogue does not have it: the
+   * model's own words, not confirmed, without links.
+   */
+  guess?: CheckGuess;
+}
+/**
+ * CheckGuess is a title that is not in the catalogue.
+ */
+export interface CheckGuess {
+  title: string;
+  type: string;
+  year?: number /* int */;
 }
 /**
  * CheckItem is a catalogue title.

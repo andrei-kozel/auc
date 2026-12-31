@@ -63,6 +63,7 @@ type applied struct {
 	inboxID string
 	run     int64
 	res     auction.BidCheck
+	guess   *auction.CheckGuess
 }
 
 type fakeEngine struct {
@@ -71,13 +72,13 @@ type fakeEngine struct {
 	errs []error
 }
 
-func (f *fakeEngine) ApplyCheck(_ context.Context, _, inboxID string, run int64, c auction.BidCheck) (bool, error) {
+func (f *fakeEngine) ApplyCheck(_ context.Context, _, inboxID string, run int64, c auction.BidCheck, guess *auction.CheckGuess) (bool, error) {
 	if len(f.errs) > 0 {
 		err := f.errs[0]
 		f.errs = f.errs[1:]
 		return false, err
 	}
-	f.got = append(f.got, applied{inboxID, run, c})
+	f.got = append(f.got, applied{inboxID, run, c, guess})
 	return !f.gone, nil
 }
 
@@ -330,6 +331,59 @@ func TestCheckWithoutRulesAndUnsureTitles(t *testing.T) {
 	}
 }
 
+func TestATitleOnItsOwnNeedsNoModel(t *testing.T) {
+	f := newFixture(t)
+	f.model.err = errors.New("must not be asked")
+	if res := f.check(" HADES "); res.Route != auction.RouteLinks || res.Item == nil || res.Item.ID != "Q1" || len(f.model.asked) != 0 || f.used() != 0 {
+		t.Errorf("%+v after %d questions", res, len(f.model.asked))
+	}
+	// "Dune" is two films, and none of the auction's type: the model decides.
+	f.check("dune")
+	if len(f.model.asked) != 1 {
+		t.Errorf("%d questions", len(f.model.asked))
+	}
+}
+
+// A title the catalogue does not have is handed over apart from the check, and only when the
+// model is sure of it. It is asked for again next time.
+func TestGuessOfATitleWeDoNotHave(t *testing.T) {
+	f := newFixture(t)
+	for name, tc := range map[string]struct {
+		found []enrich.Candidate
+		want  *auction.CheckGuess
+		state auction.CheckState
+	}{
+		"sure":             {[]enrich.Candidate{sure("Hades II", catalog.KindGames, 2025)}, &auction.CheckGuess{Title: "Hades II", Type: "games", Year: 2025}, auction.CheckUnavailable},
+		"unsure":           {[]enrich.Candidate{{Title: "Hades II", Kind: catalog.KindGames, Confidence: .5}}, nil, auction.CheckUnavailable},
+		"others to pick":   {[]enrich.Candidate{sure("Hades II", catalog.KindGames, 0), {Title: "Hades", Kind: catalog.KindGames, Confidence: .3}}, &auction.CheckGuess{Title: "Hades II", Type: "games"}, auction.CheckDone},
+		"in the catalogue": {[]enrich.Candidate{sure("Hades", catalog.KindGames, 0)}, nil, auction.CheckDone},
+	} {
+		f.model.found = tc.found
+		for range 2 {
+			res := f.check("guess " + name)
+			got := f.engine.got[len(f.engine.got)-1].guess
+			if res.State != tc.state || (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+				t.Errorf("%s: %+v, guess %+v", name, res, got)
+			}
+		}
+		f.exec(`DELETE FROM ai_usage`)
+	}
+	if n := f.count(`SELECT count(*) FROM ai_identify_cache t WHERE t::text ILIKE '%hades ii%'`); n != 0 {
+		t.Error("the cache holds a guess")
+	}
+}
+
+func TestABidAddedByHandIsChecked(t *testing.T) {
+	f := newFixture(t)
+	f.model.found = []enrich.Candidate{sure("Hades", catalog.KindGames, 0)}
+	id := uuid.NewString() // no inbox row
+	f.exec(`INSERT INTO bid_texts (bid_id, streamer_id, participant_id, message, received_at, expires_at) VALUES ($1, $2, $3, 'play hades', now(), now() + interval '1 day')`,
+		id, f.streamer, f.viewer)
+	if res := f.work(f.start(id, "")); res.Item == nil || res.Item.ID != "Q1" {
+		t.Errorf("%+v", res)
+	}
+}
+
 func TestStoreLinkAndChosenTitleNeedNoSearch(t *testing.T) {
 	f := newFixture(t)
 	if res := f.check("this one https://store.steampowered.com/app/504230/Celeste/?utm=x"); res.Route != auction.RouteLinks || res.Item.ID != "Q2" {
@@ -347,7 +401,7 @@ func TestStoreLinkAndChosenTitleNeedNoSearch(t *testing.T) {
 
 func TestACheckAgainAsksAgain(t *testing.T) {
 	f := newFixture(t)
-	id := f.bid("hades")
+	id := f.bid("play hades")
 	f.model.found = []enrich.Candidate{{Title: "Celeste", Kind: catalog.KindGames, Confidence: .6}}
 	f.work(f.start(id, ""))
 	f.model.found = []enrich.Candidate{sure("Hades", catalog.KindGames, 0)}
@@ -387,7 +441,7 @@ func TestUnavailable(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			f.model.found = hades
-			args := f.start(f.bid("hades"), "")
+			args := f.start(f.bid("play hades"), "")
 			tc.change(f)
 			res := f.work(args)
 			if res.State != auction.CheckUnavailable || res.Reason != tc.reason {
@@ -406,7 +460,7 @@ func TestUnavailable(t *testing.T) {
 func TestDeadlineEndsACall(t *testing.T) {
 	f := newFixture(t)
 	f.model.waitForDone = true
-	args := f.start(f.bid("hades"), "")
+	args := f.start(f.bid("play hades"), "")
 	f.now = f.now.Add(checkDeadline - 200*time.Millisecond)
 	if res := f.work(args); res.Reason != auction.ReasonTimeout {
 		t.Errorf("result = %+v", res)
@@ -450,7 +504,7 @@ func TestPeriod(t *testing.T) {
 func TestResultsTheAuctionDoesNotTake(t *testing.T) {
 	f := newFixture(t)
 	f.model.found = []enrich.Candidate{sure("Hades", catalog.KindGames, 0)}
-	args := f.start(f.bid("hades"), "")
+	args := f.start(f.bid("play hades"), "")
 	// A temporary error keeps the check open for the next attempt, which asks nothing again.
 	f.engine.errs = []error{errors.New("unavailable")}
 	if err := f.s.check(context.Background(), args); err == nil {
@@ -461,11 +515,11 @@ func TestResultsTheAuctionDoesNotTake(t *testing.T) {
 	}
 	// A refused result ends as unavailable instead of failing for ever.
 	f.engine.errs = []error{&auction.Error{Code: auction.CodeInvalid, Msg: "x"}}
-	if res := f.check("hades"); res.Reason != auction.ReasonProvider {
+	if res := f.check("play hades"); res.Reason != auction.ReasonProvider {
 		t.Errorf("refused result: %+v", res)
 	}
 	f.engine.gone = true
-	f.check("hades")
+	f.check("play hades")
 	if n := f.count(`SELECT count(*) FROM ai_checks WHERE state = 'dropped'`); n != 1 {
 		t.Errorf("%d dropped", n)
 	}
@@ -474,7 +528,7 @@ func TestResultsTheAuctionDoesNotTake(t *testing.T) {
 func TestSweepEndsLostChecks(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	lost := f.start(f.bid("hades"), "")
+	lost := f.start(f.bid("play hades"), "")
 	f.now = f.now.Add(sweepAfter - time.Second)
 	if err := f.s.sweep(ctx); err != nil || len(f.engine.got) != 0 {
 		t.Fatalf("too early: %v, %+v", err, f.engine.got)

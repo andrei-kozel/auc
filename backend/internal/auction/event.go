@@ -189,17 +189,19 @@ type LotLockChanged struct {
 // BidPlaced adds a bid record to a lot: appended, or inserted at Position when an undo puts
 // a removed bid back where it was. Amount may be negative for a lot.setAmount correction.
 type BidPlaced struct {
-	LotID    string `json:"lotId"`
-	Bid      Bid    `json:"bid"`
-	Position *int   `json:"position,omitempty"`
+	LotID    string    `json:"lotId"`
+	Bid      Bid       `json:"bid"`
+	Position *int      `json:"position,omitempty"`
+	Check    *BidCheck `json:"check,omitempty"` // of a bid put back
 }
 
 // BidRemoved deletes a bid record from a lot, or from the pending queue when LotID is "".
-// Bid is the full record, for undo.
+// Bid is the full record, for undo, and Check the AI result that leaves with it.
 type BidRemoved struct {
-	LotID string `json:"lotId"`
-	Bid   Bid    `json:"bid"`
-	Index int    `json:"index"`
+	LotID string    `json:"lotId"`
+	Bid   Bid       `json:"bid"`
+	Index int       `json:"index"`
+	Check *BidCheck `json:"check,omitempty"`
 }
 
 // BidQueued inserts a bid into the pending queue at Index.
@@ -207,7 +209,8 @@ type BidQueued struct {
 	Bid   Bid `json:"bid"`
 	Index int `json:"index"`
 	// Checking: an AI check of the bid starts with this event (M6).
-	Checking bool `json:"checking,omitempty"`
+	Checking bool      `json:"checking,omitempty"`
+	Check    *BidCheck `json:"check,omitempty"` // of a bid put back
 }
 
 // BidLocation is where a bid is: a lot, or the pending queue when LotID is "".
@@ -424,17 +427,24 @@ func (p LotRestored) Touches() []EntityRef      { return lotAndBids(nil, p.Lot) 
 func (p LotPinned) Touches() []EntityRef        { return []EntityRef{lotRef(p.LotID)} }
 func (p LotLockChanged) Touches() []EntityRef   { return []EntityRef{lotRef(p.LotID)} }
 func (p BidPlaced) Touches() []EntityRef {
-	return []EntityRef{lotRef(p.LotID), bidRef(p.Bid.ID)}
-}
-func (p BidRemoved) Touches() []EntityRef {
-	if p.LotID == "" {
-		return []EntityRef{bidRef(p.Bid.ID)}
+	if p.Check != nil {
+		return []EntityRef{lotRef(p.LotID), bidRef(p.Bid.ID), checkRef(p.Bid.CheckKey())}
 	}
 	return []EntityRef{lotRef(p.LotID), bidRef(p.Bid.ID)}
 }
+func (p BidRemoved) Touches() []EntityRef {
+	refs := []EntityRef{bidRef(p.Bid.ID)}
+	if p.LotID != "" {
+		refs = []EntityRef{lotRef(p.LotID), bidRef(p.Bid.ID)}
+	}
+	if p.Check != nil {
+		refs = append(refs, checkRef(p.Bid.CheckKey()))
+	}
+	return refs
+}
 func (p BidQueued) Touches() []EntityRef {
-	if p.Checking {
-		return []EntityRef{bidRef(p.Bid.ID), checkRef(p.Bid.InboxID)}
+	if p.Checking || p.Check != nil {
+		return []EntityRef{bidRef(p.Bid.ID), checkRef(p.Bid.CheckKey())}
 	}
 	return []EntityRef{bidRef(p.Bid.ID)}
 }

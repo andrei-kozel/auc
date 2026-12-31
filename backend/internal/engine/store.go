@@ -411,17 +411,21 @@ func (s *store) participants(ctx context.Context, ids []string) (names map[strin
 	return names, staff, nil
 }
 
-func (s *store) texts(ctx context.Context, keys []string) (map[string]string, error) {
-	out := map[string]string{}
+func (s *store) texts(ctx context.Context, keys []string) (map[string]bidText, error) {
+	out := map[string]bidText{}
 	if len(keys) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT bid_id::text, message FROM bid_texts WHERE bid_id = ANY($1::uuid[])`, keys)
+	rows, err := s.pool.Query(ctx, `SELECT bid_id::text, message, guess FROM bid_texts WHERE bid_id = ANY($1::uuid[])`, keys)
 	if err != nil {
 		return nil, fmt.Errorf("engine: load texts: %w", err)
 	}
-	var key, msg string
-	_, err = pgx.ForEachRow(rows, []any{&key, &msg}, func() error { out[key] = msg; return nil })
+	var key string
+	var t bidText
+	_, err = pgx.ForEachRow(rows, []any{&key, &t.message, &t.guess}, func() error {
+		out[key], t.guess = t, nil
+		return nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("engine: load texts: %w", err)
 	}
@@ -638,7 +642,7 @@ func (s *store) commit(ctx context.Context, b commitBatch) error {
 			pids := make([]string, 0, len(b.Texts))
 			seen := make(map[string]struct{}, len(b.Texts))
 			for _, t := range b.Texts {
-				if _, ok := seen[t.ParticipantID]; !ok {
+				if _, ok := seen[t.ParticipantID]; !ok && !t.Checked {
 					seen[t.ParticipantID] = struct{}{}
 					pids = append(pids, t.ParticipantID)
 				}
@@ -660,6 +664,12 @@ func (s *store) commit(ctx context.Context, b commitBatch) error {
 				return fmt.Errorf("read bid text participants: %w", err)
 			}
 			for _, t := range b.Texts {
+				if t.Checked { // finds nothing once the message was erased
+					if _, err := tx.Exec(ctx, `UPDATE bid_texts SET guess = $2 WHERE bid_id = $1`, t.BidID, t.Guess); err != nil {
+						return fmt.Errorf("store a title guess: %w", err)
+					}
+					continue
+				}
 				if erased[t.ParticipantID] {
 					continue
 				}

@@ -55,7 +55,8 @@ func decideAddPendingBid(s *Auction, c AddPendingBid, ctx DecideContext) ([]Payl
 		ID: ctx.NewID(), ParticipantID: c.ParticipantID, Amount: c.Amount, Source: SourceManual,
 		CreatedAt: ctx.Now, FromQueue: true,
 	}
-	return []Payload{BidQueued{Bid: bid, Index: len(s.Pending)}}, nil
+	return []Payload{BidQueued{Bid: bid, Index: len(s.Pending),
+		Checking: ctx.Intake.AI.applies(s.Type, c.Amount, c.Message)}}, nil
 }
 
 func decidePlacePendingBid(s *Auction, c PlacePendingBid, ctx DecideContext) ([]Payload, error) {
@@ -95,7 +96,7 @@ func decideCreateLotFromBid(s *Auction, c CreateLotFromBid, ctx DecideContext) (
 	}
 	lot := Lot{Number: s.NextLotNumber, Name: name, Type: s.Type, Bids: []Bid{}}
 	if c.ItemID != "" {
-		it, ok := s.Checks[s.Pending[j].InboxID].title(c.ItemID)
+		it, ok := s.Checks[s.Pending[j].CheckKey()].title(c.ItemID)
 		if !ok {
 			return nil, errorf(CodeNotFound, "title %s is not among the candidates", quote(c.ItemID))
 		}
@@ -119,7 +120,7 @@ func decideDeletePendingBid(s *Auction, c DeletePendingBid, ctx DecideContext) (
 	if isPaid(s.Pending[j]) {
 		return decidePaidSingle(s, s.Pending[j], c.PaidBids, ctx)
 	}
-	return []Payload{BidRemoved{Bid: cloneBid(s.Pending[j]), Index: j}}, nil
+	return []Payload{BidRemoved{Bid: cloneBid(s.Pending[j]), Index: j, Check: s.checkOf(s.Pending[j])}}, nil
 }
 
 // --- inverses ---------------------------------------------------------------------------
@@ -128,7 +129,15 @@ func decideRequeueBid(s *Auction, c requeueBid, ctx DecideContext) ([]Payload, e
 	if _, where := s.findBid(c.Bid.ID); where != "" {
 		return nil, errorf(CodeConflict, "bid %s exists again", c.Bid.ID)
 	}
-	return []Payload{BidQueued{Bid: cloneBid(c.Bid), Index: c.Index}}, nil
+	q := BidQueued{Bid: cloneBid(c.Bid), Index: c.Index}
+	switch {
+	case c.Check == nil || s.checkOf(c.Bid) != nil: // another part of the bid kept a newer one
+	case c.Check.State == CheckRunning:
+		q.Checking = true // its result was dropped meanwhile
+	default:
+		q.Check = cloneCheck(c.Check)
+	}
+	return []Payload{q}, nil
 }
 
 func decideRemoveQueued(s *Auction, c removeQueued) ([]Payload, error) {
@@ -136,7 +145,7 @@ func decideRemoveQueued(s *Auction, c removeQueued) ([]Payload, error) {
 	if j < 0 {
 		return nil, errorf(CodeConflict, "bid %s is no longer pending", c.BidID)
 	}
-	return []Payload{BidRemoved{Bid: cloneBid(s.Pending[j]), Index: j}}, nil
+	return []Payload{BidRemoved{Bid: cloneBid(s.Pending[j]), Index: j, Check: s.checkOf(s.Pending[j])}}, nil
 }
 
 func decideMoveBid(s *Auction, c moveBid) ([]Payload, error) {
@@ -173,7 +182,7 @@ func decideMoveBid(s *Auction, c moveBid) ([]Payload, error) {
 }
 
 // textsOf returns the viewer messages cmd brings in: queue.add, and receiveBid (the row
-// exists from ingest; the commit links it to the auction).
+// exists from ingest; the commit links it to the auction), and the guess of a finished check.
 func textsOf(cmd Command, events []Event, ctx DecideContext) []BidText {
 	if rb, ok := cmd.(receiveBid); ok {
 		if rb.In.Message == "" {
@@ -181,6 +190,12 @@ func textsOf(cmd Command, events []Event, ctx DecideContext) []BidText {
 		}
 		return []BidText{{BidID: rb.In.InboxID, ParticipantID: rb.In.ParticipantID, Message: rb.In.Message,
 			ReceivedAt: rb.In.ReceivedAt.UTC().Truncate(time.Microsecond)}}
+	}
+	if ac, ok := cmd.(applyCheck); ok {
+		if len(events) == 0 {
+			return nil
+		}
+		return []BidText{{BidID: ac.InboxID, Checked: true, Guess: ac.Guess}}
 	}
 	c, ok := cmd.(AddPendingBid)
 	if !ok {

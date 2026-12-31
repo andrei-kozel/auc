@@ -155,7 +155,7 @@ func (m *mem) finishCheck(id string, c auction.BidCheck) []dto.LiveEvent {
 	m.t.Helper()
 	m.actor = &auction.Actor{Kind: auction.ActorAI}
 	defer func() { m.actor = nil }()
-	evs, err := m.runCmd(auction.ApplyCheckCommand(id, m.state.Checks[id].Run, c))
+	evs, err := m.runCmd(auction.ApplyCheckCommand(id, m.state.Checks[id].Run, c, nil))
 	if err != nil {
 		m.t.Fatal(err)
 	}

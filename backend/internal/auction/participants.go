@@ -23,6 +23,18 @@ type BidText struct {
 	ParticipantID string
 	Message       string
 	ReceivedAt    time.Time
+	// Checked: only Guess is written, to the text that is there; nil clears it.
+	Checked bool
+	Guess   *CheckGuess
+}
+
+// CheckGuess is the title AI reads in a message when the catalogue does not have it. It is
+// made from the message, so it is kept and erased with it and never enters an event (m6-design
+// A3).
+type CheckGuess struct {
+	Title string `json:"title"`
+	Type  string `json:"type"`
+	Year  int    `json:"year,omitempty"`
 }
 
 // UserParticipantKey is the participant key of a user's own manual bids.

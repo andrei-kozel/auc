@@ -1,11 +1,12 @@
 import { MaxLotNameLength, type Bid, type CommandPayloads } from '@/shared/api/contract'
+import { askedTitle } from './asked'
 
 /**
- * The name offered for a new lot from a queued bid: the title AI found, else the message, else
+ * The name offered for a new lot from a queued bid: the title AI found or read in it, else the message, else
  * the nickname. Cut by characters (code points), as the server counts them: never half an emoji.
  */
 export function newLotName(bid: Bid): string {
-  const text = (bid.check?.item?.title || bid.message || bid.nickname).trim()
+  const text = (askedTitle(bid)?.title || bid.message || bid.nickname).trim()
   return [...text].slice(0, MaxLotNameLength).join('').trim()
 }
 

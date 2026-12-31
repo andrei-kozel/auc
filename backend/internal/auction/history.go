@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"iter"
+	"maps"
 	"slices"
 )
 
@@ -376,6 +377,7 @@ func buildRollback(s *Auction, target Auction, arrivals map[string]Bid) (rollbac
 		count += len(l.Bids)
 	}
 	r.BidCount = count
+	r.dropChecks(slices.Collect(maps.Keys(r.Checks))...) // bids typed in since are gone
 	if res.negativeLot == 0 {
 		if err := Check(r); err != nil {
 			// Unreachable: every part comes from a valid state, and paid records only leave.
@@ -440,6 +442,15 @@ func rollbackDiff(s, r *Auction) RolledBack {
 	}
 	if from, to := metaOfAuction(s), metaOfAuction(r); from != to {
 		p.Meta = &MetaChange{From: from, To: to}
+	}
+	for key, c := range s.Checks {
+		if _, stays := r.Checks[key]; stays {
+			continue
+		}
+		if p.ChecksRemoved == nil {
+			p.ChecksRemoved = map[string]BidCheck{}
+		}
+		p.ChecksRemoved[key] = c.left()
 	}
 	return p
 }

@@ -19,15 +19,34 @@ type view struct {
 	// staff holds the participants that are a user's own (manual, `user:<id>`: the streamer
 	// or a moderator, m5-design §2.2); only true entries. Keyed like names and pruned with it.
 	staff  map[string]bool
-	texts  map[string]string // message key → message
+	texts  map[string]bidText // by message key
 	limits dto.Limits
+}
+
+// bidText is a bid's message and the title AI reads in it when the catalogue has none. Both are
+// erased together.
+type bidText struct {
+	message string
+	guess   *auction.CheckGuess
+}
+
+// apply takes over a text of a decision. An erased message stays gone.
+func (v *view) apply(t auction.BidText) {
+	if !t.Checked {
+		v.texts[t.BidID] = bidText{message: t.Message}
+		return
+	}
+	if cur, ok := v.texts[t.BidID]; ok {
+		cur.guess = t.Guess
+		v.texts[t.BidID] = cur
+	}
 }
 
 func (v *view) privileged() dto.PrivilegedView {
 	return dto.PrivilegedView{
 		ViewAmounts: true,
 		Names:       dto.NameMap(v.names),
-		Messages:    func(key string) string { return v.texts[key] },
+		Messages:    func(key string) string { return v.texts[key].message },
 		Staff:       func(id string) bool { return v.staff[id] },
 	}
 }
@@ -51,7 +70,7 @@ func (v *view) state(s *auction.Auction) dto.AuctionState {
 		out.Lots[i] = dto.NewLot(l, eff[i], pv)
 	}
 	for i, b := range s.Pending {
-		out.Pending[i] = dto.NewQueuedBid(b, checkOf(s, b), pv)
+		out.Pending[i] = dto.NewQueuedBid(b, v.check(s, b), pv)
 	}
 	return out
 }
@@ -68,18 +87,16 @@ func (v *view) stateIn(s *auction.Auction, aud audience) dto.AuctionState {
 func (v *view) bid(b auction.Bid) dto.Bid { return dto.NewBid(b, v.privileged()) }
 
 func (v *view) queuedBid(s *auction.Auction, b auction.Bid) dto.Bid {
-	return dto.NewQueuedBid(b, checkOf(s, b), v.privileged())
+	return dto.NewQueuedBid(b, v.check(s, b), v.privileged())
 }
 
-// checkOf is the AI check of a bid's payment, or nil.
-func checkOf(s *auction.Auction, b auction.Bid) *auction.BidCheck {
-	if b.InboxID == "" {
+// check is the AI check of a bid, or nil.
+func (v *view) check(s *auction.Auction, b auction.Bid) *dto.BidCheck {
+	c, ok := s.Checks[b.CheckKey()]
+	if !ok {
 		return nil
 	}
-	if c, ok := s.Checks[b.InboxID]; ok {
-		return &c
-	}
-	return nil
+	return dto.NewBidCheck(&c, v.texts[b.TextKey()].guess)
 }
 
 // viewerOf is the AuctionState's viewer for who: their role and permissions as wire names,

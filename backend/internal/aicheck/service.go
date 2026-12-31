@@ -37,7 +37,7 @@ type Titles interface {
 
 // Engine takes the results (*engine.Engine).
 type Engine interface {
-	ApplyCheck(ctx context.Context, auctionID, inboxID string, run int64, c auction.BidCheck) (applied bool, err error)
+	ApplyCheck(ctx context.Context, auctionID, inboxID string, run int64, c auction.BidCheck, guess *auction.CheckGuess) (applied bool, err error)
 }
 
 // Jobs inserts River jobs.

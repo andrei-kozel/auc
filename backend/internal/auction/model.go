@@ -87,7 +87,7 @@ type Auction struct {
 	Lots          []Lot     `json:"lots"`
 	Pending       []Bid     `json:"pending"` // bids not placed in any lot yet, in arrival order
 	BidCount      int       `json:"bidCount"`
-	// Checks are the AI results by inbox id (M6). Each belongs to a payment in the auction;
+	// Checks are the AI results by Bid.CheckKey (M6). Each belongs to a bid in the auction;
 	// nil when there are none.
 	Checks map[string]BidCheck `json:"checks,omitempty"`
 	Game   *Game               `json:"game,omitempty"` // the wheel game, until the next normal spin or a cancel (m7-wheels-design §3)
@@ -239,6 +239,10 @@ func (b Bid) TextKey() string {
 	}
 	return b.ID
 }
+
+// CheckKey is the key of the bid's AI check: its payment, or for a bid added by hand the bid
+// itself. Parts of a split bid share it.
+func (b Bid) CheckKey() string { return redemptionKey(b) }
 
 // returnsToQueue reports whether the bid goes back to the pending queue when its lot is
 // deleted, cleared or replaced: paid bids and queue entries do, other manual bids do not.
