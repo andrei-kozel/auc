@@ -61,7 +61,10 @@ describe('custom type labels (BUG-06)', () => {
     const s = state({
       seq: 3,
       auction: meta({ type: 'custom:board-games', typeLabel: 'Board games' }),
-      lots: [lot('l1', 1, 'Catan', [bid('b1', 10)], { type: 'custom:board-games' })],
+      lots: [
+        lot('l1', 1, 'Catan', [bid('b1', 10)], { type: 'custom:board-games' }),
+        lot('l2', 2, 'Dune', [bid('b2', 5)], { type: 'movies' }),
+      ],
     })
     const { wrapper } = await mountBoard({ state: s })
     expect(wrapper.get('[data-test="lot-row"]').text()).toContain('Board games')

@@ -172,8 +172,13 @@ run once.
 
 CSS variables cannot be used in media queries, so breakpoints live in
 `tokens/index.ts` (`breakpoints`): `xs` 360 (smallest supported phone) · `sm` 640 · `md` 768 ·
-`lg` 1024 · `xl` 1280. The streamer board is desktop-only (designed at 1440); moderator view,
-public pages and dashboard must work at 360.
+`lg` 1024 · `xl` 1280. Everything must work at 360, and 320 must not break.
+
+The board (`features/auction/useBoardLayout.ts`) has three layouts. Below 900 px it is
+`PhoneBoard`: the timer and the tabs Bids · Lots · Log stay in view, lots are cards. From 900 px
+it has two columns, the lots still as cards. From 1100 px the lots are the table. The moderator
+view is the same board with a Team tab, two columns from 1024 px. Both roles use the same parts:
+`BidCard`, `LotCard`, `PhoneTimer`, `BoardTopBar`.
 
 ## Components
 
@@ -185,7 +190,7 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | `AButton` | `variant` primary·secondary·ghost·danger·danger-solid, `size` sm 32·md 44·lg 52, `loading`, `disabled`, `softDisabled`, `iconStart`, `iconEnd`, `block`, `truncate`, `href`, `type` | `click` | `softDisabled` keeps focus (aria-disabled) so a tooltip can say why: use it for permission-denied actions |
 | `AIconButton` | `icon` **req**, `label` **req**, `variant` secondary·ghost·subtle·primary·inverse, `size` sm 32·md 40·lg 44·xl 52, `pressed`, `softDisabled` | `click` | `pressed` renders aria-pressed |
 | `AButtonRow` | `stack` true·px, `fill`, `align` start·end | | Every row of two or more buttons. One line by default; `stack` = one line or one button per row, never in between (`stack` for two buttons, `:stack="420"` for more: one line from that width of the row). `fill` shares the width. In an `end` row (dialogs) the main button is last in the line and first in the stack |
-| `AMenu` | `items` **req** `{id,label,icon,danger,disabled,test}[]`, `label` **req**, `icon`, `variant`, `size`, `softDisabled` | `select` (id) | The "⋯" for the actions a row has no room for. Arrows, Home, End; `select` comes after it closed and gave focus back to its button |
+| `AMenu` | `items` **req** `{id,label,icon,danger,disabled,checked,test}[]`, `label` **req**, `icon`, `variant`, `size`, `softDisabled` | `select` (id) | The "⋯" for the actions a row has no room for. Arrows, Home, End; `select` comes after it closed and gave focus back to its button |
 | `AInput` | `label` **req**, `hideLabel`, `type`, `variant` default·search, `size`, `hint`, `error`, `iconStart`, `numeric`, `disabled`, `readonly` | `v-model` | Extra attributes go to the `<input>`; slots `start`, `end`; `focus()` exposed |
 | `ATextarea` | `label` **req**, `rows`, `maxlength`, `showCount`, `resize`, `hint`, `error` | `v-model` | |
 | `ASelect` | `label` **req**, `options` **req** `{value,label,disabled}[]`, `placeholder`, `hint`, `error`, `size` | `v-model` | Native `<select>` (best keyboard and mobile support) |
@@ -212,7 +217,7 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | `AProgress` | `value` **req**, `label` **req**, `max`, `valueText`, `tone`, `size` xs 4·sm 6, `segments` | | `role="progressbar"`; `segments` = step indicator |
 | `ATable`, `ATh`, `ATr`, `ATd` | ATable: `caption`, `hideCaption`, `density`, `stickyHeader`, `minWidth`, `maxHeight` · ATh: `align`, `sort`, `width` · ATr: `highlighted`, `flash`, `selected` · ATd: `align`, `numeric`, `muted` | ATh `sort` | Native table semantics; scrolls sideways below `minWidth` |
 | `AModal` | `title` **req**, `description`, `closeLabel`, `size` sm 440·md 640·lg 800, `placement` center·end, `icon`, `iconTone`, `persistent`, `initialFocus`, `to` | `v-model:open`, `close` | Focus moves in, Tab is trapped, Esc closes, focus returns, body scroll locked; bottom sheet under 640 px |
-| `APopover` | `label` **req**, `placement`, `width`, `to` | `v-model:open` | Panel teleported to `to` (body) with fixed position: never clipped by scrolling or overflow-hidden ancestors; flips above / shifts to stay in the viewport, follows scroll and resize, closes when the trigger scrolls out of view. Trigger slot gets `toggle` and `triggerProps`; Esc, outside click (panel included) and Tab past either end close it and return focus |
+| `APopover` | `label` **req**, `placement`, `width`, `cover`, `to` | `v-model:open` | `cover`: with no room on either side the panel covers its trigger instead of scrolling (menus). Panel teleported to `to` (body) with fixed position: never clipped by scrolling or overflow-hidden ancestors; flips above / shifts to stay in the viewport, follows scroll and resize, closes when the trigger scrolls out of view. Trigger slot gets `toggle` and `triggerProps`; Esc, outside click (panel included) and Tab past either end close it and return focus |
 | `ATooltip` | `text` or `content` slot, `placement`, `delay`, `open`, `width` | | Default slot gets `describedBy` — bind it to the trigger's `aria-describedby`; shows on hover (delayed) and focus, Esc hides |
 | `AIcon` | `name` **req**, `size`, `label`, `strokeWidth` | | 52 icons; decorative unless `label` is given |
 | `ASpinner` | `size`, `label` | | Used by `AButton loading` |

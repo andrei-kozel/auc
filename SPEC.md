@@ -66,7 +66,7 @@ Every auction is capped at 10,000 bids. Viewers never pay.
 - Every streamer picks a unique handle: `/@handle` and `/@handle/live`. It can be changed once every 90 days; the old address redirects and stays reserved for 90 days (decided 2026-12-31, M8-10).
 - Moderators join via a single-use invite link valid for 24 hours, or are imported from the Twitch channel.
 - After a downgrade to Free the streamer picks which moderator stays active; without a choice the longest-serving one stays. The others are paused, not removed, and a live auction is never affected (decided 2026-12-31, M9-07).
-- The streamer board is desktop-only; the moderator view, public pages and dashboard work on a phone.
+- Every page works on a phone, the streamer board included (decided 2026-12-31, UX review; before, the board was desktop-only).
 
 **Integrations**
 

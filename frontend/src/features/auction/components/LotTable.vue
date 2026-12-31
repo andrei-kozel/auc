@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { ATable, ATh, useFocusRecovery } from '@/shared/ui'
 import type { Lot } from '@/shared/api/contract'
 import { useAuctionStore } from '../store'
+import { useFirstRows } from '../useFirstRows'
+import { useTypesDiffer } from '../useLotTypes'
 import LotRow from './LotRow.vue'
 
 /** The lot table (design 1). Rows come sorted and filtered by the board. */
@@ -25,6 +27,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const store = useAuctionStore()
 
+/** The Type column shows only while it tells the lots apart (UX-04). */
+const showType = useTypesDiffer()
 const maxChance = computed(() =>
   props.lots.reduce((max, lot) => Math.max(max, store.chance(lot.id) ?? 0), 0),
 )
@@ -37,7 +41,7 @@ const table = ref<InstanceType<typeof ATable>>()
 const scrollTop = ref(0)
 const viewport = ref(720)
 const rowHeight = ref(47)
-const columns = computed(() => (props.showChances ? 7 : 6))
+const columns = computed(() => 5 + Number(props.showChances) + Number(showType.value))
 
 function scroller(): HTMLElement | undefined {
   return (table.value?.$el as HTMLElement | undefined) ?? undefined
@@ -78,7 +82,9 @@ const end = computed(() =>
       )
     : props.lots.length,
 )
-const rows = computed(() => (virtual.value ? props.lots.slice(start.value, end.value) : props.lots))
+const rows = useFirstRows(() =>
+  virtual.value ? props.lots.slice(start.value, end.value) : props.lots,
+)
 const padTop = computed(() => start.value * rowHeight.value)
 const padBottom = computed(() => (props.lots.length - end.value) * rowHeight.value)
 
@@ -153,7 +159,7 @@ watch(
     hide-caption
     sticky-header
     fill
-    min-width="720px"
+    :min-width="showType ? '720px' : '604px'"
     class="lot-table"
     :class="{ 'lot-table--static': static }"
     :max-height="virtual ? 'max(480px, calc(100dvh - 200px))' : undefined"
@@ -164,7 +170,7 @@ watch(
         <ATh width="var(--lot-col-number)">{{ t('lots.colNumber') }}</ATh>
         <!-- The name column takes what the others leave; their widths are in the styles below. -->
         <ATh>{{ t('lots.colLot') }}</ATh>
-        <ATh width="116px">{{ t('lots.colType') }}</ATh>
+        <ATh v-if="showType" width="116px">{{ t('lots.colType') }}</ATh>
         <ATh align="end" width="var(--lot-col-total)">{{ t('lots.colTotal') }}</ATh>
         <ATh v-if="showChances" width="var(--lot-col-chance)">{{ t('lots.colChance') }}</ATh>
         <ATh width="var(--lot-col-contributors)">{{ t('lots.colContributors') }}</ATh>
@@ -184,6 +190,7 @@ watch(
         :chance="store.chance(lot.id)"
         :leader="store.leaderId === lot.id"
         :show-chances="showChances"
+        :show-type="showType"
         :hide-amounts="hideAmounts"
         :readonly="readonly"
         :max-chance="maxChance"

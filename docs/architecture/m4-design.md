@@ -32,7 +32,7 @@ and PR order · 10 Tests and QA · 11 Product decisions needed · 12 Docs that c
 | Undo of one action from the log, with dependents | Undo of events older than the actor's tail (PD-17) |
 | Roll back to an event; undo of the rollback; preview | Rolling back an ended auction |
 | "Who did what" badges, team list, live permission changes | Moderator presence ("who is online") |
-| Moderator view: desktop and a phone layout at 360 px | Streamer board on a phone (SPEC: desktop only) |
+| Moderator view: desktop and a phone layout at 360 px | Streamer board on a phone (SPEC said desktop only until the UX review of 2026-12-31; it shares the moderator's phone parts since) |
 
 Rules R1–R5 (M1), W1–W3 (M2), I1–I6 (M3) carry over. New rules:
 
@@ -1007,9 +1007,9 @@ streamer's Hide amounts (PD-15). Touch targets ≥ 44 px; works with the on-scre
 
 As built (PR 13, 2026-12-09), where this section left the choice open:
 
-- **Breakpoint.** The desktop board (`ModeratorDesktopBoard.vue`) starts at 1024 px; everything
-  below it, 768–1023 included, gets the phone layout. The board's two columns do not fit below
-  1024 px.
+- **Breakpoint.** `ModeratorBoard.vue` has two columns from 1024 px; everything below it, 768–1023
+  included, gets the phone layout. Since the UX review of 2026-12-31 that layout is the streamer's
+  too (`features/auction/components/PhoneBoard.vue`); Team is the moderator's own tab.
 - **Frame.** `/mod` and `/mod/:handle` use a slim header (`ModerationFrame.vue`: home, own board
   for streamers, log out) instead of `AppShell`. The rail links to streamer-only pages and does
   not fit 360 px.
@@ -1025,9 +1025,8 @@ As built (PR 13, 2026-12-09), where this section left the choice open:
   moderated streamer's `auction`/`settings` messages refetch (`features/moderation/store.ts`). The
   user's own `auction` announcements no longer reload a moderated board. After `forbidden`
   nothing is followed again on that visit.
-- **Log tab.** It opens the existing `EventLogPanel` (a bottom sheet under 640 px) rather than
-  embedding its content, so the undo (PR 9) and rollback (PR 11) work on that panel reach the
-  phone unchanged. Rollback UI is not there yet (PR 11).
+- **Log tab.** It shows the same `EventLogPanel` as the desktop's side sheet, in the page
+  (`inline`), so undo (PR 9) and rollback (PR 11) are the same on both.
 - **Lots tab.** It also offers Add lot (`lot.add` without amount, Edit lots) and Delete
   (second tap confirms; paid bids → the paid dialog). Merge and Set total stay on the desktop.
   Lists render 50 rows at a time, with "Show more".

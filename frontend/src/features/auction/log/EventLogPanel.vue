@@ -8,7 +8,7 @@
  * every action but the newest offers "Roll back to here" (M4-06): the preview, then the
  * rollback (RollbackDialog); a rollback's own entry offers Undo like any action.
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ABadge, ABanner, AButton, AChip, AModal, ASelect, ASpinner } from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
@@ -29,6 +29,10 @@ import { mayUndo, undoTargets } from './undo'
 import UndoDialog from './UndoDialog.vue'
 import RollbackDialog from './RollbackDialog.vue'
 
+const props = defineProps<{
+  /** In the page (a phone's Log tab) instead of a side sheet; `open` says whether it shows. */
+  inline?: boolean
+}>()
 const open = defineModel<boolean>('open', { default: false })
 
 const { t } = useI18n()
@@ -38,6 +42,20 @@ const settings = useSettingsStore()
 const caps = useCapabilities()
 const auth = useAuthStore()
 const ai = useAiAvailability()
+
+const frame = computed(() => (props.inline ? 'section' : AModal) as Component)
+const frameProps = computed(() =>
+  props.inline
+    ? { 'aria-label': t('log.title') }
+    : {
+        open: open.value,
+        title: t('log.title'),
+        closeLabel: t('log.close'),
+        size: 'lg' as const,
+        placement: 'end' as const,
+        icon: 'clock' as const,
+      },
+)
 
 const auctionId = computed(() => store.live?.meta.id)
 const log = useEventLog(auctionId)
@@ -238,14 +256,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AModal
-    v-model:open="open"
-    :title="t('log.title')"
-    :close-label="t('log.close')"
-    size="lg"
-    placement="end"
-    icon="clock"
-  >
+  <component :is="frame" v-bind="frameProps" @update:open="(on: boolean) => (open = on)">
     <div class="log" data-test="event-log">
       <div class="log__filters">
         <ASelect
@@ -283,6 +294,23 @@ onBeforeUnmount(() => {
             <span class="log__actor" data-testid="truncation-check">{{ g.actor }}</span>
             <time class="log__time a-num" :datetime="g.at">{{ fmt.time(g.at) }}</time>
             <span class="log__seq a-num">#{{ g.seq }}</span>
+          </div>
+          <div
+            v-for="{ entry, lines } in g.entries"
+            :key="entry.seq"
+            class="log__entry"
+            :class="{ 'log__entry--undone': entry.undoneBy || entry.rolledBackBy }"
+            :data-test="`log-entry-${entry.seq}`"
+          >
+            <p v-for="(line, i) in lines" :key="i" class="log__line">{{ line }}</p>
+            <ABadge v-if="entry.undoneBy" tone="neutral" data-test="log-undone">
+              {{ t('log.undoneBy', { seq: entry.undoneBy }) }}
+            </ABadge>
+            <ABadge v-else-if="entry.rolledBackBy" tone="neutral">
+              {{ t('log.rolledBackBy', { seq: entry.rolledBackBy }) }}
+            </ABadge>
+          </div>
+          <div v-if="g.undo.length || g.rollback" class="log__actions">
             <AButton
               v-if="g.undo.length"
               variant="ghost"
@@ -308,21 +336,6 @@ onBeforeUnmount(() => {
               {{ t('rollback.action') }}
             </AButton>
           </div>
-          <div
-            v-for="{ entry, lines } in g.entries"
-            :key="entry.seq"
-            class="log__entry"
-            :class="{ 'log__entry--undone': entry.undoneBy || entry.rolledBackBy }"
-            :data-test="`log-entry-${entry.seq}`"
-          >
-            <p v-for="(line, i) in lines" :key="i" class="log__line">{{ line }}</p>
-            <ABadge v-if="entry.undoneBy" tone="neutral" data-test="log-undone">
-              {{ t('log.undoneBy', { seq: entry.undoneBy }) }}
-            </ABadge>
-            <ABadge v-else-if="entry.rolledBackBy" tone="neutral">
-              {{ t('log.rolledBackBy', { seq: entry.rolledBackBy }) }}
-            </ABadge>
-          </div>
         </li>
       </ol>
       <p
@@ -342,7 +355,7 @@ onBeforeUnmount(() => {
         </AButton>
       </div>
     </div>
-  </AModal>
+  </component>
   <UndoDialog
     v-model:open="undo.open.value"
     :ask="undo.ask.value"
@@ -390,6 +403,24 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
 }
 
+/* A phone: one row that slides sideways; its cut and faded end says there is more (UX-12). */
+@media (max-width: 640px) {
+  .log__chips {
+    position: relative;
+    flex-wrap: nowrap;
+    margin-inline-end: calc(-1 * var(--space-3));
+    padding: var(--space-1) var(--space-8) var(--space-1) var(--space-1);
+    margin-inline-start: calc(-1 * var(--space-1));
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to left, transparent, black var(--space-8));
+  }
+
+  .log__chips > * {
+    flex: none;
+  }
+}
+
 .log__list {
   display: flex;
   flex-direction: column;
@@ -413,6 +444,15 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-2);
+}
+
+/* Under the entry: next to the name they broke into rows of their own on a phone. */
+.log__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  /* The words line up with the text above; the buttons' own padding reaches out. */
+  margin-inline-start: calc(-1 * var(--space-3));
 }
 
 .log__actor {

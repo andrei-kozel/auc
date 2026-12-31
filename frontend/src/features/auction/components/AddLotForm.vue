@@ -50,48 +50,60 @@ defineExpose({ focus: () => nameInput.value?.focus() })
 </script>
 
 <template>
-  <form
-    class="add-lot"
-    :aria-label="t('lots.addForm')"
-    novalidate
-    data-test="add-lot-form"
-    @submit.prevent="submit"
-  >
-    <div class="add-lot__name">
-      <AInput
-        ref="nameInput"
-        v-model="name"
-        :label="t('lots.nameLabel')"
-        hide-label
-        :placeholder="t('lots.namePlaceholder')"
-        :error="nameError"
-        :maxlength="MaxLotNameLength"
+  <div class="add-lot-box">
+    <form
+      class="add-lot"
+      :aria-label="t('lots.addForm')"
+      novalidate
+      data-test="add-lot-form"
+      @submit.prevent="submit"
+    >
+      <div class="add-lot__name">
+        <AInput
+          ref="nameInput"
+          v-model="name"
+          :label="t('lots.nameLabel')"
+          hide-label
+          :placeholder="t('lots.namePlaceholder')"
+          :error="nameError"
+          :maxlength="MaxLotNameLength"
+          size="sm"
+          data-test="add-lot-name"
+        />
+      </div>
+      <div v-if="withAmount" class="add-lot__amount">
+        <AInput
+          v-model="amount"
+          :label="t('lots.amountLabel')"
+          hide-label
+          :placeholder="t('lots.amountPlaceholder')"
+          :error="amountError"
+          inputmode="numeric"
+          numeric
+          size="sm"
+          data-test="add-lot-amount"
+        />
+      </div>
+      <!-- Never disabled while busy: Enter must keep working for quick successive adds. -->
+      <AButton
+        type="submit"
         size="sm"
-        data-test="add-lot-name"
-      />
-    </div>
-    <div v-if="withAmount" class="add-lot__amount">
-      <AInput
-        v-model="amount"
-        :label="t('lots.amountLabel')"
-        hide-label
-        :placeholder="t('lots.amountPlaceholder')"
-        :error="amountError"
-        inputmode="numeric"
-        numeric
-        size="sm"
-        data-test="add-lot-amount"
-      />
-    </div>
-    <!-- Never disabled while busy: Enter must keep working for quick successive adds. -->
-    <AButton type="submit" size="sm" icon-start="plus" data-test="add-lot-submit">
-      {{ t('lots.submit') }}
-    </AButton>
-    <ASpinner v-if="busy" :size="14" :label="t('lots.adding')" class="add-lot__busy" />
-  </form>
+        icon-start="plus"
+        class="add-lot__submit"
+        data-test="add-lot-submit"
+      >
+        {{ t('lots.submit') }}
+      </AButton>
+      <ASpinner v-if="busy" :size="14" :label="t('lots.adding')" class="add-lot__busy" />
+    </form>
+  </div>
 </template>
 
 <style scoped>
+.add-lot-box {
+  container-type: inline-size;
+}
+
 .add-lot {
   display: flex;
   flex-wrap: wrap;
@@ -104,6 +116,7 @@ defineExpose({ focus: () => nameInput.value?.focus() })
 
 .add-lot__name {
   flex: 1 1 240px;
+  min-width: 0;
 }
 
 .add-lot__busy {
@@ -112,5 +125,18 @@ defineExpose({ focus: () => nameInput.value?.focus() })
 
 .add-lot__amount {
   flex: 0 0 120px;
+}
+
+/* Narrow: the name on its own row, amount and Add share the next (UX-18). */
+@container (max-width: 559px) {
+  .add-lot__name {
+    flex-basis: 100%;
+  }
+
+  .add-lot__amount,
+  .add-lot__submit {
+    flex: 1 1 0;
+    min-width: 0;
+  }
 }
 </style>

@@ -10,6 +10,8 @@ const props = withDefaults(
     placement?: 'bottom-start' | 'bottom-end' | 'top-start' | 'top-end'
     /** Panel width in px (narrowed to fit small screens). */
     width?: number
+    /** A list to choose from: with no room on either side it covers the trigger, not scrolls. */
+    cover?: boolean
     /**
      * Teleport target. The panel floats above the page (never clipped by a scrolling or
      * overflow-hidden ancestor); point it inside a [data-theme] scope to inherit that theme.
@@ -103,6 +105,17 @@ function reposition() {
   const alignEnd = props.placement.endsWith('end')
   const wanted = alignEnd ? rect.right - width : rect.left
   const left = Math.min(Math.max(wanted, margin), vw - width - margin)
+  if (props.cover && height > room) {
+    const most = vh - 2 * margin
+    position.value = {
+      top: Math.max(margin, Math.min(side === 'bottom' ? top : margin, vh - margin - height)),
+      left: Math.max(margin, left),
+      maxHeight: height > most ? most : 0,
+      side,
+    }
+    placed.value = true
+    return
+  }
   position.value = {
     top: Math.max(margin, top),
     left: Math.max(margin, left),

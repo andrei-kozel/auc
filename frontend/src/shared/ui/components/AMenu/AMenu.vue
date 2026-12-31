@@ -44,7 +44,7 @@ withDefaults(
     /** Teleport target, see APopover. */
     to?: string
   }>(),
-  { icon: 'more', variant: 'secondary', size: 'lg', width: 240, to: 'body' },
+  { icon: 'more', variant: 'secondary', size: 'lg', width: 260, to: 'body' },
 )
 const emit = defineEmits<{ select: [id: string] }>()
 
@@ -86,6 +86,7 @@ function onKeydown(event: KeyboardEvent) {
     placement="bottom-end"
     :width="width"
     :to="to"
+    cover
   >
     <template #trigger="{ toggle, triggerProps }">
       <AIconButton

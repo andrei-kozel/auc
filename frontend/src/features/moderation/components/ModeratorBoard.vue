@@ -9,9 +9,12 @@ import { defaultSettings } from '@/features/settings/store'
 import { useAuctionStore } from '@/features/auction/store'
 import { useCapabilities } from '@/features/auction/useCapabilities'
 import { useCommand } from '@/features/auction/useCommand'
+import { useAuthStore } from '@/features/auth/store'
+import { useBoardTable } from '@/features/auction/useBoardLayout'
 import BoardTopBar from '@/features/auction/components/BoardTopBar.vue'
 import AddLotForm from '@/features/auction/components/AddLotForm.vue'
 import LotTable from '@/features/auction/components/LotTable.vue'
+import LotCards from '@/features/auction/components/LotCards.vue'
 import LotTools from '@/features/auction/components/LotTools.vue'
 import BidQueue from '@/features/auction/components/BidQueue.vue'
 import TimerPanel from '@/features/auction/components/TimerPanel.vue'
@@ -20,20 +23,26 @@ import MergeLotsDialog from '@/features/auction/components/MergeLotsDialog.vue'
 import SplitBidDialog from '@/features/auction/components/SplitBidDialog.vue'
 import EndAuctionDialog from '@/features/auction/components/EndAuctionDialog.vue'
 import PaidBidsDialog from '@/features/auction/components/PaidBidsDialog.vue'
+import PhoneBoard from '@/features/auction/components/PhoneBoard.vue'
 import EventLogPanel from '@/features/auction/log/EventLogPanel.vue'
 import ModeratedEndedBanner from './ModeratedEndedBanner.vue'
+import TeamPanel from './TeamPanel.vue'
 
 /**
- * The moderator view from 1024 px (M4-08, m4-design §8): the streamer's board components, each
- * control gated by the viewer's permissions (M4-03). Streamer-only parts stay out: new auction,
- * saves (LotTools hides them), the wheel page and the streamer's Twitch status. Hide amounts,
- * Show chances and pinning are the streamer's (PD-15); sorting is this tab's own.
+ * The auction a moderator follows (M4-08, m4-design §8): the streamer's board parts, each control
+ * gated by the viewer's permissions (M4-03). `wide` (from 1024 px) has two columns, below that it
+ * is the phone board with a Team tab. Streamer-only parts stay out: new auction, saves (LotTools
+ * hides them), the wheel page and the streamer's Twitch status. Hide amounts, Show chances and
+ * pinning are the streamer's (PD-15); sorting is this tab's own.
  */
 const props = defineProps<{
   moderating: Moderating
   display: DisplayView
   hideAmounts: boolean
+  wide: boolean
+  leaving?: boolean
 }>()
+const emit = defineEmits<{ leave: [] }>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -41,6 +50,7 @@ const toast = useToast()
 const store = useAuctionStore()
 const caps = useCapabilities()
 const place = useCommand()
+const auth = useAuthStore()
 
 /** The streamer's timer settings are not shared with moderators: the defaults are used. */
 const timerDefaults = defaultSettings().timer
@@ -56,9 +66,18 @@ const mergeOpen = ref(false)
 const splitBidId = ref<string | null>(null)
 const splitOpen = ref(false)
 const queue = ref<InstanceType<typeof BidQueue>>()
+const phone = ref<InstanceType<typeof PhoneBoard>>()
+const table = useBoardTable()
 
 const readonly = computed(() => store.phase !== 'live')
 const timerReadonly = computed(() => readonly.value || !caps.canCommand('timer.start'))
+const timer = computed(() => ({
+  timer: store.live!.timer,
+  stepMs: timerDefaults.stepMs,
+  initialMs: timerDefaults.initialMs,
+  showTotalTime: false,
+  readonly: timerReadonly.value,
+}))
 const editingIds = ref<ReadonlySet<string>>(new Set())
 function setEditing(lotId: string, on: boolean) {
   const next = new Set(editingIds.value)
@@ -124,8 +143,12 @@ async function dropBid(lotId: string, bidId: string) {
 </script>
 
 <template>
-  <div v-if="store.live" class="mod-board" data-test="moderator-desktop">
-    <BoardTopBar moderated @end-auction="endOpen = true" @log="logOpen = true" />
+  <div
+    v-if="store.live"
+    class="mod-board"
+    :data-test="wide ? 'moderator-desktop' : 'moderator-phone'"
+  >
+    <BoardTopBar moderated :compact="!wide" @end-auction="endOpen = true" @log="logOpen = true" />
 
     <ModeratedEndedBanner
       v-if="store.phase === 'ended'"
@@ -135,7 +158,37 @@ async function dropBid(lotId: string, bidId: string) {
       :streamer="moderating.streamerName"
     />
 
-    <div class="mod-board__grid">
+    <PhoneBoard
+      v-if="!wide"
+      ref="phone"
+      v-model:search="search"
+      :timer="timer"
+      :bids="sortedQueue"
+      :queue-sort="queueSort"
+      :lots="visible"
+      :show-chances="display.showChances"
+      :hide-amounts="hideAmounts"
+      :readonly="readonly"
+      :hide-export="hideAmounts"
+      :lots-empty="t('moderating.lotsEmpty')"
+      @update:queue-sort="(value: string) => (queueSort = value)"
+      @split="(bid) => openSplit(bid.id)"
+      @bids="openBids"
+      @merge="openMerge"
+    >
+      <template #team>
+        <TeamPanel
+          :team="store.team"
+          :user-id="auth.me?.user.id"
+          :preset="moderating.preset"
+          :permissions="store.viewer?.permissions ?? moderating.permissions"
+          :leaving="leaving"
+          @leave="emit('leave')"
+        />
+      </template>
+    </PhoneBoard>
+
+    <div v-else class="mod-board__grid">
       <section class="mod-board__lots" aria-labelledby="mod-lots-title">
         <div class="mod-board__lots-head">
           <h2 id="mod-lots-title" class="mod-board__h2">{{ t('lots.title') }}</h2>
@@ -153,13 +206,24 @@ async function dropBid(lotId: string, bidId: string) {
               data-test="lot-search"
             />
           </div>
+          <LotTools v-if="!table" compact :hide-export="hideAmounts" />
         </div>
 
-        <LotTools :hide-export="hideAmounts" />
+        <LotTools v-if="table" :hide-export="hideAmounts" />
         <AddLotForm v-if="!readonly && caps.canCommand('lot.add')" />
 
+        <LotCards
+          v-if="visible.length && !table"
+          :lots="visible"
+          :show-chances="display.showChances"
+          :hide-amounts="hideAmounts"
+          :readonly="readonly"
+          @drop-bid="dropBid"
+          @bids="openBids"
+          @merge="openMerge"
+        />
         <LotTable
-          v-if="visible.length"
+          v-else-if="visible.length"
           :lots="visible"
           :show-chances="display.showChances"
           :hide-amounts="hideAmounts"
@@ -188,13 +252,7 @@ async function dropBid(lotId: string, bidId: string) {
       </section>
 
       <aside class="mod-board__side">
-        <TimerPanel
-          :timer="store.live.timer"
-          :step-ms="timerDefaults.stepMs"
-          :initial-ms="timerDefaults.initialMs"
-          :show-total-time="false"
-          :readonly="timerReadonly"
-        />
+        <TimerPanel v-bind="timer" />
         <BidQueue
           ref="queue"
           class="mod-board__queue"
@@ -214,7 +272,7 @@ async function dropBid(lotId: string, bidId: string) {
       :hide-amounts="hideAmounts"
       :readonly="readonly"
     />
-    <EndAuctionDialog v-model:open="endOpen" @go-to-queue="queue?.focusQueue()" />
+    <EndAuctionDialog v-model:open="endOpen" @go-to-queue="(phone ?? queue)?.focusQueue()" />
     <SplitBidDialog
       v-model:open="splitOpen"
       :bid="store.pending.find((b) => b.id === splitBidId)"
@@ -225,7 +283,7 @@ async function dropBid(lotId: string, bidId: string) {
       :target="mergeLotId ? store.live.lots[mergeLotId] : undefined"
       :lots="store.orderedLots"
     />
-    <EventLogPanel v-model:open="logOpen" />
+    <EventLogPanel v-if="wide" v-model:open="logOpen" />
     <PaidBidsDialog />
   </div>
 </template>

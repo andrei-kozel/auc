@@ -15,6 +15,8 @@ import {
   bidAction,
   bidActions,
   commands,
+  menuAction,
+  menuItems,
   summaryOf,
 } from '@/features/auction/__tests__/boardHarness'
 import {
@@ -121,7 +123,7 @@ afterEach(() => {
 describe('ModeratorView on a phone', () => {
   beforeEach(() => screen(false))
 
-  it('follows the streamer’s live auction in one column with Queue, Lots, Log and Team tabs', async () => {
+  it('follows the streamer’s live auction in one column with Bids, Lots, Log and Team tabs', async () => {
     const { wrapper, api } = await open()
     expect(api.requests.map((r) => `${r.method} ${r.url}`)).toEqual([
       'GET /api/v1/moderating',
@@ -129,9 +131,9 @@ describe('ModeratorView on a phone', () => {
     ])
     expect(has(wrapper, 'phone-board')).toBe(true)
     expect(has(wrapper, 'moderator-desktop')).toBe(false)
-    expect(wrapper.get('[data-test="phone-auction-name"]').text()).toBe('Friday games night')
+    expect(wrapper.get('[data-test="auction-name"]').text()).toBe('Friday games night')
     expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual([
-      'Queue 3',
+      'Bids 3',
       'Lots 4',
       'Log',
       'Team',
@@ -258,12 +260,15 @@ describe('ModeratorView on a phone', () => {
     const cards = wrapper.findAll('article[data-test^="phone-lot-"]')
     expect(cards.map((c) => c.attributes('data-test'))).toEqual(['phone-lot-2'])
     const lot2 = cards[0]!
-    expect(lot2.find('[data-test="phone-lot-add-cost"]').exists()).toBe(false)
-    expect(lot2.find('[data-test="phone-lot-delete"]').exists()).toBe(false)
+    expect(await menuItems(lot2, 'phone-lot-more')).toEqual([
+      'phone-lot-bids',
+      'phone-lot-rename',
+      'phone-lot-pin',
+      'phone-lot-merge',
+    ])
 
-    await lot2.get('[data-test="phone-lot-pin"]').trigger('click')
-    await lot2.get('[data-test="phone-lot-rename"]').trigger('click')
-    await flushPromises()
+    await menuAction(lot2, 'phone-lot-more', 'phone-lot-pin')
+    await menuAction(lot2, 'phone-lot-more', 'phone-lot-rename')
     const sheet = page().get('[data-test="prompt-sheet"]')
     await sheet.get('input').setValue('Hades 2')
     await sheet.trigger('submit')
@@ -339,16 +344,17 @@ describe('ModeratorView on a phone', () => {
     expect(fake.subscriptions.size).toBe(0)
   })
 
-  it('the Log tab opens the event log', async () => {
-    const { wrapper } = await open({
+  it('the Log tab shows the event log', async () => {
+    const { wrapper, api } = await open({
       routes: {
         'GET /api/v1/auctions/auc-1/events': () => json(200, { items: [], people: {}, lots: {} }),
       },
     })
+    expect(api.requests.some((q) => q.url.includes('/events'))).toBe(false)
     await tab(wrapper, 'Log')
-    await wrapper.get('[data-test="phone-log-open"]').trigger('click')
     await flushPromises()
-    expect(page().find('[data-test="event-log"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="event-log"]').exists()).toBe(true)
+    expect(api.requests.some((q) => q.url.includes('/events'))).toBe(true)
   })
 
   it('drops the Log tab when the auction ends (PD-16: the log is the live auction’s)', async () => {
@@ -371,7 +377,7 @@ describe('ModeratorView on a phone', () => {
     await flushPromises()
     expect(has(wrapper, 'moderated-ended')).toBe(true)
     expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual([
-      'Queue 3',
+      'Bids 3',
       'Lots 4',
       'Team',
     ])

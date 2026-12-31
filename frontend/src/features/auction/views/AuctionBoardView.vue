@@ -22,10 +22,13 @@ import LotBidsDialog from '../components/LotBidsDialog.vue'
 import MergeLotsDialog from '../components/MergeLotsDialog.vue'
 import SplitBidDialog from '../components/SplitBidDialog.vue'
 import EndAuctionDialog from '../components/EndAuctionDialog.vue'
+import LotCards from '../components/LotCards.vue'
 import LotTools from '../components/LotTools.vue'
+import PhoneBoard from '../components/PhoneBoard.vue'
 import PaidBidsDialog from '../components/PaidBidsDialog.vue'
 import EventLogPanel from '../log/EventLogPanel.vue'
 import { useShownChecks } from '@/features/ai/useShownChecks'
+import { useBoardColumns, useBoardTable } from '../useBoardLayout'
 import { useCommand } from '../useCommand'
 import { useCapabilities } from '../useCapabilities'
 import { useFormat } from '@/shared/i18n/format'
@@ -57,6 +60,9 @@ const addLotForm = ref<InstanceType<typeof AddLotForm>>()
 const searchInput = ref<InstanceType<typeof AInput>>()
 const queue = ref<InstanceType<typeof BidQueue>>()
 const timerPanel = ref<InstanceType<typeof TimerPanel>>()
+const phone = ref<InstanceType<typeof PhoneBoard>>()
+const columns = useBoardColumns()
+const table = useBoardTable()
 
 const display = computed(() => settingsStore.settings.display)
 /** Amounts and chances hidden (also while the settings are unknown). */
@@ -64,6 +70,13 @@ const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
 const readonly = computed(() => store.phase !== 'live')
 /** The timer's controls and hotkeys: live, and the viewer has the timer permission (M4-03). */
 const timerReadonly = computed(() => readonly.value || !caps.canCommand('timer.start'))
+const timer = computed(() => ({
+  timer: store.live!.timer,
+  stepMs: settingsStore.settings.timer.stepMs,
+  initialMs: settingsStore.settings.timer.initialMs,
+  showTotalTime: settingsStore.settings.timer.showTotalTime,
+  readonly: timerReadonly.value,
+}))
 /** Lots being renamed inline stay visible even if they stop matching the search. */
 const editingIds = ref<ReadonlySet<string>>(new Set())
 function setEditing(lotId: string, on: boolean) {
@@ -120,15 +133,17 @@ const winnerHow = computed(() => {
   return pickedByWheel(method) ? t(`ended.how.${method}`) : ''
 })
 
+/** The timer of the layout in use. */
+const clock = () => phone.value ?? timerPanel.value
 useHotkeys({
-  timerToggle: () => timerPanel.value?.toggle(),
-  timerReset: () => timerPanel.value?.reset(),
-  timerPlus: () => timerPanel.value?.add(1),
-  timerMinus: () => timerPanel.value?.add(-1),
-  timerDouble: () => timerPanel.value?.add(2),
-  focusAddLot: () => addLotForm.value?.focus(),
-  focusSearch: () => searchInput.value?.focus(),
-  focusQueue: () => void queue.value?.focusAdd(),
+  timerToggle: () => clock()?.toggle(),
+  timerReset: () => clock()?.reset(),
+  timerPlus: () => clock()?.add(1),
+  timerMinus: () => clock()?.add(-1),
+  timerDouble: () => clock()?.add(2),
+  focusAddLot: () => void (phone.value ? phone.value.focusAddLot() : addLotForm.value?.focus()),
+  focusSearch: () => void (phone.value ? phone.value.focusSearch() : searchInput.value?.focus()),
+  focusQueue: () => void (phone.value ?? queue.value)?.focusAdd(),
 })
 
 function openBids(lotId: string) {
@@ -210,7 +225,7 @@ watch(
   async ([phase, focus]) => {
     if (phase !== 'live' || focus !== 'queue') return
     await nextTick()
-    queue.value?.focusQueue()
+    void (phone.value ?? queue.value)?.focusQueue()
     void router.replace({ query: { ...route.query, focus: undefined } })
   },
   { immediate: true },
@@ -271,6 +286,7 @@ watch(
 
       <template v-else-if="store.live">
         <BoardTopBar
+          :compact="!columns"
           :custom-types="settingsStore.settings.auctionTypes"
           @new-auction="newAuctionOpen = true"
           @end-auction="endOpen = true"
@@ -325,11 +341,29 @@ watch(
           </ABanner>
         </template>
 
-        <div class="board__grid">
+        <PhoneBoard
+          v-if="!columns"
+          ref="phone"
+          v-model:search="search"
+          :timer="timer"
+          :bids="sortedQueue"
+          :queue-sort="display.queueSort"
+          :lots="visible"
+          :show-chances="display.showChances"
+          :hide-amounts="hideAmounts"
+          :readonly="readonly"
+          :lots-empty="t('board.lotsEmptyPhone')"
+          @update:queue-sort="setQueueSort"
+          @split="(bid) => openSplit(bid.id)"
+          @bids="openBids"
+          @merge="openMerge"
+        />
+
+        <div v-else class="board__grid">
           <section class="board__lots" aria-labelledby="lots-title">
             <div class="board__lots-head">
               <h2 id="lots-title" class="board__h2">{{ t('lots.title') }}</h2>
-              <span class="board__muted">
+              <span v-if="table" class="board__muted">
                 {{
                   display.lotSort === 'number'
                     ? t('lotsPanel.sortedByNumber')
@@ -351,14 +385,25 @@ watch(
                   data-test="lot-search"
                 />
               </div>
+              <LotTools v-if="!table" compact />
             </div>
 
-            <LotTools />
+            <LotTools v-if="table" />
 
             <AddLotForm v-if="!readonly && caps.canCommand('lot.add')" ref="addLotForm" />
 
+            <LotCards
+              v-if="visible.length && !table"
+              :lots="visible"
+              :show-chances="display.showChances"
+              :hide-amounts="hideAmounts"
+              :readonly="readonly"
+              @drop-bid="dropBid"
+              @bids="openBids"
+              @merge="openMerge"
+            />
             <LotTable
-              v-if="visible.length"
+              v-else-if="visible.length"
               :lots="visible"
               :show-chances="display.showChances"
               :hide-amounts="hideAmounts"
@@ -395,14 +440,7 @@ watch(
           </section>
 
           <aside class="board__side">
-            <TimerPanel
-              ref="timerPanel"
-              :timer="store.live.timer"
-              :step-ms="settingsStore.settings.timer.stepMs"
-              :initial-ms="settingsStore.settings.timer.initialMs"
-              :show-total-time="settingsStore.settings.timer.showTotalTime"
-              :readonly="timerReadonly"
-            />
+            <TimerPanel ref="timerPanel" v-bind="timer" />
             <BidQueue
               class="board__queue"
               ref="queue"
@@ -422,7 +460,7 @@ watch(
           :hide-amounts="hideAmounts"
           :readonly="readonly"
         />
-        <EndAuctionDialog v-model:open="endOpen" @go-to-queue="queue?.focusQueue()" />
+        <EndAuctionDialog v-model:open="endOpen" @go-to-queue="(phone ?? queue)?.focusQueue()" />
         <SplitBidDialog
           v-model:open="splitOpen"
           :bid="store.pending.find((b) => b.id === splitBidId)"
@@ -433,7 +471,7 @@ watch(
           :target="mergeLotId ? store.live.lots[mergeLotId] : undefined"
           :lots="store.orderedLots"
         />
-        <EventLogPanel v-model:open="logOpen" />
+        <EventLogPanel v-if="columns" v-model:open="logOpen" />
         <!-- Last, so it stacks above the dialogs it can be opened from (saves, import, bids). -->
         <PaidBidsDialog />
       </template>
@@ -517,6 +555,13 @@ watch(
   min-width: 220px;
 }
 
+@media (max-width: 1099px) {
+  .board__search {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+}
+
 .board__shown {
   padding: 0 var(--space-2);
 }
@@ -536,16 +581,38 @@ watch(
   max-height: 80dvh;
 }
 
+/* Two columns with cards for lots: the page scrolls with them, the timer and the bids stay. */
 @media (max-width: 1099px) {
   .board__grid {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 360px);
+  }
+
+  .board__side {
+    position: sticky;
+    top: var(--space-3);
+    align-self: start;
+    max-height: calc(100dvh - 2 * var(--space-3));
+  }
+
+  .board__side > .board__queue {
+    flex: 0 1 auto;
+    min-height: 240px;
   }
 }
 
 .board__link {
+  display: inline-flex;
+  align-items: center;
   align-self: center;
+  min-height: 24px;
   color: var(--color-accent-fg);
   font-weight: var(--font-weight-medium);
+}
+
+@media (pointer: coarse) {
+  .board__link {
+    min-height: var(--touch-target-min);
+  }
 }
 
 /* On a large screen (1100 × 900 and up) the board is exactly one screen tall: the lot table

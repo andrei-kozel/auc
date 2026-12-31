@@ -1,25 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import {
-  AButton,
-  AIconButton,
-  AInput,
-  AProgress,
-  AStatusPill,
-  ATimer,
-  formatDuration,
-} from '@/shared/ui'
-import { MaxTimerMs, type Timer } from '@/shared/api/contract'
-import { parseDuration } from '@/shared/lib/amount'
-import { useCommand } from '../useCommand'
-import { remainingMs, totalRunMs, useServerClock } from '../useServerClock'
+import { AButton, AIconButton, AInput, AProgress, AStatusPill, ATimer } from '@/shared/ui'
+import type { Timer } from '@/shared/api/contract'
+import { useBoardTimer } from '../useBoardTimer'
 
-/**
- * Board timer (design 1, M1-03). The server owns the timer; this only displays it against the
- * server clock (offset from `hello`) and sends timer commands. At 0 it shows "time's up" and
- * waits for the server's TimerEnded.
- */
+/** Board timer of the wide layout (design 1, M1-03). */
 const props = defineProps<{
   timer: Timer
   stepMs: number
@@ -29,66 +15,32 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
-const now = useServerClock(250)
-const { run, busy } = useCommand()
-
-const remaining = computed(() => remainingMs(props.timer, now.value))
-const seconds = computed(() => Math.ceil(remaining.value / 1000))
-const running = computed(() => props.timer.state === 'running')
-/**
- * Time's up: running at 0, or stopped at 0 after having run — TimerEnded arrives within
- * milliseconds, so the stopped state must show it too (QA BUG-05). A reset restores the
- * initial time, so it is never taken for expiry.
- */
-const timesUp = computed(
-  () =>
-    (running.value && remaining.value <= 0) ||
-    (props.timer.state === 'stopped' && props.timer.remainingMs <= 0 && props.timer.runMs > 0),
-)
-const shown = computed(() => formatDuration(seconds.value))
-const total = computed(() => formatDuration(Math.floor(totalRunMs(props.timer, now.value) / 1000)))
-const progress = computed(() => {
-  const max = Math.max(props.initialMs, remaining.value, 1)
-  return Math.round((remaining.value / max) * 100)
-})
-
-const status = computed(() => {
-  if (timesUp.value) return { pill: 'error' as const, text: t('timer.timesUp') }
-  if (running.value) return { pill: 'active' as const, text: t('timer.running') }
-  if (props.timer.state === 'paused')
-    return { pill: 'reconnecting' as const, text: t('timer.paused') }
-  return { pill: 'idle' as const, text: t('timer.stopped') }
-})
-
-const step = computed(() => formatDuration(props.stepMs / 1000))
-const doubleStep = computed(() => formatDuration((props.stepMs * 2) / 1000))
-
-// ── commands ──
-function toggle() {
-  if (props.readonly || busy.value) return
-  void run(running.value ? 'timer.pause' : 'timer.start', {})
-}
-
-function reset() {
-  if (props.readonly || busy.value) return
-  void run('timer.reset', {})
-}
-
-function add(steps: number) {
-  if (props.readonly || busy.value) return
-  void run('timer.add', { deltaMs: props.stepMs * steps })
-}
+const {
+  seconds,
+  running,
+  timesUp,
+  shown,
+  total,
+  progress,
+  status,
+  toggleText,
+  step,
+  doubleStep,
+  busy,
+  toggle,
+  reset,
+  add,
+  typed,
+  set,
+} = useBoardTimer(props)
 
 // ── typing a time ──
 const editing = ref(false)
 const draft = ref('')
 const tried = ref(false)
 const input = ref<InstanceType<typeof AInput>>()
-const parsed = computed(() => parseDuration(draft.value))
 const editError = computed(() =>
-  tried.value && (parsed.value === undefined || parsed.value > MaxTimerMs)
-    ? t('timer.editInvalid')
-    : undefined,
+  tried.value && typed(draft.value) === undefined ? t('timer.editInvalid') : undefined,
 )
 
 async function startEdit() {
@@ -119,8 +71,7 @@ watch(
 
 async function submitEdit() {
   tried.value = true
-  if (editError.value || parsed.value === undefined) return
-  if (await run('timer.set', { remainingMs: parsed.value })) await stopEdit()
+  if (await set(draft.value)) await stopEdit()
 }
 
 defineExpose({ toggle, reset, add })
@@ -222,13 +173,7 @@ defineExpose({ toggle, reset, add })
           data-test="timer-toggle"
           @click="toggle"
         >
-          {{
-            running
-              ? t('timer.pause')
-              : timer.state === 'paused'
-                ? t('timer.resume')
-                : t('timer.start')
-          }}
+          {{ toggleText }}
         </AButton>
         <AIconButton
           icon="reset"

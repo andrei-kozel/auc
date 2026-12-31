@@ -97,6 +97,10 @@ defineExpose({ focus: () => inputEl.value?.focus() })
   border-color: var(--color-border-strong);
 }
 
+.a-input--search .a-field__native {
+  text-overflow: ellipsis;
+}
+
 .a-input--search .a-field__native::-webkit-search-cancel-button {
   cursor: pointer;
 }

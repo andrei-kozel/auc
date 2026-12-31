@@ -89,6 +89,7 @@ const triggerLabel = computed(() =>
   gap: var(--space-2);
   max-width: 100%;
   min-width: 0;
+  min-height: 24px;
   padding: var(--space-0-5) var(--space-1);
   border: 0;
   border-radius: var(--radius-xs);
@@ -101,6 +102,12 @@ const triggerLabel = computed(() =>
 
 .contrib__trigger:hover {
   background: var(--color-surface-2);
+}
+
+@media (pointer: coarse) {
+  .contrib__trigger {
+    min-height: var(--touch-target-min);
+  }
 }
 
 .contrib__by {

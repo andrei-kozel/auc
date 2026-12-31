@@ -1,5 +1,5 @@
 /**
- * Desktop widths (SPEC: the streamer board is desktop-only): the board, the desktop moderator view
+ * Desktop widths: the board, the desktop moderator view
  * and settings with the longest texts the product allows, in English and Russian. What the phone
  * suite (layout.spec.ts) cannot see: tables that share their width, and lists that scroll inside
  * a page that must not.

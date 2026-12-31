@@ -4,15 +4,14 @@ import { useI18n } from 'vue-i18n'
 import { AChip, AConsoleLogo, AIcon, AIconButton, AInput, ATd, ATr } from '@/shared/ui'
 import { MaxLotNameLength, type Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
-import { useSettingsStore } from '@/features/settings/store'
 import { contributorsOf } from '../derive'
 import { paidCountOf } from '../paidBids'
 import { useCommand } from '../useCommand'
-import { chipType, lotTypeLabel } from '../auctionTypes'
-import { useAuctionStore } from '../store'
+import { chipType } from '../auctionTypes'
 import { useCapabilities } from '../useCapabilities'
 import { useActorBadges } from '../useActorBadges'
-import { BidDragType } from '../amountInput'
+import { useBidDrop } from '../useBidDrop'
+import { useLotTypeText } from '../useLotTypes'
 import { draggingBid } from '../dragState'
 import ContributorsPopover from './ContributorsPopover.vue'
 import LotActionsMenu from './LotActionsMenu.vue'
@@ -26,6 +25,7 @@ const props = defineProps<{
   chance: number | null
   leader: boolean
   showChances: boolean
+  showType: boolean
   hideAmounts: boolean
   readonly: boolean
   /** Highest chance on the board, to scale the bar. */
@@ -75,24 +75,17 @@ async function stopRename() {
 watch(canRename, (on) => {
   if (!on) editing.value = false
 })
-const dropping = ref(false)
+const { dropping, target } = useBidDrop(
+  () => canPlace.value,
+  (bidId) => emit('dropBid', bidId),
+)
 
 const contributors = computed(() => contributorsOf(props.lot))
 /** Per-bid amounts (drop hint, per-person sums) masked; the lot total follows `hideAmounts`. */
 const hideBidAmounts = computed(() => caps.hideBidAmounts(props.hideAmounts))
 /** Channel-point bids in this lot (M3-05): removing the lot asks about them. */
 const hasPaid = computed(() => paidCountOf(props.lot) > 0)
-const store = useAuctionStore()
-const settings = useSettingsStore()
-const typeText = computed(() =>
-  // On a moderated board the settings are the moderator's own, not the streamer's.
-  lotTypeLabel(
-    props.lot.type,
-    store.meta,
-    t,
-    caps.streamer() ? settings.settings.auctionTypes : [],
-  ),
-)
+const typeText = useLotTypeText(() => props.lot)
 // Hidden amounts also hide chances: they reveal the standings (QA BUG-12).
 const chanceText = computed(() =>
   props.hideAmounts ? '•••' : props.chance === null ? '—' : `${fmt.pct(props.chance)}%`,
@@ -124,31 +117,6 @@ async function saveName() {
 function togglePin() {
   void pin.run('lot.pin', { lotId: props.lot.id, pinned: !props.lot.pinned })
 }
-
-function accepts(event: DragEvent): boolean {
-  return canPlace.value && Boolean(event.dataTransfer?.types.includes(BidDragType))
-}
-
-function onDragOver(event: DragEvent) {
-  if (!accepts(event)) return
-  event.preventDefault()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-  dropping.value = true
-}
-
-function onDragLeave(event: DragEvent) {
-  const next = event.relatedTarget as Node | null
-  if (next && (event.currentTarget as HTMLElement).contains(next)) return
-  dropping.value = false
-}
-
-function onDrop(event: DragEvent) {
-  dropping.value = false
-  if (!accepts(event)) return
-  event.preventDefault()
-  const bidId = event.dataTransfer?.getData(BidDragType)
-  if (bidId) emit('dropBid', bidId)
-}
 </script>
 
 <template>
@@ -158,10 +126,7 @@ function onDrop(event: DragEvent) {
     :class="{ 'lot-row--drop': dropping }"
     :data-lot-id="lot.id"
     data-test="lot-row"
-    @dragover="onDragOver"
-    @dragenter="onDragOver"
-    @dragleave="onDragLeave"
-    @drop="onDrop"
+    v-on="target"
   >
     <ATd muted numeric class="lot-row__number a-lot-number">#{{ lot.number }}</ATd>
     <ATd class="lot-row__name-cell">
@@ -242,7 +207,7 @@ function onDrop(event: DragEvent) {
         </span>
       </div>
     </ATd>
-    <ATd class="lot-row__type"
+    <ATd v-if="showType" class="lot-row__type"
       ><AChip :type="chipType(lot.type)" :title="typeText">{{ typeText }}</AChip></ATd
     >
     <ATd numeric class="lot-row__total">

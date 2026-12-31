@@ -12,8 +12,7 @@ import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '@/features/auction/store'
 import ConnectionBanner from '@/features/auction/components/ConnectionBanner.vue'
 import ModerationFrame from './components/ModerationFrame.vue'
-import ModeratorDesktopBoard from './components/ModeratorDesktopBoard.vue'
-import PhoneBoard from './components/PhoneBoard.vue'
+import ModeratorBoard from './components/ModeratorBoard.vue'
 import LeaveDialog from './components/LeaveDialog.vue'
 import ModTabs from './components/ModTabs.vue'
 import { useModerationStore } from './store'
@@ -272,22 +271,15 @@ onBeforeUnmount(() => {
         </ABanner>
       </div>
 
-      <template v-else-if="view === 'board' && item">
-        <ModeratorDesktopBoard
-          v-if="wide"
-          :moderating="item"
-          :display="display"
-          :hide-amounts="hideAmounts"
-        />
-        <PhoneBoard
-          v-else
-          :moderating="item"
-          :display="display"
-          :hide-amounts="hideAmounts"
-          :leaving="leaving"
-          @leave="leaveOpen = true"
-        />
-      </template>
+      <ModeratorBoard
+        v-else-if="view === 'board' && item"
+        :moderating="item"
+        :display="display"
+        :hide-amounts="hideAmounts"
+        :wide="wide"
+        :leaving="leaving"
+        @leave="leaveOpen = true"
+      />
 
       <!-- No live auction: Leave stays reachable on a phone too. -->
       <AButton

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ABadge,
@@ -7,9 +7,11 @@ import {
   AChip,
   AIconButton,
   AInput,
+  AMenu,
   APopover,
   ASelect,
   AStatusPill,
+  type MenuItem,
 } from '@/shared/ui'
 import { useRouter } from 'vue-router'
 import {
@@ -22,11 +24,17 @@ import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { useCapabilities } from '../useCapabilities'
 import { auctionTypeLabel, chipType, customPrefix } from '../auctionTypes'
+import { useIntegrationsStore } from '@/features/integrations/store'
+import { pillOf } from '@/features/integrations/status'
 import TwitchStatusPill from '@/features/integrations/components/TwitchStatusPill.vue'
 import BoardTeam from './BoardTeam.vue'
 import TeamChangeAnnouncer from './TeamChangeAnnouncer.vue'
 
-/** Board header (design 1): name, type, status, connection and the auction-level actions. */
+/**
+ * Board header (design 1): name, type, status, connection and the auction-level actions. On a phone
+ * (`compact`, UX-07) one action stays out, spinning the wheel, and one status: what needs
+ * attention, or that everything is connected. The log is a tab there.
+ */
 const props = withDefaults(
   defineProps<{
     customTypes?: CustomAuctionType[]
@@ -35,8 +43,9 @@ const props = withDefaults(
      * status and the wheel page (which spins the user's own auction) do not belong here.
      */
     moderated?: boolean
+    compact?: boolean
   }>(),
-  { customTypes: () => [], moderated: false },
+  { customTypes: () => [], moderated: false, compact: false },
 )
 const emit = defineEmits<{ newAuction: []; endAuction: []; log: [] }>()
 
@@ -64,6 +73,12 @@ function openWheel(event: MouseEvent) {
 const retype = useCommand()
 
 const meta = computed(() => store.live?.meta)
+const metaText = computed(() =>
+  t('topBar.meta', {
+    lots: fmt.count('lots', store.lotCount),
+    bids: fmt.count('bids', store.bidCount),
+  }),
+)
 const typeText = computed(() => auctionTypeLabel(meta.value?.type, meta.value?.typeLabel, t))
 
 const connection = computed(() => {
@@ -80,11 +95,94 @@ const connection = computed(() => {
   }
 })
 
+const integrations = useIntegrationsStore()
+/** Twitch has something to say: trouble, or redemptions to settle. */
+const twitchNews = computed(
+  () =>
+    integrations.connected &&
+    (pillOf(integrations.twitch) !== 'active' || integrations.unsettled > 0),
+)
+const showTwitch = computed(() => !props.moderated && (!props.compact || twitchNews.value))
+const showConnection = computed(
+  () =>
+    store.isLive && (!props.compact || connection.value.status !== 'active' || !showTwitch.value),
+)
+
+const canNew = computed(() => caps.streamer())
+/** On a phone one button stays out: the wheel, or the next auction once this one is over. */
+const newFirst = computed(() => props.compact && !store.isLive && canNew.value)
+
+const menu = computed<MenuItem[]>(() => {
+  const items: MenuItem[] = []
+  if (canRename.value)
+    items.push({
+      id: 'rename',
+      label: t('topBar.rename'),
+      icon: 'pencil',
+      test: 'auction-rename',
+    })
+  if (canNew.value && !newFirst.value)
+    items.push({
+      id: 'new',
+      label: t('topBar.newAuction'),
+      icon: 'plus',
+      test: 'top-new-auction',
+    })
+  if (canSpin.value && newFirst.value)
+    items.push({
+      id: 'spin',
+      label: t('topBar.spinWheel'),
+      icon: 'target',
+      test: 'top-spin-wheel',
+    })
+  if (canEnd.value)
+    items.push({
+      id: 'end',
+      label: t('topBar.endAuction'),
+      icon: 'flag',
+      danger: true,
+      test: 'top-end-auction',
+    })
+  return items
+})
+
+function act(id: string) {
+  if (id === 'rename') void startRename()
+  else if (id === 'new') emit('newAuction')
+  else if (id === 'spin') void router.push('/wheel')
+  else emit('endAuction')
+}
+
+/** A long name shows two lines; a tap shows all of it. */
+const wholeName = ref(false)
+const nameEl = ref<HTMLElement>()
+const nameCut = ref(false)
+function measureName() {
+  const el = nameEl.value
+  if (el && !wholeName.value) nameCut.value = el.scrollHeight > el.clientHeight + 1
+}
+let sizes: ResizeObserver | undefined
+watch(nameEl, (el) => {
+  sizes?.disconnect()
+  if (!el || typeof ResizeObserver === 'undefined') return
+  sizes = new ResizeObserver(measureName)
+  sizes.observe(el)
+})
+watch(
+  () => meta.value?.name,
+  () => {
+    wholeName.value = false
+    void nextTick(measureName)
+  },
+)
+onBeforeUnmount(() => sizes?.disconnect())
+
 // ── rename ──
 const editing = ref(false)
 const draftName = ref('')
 const nameInput = ref<InstanceType<typeof AInput>>()
 const renameTrigger = ref<InstanceType<typeof AIconButton>>()
+const moreMenu = ref<InstanceType<typeof AMenu>>()
 
 async function startRename() {
   draftName.value = meta.value?.name ?? ''
@@ -93,11 +191,12 @@ async function startRename() {
   nameInput.value?.focus()
 }
 
-/** Leaves the rename form and puts focus back on its pencil button. */
+/** Leaves the rename form and puts focus back on the button that opened it. */
 async function stopRename() {
   editing.value = false
   await nextTick()
-  ;(renameTrigger.value?.$el as HTMLElement | undefined)?.focus()
+  const back = (renameTrigger.value ?? moreMenu.value)?.$el as HTMLElement | undefined
+  ;(back?.matches('button') ? back : back?.querySelector('button'))?.focus()
 }
 
 // The auction ended (here or elsewhere), or the viewer lost editSettings: no more renaming.
@@ -151,7 +250,7 @@ async function applyType(close: () => void) {
 </script>
 
 <template>
-  <header v-if="meta" class="top-bar">
+  <header v-if="meta" class="top-bar" :class="{ 'top-bar--compact': compact }">
     <div class="top-bar__title">
       <div class="top-bar__row">
         <form
@@ -186,9 +285,24 @@ async function applyType(close: () => void) {
           />
         </form>
         <template v-else>
-          <h1 class="top-bar__name" data-test="auction-name">{{ meta.name }}</h1>
+          <h1 class="top-bar__name" data-test="auction-name">
+            <component
+              :is="nameCut ? 'button' : 'span'"
+              :type="nameCut ? 'button' : undefined"
+              class="top-bar__name-box"
+              :aria-expanded="nameCut ? wholeName : undefined"
+              v-on="nameCut ? { click: () => (wholeName = !wholeName) } : {}"
+            >
+              <span
+                ref="nameEl"
+                class="top-bar__name-text"
+                :class="{ 'top-bar__name-text--whole': wholeName }"
+                >{{ meta.name }}</span
+              >
+            </component>
+          </h1>
           <AIconButton
-            v-if="canRename"
+            v-if="canRename && !compact"
             ref="renameTrigger"
             icon="pencil"
             variant="ghost"
@@ -198,6 +312,19 @@ async function applyType(close: () => void) {
             @click="startRename"
           />
         </template>
+
+        <AMenu
+          v-if="compact && !editing && menu.length"
+          ref="moreMenu"
+          :items="menu"
+          :label="t('topBar.more')"
+          variant="ghost"
+          size="md"
+          class="top-bar__more"
+          data-test="top-more"
+          @select="act"
+        />
+        <span v-if="compact" class="top-bar__break" />
 
         <APopover
           v-if="canRetype"
@@ -237,32 +364,38 @@ async function applyType(close: () => void) {
           t('topBar.live')
         }}</ABadge>
         <ABadge v-else tone="neutral" size="md">{{ t('topBar.ended') }}</ABadge>
+        <AStatusPill
+          v-if="compact && showConnection"
+          size="md"
+          :status="connection.status"
+          :aria-label="t('topBar.connectionLabel', { status: connection.text })"
+          data-test="connection-pill"
+        >
+          {{ connection.text }}
+        </AStatusPill>
+        <span v-if="compact" class="top-bar__meta a-num">{{ metaText }}</span>
       </div>
-      <p class="top-bar__meta a-num">
-        {{
-          t('topBar.meta', {
-            lots: fmt.count('lots', store.lotCount),
-            bids: fmt.count('bids', store.bidCount),
-          })
-        }}
+      <p v-if="!compact" class="top-bar__meta a-num">
+        {{ metaText }}
       </p>
     </div>
 
     <AStatusPill
-      v-if="store.isLive"
+      v-if="!compact && showConnection"
       :status="connection.status"
       :aria-label="t('topBar.connectionLabel', { status: connection.text })"
       data-test="connection-pill"
     >
       {{ connection.text }}
     </AStatusPill>
-    <TwitchStatusPill v-if="!moderated" />
-    <BoardTeam />
+    <!-- Mounted while hidden: it loads the status that decides whether it shows. -->
+    <TwitchStatusPill v-if="!moderated" v-show="showTwitch" />
+    <BoardTeam v-if="!compact" />
     <TeamChangeAnnouncer />
 
-    <div class="top-bar__actions">
+    <div v-if="!compact || canSpin" class="top-bar__actions">
       <AButton
-        v-if="canReadLog"
+        v-if="!compact && canReadLog"
         variant="secondary"
         icon-start="clock"
         data-test="top-log"
@@ -271,8 +404,8 @@ async function applyType(close: () => void) {
         {{ t('log.open') }}
       </AButton>
       <AButton
-        v-if="caps.streamer()"
-        variant="secondary"
+        v-if="canNew && (!compact || newFirst)"
+        :variant="newFirst ? 'primary' : 'secondary'"
         icon-start="plus"
         data-test="top-new-auction"
         @click="emit('newAuction')"
@@ -280,7 +413,7 @@ async function applyType(close: () => void) {
         {{ t('topBar.newAuction') }}
       </AButton>
       <AButton
-        v-if="canSpin"
+        v-if="canSpin && !newFirst"
         icon-start="target"
         href="/wheel"
         data-test="top-spin-wheel"
@@ -289,7 +422,7 @@ async function applyType(close: () => void) {
         {{ t('topBar.spinWheel') }}
       </AButton>
       <AButton
-        v-if="canEnd"
+        v-if="!compact && canEnd"
         variant="danger"
         icon-start="flag"
         data-test="top-end-auction"
@@ -297,6 +430,8 @@ async function applyType(close: () => void) {
       >
         {{ t('topBar.endAuction') }}
       </AButton>
+      <!-- A moderator's phone has a Team tab. -->
+      <BoardTeam v-if="compact && !moderated" />
     </div>
   </header>
 </template>
@@ -334,11 +469,36 @@ async function applyType(close: () => void) {
   overflow-wrap: anywhere;
 }
 
+/* A button only when the name is cut; both look and measure the same. */
+.top-bar__name-box {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+}
+
+.top-bar__name-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.top-bar__name-text--whole {
+  display: block;
+}
+
 .top-bar__rename {
   display: flex;
+  flex: 0 1 420px;
   align-items: center;
   gap: var(--space-1-5);
-  min-width: 280px;
+  min-width: 0;
 }
 
 .top-bar__rename > :first-child {
@@ -369,5 +529,50 @@ async function applyType(close: () => void) {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.top-bar--compact {
+  gap: var(--space-2) var(--space-3);
+  padding-inline: 0;
+}
+
+.top-bar--compact .top-bar__title {
+  flex-basis: 100%;
+}
+
+.top-bar--compact .top-bar__row {
+  gap: var(--space-2);
+}
+
+/* The name and its "⋯" share the first line, the labels start the next. */
+.top-bar--compact .top-bar__name {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: var(--font-size-3xl);
+}
+
+.top-bar--compact .top-bar__rename {
+  flex: 1 1 100%;
+}
+
+.top-bar__more {
+  align-self: flex-start;
+}
+
+.top-bar__break {
+  flex-basis: 100%;
+}
+
+.top-bar--compact .top-bar__actions {
+  flex: 1 1 100%;
+}
+
+.top-bar--compact .top-bar__actions {
+  align-items: center;
+  flex-wrap: nowrap;
+}
+
+.top-bar--compact .top-bar__actions > .a-button {
+  flex: 1 1 auto;
 }
 </style>

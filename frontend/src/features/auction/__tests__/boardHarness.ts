@@ -85,33 +85,42 @@ export function page() {
   return new DOMWrapper(document.body)
 }
 
-/** What a bid card offers, as `data-test` names: its buttons, then what is behind its "⋯". */
-export async function bidActions(
-  card: Pick<DOMWrapper<Element> | VueWrapper, 'find' | 'findAll' | 'get'>,
-): Promise<string[]> {
-  const shown = card.findAll('.bid-card__actions button').map((b) => b.attributes('data-test'))
-  if (!shown.includes('bid-more')) return shown as string[]
-  await card.get('[data-test="bid-more"]').trigger('click')
+type Part = Pick<DOMWrapper<Element> | VueWrapper, 'find' | 'findAll' | 'get'>
+
+/** Chooses an item of a "⋯" menu: `more` is the button's `data-test`, `name` the item's. */
+export async function menuAction(part: Part, more: string, name: string): Promise<void> {
+  await part.get(`[data-test="${more}"]`).trigger('click')
   await flushPromises()
-  const behind = page()
+  await page().get(`.a-menu__item[data-test="${name}"]`).trigger('click')
+  await flushPromises()
+}
+
+/** The `data-test` names of the items of a "⋯" menu; empty without one. */
+export async function menuItems(part: Part, more: string): Promise<string[]> {
+  if (!part.find(`[data-test="${more}"]`).exists()) return []
+  await part.get(`[data-test="${more}"]`).trigger('click')
+  await flushPromises()
+  const names = page()
     .findAll('.a-menu__item')
-    .map((b) => b.attributes('data-test'))
-  await card.get('[data-test="bid-more"]').trigger('click')
+    .map((b) => b.attributes('data-test') ?? '')
+  await part.get(`[data-test="${more}"]`).trigger('click')
   await flushPromises()
-  return [...shown.filter((name) => name !== 'bid-more'), ...behind] as string[]
+  return names
+}
+
+/** What a bid card offers, as `data-test` names: its buttons, then what is behind its "⋯". */
+export async function bidActions(card: Part): Promise<string[]> {
+  const shown = card
+    .findAll('.bid-card__actions button')
+    .map((b) => b.attributes('data-test') ?? '')
+    .filter((name) => name !== 'bid-more')
+  return [...shown, ...(await menuItems(card, 'bid-more'))]
 }
 
 /** Uses an action of a bid card: its button, else the one behind "⋯". */
-export async function bidAction(
-  card: Pick<DOMWrapper<Element> | VueWrapper, 'find' | 'findAll' | 'get'>,
-  name: string,
-): Promise<void> {
+export async function bidAction(card: Part, name: string): Promise<void> {
   const button = card.find(`[data-test="${name}"]`)
-  if (button.exists()) await button.trigger('click')
-  else {
-    await card.get('[data-test="bid-more"]').trigger('click')
-    await flushPromises()
-    await page().get(`.a-menu__item[data-test="${name}"]`).trigger('click')
-  }
+  if (!button.exists()) return menuAction(card, 'bid-more', name)
+  await button.trigger('click')
   await flushPromises()
 }

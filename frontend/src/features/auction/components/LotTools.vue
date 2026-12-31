@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AButton, AModal, useToast } from '@/shared/ui'
+import { AButton, AButtonRow, AMenu, AModal, useToast, type MenuItem } from '@/shared/ui'
 import { useAuctionStore } from '../store'
 import { useFormat } from '@/shared/i18n/format'
 import { useCommand } from '../useCommand'
@@ -14,8 +14,11 @@ import { downloadText, lotsFileName, toLotsFile } from '../lotsFile'
 import SavesDialog from './SavesDialog.vue'
 import ImportLotsDialog from './ImportLotsDialog.vue'
 
-/** Table tools (M1-10): saves, import, export and clear all with an undo toast. */
-const props = defineProps<{ hideExport?: boolean }>()
+/**
+ * Table tools (M1-10): saves, import, export and clear all with an undo toast. `compact` puts them
+ * behind one "⋯" next to the search of a phone's lots.
+ */
+const props = defineProps<{ hideExport?: boolean; compact?: boolean }>()
 const { t } = useI18n()
 const toast = useToast()
 const fmt = useFormat()
@@ -40,6 +43,51 @@ const canExport = computed(() => !props.hideExport)
 const anyTool = computed(
   () => canSaves.value || canImport.value || canExport.value || canClear.value,
 )
+
+const menu = computed<MenuItem[]>(() => {
+  const empty = store.lotCount === 0
+  const items: (MenuItem & { can: boolean })[] = [
+    {
+      id: 'import',
+      label: t('tableTools.import'),
+      icon: 'plus',
+      test: 'tools-import',
+      can: canImport.value,
+    },
+    {
+      id: 'saves',
+      label: t('tableTools.saves'),
+      icon: 'book',
+      test: 'tools-saves',
+      can: canSaves.value,
+    },
+    {
+      id: 'export',
+      label: t('tableTools.export'),
+      icon: 'external-link',
+      disabled: empty,
+      test: 'tools-export',
+      can: canExport.value,
+    },
+    {
+      id: 'clear',
+      label: t('tableTools.clearAll'),
+      icon: 'trash',
+      danger: true,
+      disabled: empty,
+      test: 'tools-clear',
+      can: canClear.value,
+    },
+  ]
+  return items.filter((item) => item.can)
+})
+
+function act(id: string) {
+  if (id === 'import') importOpen.value = true
+  else if (id === 'saves') savesOpen.value = true
+  else if (id === 'export') exportTable()
+  else askClear()
+}
 
 // The viewer lost the permission (an `access` message, M4-03) or the auction ended: close.
 watch(canImport, (on) => {
@@ -129,9 +177,16 @@ async function clearAll() {
 
 <template>
   <div v-if="anyTool" class="tools" role="group" :aria-label="t('tableTools.label')">
+    <AMenu
+      v-if="compact"
+      :items="menu"
+      :label="t('tableTools.label')"
+      data-test="tools-more"
+      @select="act"
+    />
     <!-- An ended board is read-only: no saves (load) or import; export stays. -->
     <AButton
-      v-if="canSaves"
+      v-if="!compact && canSaves"
       variant="ghost"
       size="sm"
       icon-start="book"
@@ -141,7 +196,7 @@ async function clearAll() {
       {{ t('tableTools.saves') }}
     </AButton>
     <AButton
-      v-if="canImport"
+      v-if="!compact && canImport"
       variant="ghost"
       size="sm"
       icon-start="plus"
@@ -151,7 +206,7 @@ async function clearAll() {
       {{ t('tableTools.import') }}
     </AButton>
     <AButton
-      v-if="canExport"
+      v-if="!compact && canExport"
       variant="ghost"
       size="sm"
       icon-start="external-link"
@@ -162,7 +217,7 @@ async function clearAll() {
       {{ t('tableTools.export') }}
     </AButton>
     <AButton
-      v-if="canClear"
+      v-if="!compact && canClear"
       variant="ghost"
       size="sm"
       icon-start="trash"
@@ -184,19 +239,21 @@ async function clearAll() {
       icon-tone="danger"
       :persistent="clear.busy.value"
     >
-      <div class="tools__confirm">
-        <AButton variant="ghost" :disabled="clear.busy.value" @click="clearOpen = false">{{
-          t('tableTools.cancel')
-        }}</AButton>
-        <AButton
-          variant="danger-solid"
-          :loading="clear.busy.value"
-          data-test="clear-confirm"
-          @click="clearAll"
-        >
-          {{ t('tableTools.clearConfirm') }}
-        </AButton>
-      </div>
+      <template #footer>
+        <AButtonRow stack align="end">
+          <AButton variant="ghost" :disabled="clear.busy.value" @click="clearOpen = false">{{
+            t('tableTools.cancel')
+          }}</AButton>
+          <AButton
+            variant="danger-solid"
+            :loading="clear.busy.value"
+            data-test="clear-confirm"
+            @click="clearAll"
+          >
+            {{ t('tableTools.clearConfirm') }}
+          </AButton>
+        </AButtonRow>
+      </template>
     </AModal>
   </div>
 </template>
@@ -206,11 +263,5 @@ async function clearAll() {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
-}
-
-.tools__confirm {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 </style>

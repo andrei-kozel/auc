@@ -5,12 +5,12 @@ import APopover from '../APopover.vue'
 
 const Host = defineComponent({
   components: { APopover },
-  props: { placement: { type: String, default: 'bottom-start' } },
+  props: { placement: { type: String, default: 'bottom-start' }, cover: Boolean },
   setup: () => ({ open: ref(false) }),
   template: `
     <div>
       <div id="scroller" style="overflow: auto; max-height: 40px">
-        <APopover v-model:open="open" label="Contributors" :placement="placement" :width="200">
+        <APopover v-model:open="open" label="Contributors" :placement="placement" :width="200" :cover="cover">
           <template #trigger="{ toggle, triggerProps }">
             <button id="trigger" v-bind="triggerProps" @click="toggle">by kira +4</button>
           </template>
@@ -40,8 +40,8 @@ function layout(trigger: DOMRect, panelHeight = 120) {
   })
 }
 
-async function openPopover(placement = 'bottom-start') {
-  const wrapper = mount(Host, { attachTo: document.body, props: { placement } })
+async function openPopover(placement = 'bottom-start', cover = false) {
+  const wrapper = mount(Host, { attachTo: document.body, props: { placement, cover } })
   await wrapper.get('#trigger').trigger('click')
   await flushPromises()
   return wrapper
@@ -95,6 +95,14 @@ describe('APopover', () => {
     // 200 px wide from the trigger's left would overflow: shifted back in.
     expect(panel()?.style.left).toBe(`${vw - 200 - 8}px`)
     wrapper.unmount()
+  })
+
+  it('covers its trigger, whole, when neither side has room and `cover` is set', async () => {
+    // A 768 px window: 432 px below the trigger, less above it, 500 needed.
+    layout(new DOMRect(100, 300, 90, 20), 500)
+    await openPopover('bottom-start', true)
+    expect(panel()?.style.maxHeight).toBe('')
+    expect(panel()?.style.top).toBe('260px')
   })
 
   it('aligns to the trigger end for *-end placements', async () => {
