@@ -143,9 +143,11 @@ popularity, source, updated_at)` and `catalog_names(kind, norm, item_id)`. `norm
 **Filling.** `api catalog import` lists ids with SPARQL, reads titles in batches of 400 and stores a
 cursor, so it can stop and continue. It honours `Retry-After` and sends a `User-Agent` with
 `CATALOG_CONTACT_URL`, which Wikimedia's policy asks for. Measured: 133,000 ids in 2 s and a batch of 400
-titles with all their facts in 4 s, so the first fill takes an hour or two. The job `catalog.refresh` (weekly) reads changed and new entries;
-`catalog.steam` (daily) reads apps changed since the last run. Neither runs while the previous one
-is active, and an unreachable source leaves the old copy in use.
+titles with all their facts in 4 s, so the first fill takes an hour or two. A later run
+reads only what changed. Two imports never run at the same time, and an unreachable source leaves the
+old copy in use. **No import starts by itself, in any environment** (owner, 2026-12-31): the operator starts
+one with the command, later from the admin area. The jobs `catalog.refresh` and `catalog.steam` exist
+for that button.
 
 **Facts** use fixed keys: `genres`, `year`, `runtimeMin`, `episodes`, `seasons`, `modes`, `stores`,
 `exclusive`. `stores` is complete only for stores we hold ids for; a missing id is "unknown", not "not sold there".

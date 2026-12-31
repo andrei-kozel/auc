@@ -316,49 +316,13 @@ func TestImportsDoNotOverlap(t *testing.T) {
 	}
 }
 
-func TestJobsRunWhenDue(t *testing.T) {
+func TestImportJobs(t *testing.T) {
 	f := newFakeSPARQL(t)
 	f.addGames(1, 1)
-	pool := dbtest.New(t)
-	w := &refreshWorker{im: f.importer(pool)}
-	work := func() int {
-		t.Helper()
-		f.queries = nil
-		if err := w.Work(context.Background(), &river.Job[RefreshArgs]{}); err != nil {
-			t.Fatal(err)
-		}
-		return len(f.queries)
+	if err := (&refreshWorker{im: f.importer(dbtest.New(t))}).Work(context.Background(), nil); err != nil || len(f.queries) == 0 {
+		t.Errorf("the job sent %d requests, %v", len(f.queries), err)
 	}
-	if work() == 0 {
-		t.Error("the first job did not import")
-	}
-	if n := work(); n != 0 {
-		t.Errorf("a job right after an import sent %d requests", n)
-	}
-	if _, err := pool.Exec(context.Background(), `UPDATE catalog_sync SET finished_at = now() - interval '7 days'`); err != nil {
-		t.Fatal(err)
-	}
-	if work() == 0 {
-		t.Error("the job a week later did not import")
-	}
-	if _, err := pool.Exec(context.Background(), `UPDATE catalog_sync SET finished_at = NULL, cursor = '0:Q0'`); err != nil {
-		t.Fatal(err)
-	}
-	if work() == 0 {
-		t.Error("an interrupted import was not continued")
-	}
-}
-
-func TestPeriodicJobsNeedTheirSetting(t *testing.T) {
-	for _, tc := range []struct {
-		opts ImporterOptions
-		want int
-	}{{ImporterOptions{}, 0}, {ImporterOptions{ContactURL: testContact}, 1}, {ImporterOptions{SteamKey: "k"}, 1}, {ImporterOptions{ContactURL: testContact, SteamKey: "k"}, 2}} {
-		if got := len(NewImporter(tc.opts).PeriodicJobs()); got != tc.want {
-			t.Errorf("%d periodic jobs, want %d", got, tc.want)
-		}
-	}
-	// A job left over from before a setting was removed ends instead of retrying.
+	// A job whose setting is missing ends instead of retrying.
 	im := NewImporter(ImporterOptions{Pool: dbtest.New(t)})
 	var cancel *river.JobCancelError
 	if err := (&refreshWorker{im: im}).Work(context.Background(), nil); !errors.As(err, &cancel) {

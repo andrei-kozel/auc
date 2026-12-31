@@ -175,7 +175,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 					}))
 				}},
 			Periodic: slices.Concat(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs(), moderators.PeriodicJobs(),
-				cdn.PeriodicJobs(), history.PeriodicJobs(), privacy.PeriodicJobs(), titles.PeriodicJobs()),
+				cdn.PeriodicJobs(), history.PeriodicJobs(), privacy.PeriodicJobs()),
 		})
 		if err != nil {
 			a.closeAll()

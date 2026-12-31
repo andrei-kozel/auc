@@ -20,8 +20,10 @@
 #   ENCRYPTION_KEY         generated if missing. Keep it: changing it logs everyone out and makes
 #                          stored Twitch tokens unreadable.
 #   TWITCH_EVENTSUB_SECRET generated if missing
-#   CATALOG_CONTACT_URL    optional: where Wikimedia can reach you (http(s) or mailto: URL). With it the
-#                          title catalogue fills itself from Wikidata (M6).
+#   ANTHROPIC_API_KEY, OPENAI_API_KEY   optional: AI checks (M6). Leave one out and a re-run
+#                          removes it from the app.
+#   CATALOG_CONTACT_URL    optional: where Wikimedia can reach you (http(s) or mailto: URL). Needed
+#                          to import titles from Wikidata (M6); nothing imports by itself.
 #   LOCATION (germanywestcentral), PG_LOCATION (switzerlandnorth), RG (auc-staging),
 #   APP (auc-staging), IMAGE_TAG (main)
 #   ASSUME_YES=1           skip the confirmation prompt
@@ -139,6 +141,15 @@ spec=$(mktemp)
 trap 'rm -f "$spec"' EXIT
 chmod 600 "$spec"
 sq() { local q="'"; printf "'%s'" "${1//$q/$q$q}"; } # YAML single-quoted scalar
+# Azure refuses empty secrets, so the optional keys are added only when set.
+ai_secrets="" ai_env=""
+for name in ANTHROPIC_API_KEY OPENAI_API_KEY; do
+  if [ -n "${!name:-}" ]; then
+    ref=$(printf %s "$name" | tr 'A-Z_' 'a-z-')
+    ai_secrets+=$'\n'"      - name: $ref"$'\n'"        value: $(sq "${!name}")"
+    ai_env+=$'\n'"          - { name: $name, secretRef: $ref }"
+  fi
+done
 cat >"$spec" <<YAML
 location: $LOCATION
 name: $APP
@@ -166,7 +177,7 @@ properties:
       - name: twitch-client-secret
         value: $(sq "$TWITCH_CLIENT_SECRET")
       - name: twitch-eventsub-secret
-        value: $(sq "$TWITCH_EVENTSUB_SECRET")
+        value: $(sq "$TWITCH_EVENTSUB_SECRET")$ai_secrets
   template:
     # SHUTDOWN_TIMEOUT 30 s + DRAIN_DELAY 3 s must fit before the platform kills the replica.
     terminationGracePeriodSeconds: 45
@@ -194,8 +205,8 @@ properties:
           - { name: TWITCH_EVENTSUB_SECRET, secretRef: twitch-eventsub-secret }
           # Every user is Pro until billing (M9, m5-design PD5-5); prod refuses to start without it.
           - { name: PLAN_DEFAULT, value: pro }
-          # Empty = the title catalogue is not filled (M6).
-          - { name: CATALOG_CONTACT_URL, value: $(sq "${CATALOG_CONTACT_URL:-}") }
+          # Empty = titles cannot be imported from Wikidata (M6).
+          - { name: CATALOG_CONTACT_URL, value: $(sq "${CATALOG_CONTACT_URL:-}") }$ai_env
         probes:
           - type: Startup
             httpGet: { path: /healthz, port: 8080 }
