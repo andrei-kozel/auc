@@ -1,0 +1,35 @@
+{
+  "name": "normal",
+  "seed": "0303030303030303030303030303030303030303030303030303030303030303",
+  "hash": "648aa5c579fb30f38af744d97d6ec840c7a91277a499a0d780f3e7314eca090b",
+  "format": "normal",
+  "group": 0,
+  "show": 0,
+  "slots": [
+    {
+      "key": "k1",
+      "weight": "100"
+    },
+    {
+      "key": "k2",
+      "weight": "250"
+    },
+    {
+      "key": "k3",
+      "weight": "1"
+    },
+    {
+      "key": "k4",
+      "weight": "49"
+    }
+  ],
+  "digest": "f4fcc3a518b52becc1ee1fe6b9993cb5dcde152846c1261fe0f018018773c65f",
+  "draws": [
+    "107",
+    "291",
+    "380",
+    "239"
+  ],
+  "out": [],
+  "winner": "k2"
+}

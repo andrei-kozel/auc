@@ -43,6 +43,10 @@ func describeSamples() map[EventType]Event {
 		EventAuctionEnded:       AuctionEnded{Winner: Winner{LotID: "l1", Total: 510, Method: EndTopBid}},
 		EventUndoApplied:        UndoApplied{Targets: []int64{3, 4}},
 		EventWheelSpun:          WheelSpun{Spin: Spin{Slots: []WheelSlot{{Key: "l1", Weight: 1}, {Key: "l2", Weight: 1}}, WinnerIndex: 1}},
+		EventWheelGameStarted:   WheelGameStarted{Game: Game{ID: "g", Format: FormatBattle}},
+		EventWheelGameCancelled: WheelGameCancelled{GameID: "g", Format: FormatDropout},
+		EventWheelLotExcluded:   WheelLotExcluded{LotID: "l1", Out: true},
+		EventWheelSealed:        WheelSealed{Seal: Seal{ID: "t", N: 1}},
 		EventPaidBidsRemoved: PaidBidsRemoved{Outcome: PaidOutcomeRefund, Redemptions: []RemovedRedemption{
 			{InboxID: "i1", Removed: []RemovedBid{{LotID: "l1", Bid: paid}}}}},
 		EventCheckStarted:     CheckStarted{InboxID: "i1", Item: &hades},

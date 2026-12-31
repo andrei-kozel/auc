@@ -1,0 +1,49 @@
+{
+  "name": "dropout",
+  "seed": "2525252525252525252525252525252525252525252525252525252525252525",
+  "hash": "dda6271ba0dcd9ee624f18df8f629b6bae08d208b017b50e06e6128d47e28641",
+  "format": "dropout",
+  "group": 2,
+  "show": 10,
+  "slots": [
+    {
+      "key": "k1",
+      "weight": "100"
+    },
+    {
+      "key": "k2",
+      "weight": "250"
+    },
+    {
+      "key": "k3",
+      "weight": "1"
+    },
+    {
+      "key": "k4",
+      "weight": "49"
+    },
+    {
+      "key": "k5",
+      "weight": "600"
+    },
+    {
+      "key": "k6",
+      "weight": "30"
+    }
+  ],
+  "digest": "fd1dab7e3e333e7ad30ea1963eb630095e0c0ea4ca5fed36a4a0b542dfaaf057",
+  "draws": [
+    "918",
+    "821",
+    "101",
+    "941"
+  ],
+  "out": [
+    "k3",
+    "k6",
+    "k4",
+    "k1",
+    "k2"
+  ],
+  "winner": "k5"
+}

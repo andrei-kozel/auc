@@ -197,13 +197,37 @@
     "notes": "per target"
   },
   {
+    "type": "wheel.cancel",
+    "always": [
+      "pickWinner"
+    ]
+  },
+  {
     "type": "wheel.confirm",
     "always": [
       "pickWinner"
     ]
   },
   {
+    "type": "wheel.exclude",
+    "always": [
+      "pickWinner"
+    ]
+  },
+  {
+    "type": "wheel.seal",
+    "always": [
+      "pickWinner"
+    ]
+  },
+  {
     "type": "wheel.spin",
+    "always": [
+      "pickWinner"
+    ]
+  },
+  {
+    "type": "wheel.start",
     "always": [
       "pickWinner"
     ]

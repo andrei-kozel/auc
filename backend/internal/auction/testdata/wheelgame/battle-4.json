@@ -1,0 +1,74 @@
+{
+  "name": "battle-4",
+  "seed": "8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b",
+  "hash": "4544266ec73e4c2f43c8e2353bd946bfcec23abc2f093b395cbe0c5f563b5496",
+  "format": "battle",
+  "group": 4,
+  "show": 50,
+  "slots": [
+    {
+      "key": "k1",
+      "weight": "5"
+    },
+    {
+      "key": "k2",
+      "weight": "9"
+    },
+    {
+      "key": "k3",
+      "weight": "1"
+    },
+    {
+      "key": "k4",
+      "weight": "49"
+    },
+    {
+      "key": "k5",
+      "weight": "600"
+    },
+    {
+      "key": "k6",
+      "weight": "30"
+    },
+    {
+      "key": "k7",
+      "weight": "30"
+    },
+    {
+      "key": "k8",
+      "weight": "30"
+    },
+    {
+      "key": "k9",
+      "weight": "2"
+    },
+    {
+      "key": "k10",
+      "weight": "77"
+    },
+    {
+      "key": "k11",
+      "weight": "4"
+    }
+  ],
+  "digest": "2ba2e48dd841b69fcf7458b8ea51f20b55d5d6c78aa2aa2272c7ec17c85b567b",
+  "draws": [
+    "619",
+    "752",
+    "400",
+    "476"
+  ],
+  "out": [
+    "k3",
+    "k9",
+    "k11",
+    "k2",
+    "k6",
+    "k7",
+    "k4",
+    "k10",
+    "k1",
+    "k8"
+  ],
+  "winner": "k5"
+}

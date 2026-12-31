@@ -1,0 +1,79 @@
+{
+  "name": "classic-opening",
+  "seed": "5858585858585858585858585858585858585858585858585858585858585858",
+  "hash": "9b955f934018bab805a22794ba7ee1462df77b37edf2c39090d18271b72cc29d",
+  "format": "dropoutClassic",
+  "group": 2,
+  "show": 4,
+  "slots": [
+    {
+      "key": "k1",
+      "weight": "5"
+    },
+    {
+      "key": "k2",
+      "weight": "9"
+    },
+    {
+      "key": "k3",
+      "weight": "1"
+    },
+    {
+      "key": "k4",
+      "weight": "49"
+    },
+    {
+      "key": "k5",
+      "weight": "600"
+    },
+    {
+      "key": "k6",
+      "weight": "30"
+    },
+    {
+      "key": "k7",
+      "weight": "30"
+    },
+    {
+      "key": "k8",
+      "weight": "30"
+    },
+    {
+      "key": "k9",
+      "weight": "2"
+    },
+    {
+      "key": "k10",
+      "weight": "77"
+    },
+    {
+      "key": "k11",
+      "weight": "4"
+    },
+    {
+      "key": "k12",
+      "weight": "1000"
+    }
+  ],
+  "digest": "07747ffb8596bd1d963b613ff5608b4d3c9b9e2e8000a4d5e0168a95893d20a1",
+  "draws": [
+    "1236",
+    "139",
+    "631",
+    "1319"
+  ],
+  "out": [
+    "k12",
+    "k6",
+    "k11",
+    "k7",
+    "k10",
+    "k5",
+    "k9",
+    "k2",
+    "k1",
+    "k3",
+    "k8"
+  ],
+  "winner": "k4"
+}

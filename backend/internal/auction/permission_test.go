@@ -144,6 +144,17 @@ func permissionTable() map[string][]permVariant {
 			h.now = h.now.Add(MaxSpinMs * time.Millisecond)
 			return WheelConfirm{SpinSeq: sp[0].Seq}
 		}, need: PermPickWinner}},
+		CmdWheelStart: {{cmd: func(h *harness) Command {
+			h.do(streamer, AddLot{Name: "second", Amount: 5})
+			return WheelStart{Format: "dropout"}
+		}, need: PermPickWinner}},
+		CmdWheelCancel: {{cmd: func(h *harness) Command {
+			h.do(streamer, AddLot{Name: "second", Amount: 5})
+			h.do(streamer, WheelStart{Format: "dropout"})
+			return WheelCancel{}
+		}, need: PermPickWinner}},
+		CmdWheelExclude: {{cmd: func(h *harness) Command { return WheelExclude{LotID: id(h, "A"), Out: true} }, need: PermPickWinner}},
+		CmdWheelSeal:    {{cmd: func(*harness) Command { return WheelSeal{} }, need: PermPickWinner}},
 		// Undo's own permission is 0; per target it is the producing command's plus Undo
 		// others for someone else's event (m1 §2.6), here the streamer's lot.rename.
 		CmdUndo: {{name: "others' rename", cmd: func(h *harness) Command {

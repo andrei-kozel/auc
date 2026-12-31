@@ -57,6 +57,8 @@ type Decision struct {
 	// Checks are the AI checks these events start; their jobs are written in the same tx
 	// (m6-design §3).
 	Checks []CheckRequest
+	// Tickets are the changes of verifiable random tickets, written in the same tx.
+	Tickets []TicketUpdate
 }
 
 // DecideCommand validates cmd against s and returns what it produces, with events numbered
@@ -88,7 +90,7 @@ func DecideCommand(s Auction, cmd Command, ctx DecideContext) (Decision, error) 
 	}
 	d := Decision{
 		Events: events, Texts: textsOf(cmd, events, ctx), Autosave: autosaveOf(s, cmd),
-		Redemptions: redemptionsOf(events), Checks: checkRequests(events),
+		Redemptions: redemptionsOf(events), Checks: checkRequests(events), Tickets: ticketUpdates(&s, events),
 	}
 	if ext, ok := autoExtend(s, cmd, events, ctx); ok {
 		d.Events = append(d.Events, ext)

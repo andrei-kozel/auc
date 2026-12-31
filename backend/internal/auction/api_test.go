@@ -17,6 +17,7 @@ func TestDecodeCommandKnowsEveryWireType(t *testing.T) {
 		CmdQueueCreateLot, CmdQueueSplit, CmdQueueDelete, CmdTimerStart, CmdTimerPause, CmdTimerReset,
 		CmdTimerAdd, CmdTimerSet, CmdAuctionRename, CmdAuctionSetType, CmdAuctionEnd, CmdUndo,
 		CmdWheelSpin, CmdWheelConfirm, CmdRollback, CmdAIChoose, CmdAIOverride, CmdAIRecheck,
+		CmdWheelStart, CmdWheelCancel, CmdWheelExclude, CmdWheelSeal,
 	}
 	slices.Sort(want)
 	if !slices.Equal(ClientCommandTypes, want) {

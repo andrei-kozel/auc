@@ -1,0 +1,89 @@
+{
+  "name": "battle-3-opening",
+  "seed": "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a",
+  "hash": "a677edf4f47496d9583d20983b28285fa75b1ed9278ab4c060d361ac3c51abd4",
+  "format": "battle",
+  "group": 3,
+  "show": 5,
+  "slots": [
+    {
+      "key": "k1",
+      "weight": "5"
+    },
+    {
+      "key": "k2",
+      "weight": "9"
+    },
+    {
+      "key": "k3",
+      "weight": "1"
+    },
+    {
+      "key": "k4",
+      "weight": "49"
+    },
+    {
+      "key": "k5",
+      "weight": "600"
+    },
+    {
+      "key": "k6",
+      "weight": "30"
+    },
+    {
+      "key": "k7",
+      "weight": "30"
+    },
+    {
+      "key": "k8",
+      "weight": "30"
+    },
+    {
+      "key": "k9",
+      "weight": "2"
+    },
+    {
+      "key": "k10",
+      "weight": "77"
+    },
+    {
+      "key": "k11",
+      "weight": "4"
+    },
+    {
+      "key": "k12",
+      "weight": "1000"
+    },
+    {
+      "key": "k13",
+      "weight": "8"
+    },
+    {
+      "key": "k14",
+      "weight": "8"
+    }
+  ],
+  "digest": "b6c0e6a5e7a365270547c534dd13c2aef81f7e27a7a601ba49f619b5ecd3cbbd",
+  "draws": [
+    "1561",
+    "446",
+    "1463",
+    "1632"
+  ],
+  "out": [
+    "k3",
+    "k11",
+    "k1",
+    "k13",
+    "k2",
+    "k6",
+    "k8",
+    "k10",
+    "k12",
+    "k9",
+    "k14",
+    "k5",
+    "k7"
+  ],
+  "winner": "k4"
+}

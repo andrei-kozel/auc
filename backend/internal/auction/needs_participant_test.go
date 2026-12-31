@@ -36,7 +36,8 @@ func TestNeedsActorParticipantMatchesDecide(t *testing.T) {
 			if step == 40 {
 				// Not drawn by the generator yet (M4 PR 10 extends it); added without touching
 				// the random stream, so the other property tests keep their sequences.
-				cmds = append(cmds, Rollback{ToSeq: 1, SeenSeq: g.h.state.Seq})
+				cmds = append(cmds, Rollback{ToSeq: 1, SeenSeq: g.h.state.Seq},
+					WheelStart{Format: "battle"}, WheelCancel{}, WheelExclude{Out: true}, WheelSeal{})
 			}
 			for _, c := range cmds {
 				seen[commandName(c)] = true

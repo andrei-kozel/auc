@@ -34,6 +34,11 @@ func checkTouches(before, after Auction, e Event) error {
 		return fmt.Errorf("%s changed the wheel spin without touching it", e.Type)
 	}
 
+	if (!reflect.DeepEqual(before.Game, after.Game) || !reflect.DeepEqual(before.Seal, after.Seal) ||
+		!slices.Equal(before.WheelOut, after.WheelOut)) && !touched[wheelRef] {
+		return fmt.Errorf("%s changed the wheel game, seal or lots without touching the wheel", e.Type)
+	}
+
 	for id := range union(before.Checks, after.Checks) {
 		// A check that leaves with its last bid needs no touch of its own.
 		if !reflect.DeepEqual(before.Checks[id], after.Checks[id]) && !touched[checkRef(id)] && after.hasRedemption(id) {

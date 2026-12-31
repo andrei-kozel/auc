@@ -136,7 +136,7 @@ func TestSpinCurrentMatchesTheDomain(t *testing.T) {
 		}
 		m.sync(evs, typ)
 		m.now = m.now.Add(time.Second)
-		if got, want := spinCurrent(&m.state, auction.Effective(m.state.Lots)), auction.SpinCurrent(m.state); got != want {
+		if got, want := m.d.spinCurrent, auction.SpinCurrent(m.state); got != want {
 			t.Fatalf("step %d (%s): spinCurrent = %v, auction.SpinCurrent = %v", i, typ, got, want)
 		} else if m.state.Spin != nil {
 			seen[got]++
