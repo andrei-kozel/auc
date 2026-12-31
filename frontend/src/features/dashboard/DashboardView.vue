@@ -231,6 +231,17 @@ onMounted(() => {
   flex: 0 1 320px;
 }
 
+/* The search stands beside the title: a long lead takes a second line instead. */
+@media (min-width: 900px) {
+  .dash__head {
+    flex-wrap: nowrap;
+  }
+
+  .dash__search {
+    flex-shrink: 0;
+  }
+}
+
 .dash__loading {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
