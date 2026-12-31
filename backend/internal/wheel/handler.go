@@ -37,12 +37,12 @@ type Handler struct {
 	settings *settings.Store
 	// publish tells every socket of the user about a new list version and/or spin (the
 	// realtime `wheel` message); nil in tests that do not need it.
-	publish func(userID string, version int, spin *dto.Spin)
+	publish func(userID string, version int, spin *dto.Spin, game *dto.WheelGame)
 	limit   *httpx.KeyLimiter // per user, in memory (Stage 2 moves it to Valkey)
 }
 
 // NewHandler returns a Handler. publish may be nil.
-func NewHandler(logger *slog.Logger, store *Store, sett *settings.Store, publish func(userID string, version int, spin *dto.Spin)) *Handler {
+func NewHandler(logger *slog.Logger, store *Store, sett *settings.Store, publish func(userID string, version int, spin *dto.Spin, game *dto.WheelGame)) *Handler {
 	return &Handler{logger: logger, store: store, settings: sett, publish: publish, limit: httpx.NewKeyLimiter(SpinEvery, SpinBurst)}
 }
 
@@ -80,7 +80,7 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.publish != nil {
-		h.publish(uid, out.Version, nil)
+		h.publish(uid, out.Version, nil, nil)
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
@@ -116,9 +116,26 @@ func (h *Handler) Spin(w http.ResponseWriter, r *http.Request) {
 		// Also on a retry: clients play a spin whose id they do not have yet, so a repeat is
 		// harmless, and it covers a first attempt that committed but never got to publish.
 		sp := res.Spin
-		h.publish(uid, res.Version, &sp)
+		h.publish(uid, res.Version, &sp, res.Game)
 	}
-	httpx.WriteJSON(w, http.StatusOK, res.Spin)
+	httpx.WriteJSON(w, http.StatusOK, dto.OwnSpinResult{Spin: res.Spin, Game: res.Game})
+}
+
+// CancelGame handles DELETE /api/v1/wheel/game: it gives up the game on the own list.
+func (h *Handler) CancelGame(w http.ResponseWriter, r *http.Request) {
+	uid, ok := userID(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.store.CancelGame(r.Context(), uid)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	if h.publish != nil {
+		h.publish(uid, out.Version, nil, nil)
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // userID is the logged-in user's id; without one (a route mounted without
@@ -151,6 +168,8 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		httpx.WriteError(w, http.StatusConflict, dto.CodeWheelEmpty, "the wheel list is empty")
 	case errors.As(err, &de) && de.Code == auction.CodeSpinInProgress:
 		httpx.WriteError(w, http.StatusConflict, dto.CodeSpinInProgress, "the previous spin has not stopped yet")
+	case errors.As(err, &de) && de.Code == auction.CodeGameRunning:
+		httpx.WriteError(w, http.StatusConflict, dto.CodeGameRunning, "the wheel game is not over")
 	case errors.As(err, &de) && de.Code == auction.CodeSpinStale:
 		httpx.WriteError(w, http.StatusConflict, dto.CodeSpinStale, "this spin was replaced by a newer one")
 	default:

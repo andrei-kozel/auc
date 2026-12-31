@@ -351,6 +351,29 @@ var opsScenarios = append(append(slices.Clone(paidScenarios), checkScenarios...)
 		func(m *mem) []dto.LiveEvent {
 			return m.mustRun(auction.CmdWheelConfirm, auction.WheelConfirm{SpinSeq: m.state.Spin.Seq})
 		}},
+	{"wheel_exclude", "a lot is taken off the wheel (wheel.out; the spin goes stale)", spun,
+		func(m *mem) []dto.LiveEvent {
+			return m.mustRun(auction.CmdWheelExclude, auction.WheelExclude{LotID: m.lot("Silksong"), Out: true})
+		}},
+	{"wheel_seal", "a seal is prepared (op seal)", wheelTable,
+		func(m *mem) []dto.LiveEvent { return m.mustRun(auction.CmdWheelSeal, auction.WheelSeal{}) }},
+	{"game_dropout_start", "a verifiable dropout starts (op game, next seal)",
+		func(m *mem) {
+			wheelTable(m)
+			m.wheel.Verifiable = true
+			m.mustRun(auction.CmdWheelSeal, auction.WheelSeal{})
+		},
+		func(m *mem) []dto.LiveEvent {
+			return m.mustRun(auction.CmdWheelStart, auction.WheelStart{Format: "dropout"})
+		}},
+	{"game_battle_round", "a battle round (op game.round, then spin)", battling,
+		func(m *mem) []dto.LiveEvent { return m.mustRun(auction.CmdWheelSpin, auction.WheelSpin{}) }},
+	{"game_stale", "a lot changes during a game (game.current → false)", battling,
+		func(m *mem) []dto.LiveEvent {
+			return m.mustRun(auction.CmdLotAddCost, auction.AddCost{LotID: m.lot("Silksong"), Amount: 50})
+		}},
+	{"game_cancel", "the game is given up (op game without a game)", battling,
+		func(m *mem) []dto.LiveEvent { return m.mustRun(auction.CmdWheelCancel, auction.WheelCancel{}) }},
 	{"reset_over_500_ops", "an event with more than 500 ops arrives as one reset",
 		func(m *mem) {
 			m.mustRun(auction.CmdLotAdd, auction.AddLot{Name: "Target"})
@@ -439,4 +462,10 @@ func writeFixture(t *testing.T, file string, fx opsFixture) []byte {
 // notImplemented reports whether a domain command is still a stub of a later story.
 func notImplemented(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "not implemented")
+}
+
+// battling is wheelTable with a battle on.
+func battling(m *mem) {
+	wheelTable(m)
+	m.mustRun(auction.CmdWheelStart, auction.WheelStart{Format: "battle"})
 }

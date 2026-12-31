@@ -30,6 +30,14 @@ type differ struct {
 	spinSeq     int64
 	spinCurrent bool
 	hasSpin     bool
+	// The wheel game, the next seal and the lots off the wheel as the client has them. A new
+	// game is sent whole; a round only moves it on.
+	gameID      string
+	gameRound   int
+	gameOut     int
+	gameCurrent bool
+	sealID      string
+	wheelOut    []string
 
 	// fallbacks counts events sent as a reset because the generic diff could not express
 	// them (e.g. bids reordered inside a list); exposed for tests.
@@ -60,6 +68,48 @@ func (d *differ) resetTo(s *auction.Auction) {
 	if d.hasSpin {
 		d.spinID, d.spinSeq, d.spinCurrent = s.Spin.ID, s.Spin.Seq, auction.SpinCurrentIn(s, eff)
 	}
+	d.rememberWheel(s, auction.GameCurrentIn(s, eff))
+}
+
+func (d *differ) rememberWheel(s *auction.Auction, current bool) {
+	d.gameID, d.gameRound, d.gameOut, d.gameCurrent = "", 0, 0, false
+	if g := s.Game; g != nil {
+		d.gameID, d.gameRound, d.gameOut, d.gameCurrent = g.ID, g.Round, len(g.Out), current
+	}
+	d.sealID = ""
+	if s.Seal != nil {
+		d.sealID = s.Seal.ID
+	}
+	d.wheelOut = s.WheelOut // replaced, never changed in place
+}
+
+// wheelOps are the ops of the game, the seal and the lots off the wheel.
+func (d *differ) wheelOps(s *auction.Auction, eff []int64) []dto.Op {
+	var ops []dto.Op
+	current := auction.GameCurrentIn(s, eff)
+	switch g := s.Game; {
+	case g == nil:
+		if d.gameID != "" {
+			ops = append(ops, dto.Op{Op: dto.OpGame}) // game absent: null
+		}
+	case g.ID != d.gameID || g.Round != d.gameRound && g.Round != d.gameRound+1:
+		ops = append(ops, dto.Op{Op: dto.OpGame, Game: dto.NewWheelGame(g, current)})
+	default:
+		if g.Round != d.gameRound {
+			ops = append(ops, dto.Op{Op: dto.OpGameRound, Round: dto.NewWheelRound(g, d.gameOut)})
+		}
+		if current != d.gameCurrent {
+			ops = append(ops, dto.Op{Op: dto.OpGameCurrent, Current: &current})
+		}
+	}
+	if s.Seal != nil && s.Seal.ID != d.sealID {
+		ops = append(ops, dto.Op{Op: dto.OpSeal, Seal: dto.NewSeal(s.Seal, false)})
+	}
+	if !slices.Equal(s.WheelOut, d.wheelOut) {
+		ops = append(ops, dto.Op{Op: dto.OpWheelOut, LotIDs: s.WheelOut})
+	}
+	d.rememberWheel(s, current)
+	return ops
 }
 
 // touchedBids returns the records of the bids an event touches, found in s.
@@ -279,6 +329,8 @@ func (d *differ) ops(s *auction.Auction, touches []auction.EntityRef, before, af
 	if !slices.Equal(clientOrder, ids) {
 		ops = append(ops, dto.Op{Op: dto.OpLotOrder, LotIDs: ids})
 	}
+
+	ops = append(ops, d.wheelOps(s, eff)...)
 
 	// spin last: the whole spin only when a new one was drawn; otherwise only its current
 	// flag, which any event may flip (an amount change makes the spin stale; an undo can make

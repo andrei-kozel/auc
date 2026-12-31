@@ -215,7 +215,7 @@ func TestWheelSpinIsRateLimited(t *testing.T) {
 	}
 	// Other commands, and the default limit, are unaffected.
 	h.submit(e, id, cmdReq(auction.CmdLotAdd, auction.AddLot{Name: "still fine"}))
-	if def := (Options{}).withDefaults(); def.SpinBurst != 3 || def.SpinEvery != 2*time.Second || len(def.SpinCommands) != 1 {
+	if def := (Options{}).withDefaults(); def.SpinBurst != 3 || def.SpinEvery != 2*time.Second || len(def.SpinCommands) != 2 {
 		t.Fatalf("spin limit defaults = %d per %v for %v", def.SpinBurst, def.SpinEvery, def.SpinCommands)
 	}
 }

@@ -206,9 +206,12 @@ Design: [`docs/architecture/m5-design.md`](docs/architecture/m5-design.md) (acce
 
 ## M7 — Breadth
 
+Design of M7-01, M7-02 and M7-03: [`docs/architecture/m7-wheels-design.md`](docs/architecture/m7-wheels-design.md) (2026-12-31).
+- Decisions (2026-12-31): verifiable random is our own, without random.org; StreamElements, Streamlabs, Ko-fi and Kick start when their developer accounts exist; Donation Alerts, DonatePay and VK wait for the lawyer.
+
 - [ ] M7-01 Dropout wheel (simulated and classic)
 - [ ] M7-02 Battle Royale wheel with grouping
-- [ ] M7-03 Verifiable random (random.org signed tickets, Pro)
+- [ ] M7-03 Verifiable random (our own sealed numbers and public tickets, Pro)
 - [ ] M7-04 StreamElements tips
 - [ ] M7-05 Streamlabs tips
 - [ ] M7-06 Donation Alerts

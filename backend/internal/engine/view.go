@@ -36,13 +36,16 @@ func (v *view) state(s *auction.Auction) dto.AuctionState {
 	eff := auction.Effective(s.Lots)
 	pv := v.privileged()
 	out := dto.AuctionState{
-		Seq:     s.Seq,
-		Auction: meta(s),
-		Timer:   timerDTO(s.Timer),
-		Lots:    make([]dto.Lot, len(s.Lots)),
-		Pending: make([]dto.Bid, len(s.Pending)),
-		Limits:  v.limits,
-		Spin:    spinDTO(s, eff),
+		Seq:      s.Seq,
+		Auction:  meta(s),
+		Timer:    timerDTO(s.Timer),
+		Lots:     make([]dto.Lot, len(s.Lots)),
+		Pending:  make([]dto.Bid, len(s.Pending)),
+		Limits:   v.limits,
+		Spin:     spinDTO(s, eff),
+		Game:     dto.NewWheelGame(s.Game, auction.GameCurrentIn(s, eff)),
+		Seal:     dto.NewSeal(s.Seal, false),
+		WheelOut: append([]string{}, s.WheelOut...),
 	}
 	for i, l := range s.Lots {
 		out.Lots[i] = dto.NewLot(l, eff[i], pv)

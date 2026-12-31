@@ -569,6 +569,7 @@ type commitBatch struct {
 	Consumed                        []consumedRow    // inbox rows this batch delivered (I1)
 	Redemptions                     []redemptionWrite
 	Checks                          []auction.CheckRequest // AI checks these events start
+	Tickets                         []auction.TicketUpdate // verifiable random (tickets.go)
 	Result                          *commitResult          // filled by a successful commit
 }
 
@@ -682,6 +683,9 @@ func (s *store) commit(ctx context.Context, b commitBatch) error {
 			if err := s.onChecks(ctx, tx, b.StreamerID, b.AuctionID, b.Checks); err != nil {
 				return fmt.Errorf("start AI checks: %w", err)
 			}
+		}
+		if err := writeTickets(ctx, tx, b); err != nil {
+			return err
 		}
 		if b.Summary != nil {
 			if err := updateSummary(ctx, tx, *b.Summary); err != nil {

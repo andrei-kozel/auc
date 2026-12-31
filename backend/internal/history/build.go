@@ -115,7 +115,7 @@ func Build(a auction.Auction, staff func(participantID string) bool) (Rows, erro
 	}
 
 	winnerLot := ""
-	if w := a.Winner; w != nil && (w.Method == auction.EndTopBid || w.Method == auction.EndWheel) {
+	if w := a.Winner; w != nil && w.Method != auction.EndNone {
 		winnerLot = w.LotID
 	}
 	eff := auction.Effective(a.Lots)

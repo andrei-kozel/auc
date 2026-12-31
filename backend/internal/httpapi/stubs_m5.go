@@ -21,6 +21,7 @@ func (notImplementedM5) Auctions(w http.ResponseWriter, r *http.Request)        
 func (notImplementedM5) Auction(w http.ResponseWriter, r *http.Request)         { notImplemented(w, r) }
 func (notImplementedM5) Participants(w http.ResponseWriter, r *http.Request)    { notImplemented(w, r) }
 func (notImplementedM5) Lots(w http.ResponseWriter, r *http.Request)            { notImplemented(w, r) }
+func (notImplementedM5) Ticket(w http.ResponseWriter, r *http.Request)          { notImplemented(w, r) }
 func (notImplementedM5) GetSettings(w http.ResponseWriter, r *http.Request)     { notImplemented(w, r) }
 func (notImplementedM5) PutSettings(w http.ResponseWriter, r *http.Request)     { notImplemented(w, r) }
 func (notImplementedM5) PutVisibility(w http.ResponseWriter, r *http.Request)   { notImplemented(w, r) }

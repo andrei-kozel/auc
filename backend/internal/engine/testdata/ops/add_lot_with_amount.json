@@ -43,7 +43,10 @@
       "maxBids": 10000,
       "maxLots": 2000
     },
-    "spin": null
+    "spin": null,
+    "game": null,
+    "seal": null,
+    "wheelOut": []
   },
   "events": [
     {
@@ -175,6 +178,9 @@
       "maxBids": 10000,
       "maxLots": 2000
     },
-    "spin": null
+    "spin": null,
+    "game": null,
+    "seal": null,
+    "wheelOut": []
   }
 }

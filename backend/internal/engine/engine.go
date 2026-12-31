@@ -60,7 +60,7 @@ type Options struct {
 	// or, for undo, a credit. So large events are written at the heavy rate however they are
 	// made, and undo cannot amplify storage (M1 review H6.1).
 	LargeEventBytes int // 64 KiB
-	// SpinCommands (wheel.spin) have a bucket of their own per auction: SpinBurst at once,
+	// SpinCommands (wheel.spin, wheel.start) have a bucket of their own per auction: SpinBurst at once,
 	// then one per SpinEvery (m2-design §4). With spin_in_progress this bounds spins to
 	// about one per spin duration. wheel.confirm is not limited.
 	SpinCommands []string
@@ -156,7 +156,7 @@ func (o Options) withDefaults() Options {
 		o.UndoCommands = []string{auction.CmdUndo}
 	}
 	if o.SpinCommands == nil {
-		o.SpinCommands = []string{auction.CmdWheelSpin}
+		o.SpinCommands = []string{auction.CmdWheelSpin, auction.CmdWheelStart}
 	}
 	if o.Entitlements.MaxBids <= 0 {
 		o.Entitlements.MaxBids = auction.DefaultMaxBids

@@ -163,6 +163,10 @@ func TestWheelSettingsValidation(t *testing.T) {
 		}, ""},
 		"random equal bounds": {func(w *dto.WheelSettings) { w.Duration.Mode, w.Duration.MinMs, w.Duration.MaxMs = "random", 5000, 5000 }, ""},
 		"max below min":       {func(w *dto.WheelSettings) { w.Duration.MinMs, w.Duration.MaxMs = 9000, 8000 }, "wheel.duration.maxMs"},
+		"unknown format":      {func(w *dto.WheelSettings) { w.Format = "spicy" }, "wheel.format"},
+		"group too big":       {func(w *dto.WheelSettings) { w.Group = 5 }, "wheel.group"},
+		"show too small":      {func(w *dto.WheelSettings) { w.Show = 1 }, "wheel.show"},
+		"round too long":      {func(w *dto.WheelSettings) { w.RoundMs = 60_001 }, "wheel.roundMs"},
 		"fixed too short":     {func(w *dto.WheelSettings) { w.Duration.FixedMs = 999 }, "wheel.duration.fixedMs"},
 		"fixed too long":      {func(w *dto.WheelSettings) { w.Duration.FixedMs = 60_001 }, "wheel.duration.fixedMs"},
 		"min too short":       {func(w *dto.WheelSettings) { w.Duration.MinMs = 0 }, "wheel.duration.minMs"},
@@ -188,6 +192,12 @@ func TestWheelSettingsValidation(t *testing.T) {
 			t.Errorf("%s: err = %v, want a problem with %s", name, err, c.want)
 		}
 	}
+	// A tab from before the games sends none of their settings: the defaults.
+	old := Defaults()
+	old.Wheel.Format, old.Wheel.Group, old.Wheel.Show, old.Wheel.RoundMs = "", 0, 0, 0
+	if err := Validate(&old); err != nil || old.Wheel != Defaults().Wheel {
+		t.Fatalf("without game settings: %v, %+v", err, old.Wheel)
+	}
 	// An empty builtin with kind builtin gets the default image.
 	s := Defaults()
 	s.Wheel.CenterImage.Builtin = ""
@@ -211,6 +221,7 @@ func TestWheelSettingsStored(t *testing.T) {
 		Duration:    dto.WheelDuration{Mode: "random", FixedMs: 5000, MinMs: 3000, MaxMs: 10_000},
 		Dividing:    4,
 		CenterImage: dto.CenterImage{Kind: "url", Builtin: "crown", URL: "https://cdn.example.com/a.png"},
+		Format:      "battle", Group: 4, Show: 20, RoundMs: 3000, HideOut: true, Verifiable: true,
 	}
 	if _, err := st.Put(ctx, user, s); err != nil {
 		t.Fatal(err)
