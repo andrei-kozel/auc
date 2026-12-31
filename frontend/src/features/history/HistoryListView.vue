@@ -263,10 +263,7 @@ async function setHidden(item: AuctionSummary, hidden: boolean) {
 
 .history__item {
   position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
   gap: var(--space-3) var(--space-6);
   padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-lg);
@@ -312,10 +309,6 @@ async function setHidden(item: AuctionSummary, hidden: boolean) {
   font-size: var(--font-size-md);
 }
 
-.history__result {
-  text-align: right;
-}
-
 .history__winner {
   font-weight: var(--font-weight-medium);
 }
@@ -333,8 +326,8 @@ async function setHidden(item: AuctionSummary, hidden: boolean) {
 .history__public {
   position: relative;
   z-index: var(--z-raised);
+  grid-column: 1 / -1;
   display: flex;
-  flex: 1 1 100%;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
@@ -351,9 +344,16 @@ async function setHidden(item: AuctionSummary, hidden: boolean) {
   font-weight: var(--font-weight-medium);
 }
 
-@media (max-width: 640px) {
+/* Side by side only where both fit; below that the result stands under the title, both from the
+   same edge. */
+@media (min-width: 1024px) {
+  .history__item {
+    grid-template-columns: minmax(0, 1fr) fit-content(55%);
+    align-items: center;
+  }
+
   .history__result {
-    text-align: left;
+    text-align: right;
   }
 }
 </style>

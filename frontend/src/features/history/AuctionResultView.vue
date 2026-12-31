@@ -340,16 +340,18 @@ function chanceText(lot: Lot): string {
           <ATable
             :caption="t('history.tableCaption', { name: meta.name })"
             hide-caption
-            min-width="640px"
+            min-width="var(--result-table-min)"
           >
             <thead>
               <tr>
                 <ATh v-if="!hideAmounts" width="64px">{{ t('history.colRank') }}</ATh>
                 <ATh width="56px">{{ t('lots.colNumber') }}</ATh>
                 <ATh>{{ t('lots.colLot') }}</ATh>
-                <ATh width="110px">{{ t('lots.colType') }}</ATh>
-                <ATh align="end" width="110px">{{ t('lots.colTotal') }}</ATh>
-                <ATh align="end" width="100px">{{ t('history.colChance') }}</ATh>
+                <ATh class="result__wide" width="110px">{{ t('lots.colType') }}</ATh>
+                <ATh class="result__wide" align="end" width="110px">{{ t('lots.colTotal') }}</ATh>
+                <ATh class="result__wide" align="end" width="100px">{{
+                  t('history.colChance')
+                }}</ATh>
               </tr>
             </thead>
             <tbody>
@@ -371,18 +373,27 @@ function chanceText(lot: Lot): string {
                       :label="t(`lots.exclusive.${lot.exclusive}`)"
                     />
                   </span>
+                  <!-- Phones: these columns are gone, their values stand under the name. -->
+                  <span class="result__under a-num" data-test="result-under">
+                    <strong :class="{ 'a-hidden-amount': hideAmounts }">{{
+                      t('public.points', { n: fmt.amount(lot.total, hideAmounts) })
+                    }}</strong>
+                    <span>{{ chanceText(lot) }}</span>
+                  </span>
                 </ATd>
-                <ATd class="result__type"
+                <ATd class="result__type result__wide"
                   ><AChip :type="chipType(lot.type)" :title="lotType(lot)">{{
                     lotType(lot)
                   }}</AChip></ATd
                 >
-                <ATd numeric
+                <ATd numeric class="result__wide"
                   ><span :class="{ 'a-hidden-amount': hideAmounts }" data-test="result-total">{{
                     fmt.amount(lot.total, hideAmounts)
                   }}</span></ATd
                 >
-                <ATd numeric data-test="result-chance-cell">{{ chanceText(lot) }}</ATd>
+                <ATd numeric class="result__wide" data-test="result-chance-cell">{{
+                  chanceText(lot)
+                }}</ATd>
               </ATr>
             </tbody>
           </ATable>
@@ -400,6 +411,42 @@ function chanceText(lot: Lot): string {
   flex-direction: column;
   gap: var(--space-4);
   max-width: 960px;
+}
+
+.result__card {
+  --result-table-min: 640px;
+}
+
+.result__under {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .result__card {
+    --result-table-min: 0;
+  }
+
+  .result__wide {
+    display: none;
+  }
+
+  .result__name {
+    display: block;
+    padding-top: var(--space-2);
+  }
+
+  .result__under {
+    display: flex;
+    gap: var(--space-3);
+    padding-bottom: var(--space-2);
+    color: var(--color-text-2);
+    font-size: var(--font-size-md);
+  }
+
+  .result__under strong {
+    color: var(--color-text);
+    font-weight: var(--font-weight-medium);
+  }
 }
 
 .result__back {
