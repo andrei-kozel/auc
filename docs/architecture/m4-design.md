@@ -1031,7 +1031,7 @@ As built (PR 13, 2026-12-09), where this section left the choice open:
   (second tap confirms; paid bids → the paid dialog). Merge and Set total stay on the desktop.
   Lists render 50 rows at a time, with "Show more".
 - **Desktop leaves out** the wheel link (`/wheel` spins the user's own auction) and the user's
-  own Twitch pill (`BoardTopBar` `moderated` prop), new auction and saves. A Co-host can end the
+  own Twitch pill (`BoardTopBar` and `PhoneHeader`, `moderated` prop), new auction and saves. A Co-host can end the
   auction but cannot spin the wheel from the moderator view yet.
 - **Entry points.** The invite page's Continue goes to `/mod/:handle`. `/` for a user without a
   handle redirects to `/mod` when `GET /moderating` lists anyone (route meta `moderatorHome`);

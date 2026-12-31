@@ -175,10 +175,21 @@ CSS variables cannot be used in media queries, so breakpoints live in
 `lg` 1024 · `xl` 1280. Everything must work at 360, and 320 must not break.
 
 The board (`features/auction/useBoardLayout.ts`) has three layouts. Below 900 px it is
-`PhoneBoard`: the timer and the tabs Bids · Lots · Log stay in view, lots are cards. From 900 px
-it has two columns, the lots still as cards. From 1100 px the lots are the table. The moderator
-view is the same board with a Team tab, two columns from 1024 px. Both roles use the same parts:
-`BidCard`, `LotCard`, `PhoneTimer`, `BoardTopBar`.
+`PhoneHeader` and `PhoneBoard`: the timer and the tabs Bids · Lots · Log stay in view, bids and lots
+are low cards (`compact`), two in a row where they get 320 px each. From 900 px it has two columns
+and `BoardTopBar`, the lots still as cards. From 1100 px the lots are the table. The moderator view
+is the same board with a Team tab, two columns from 1024 px. Both roles use the same parts.
+
+On a phone the first bid and the first lot start within 250 px (`e2e/boardPhone.spec.ts`):
+
+- `PhoneHeader` is one line: the name with its state under it, the wheel once there are lots, and
+  "⋯" with everything else, the whole name first. What needs the owner (offline, Twitch, redemptions
+  to settle) takes the state's place in words, and a tap opens the page that fixes it.
+- A viewer who cannot run the timer has the time in the header, which then stays in view.
+- A phone on its side (up to 500 px high) has the timer and the tabs in one line.
+- A bid or a lot is typed in a sheet from the bottom, with its button in the sheet's footer.
+- An ended auction has `EndedHero` (the winner's lot, points, chance, what is next) in place of the
+  timer and the empty queue, on a desktop too.
 
 ## Components
 
@@ -192,7 +203,7 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | `APageTitle`                  |                                                                                                                                                                                                   |                                                          | The page's `<h1>`: one size (H1) on every page. Slot = the title                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `AIconButton`                 | `icon` **req**, `label` **req**, `variant` secondary·ghost·subtle·primary·inverse, `size` sm 32·md 40·lg 44·xl 52, `pressed`, `softDisabled`                                                      | `click`                                                  | `pressed` renders aria-pressed                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `AButtonRow`                  | `stack` true·px, `fill`, `align` start·end                                                                                                                                                        |                                                          | Every row of two or more buttons. One line by default; `stack` = one line or one button per row, never in between (`stack` for two buttons, `:stack="420"` for more: one line from that width of the row). `fill` shares the width. In an `end` row (dialogs) the main button is last in the line and first in the stack                                                                                                                                                 |
-| `AMenu`                       | `items` **req** `{id,label,icon,danger,disabled,checked,test}[]`, `label` **req**, `icon`, `variant`, `size`, `softDisabled`                                                                      | `select` (id)                                            | The "⋯" for the actions a row has no room for. Arrows, Home, End; `select` comes after it closed and gave focus back to its button                                                                                                                                                                                                                                                                                                                                       |
+| `AMenu`                       | `items` **req** `{id,label,icon,danger,disabled,checked,test}[]`, `label` **req**, `icon`, `variant`, `size`, `softDisabled`                                                                      | `select` (id)                                            | The "⋯" for the actions a row has no room for. Arrows, Home, End; `select` comes after it closed and gave focus back to its button. Slot `head`: what the row had to shorten, whole                                                                                                                                                                                                                                                                                      |
 | `AInput`                      | `label` **req**, `hideLabel`, `type`, `variant` default·search, `size`, `hint`, `error`, `iconStart`, `numeric`, `disabled`, `readonly`                                                           | `v-model`                                                | Extra attributes go to the `<input>`; slots `start`, `end`; `focus()` exposed                                                                                                                                                                                                                                                                                                                                                                                            |
 | `AFilePicker`                 | `label` **req**, `button` **req**, `fileName`, `disabled`                                                                                                                                         | `change`                                                 | The browser's file field in the app's looks and language. Extra attributes (`accept`) go to the `<input>`                                                                                                                                                                                                                                                                                                                                                                |
 | `ATextarea`                   | `label` **req**, `rows`, `maxlength`, `showCount`, `resize`, `hint`, `error`                                                                                                                      | `v-model`                                                |                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -258,6 +269,10 @@ AChip, initials, useTheme, and a smoke test that the style guide renders without
     width and a height.
 14. Loading blocks have the places and sizes of what they stand for (`BoardSkeleton`), so nothing
     moves when the content comes.
+15. A phone's header says a state only when it needs someone; "all is well" is behind "⋯". What moves
+    behind "⋯" keeps a clear name there, and what a row cuts is whole in the menu's `head`.
+16. A box that measures itself (`AButtonRow`, `container-type`) has no width of its own: a parent that
+    fits its content must give it one.
 
 ## Inconsistencies and gaps in the design
 
