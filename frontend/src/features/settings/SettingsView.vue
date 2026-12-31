@@ -10,7 +10,17 @@ import {
   watch,
 } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABanner, AButton, AButtonRow, ASelect, ASkeleton, ASwitch, useToast } from '@/shared/ui'
+import {
+  ABackLink,
+  ABanner,
+  AButton,
+  AButtonRow,
+  APageTitle,
+  ASelect,
+  ASkeleton,
+  ASwitch,
+  useToast,
+} from '@/shared/ui'
 import { MaxTimerMs, type Settings } from '@/shared/api/contract'
 import AppShell from '@/features/shell/AppShell.vue'
 import { commandErrorMessage } from '@/features/auction/commandErrors'
@@ -270,18 +280,15 @@ onBeforeUnmount(() => {
 <template>
   <AppShell>
     <div class="settings">
-      <AButton
+      <ABackLink
         v-if="section"
-        class="settings__back"
-        variant="ghost"
-        icon-start="chevron-left"
+        :label="t('settings.allSections')"
         data-testid="truncation-check"
         data-test="settings-back"
         @click="toList"
-        >{{ t('settings.allSections') }}</AButton
-      >
+      />
       <header :class="{ 'a-visually-hidden': section }">
-        <h1 class="a-text-h1" data-testid="truncation-check">{{ t('settings.title') }}</h1>
+        <APageTitle data-testid="truncation-check">{{ t('settings.title') }}</APageTitle>
         <p class="settings__lead">{{ t('settings.lead') }}</p>
       </header>
 
@@ -586,11 +593,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-}
-
-.settings__back {
-  align-self: flex-start;
-  margin-inline-start: calc(-1 * var(--space-3));
 }
 
 .settings__loading {

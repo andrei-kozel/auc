@@ -4,11 +4,12 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import {
   AAvatar,
+  ABackLink,
   ABadge,
   ABanner,
   AButton,
   AEmptyState,
-  AIcon,
+  APageTitle,
   ASkeleton,
   ASourceBadge,
 } from '@/shared/ui'
@@ -74,10 +75,11 @@ const failure = computed(() => {
 <template>
   <AppShell>
     <div class="viewer">
-      <RouterLink :to="{ name: 'dashboard' }" class="viewer__back" data-test="viewer-back">
-        <AIcon name="chevron-left" :size="18" />
-        {{ t('dashboard.viewer.back') }}
-      </RouterLink>
+      <ABackLink
+        :to="{ name: 'dashboard' }"
+        :label="t('dashboard.viewer.back')"
+        data-test="viewer-back"
+      />
 
       <AEmptyState
         v-if="failure === 'notFound'"
@@ -118,9 +120,9 @@ const failure = computed(() => {
         <header class="viewer__head">
           <AAvatar :name="profile.data.value.nickname" size="lg" tone="soft" decorative />
           <div class="viewer__who">
-            <h1 class="viewer__name" data-testid="truncation-check" data-test="viewer-nickname">
-              {{ profile.data.value.nickname }}
-            </h1>
+            <APageTitle data-testid="truncation-check" data-test="viewer-nickname">{{
+              profile.data.value.nickname
+            }}</APageTitle>
             <p class="viewer__meta">
               <ASourceBadge
                 :source="profile.data.value.source"
@@ -231,17 +233,6 @@ const failure = computed(() => {
   min-width: 0;
 }
 
-.viewer__back {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  gap: var(--space-1);
-  min-height: 44px;
-  color: var(--color-accent-fg);
-  font-weight: var(--font-weight-semibold);
-  text-decoration: none;
-}
-
 .viewer__loading {
   display: flex;
   flex-direction: column;
@@ -260,13 +251,6 @@ const failure = computed(() => {
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
-}
-
-.viewer__name {
-  font-family: var(--font-display);
-  font-size: var(--font-size-4xl);
-  font-weight: var(--font-weight-semibold);
-  overflow-wrap: anywhere;
 }
 
 .viewer__meta {

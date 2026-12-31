@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import { ABanner, AButton, ASkeleton } from '@/shared/ui'
+import { ABanner, AButton, APageTitle, ASkeleton } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import { CodeNotFound, type PrivacyStatus } from '@/shared/api/generated/dto'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
@@ -56,7 +56,7 @@ watch(request, () => void load(), { immediate: true })
 <template>
   <PublicLayout>
     <div class="status">
-      <h1 class="status__title" data-testid="truncation-check">{{ t('privacy.status.title') }}</h1>
+      <APageTitle data-testid="truncation-check">{{ t('privacy.status.title') }}</APageTitle>
       <div v-if="phase === 'loading'" class="status__card" aria-busy="true">
         <ASkeleton v-for="n in 3" :key="n" shape="block" height="40px" />
       </div>
@@ -111,12 +111,6 @@ watch(request, () => void load(), { immediate: true })
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-}
-
-.status__title {
-  font-family: var(--font-display);
-  font-size: var(--font-size-4xl);
-  font-weight: var(--font-weight-semibold);
 }
 
 .status__card {

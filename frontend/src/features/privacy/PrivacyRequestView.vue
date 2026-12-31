@@ -2,7 +2,16 @@
 import { computed, onMounted, ref, useId, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import { ABanner, AButton, ACheckbox, AInput, ASkeleton, ATextarea, useToast } from '@/shared/ui'
+import {
+  ABanner,
+  AButton,
+  ACheckbox,
+  AInput,
+  APageTitle,
+  ASkeleton,
+  ATextarea,
+  useToast,
+} from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import {
   CodeTurnstileFailed,
@@ -158,7 +167,7 @@ async function copy() {
   <PublicLayout>
     <div class="privacy">
       <header class="privacy__head">
-        <h1 class="privacy__title" data-testid="truncation-check">{{ t('privacy.title') }}</h1>
+        <APageTitle data-testid="truncation-check">{{ t('privacy.title') }}</APageTitle>
         <p class="privacy__lead">{{ t('privacy.lead') }}</p>
       </header>
 
@@ -301,12 +310,6 @@ async function copy() {
   gap: var(--space-2);
 }
 
-.privacy__title {
-  font-family: var(--font-display);
-  font-size: var(--font-size-5xl);
-  font-weight: var(--font-weight-semibold);
-}
-
 .privacy__lead,
 .privacy__muted {
   color: var(--color-text-2);
@@ -407,10 +410,6 @@ async function copy() {
 }
 
 @media (max-width: 640px) {
-  .privacy__title {
-    font-size: var(--font-size-3xl);
-  }
-
   /* Leaves the Turnstile check its 300 px at a 360 px wide screen. */
   .privacy__card {
     padding: var(--space-4);
