@@ -58,8 +58,12 @@ export const commandPermissions: Record<CommandType | 'rollback', CommandRule> =
   'timer.set': { always: ['timer'] },
   'timer.start': { always: ['timer'] },
   undo: { always: [] },
+  'wheel.cancel': { always: ['pickWinner'] },
   'wheel.confirm': { always: ['pickWinner'] },
+  'wheel.exclude': { always: ['pickWinner'] },
+  'wheel.seal': { always: ['pickWinner'] },
   'wheel.spin': { always: ['pickWinner'] },
+  'wheel.start': { always: ['pickWinner'] },
 }
 
 /** The form of a command, where its permissions depend on it. */

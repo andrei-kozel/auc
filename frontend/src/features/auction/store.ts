@@ -153,6 +153,10 @@ export const useAuctionStore = defineStore('auction', () => {
   const meta = computed(() => live.value?.meta)
   /** The latest spin of the auction wheel (M2; changes only on `spin` ops and snapshots). */
   const spin = computed(() => live.value?.spin ?? null)
+  /** The wheel game after its latest round, the next seal, and the lots off the wheel (M7). */
+  const game = computed(() => live.value?.game ?? null)
+  const seal = computed(() => live.value?.seal ?? null)
+  const wheelOut = computed<string[]>(() => live.value?.wheelOut ?? noIds)
   /** The auction timer (changes only on timer ops). */
   const timer = computed(() => live.value?.timer)
   /**
@@ -478,6 +482,9 @@ export const useAuctionStore = defineStore('auction', () => {
     isLive,
     meta,
     spin,
+    game,
+    seal,
+    wheelOut,
     timer,
     viewer,
     team,

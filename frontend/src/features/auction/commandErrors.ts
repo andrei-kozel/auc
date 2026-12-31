@@ -17,6 +17,8 @@ import {
   CodeHandleRequired,
   CodeLimit,
   CodeNotInvertible,
+  CodeGameRunning,
+  CodeSealRequired,
   CodeSpinInProgress,
   CodeSpinStale,
   CodeTimerRunning,
@@ -80,6 +82,10 @@ export function commandErrorMessage(
       return t('commandErrors.wheelEmpty')
     case CodeSpinInProgress:
       return t('commandErrors.spinInProgress')
+    case CodeGameRunning:
+      return t('commandErrors.gameRunning')
+    case CodeSealRequired:
+      return t('commandErrors.sealRequired')
     case CodeSpinStale:
       return t('commandErrors.spinStale')
     case CodeTimerRunning:

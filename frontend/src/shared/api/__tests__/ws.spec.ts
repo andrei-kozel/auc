@@ -161,6 +161,9 @@ const state = (seq: number): AuctionState => ({
   lots: [],
   pending: [],
   spin: null,
+  game: null,
+  seal: null,
+  wheelOut: [],
   limits: { maxBids: 10000, maxLots: 2000 },
 })
 

@@ -94,6 +94,8 @@ export interface AuctionAnnouncement {
 export interface WheelMessage {
   version: number
   spin?: Spin
+  /** The own list's game after `spin`, or after it was given up; absent when there is none. */
+  game?: WheelGame
 }
 
 /**
@@ -152,6 +154,8 @@ export interface LiveServerMessage {
   message?: string
   /** wheel: a new own spin. */
   spin?: Spin
+  /** wheel: the own list's game (M7). */
+  game?: WheelGame
   /** auction, settings, access, moderators: whose auction, settings, grant or list it is (M4). */
   streamerId?: string
   /** access: `moderator` or `none`. */
@@ -848,6 +852,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
         if (typeof message.version === 'number' && options.onWheel) {
           const wheel: WheelMessage = { version: message.version }
           if (message.spin && typeof message.spin === 'object') wheel.spin = message.spin
+          if (message.game && typeof message.game === 'object') wheel.game = message.game
           safely(() => options.onWheel?.(wheel))
         }
         return

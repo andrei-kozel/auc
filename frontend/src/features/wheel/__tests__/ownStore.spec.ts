@@ -26,7 +26,7 @@ function ownSpin(id: string, overrides: Partial<Spin> = {}): Spin {
 }
 
 /** A tiny in-memory server for /api/v1/wheel. */
-function server(initial: OwnWheel = { version: 3, items, spin: null }) {
+function server(initial: OwnWheel = { version: 3, items, spin: null, game: null }) {
   const state = { ...initial }
   const handlers: Partial<Record<string, (r: RecordedRequest) => Response>> = {}
   const api = mockFetch((request) => {
@@ -97,7 +97,7 @@ describe('useOwnWheelStore', () => {
 
   it('creating over an empty (expired) list retries with its real version', async () => {
     // The server keeps an expired list's version: GET answers it with no items.
-    const { state, api } = server({ version: 0, items: [], spin: null })
+    const { state, api } = server({ version: 0, items: [], spin: null, game: null })
     const store = useOwnWheelStore()
     await store.load()
     state.version = 5 // expired elsewhere meanwhile, items stay []
@@ -115,7 +115,7 @@ describe('useOwnWheelStore', () => {
   })
 
   it('creating while another tab made a list first is a conflict', async () => {
-    const { state } = server({ version: 0, items: [], spin: null })
+    const { state } = server({ version: 0, items: [], spin: null, game: null })
     const store = useOwnWheelStore()
     await store.load()
     state.version = 1
@@ -259,7 +259,7 @@ describe('useOwnWheelStore', () => {
 
     it("H7: edits on a new list take an empty server list's version without a 409", async () => {
       // An expired list keeps its version.
-      const { state, api } = server({ version: 5, items: [], spin: null })
+      const { state, api } = server({ version: 5, items: [], spin: null, game: null })
       const store = useOwnWheelStore()
       const loading = store.load()
       store.setItems([{ name: 'Mine', amount: 1 }]) // edited while the first load was out
@@ -295,7 +295,7 @@ describe('useOwnWheelStore', () => {
       handlers['GET /api/v1/wheel'] = () => answer.promise as unknown as Response
       const loading = store.load()
       await store.spinList()
-      answer.resolve(json(200, { version: 3, items, spin: null }))
+      answer.resolve(json(200, { version: 3, items, spin: null, game: null }))
       await loading
       expect(store.spin?.id).toBe('s-5')
       expect(store.spinCurrent).toBe(true)

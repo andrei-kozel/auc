@@ -15,10 +15,13 @@ import {
   type Lot,
   type LotHeader,
   type Op,
+  type Seal,
   type Spin,
   type TeamMember,
   type Timer,
   type Viewer,
+  type WheelGame,
+  type WheelRound,
 } from '@/shared/api/contract'
 
 export interface LiveAuction {
@@ -33,6 +36,12 @@ export interface LiveAuction {
   limits: Limits
   /** The latest spin of the auction wheel (M2), null before the first. */
   spin: Spin | null
+  /** The wheel game after its latest round (M7), null without one. */
+  game: WheelGame | null
+  /** The seal of the next verifiable spin or game (M7). */
+  seal: Seal | null
+  /** Lots taken off the wheel (M7); they stay in the auction. */
+  wheelOut: string[]
   /**
    * What this user may do (M4, m4-design §7.2); absent (Grants off, or an older server) means
    * the streamer, who may do everything. Set by snapshots and `access` messages; ops keep it.
@@ -54,6 +63,8 @@ export class OpsGapError extends Error {
   }
 }
 
+const noIds: string[] = []
+
 export function fromState(state: AuctionState): LiveAuction {
   const lots: Record<string, Lot> = {}
   const lotOrder: string[] = []
@@ -72,6 +83,10 @@ export function fromState(state: AuctionState): LiveAuction {
     limits: state.limits,
     // Absent from servers before M2.
     spin: state.spin ?? null,
+    // Absent from servers before M7.
+    game: state.game ?? null,
+    seal: state.seal ?? null,
+    wheelOut: state.wheelOut ?? noIds,
   }
   // Absent from servers before M4 (and the viewer with Grants off).
   if (state.viewer) live.viewer = state.viewer
@@ -89,6 +104,9 @@ export function toState(live: LiveAuction): AuctionState {
     pending: live.pending,
     limits: live.limits,
     spin: live.spin,
+    game: live.game,
+    seal: live.seal,
+    wheelOut: live.wheelOut,
   }
   if (live.viewer) state.viewer = live.viewer
   if (live.team) state.team = live.team
@@ -114,6 +132,9 @@ class Draft {
   timer: Timer
   limits: Limits
   spin: Spin | null
+  game: WheelGame | null
+  seal: Seal | null
+  wheelOut: string[]
   private order: string[]
   private orderCopied = false
   private lots: Record<string, Lot>
@@ -129,6 +150,9 @@ class Draft {
     this.timer = base.timer
     this.limits = base.limits
     this.spin = base.spin
+    this.game = base.game
+    this.seal = base.seal
+    this.wheelOut = base.wheelOut
     this.order = base.lotOrder
     this.lots = base.lots
     this.pending = base.pending
@@ -177,6 +201,9 @@ class Draft {
     this.timer = next.timer
     this.limits = next.limits
     this.spin = next.spin
+    this.game = next.game
+    this.seal = next.seal
+    this.wheelOut = next.wheelOut
     this.order = next.lotOrder
     this.orderCopied = true
     this.lots = next.lots
@@ -285,6 +312,17 @@ class Draft {
     }
   }
 
+  /** A round moves the game on: what is left, and who left in it. */
+  playRound(round: WheelRound): void {
+    if (!this.game) return
+    this.game = {
+      ...this.game,
+      left: round.left,
+      out: [...this.game.out, ...round.out],
+      round: round.round,
+    }
+  }
+
   apply(op: Op): void {
     switch (op.op) {
       case 'auction':
@@ -329,6 +367,22 @@ class Draft {
         if (this.spin && typeof op.current === 'boolean' && this.spin.current !== op.current)
           this.spin = { ...this.spin, current: op.current }
         return
+      case 'game':
+        this.game = op.game ?? null
+        return
+      case 'game.round':
+        if (op.round) this.playRound(op.round)
+        return
+      case 'game.current':
+        if (this.game && typeof op.current === 'boolean' && this.game.current !== op.current)
+          this.game = { ...this.game, current: op.current }
+        return
+      case 'seal':
+        this.seal = op.seal ?? null
+        return
+      case 'wheel.out':
+        this.wheelOut = op.lotIds ?? noIds
+        return
       default:
         // An op from a newer server: ignore (the next snapshot corrects anything missed).
         return
@@ -344,7 +398,10 @@ class Draft {
       this.meta === this.base.meta &&
       this.timer === this.base.timer &&
       this.limits === this.base.limits &&
-      this.spin === this.base.spin
+      this.spin === this.base.spin &&
+      this.game === this.base.game &&
+      this.seal === this.base.seal &&
+      this.wheelOut === this.base.wheelOut
     )
       return this.base
     const next: LiveAuction = {
@@ -356,6 +413,9 @@ class Draft {
       pending: this.pending,
       limits: this.limits,
       spin: this.spin,
+      game: this.game,
+      seal: this.seal,
+      wheelOut: this.wheelOut,
     }
     // No op changes them (M4): they come from snapshots and the access and team messages.
     if (this.base.viewer) next.viewer = this.base.viewer

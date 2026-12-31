@@ -107,6 +107,9 @@ export function state(overrides: Partial<AuctionState> = {}): AuctionState {
     pending: [],
     limits: { maxBids: 10_000, maxLots: 2_000 },
     spin: null,
+    game: null,
+    seal: null,
+    wheelOut: [],
     ...overrides,
   }
 }

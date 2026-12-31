@@ -436,7 +436,7 @@ const wheelItems = [
   { name: 'Disco Elysium', amount: 2 },
   { name: 'Hades II', amount: 1 },
 ]
-const ownWheel: OwnWheel = { version: 1, items: wheelItems, spin: null }
+const ownWheel: OwnWheel = { version: 1, items: wheelItems, spin: null, game: null }
 
 /** The wheel of the streamer's own list, before its first spin. */
 export const wheelRoutes: ApiRoutes = {

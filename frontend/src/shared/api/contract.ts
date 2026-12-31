@@ -77,21 +77,30 @@ export {
 } from './generated/realtime'
 export { RoleModerator, RoleStreamer } from './generated/dto'
 
-// ── Wheel (M2, m2-design §7) ────────────────────────────────────────────────────────────
+// ── Wheel (M2, m2-design §7; games and seals M7, m7-wheels-design) ───────────────────────
+
+import type { WheelGame, WheelSettings } from './generated/dto'
 
 export type {
   CenterImage,
+  OwnGameStart,
   OwnSpinRequest,
+  OwnSpinResult,
   OwnWheel,
   OwnWheelWrite,
+  Seal,
   Spin,
   WheelDuration,
+  WheelGame,
+  WheelRound,
   WheelSegment,
   WheelSettings,
   WheelSlot,
 } from './generated/dto'
 export type { WheelItem } from './generated/commands'
 export {
+  CodeGameRunning,
+  CodeSealRequired,
   CodeSpinInProgress,
   CodeSpinStale,
   CodeTimerRunning,
@@ -111,6 +120,17 @@ export const DivideMinShareBP = 1_000
 export const MaxWheelTotal = Number.MAX_SAFE_INTEGER
 export const MaxWheelItems = 2_000
 export const MaxCenterImageUrlLength = 2_048
+
+/** Wheel games (m7-wheels-design §2, §6); the server checks these again. */
+export const MinGameGroup = 2
+export const MaxGameGroup = 4
+export const MinGameShow = 2
+export const MaxGameShow = 50
+export const MinRoundMs = 2_000
+export const MaxRoundMs = 60_000
+/** How the wheel is played: one spin, or one of the games. */
+export type WheelFormat = WheelSettings['format']
+export type GameFormat = WheelGame['format']
 
 export type TimerState = 'stopped' | 'running' | 'paused'
 export type QueueSort = 'oldest' | 'newest' | 'lowest' | 'highest'
@@ -163,6 +183,10 @@ export interface CommandPayloads {
   'auction.end': cmd.EndAuction
   'wheel.spin': cmd.WheelSpin
   'wheel.confirm': cmd.WheelConfirm
+  'wheel.start': cmd.WheelStart
+  'wheel.cancel': cmd.WheelCancel
+  'wheel.exclude': cmd.WheelExclude
+  'wheel.seal': cmd.WheelSeal
   undo: cmd.Undo
   rollback: cmd.Rollback
   'ai.choose': cmd.ChooseCheckItem

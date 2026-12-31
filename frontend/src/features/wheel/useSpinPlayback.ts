@@ -52,6 +52,12 @@ export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinP
 
   const phase = ref<PlaybackPhase>('idle')
   const secondsLeft = ref(0)
+  /**
+   * The spin that has come to rest here. Whatever belongs to a spin's result (a game's state
+   * after its round) must wait until this names it: `phase` still speaks of the previous spin
+   * for a moment after a new one arrives.
+   */
+  const restedId = ref<string>()
   let frameHandle: number | undefined
   let revealTimer: ReturnType<typeof setTimeout> | undefined
   let countdownTimer: ReturnType<typeof setInterval> | undefined
@@ -72,6 +78,7 @@ export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinP
     stop()
     const wasSpinning = phase.value === 'spinning'
     phase.value = 'done'
+    restedId.value = current.id
     secondsLeft.value = 0
     options.onFrame({ p: 1, rotation: endDegOf(current), elapsedMs: now() - current.startAtMs })
     if (wasSpinning && !revealed.has(current.id)) {
@@ -124,6 +131,7 @@ export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinP
     playing = next
     if (!next) {
       phase.value = 'idle'
+      restedId.value = undefined
       secondsLeft.value = 0
       options.onFrame({ p: 0, rotation: 0, elapsedMs: 0 })
       return
@@ -136,6 +144,7 @@ export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinP
       return
     }
     phase.value = 'spinning'
+    restedId.value = undefined
     // The reveal fires at EndsAt even while the tab is hidden (no animation frames then).
     armReveal(next)
     if (options.reducedMotion?.value) {
@@ -168,6 +177,7 @@ export function useSpinPlayback(spin: Readonly<Ref<Spin | null>>, options: SpinP
 
   return {
     phase: readonly(phase),
+    restedId: readonly(restedId),
     /** Reduced motion: whole seconds until the result. */
     secondsLeft: readonly(secondsLeft),
     /** Restarts the playback of the current spin (e.g. after the canvas remounted). */

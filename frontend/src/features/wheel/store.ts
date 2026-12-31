@@ -3,7 +3,8 @@
  * server for 30 days after its last change. Edits apply locally at once and are saved after a
  * pause (debounced `PUT {version, items}`); a lost race (409) reloads the server's list.
  * Own spins are drawn by the server (`POST /wheel/spin`) and broadcast to every tab of the
- * streamer as a `wheel` user message, so all tabs play the same spin.
+ * streamer as a `wheel` user message, so all tabs play the same spin. A game on the list (M7,
+ * m7-wheels-design §5) is played round by round the same way; saving the list ends it.
  */
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
@@ -11,16 +12,20 @@ import { api, isApiError } from '@/shared/api/http'
 import { CodeConflict } from '@/shared/api/generated/dto'
 import { onRealtimeOpen, onWheelMessage, type WheelMessage } from '@/shared/api/ws'
 import type {
+  OwnGameStart,
   OwnSpinRequest,
+  OwnSpinResult,
   OwnWheel,
   OwnWheelWrite,
   Spin,
+  WheelGame,
   WheelItem,
 } from '@/shared/api/contract'
 import { newClientCmdId, withRetries } from '@/features/auction/commands'
 
 export const ownWheelPath = '/api/v1/wheel'
 export const ownSpinPath = '/api/v1/wheel/spin'
+export const ownGamePath = '/api/v1/wheel/game'
 
 /** Pause after the last edit before it is saved (ms). */
 export const saveDelay = { ms: 800 }
@@ -68,6 +73,8 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
   const version = ref(0)
   const items = shallowRef<WheelItem[]>(noItems)
   const spin = shallowRef<Spin | null>(null)
+  /** The list's game after its latest round, null without one. */
+  const game = shallowRef<WheelGame | null>(null)
   const expiresAt = ref<string | undefined>()
   const phase = ref<OwnWheelPhase>('idle')
   /** Local edits not saved yet (or being saved). */
@@ -105,11 +112,25 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
    * after the request went out.
    */
   function acceptLoadedSpin(result: OwnWheel, drawnOn: number, sentAt: number) {
-    if (result.spin) acceptSpin(result.spin, drawnOn)
-    else if (spinEpoch === sentAt) {
+    if (result.spin) {
+      acceptSpin(result.spin, drawnOn)
+      acceptGame(result.game)
+    } else if (spinEpoch === sentAt) {
       spin.value = null
+      game.value = null
       spinVersion = -1
     }
+  }
+
+  /** Is `next` an earlier round of the game this tab already has further on? */
+  function isEarlierRound(id: string | undefined, round: number | undefined) {
+    return !!game.value && game.value.id === id && (round ?? 0) < game.value.round
+  }
+
+  /** Takes the game that goes with the latest spin; a late answer never takes a round back. */
+  function acceptGame(next: WheelGame | null | undefined) {
+    if (next && isEarlierRound(next.id, next.round)) return
+    game.value = next ?? null
   }
 
   function accept(result: OwnWheel, sentAt: number) {
@@ -122,6 +143,7 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
 
   /** Takes a spin from the server (response, message or reload); a new id replaces the old. */
   function acceptSpin(next: Spin, drawnOn = version.value) {
+    if (isEarlierRound(next.game, next.round)) return
     spinEpoch += 1
     const previous = spin.value
     if (previous && previous.id === next.id && previous.current === next.current) return
@@ -204,6 +226,7 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
         if (mine !== epoch) return
         version.value = result.version
         expiresAt.value = result.expiresAt
+        game.value = result.game ?? null
         if (items.value === sent) {
           // The server's cleaned names replace the local ones (equal items keep their identity).
           items.value = reconcileItems(sent, result.items ?? sent)
@@ -263,11 +286,15 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
   }
 
   /**
-   * Spins the own list: the server draws the winner and broadcasts the spin. Retried with the
-   * same `clientSpinId` on network errors and 503. Rejects with ApiError.
+   * Spins the own list: the server draws the winner and broadcasts the spin. While a game is on
+   * it plays the next round; with `start` it starts a game and plays its first round. Retried
+   * with the same `clientSpinId` on network errors and 503. Rejects with ApiError. Resolves null
+   * when a spin is being asked for already.
    */
-  async function spinList(options: { onRetry?: (error: unknown, attempt: number) => void } = {}) {
-    if (spinning.value) return spin.value
+  async function spinList(
+    options: { start?: OwnGameStart; onRetry?: (error: unknown, attempt: number) => void } = {},
+  ): Promise<OwnSpinResult | null> {
+    if (spinning.value) return null
     spinning.value = true
     try {
       try {
@@ -277,11 +304,15 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
       }
       if (dirty.value) throw new OwnWheelSaveError('the list could not be saved')
       const body: OwnSpinRequest = { version: version.value, clientSpinId: newClientCmdId() }
+      if (options.start) body.start = options.start
       const drawnOn = body.version
       const mine = epoch
       try {
-        const result = await withRetries(() => api.post<Spin>(ownSpinPath, body), options)
-        if (mine === epoch) acceptSpin(result, drawnOn)
+        const result = await withRetries(() => api.post<OwnSpinResult>(ownSpinPath, body), options)
+        if (mine === epoch) {
+          acceptSpin(result.spin, drawnOn)
+          acceptGame(result.game)
+        }
         return result
       } catch (error) {
         // The list changed in another tab: show the server's list (the user spins again).
@@ -293,9 +324,20 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
     }
   }
 
+  /** Gives the game up. Rejects with ApiError. */
+  async function cancelGame(): Promise<void> {
+    const mine = epoch
+    const sentAt = spinEpoch
+    const result = await api.delete<OwnWheel>(ownGamePath)
+    if (mine !== epoch) return
+    if (dirty.value) game.value = null
+    else accept(result, sentAt)
+  }
+
   function onMessage(message: WheelMessage) {
     if (active === 0) return
     if (message.spin) acceptSpin(message.spin, message.version)
+    acceptGame(message.game)
     if (message.version <= version.value) return
     if (dirty.value || inFlight) {
       // Our own save may be the cause; check once it is done.
@@ -333,6 +375,7 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
     version.value = 0
     items.value = noItems
     spin.value = null
+    game.value = null
     spinVersion = -1
     spinEpoch += 1
     expiresAt.value = undefined
@@ -359,6 +402,7 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
     version,
     items,
     spin,
+    game,
     expiresAt,
     phase,
     dirty,
@@ -371,6 +415,7 @@ export const useOwnWheelStore = defineStore('ownWheel', () => {
     setItems,
     flush,
     spinList,
+    cancelGame,
     activate,
     acceptSpin,
     reset,
