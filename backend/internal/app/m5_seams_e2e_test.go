@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -104,12 +105,26 @@ func TestBlockingAStreamerStopsTheRunningAuction(t *testing.T) {
 	sendWS(t, ws, realtime.ClientMessage{Type: realtime.MsgSubscribe, AuctionID: path[len("/api/v1/auctions/"):]})
 	readUntil(t, ws, "snapshot", func(m realtime.ServerMessage) bool { return m.Type == realtime.MsgSnapshot })
 
+	aliceWS := alice.helloWS(t)
+
 	adm := alice.adminLogin(t, pool, "tw-admin")
 	wantStatus(t, adminDo(t, adm, "POST", "/admin/api/users/"+me.User.ID+"/block", dto.AdminReason{Reason: "abuse"}), http.StatusNoContent)
 	readUntil(t, ws, "error", func(m realtime.ServerMessage) bool { return m.Type == realtime.MsgError })
 	sendWS(t, ws, realtime.ClientMessage{Type: realtime.MsgSubscribe, AuctionID: path[len("/api/v1/auctions/"):]})
 	if m := readUntil(t, ws, "refusal", func(m realtime.ServerMessage) bool { return m.Type == realtime.MsgError }); m.Code != realtime.ErrCodeForbidden {
 		t.Fatalf("subscribe while blocked = %+v", m)
+	}
+	// Alice's socket ends with 4401 and a new one gets no session.
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _, err := aliceWS.Read(ctx)
+		cancel()
+		if err != nil {
+			if code := websocket.CloseStatus(err); code != 4401 {
+				t.Fatalf("the streamer's socket: %v (code %d), want close 4401", err, code)
+			}
+			break
+		}
 	}
 	wantStatus(t, alice.do("GET", "/api/v1/me", nil, false), http.StatusUnauthorized)
 	wantCode(t, bob.do("POST", path+"/commands", command(auction.CmdLotAdd, 2, auction.AddLot{Name: "Nope"}), true), http.StatusForbidden, dto.CodeBlocked)

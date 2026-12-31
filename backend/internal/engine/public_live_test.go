@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -347,5 +348,80 @@ func TestPublicLiveOverflowSafeChanceAndContributorOrder(t *testing.T) {
 	lLocked := boardLot(t, b, locked.Number)
 	if lLocked.ChanceBp == nil || *lLocked.ChanceBp != 9999 {
 		t.Fatalf("locked chanceBp = %v, want 9999", lLocked.ChanceBp)
+	}
+}
+
+// TestPublicLiveSwitchMatrix: every combination of the page's switches decides alone what the
+// board carries (m5-design §3.2, §12.2).
+func TestPublicLiveSwitchMatrix(t *testing.T) {
+	h := newHarness(t)
+	clk := newFrozenClock()
+	e := h.engine("i1", func(o *Options) { o.Now = clk.Now })
+	id := h.create(e, "Matrix", "games")
+	h.deliver(e, h.inboxRow(500, "fuckface", "secretmsg"))
+	h.submit(e, id, cmdReq(auction.CmdQueueCreateLot, auction.CreateLotFromBid{BidID: h.pendingID(e, id, "fuckface"), Name: "fuck"}))
+	for i := range 16 {
+		r := PublicRules{ShowTotals: i&1 != 0, ShowChances: i&2 != 0, ShowNicknames: i&4 != 0, Profanity: i&8 != 0, Version: int64(100 + i)}
+		clk.add(time.Second) // past the stale window
+		snap, b := h.public(e, id, r)
+		l, body := b.Lots[0], string(snap.Body)
+		if (l.Total != nil) != r.ShowTotals || b.TotalsHidden == r.ShowTotals ||
+			(l.ChanceBp != nil) != r.ShowChances || b.ChancesHidden == r.ShowChances ||
+			(len(l.Contributors) == 1) != r.ShowNicknames || strings.Contains(body, "face") != (r.ShowNicknames && !r.Profanity) ||
+			strings.Contains(body, "fuck") == r.Profanity || strings.Contains(body, "secretmsg") {
+			t.Errorf("%+v: %s", r, body)
+		}
+	}
+}
+
+// TestPublicLiveLoad is the §12.2 budget: 200 concurrent readers of a 2,000-lot auction that
+// keeps changing cost at most two builds per second. The 5 ms p99 of a cache hit is logged,
+// and only a gross miss fails: CI machines share their cores and run the race detector.
+func TestPublicLiveLoad(t *testing.T) {
+	if testing.Short() {
+		t.Skip("load test")
+	}
+	h := newHarness(t)
+	e := h.engine("i1")
+	id := h.create(e, "Load", "games")
+	lots := make([]auction.SavedLot, 2000)
+	for i := range lots {
+		lots[i] = auction.SavedLot{Name: fmt.Sprintf("Lot %d", i), Amount: int64(i + 1)}
+	}
+	h.submit(e, id, cmdReq(auction.CmdLotsReplace, auction.ReplaceLots{Mode: "replace", Reason: "import", Lots: lots}))
+	first := h.state(e, id).Lots[0].ID
+	h.public(e, id, allRules)
+	before, start := counterValue(t, e.m.publicBuilds), time.Now()
+	const window = 2 * time.Second
+	var wg sync.WaitGroup
+	times := make([][]time.Duration, 200)
+	for i := range times {
+		wg.Go(func() {
+			for time.Since(start) < window {
+				at := time.Now()
+				if _, err := e.PublicLive(context.Background(), id, allRules); err != nil {
+					t.Errorf("public live: %v", err)
+					return
+				}
+				times[i] = append(times[i], time.Since(at))
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+	for time.Since(start) < window {
+		h.submit(e, id, cmdReq(auction.CmdLotAddCost, auction.AddCost{LotID: first, Amount: 1}))
+		time.Sleep(100 * time.Millisecond)
+	}
+	wg.Wait()
+	builds, elapsed := counterValue(t, e.m.publicBuilds)-before, time.Since(start)
+	if limit := 2*elapsed.Seconds() + 1; builds < 1 || builds > limit {
+		t.Errorf("%v builds in %v, want 1 to %.0f", builds, elapsed, limit)
+	}
+	all := slices.Concat(times...)
+	slices.Sort(all)
+	p99 := all[len(all)*99/100]
+	t.Logf("%d reads, %v builds, p50 %v, p99 %v", len(all), builds, all[len(all)/2], p99)
+	if p99 > 250*time.Millisecond {
+		t.Errorf("p99 %v (budget 5 ms on a quiet machine)", p99)
 	}
 }
