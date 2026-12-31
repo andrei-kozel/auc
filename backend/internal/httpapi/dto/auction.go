@@ -78,8 +78,10 @@ type VerifyResult struct {
 type PublicLot struct {
 	Number int    `json:"number"`
 	Name   string `json:"name"`
-	Type   string `json:"type,omitempty"`
-	Links  []Link `json:"links"`
+	// NameHidden: an admin hid the name (report, M5-07); Name is "".
+	NameHidden bool   `json:"nameHidden,omitempty"`
+	Type       string `json:"type,omitempty"`
+	Links      []Link `json:"links"`
 	// Total is omitted when the streamer hides totals.
 	Total *int64 `json:"total,omitempty"`
 	// Contributors lists nicknames only when the streamer opted in (off by default).

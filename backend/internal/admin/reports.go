@@ -286,7 +286,7 @@ func (h *Handlers) ResolveReports(w http.ResponseWriter, r *http.Request) {
 					return errNoLot
 				}
 			}
-			lotID, err := findLot(ctx, tx, streamerID, t.auction, *t.lot)
+			lotID, err := h.findLot(ctx, tx, streamerID, t.auction, *t.lot)
 			if err != nil {
 				return err
 			}
@@ -367,8 +367,9 @@ func (h *Handlers) ResolveReports(w http.ResponseWriter, r *http.Request) {
 
 // findLot finds a lot's id by its number in an auction of the streamer (a report's auction
 // id is whatever the reporter sent): in the read model of an ended auction, else in the
-// latest snapshot (a live auction; a lot added after that snapshot is not found).
-func findLot(ctx context.Context, tx pgx.Tx, streamerID, auctionID string, number int) (string, error) {
+// latest snapshot, else in the running auction (snapshots are written every 200 events, so a
+// new lot is usually only there).
+func (h *Handlers) findLot(ctx context.Context, tx pgx.Tx, streamerID, auctionID string, number int) (string, error) {
 	var lotID string
 	var mine bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auctions WHERE id = $1 AND streamer_id = $2)`,
@@ -387,8 +388,23 @@ func findLot(ctx context.Context, tx pgx.Tx, streamerID, auctionID string, numbe
 	}
 	err = tx.QueryRow(ctx, `SELECT l->>'id' FROM auction_snapshots s, jsonb_array_elements(s.state->'lots') l
 		WHERE s.auction_id = $1 AND (l->>'number')::int = $2 ORDER BY s.seq DESC LIMIT 1`, auctionID, number).Scan(&lotID)
-	if db.IsNoRows(err) || (err == nil && uuid.Validate(lotID) != nil) {
+	if err == nil && uuid.Validate(lotID) == nil {
+		return lotID, nil
+	}
+	if err != nil && !db.IsNoRows(err) {
+		return "", err
+	}
+	if h.live == nil {
 		return "", errNoLot
 	}
-	return lotID, err
+	st, err := h.live.State(ctx, streamerID, auctionID)
+	if err != nil {
+		return "", err
+	}
+	for _, l := range st.Lots {
+		if l.Number == number {
+			return l.ID, nil
+		}
+	}
+	return "", errNoLot
 }

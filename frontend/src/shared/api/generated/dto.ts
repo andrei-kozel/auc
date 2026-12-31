@@ -449,6 +449,10 @@ export interface VerifyResult {
 export interface PublicLot {
   number: number /* int */;
   name: string;
+  /**
+   * NameHidden: an admin hid the name (report, M5-07); Name is "".
+   */
+  nameHidden?: boolean;
   type?: string;
   links: Link[];
   /**
@@ -1760,7 +1764,6 @@ export interface PublicAuctionList {
  * PublicHistoryLot is a lot of an ended auction on the public detail page.
  */
 export interface PublicHistoryLot extends PublicLot {
-  nameHidden?: boolean; // an admin hid the name (report); Name is ""
   place: number /* int */; // 1-based rank by effective amount
   won: boolean;
   bidderCount: number /* int */; // non-staff participants who bid on it

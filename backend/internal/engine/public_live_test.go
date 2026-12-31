@@ -165,7 +165,7 @@ func TestPublicLive(t *testing.T) {
 	if l := boardLot(t, b, silk.Number); strings.Join(l.Contributors, ",") != "alice" {
 		t.Fatalf("silksong after redaction %+v", l)
 	}
-	if l := boardLot(t, b, hades.Number); l.Name != "" || l.Contributors != nil || *l.Total != 201 {
+	if l := boardLot(t, b, hades.Number); l.Name != "" || !l.NameHidden || l.Contributors != nil || *l.Total != 201 {
 		t.Fatalf("hades after redactions %+v", l)
 	}
 

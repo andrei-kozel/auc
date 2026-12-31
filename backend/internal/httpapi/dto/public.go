@@ -65,9 +65,8 @@ type PublicAuctionList struct {
 
 // PublicHistoryLot is a lot of an ended auction on the public detail page.
 type PublicHistoryLot struct {
-	PublicLot   `tstype:",extends"` // number, name, type, links, total?, contributors?, chanceBp?
-	NameHidden  bool                `json:"nameHidden,omitempty"` // an admin hid the name (report); Name is ""
-	Place       int                 `json:"place"`                // 1-based rank by effective amount
+	PublicLot   `tstype:",extends"` // number, name, nameHidden?, type, links, total?, contributors?, chanceBp?
+	Place       int                 `json:"place"` // 1-based rank by effective amount
 	Won         bool                `json:"won"`
 	BidderCount int                 `json:"bidderCount"` // non-staff participants who bid on it
 }
@@ -208,7 +207,7 @@ func NewPublicAuctionDetail(a history.AuctionRow, lots []history.LotRowPublic, s
 		pl := PublicLot{Number: l.Number, Type: l.Type, Links: links(l.Links)}
 		h := PublicHistoryLot{Place: l.Place, Won: l.Won, BidderCount: l.BidderCount}
 		if l.NameHidden {
-			h.NameHidden = true
+			pl.NameHidden = true
 		} else {
 			pl.Name = publicText(clean, l.Name)
 		}
