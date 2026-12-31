@@ -21,6 +21,10 @@ export function useEventLog(auctionId: Ref<string | undefined>) {
   let refreshing = false
   let pendingRefresh = false
   let refreshToken = 0
+  /** An undo or rollback may have changed the flags of entries on any loaded page. */
+  let flagsStale = false
+  /** The running refresh covers every loaded page for that. */
+  let refreshingFlags = false
 
   function query(extra: LogQuery = {}): LogQuery {
     return { actor: actor.value || undefined, categories: categories.value, ...extra }
@@ -43,6 +47,7 @@ export function useEventLog(auctionId: Ref<string | undefined>) {
     const mine = ++gen
     pendingRefresh = false
     refreshing = false
+    flagsStale = false
     if (!id) return
     loading.value = true
     failed.value = null
@@ -75,6 +80,7 @@ export function useEventLog(auctionId: Ref<string | undefined>) {
       refreshToken++
       refreshing = false
       pendingRefresh = true
+      flagsStale ||= refreshingFlags
     }
     loading.value = true
     failed.value = null
@@ -98,9 +104,11 @@ export function useEventLog(auctionId: Ref<string | undefined>) {
   /**
    * Fetches the newest page again after the auction changed: new entries go on top and the
    * entries it covers are replaced (an undo marks earlier ones undone). If more happened than
-   * one page holds, the list starts over from that page.
+   * one page holds, the list starts over from that page. `flags`: something was undone or rolled
+   * back, which may mark entries of any age, so the older pages loaded are fetched again too.
    */
-  async function refreshNewest() {
+  async function refreshNewest(flags = false) {
+    flagsStale ||= flags
     const id = auctionId.value
     if (!id) return
     if (loading.value || refreshing) {
@@ -110,22 +118,42 @@ export function useEventLog(auctionId: Ref<string | undefined>) {
     const mine = gen
     const token = ++refreshToken
     refreshing = true
+    const allPages = flagsStale
+    refreshingFlags = allPages
+    flagsStale = false
     try {
       const page = await fetchLog(id, query())
       if (mine !== gen || token !== refreshToken || page.items.length === 0) return
-      absorb(page)
       const oldest = page.items[page.items.length - 1]!.seq
       const newestKnown = items.value[0]?.seq ?? 0
       // The whole log fits the page, or the page does not reach what is loaded (a gap may
       // lie between): take the page as it is.
       if (!page.nextBefore || oldest > newestKnown) {
+        absorb(page)
         items.value = page.items
         nextBefore.value = page.nextBefore
         return
       }
+      if (allPages) {
+        const pages = [page]
+        const oldestKnown = items.value[items.value.length - 1]!.seq
+        let before: number | undefined = page.nextBefore
+        while (before && before > oldestKnown) {
+          const older = await fetchLog(id, query({ before }))
+          if (mine !== gen || token !== refreshToken) return
+          pages.push(older)
+          before = older.nextBefore
+        }
+        pages.forEach(absorb)
+        items.value = pages.flatMap((p) => p.items)
+        nextBefore.value = before
+        return
+      }
+      absorb(page)
       items.value = [...page.items, ...items.value.filter((it) => it.seq < oldest)]
     } catch {
       // A missed refresh is caught up by the next one, or by reopening the log.
+      if (mine === gen && token === refreshToken) flagsStale ||= allPages
     } finally {
       if (mine === gen && token === refreshToken) {
         refreshing = false

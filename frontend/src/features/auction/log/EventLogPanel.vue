@@ -169,15 +169,26 @@ watch(
   },
 )
 
+/** An undo or a rollback happened since the last refresh: it marks entries of any age. */
+let flagsChanged = false
+let lastEventSeq = 0
+const stopEvents = store.onLiveEvents((events) => {
+  lastEventSeq = events[events.length - 1]?.seq ?? lastEventSeq
+  if (events.some((e) => e.type === 'UndoApplied' || e.type === 'RolledBack')) flagsChanged = true
+})
+
 // The auction moved on while the log is open: refresh the newest page, at most every 500 ms.
 let timer: ReturnType<typeof setTimeout> | undefined
 watch(
   () => store.live?.seq,
   (seq, prev) => {
+    // A snapshot (a reconnect) skipped events: an undo may be among them.
+    if (seq !== lastEventSeq) flagsChanged = true
     if (!open.value || seq === undefined || seq === prev || timer) return
     timer = setTimeout(() => {
       timer = undefined
-      if (open.value) void log.refreshNewest()
+      if (open.value) void log.refreshNewest(flagsChanged)
+      flagsChanged = false
     }, 500)
   },
 )
@@ -197,6 +208,7 @@ watch(sentinel, (el) => {
 
 onBeforeUnmount(() => {
   observer?.disconnect()
+  stopEvents()
   if (timer) clearTimeout(timer)
 })
 </script>
