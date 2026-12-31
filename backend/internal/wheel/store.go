@@ -117,8 +117,7 @@ func (r row) dto() dto.OwnWheel {
 		out.Items = []auction.WheelItem{}
 	}
 	if r.last != nil {
-		// A round of a game that was given up is not a result.
-		sp := dto.NewSpin(r.last.Spin, r.last.ListVersion == r.version && (r.last.Spin.Game == "" || r.last.Game != nil))
+		sp := r.spin()
 		out.Spin = &sp
 		out.Game = r.game()
 	}
@@ -127,6 +126,11 @@ func (r row) dto() dto.OwnWheel {
 		out.ExpiresAt = &t
 	}
 	return out
+}
+
+// spin is the row's latest spin. A round of a game that was given up is not a result.
+func (r row) spin() dto.Spin {
+	return dto.NewSpin(r.last.Spin, r.last.ListVersion == r.version && (r.last.Spin.Game == "" || r.last.Game != nil))
 }
 
 // game is the row's game as clients see it, or nil.
@@ -265,7 +269,7 @@ func (s *Store) Spin(ctx context.Context, streamerID string, req dto.OwnSpinRequ
 		}
 		r.expire(now)
 		if r.last != nil && r.last.ClientSpinID == req.ClientSpinID {
-			out = SpinResult{Spin: dto.NewSpin(r.last.Spin, r.last.ListVersion == r.version), Game: r.game(), Version: r.version}
+			out = SpinResult{Spin: r.spin(), Game: r.game(), Version: r.version}
 			return nil
 		}
 		if r.last != nil && slices.Contains(r.last.Earlier, req.ClientSpinID) {
@@ -284,7 +288,7 @@ func (s *Store) Spin(ctx context.Context, streamerID string, req dto.OwnSpinRequ
 				return &auction.Error{Code: auction.CodeSpinInProgress, Msg: "the previous spin has not stopped yet"}
 			}
 		}
-		sp, game, err := s.draw(r, req.Start, prev, rules, now)
+		sp, game, err := s.draw(r, req, prev, rules, now)
 		if err != nil {
 			return err
 		}
@@ -315,11 +319,14 @@ func (s *Store) Spin(ctx context.Context, streamerID string, req dto.OwnSpinRequ
 
 // draw draws the next spin of r: the first round of a new game, the next round of a running
 // one, or a normal spin.
-func (s *Store) draw(r row, start *dto.OwnGameStart, prev *auction.Spin, rules auction.WheelRules, now time.Time) (auction.Spin, *auction.Game, error) {
+func (s *Store) draw(r row, req dto.OwnSpinRequest, prev *auction.Spin, rules auction.WheelRules, now time.Time) (auction.Spin, *auction.Game, error) {
 	slots := auction.ItemSlots(r.items)
 	var game auction.Game
 	running := r.last != nil && r.last.Game != nil && !r.last.Game.Over()
+	start := req.Start
 	switch {
+	case req.Game != "" && (!running || r.last.Game.ID != req.Game):
+		return auction.Spin{}, nil, &auction.Error{Code: auction.CodeSpinStale, Msg: "the game is over"}
 	case start != nil && running:
 		return auction.Spin{}, nil, &auction.Error{Code: auction.CodeGameRunning, Msg: "the wheel game is not over"}
 	case start != nil:

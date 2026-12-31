@@ -544,10 +544,18 @@ func TestOwnGame(t *testing.T) {
 	if _, err := spin(&dto.OwnGameStart{Format: "battle"}); err != nil {
 		t.Fatal(err)
 	}
+	id := fmt.Sprint("g", n)
 	got, err := f.store.CancelGame(ctx, user)
 	if err != nil || got.Game != nil || got.Spin == nil || got.Spin.Current {
 		t.Fatalf("given up: %+v %+v, %v", got.Game, got.Spin, err)
 	}
+	// A retry of the start is not a result, and a late round draws nothing.
+	if again, err := f.store.Spin(ctx, user, dto.OwnSpinRequest{Version: 1, ClientSpinID: id}, rules); err != nil || again.Fresh || again.Spin.Current || again.Game != nil {
+		t.Fatalf("retry after giving up: %+v, %v", again, err)
+	}
+	f.clock.Add(int64(10 * time.Second))
+	_, err = f.store.Spin(ctx, user, dto.OwnSpinRequest{Version: 1, ClientSpinID: "late", Game: got.Spin.Game}, rules)
+	wantDomain(t, "late round", err, auction.CodeSpinStale)
 	if _, err := spin(&dto.OwnGameStart{Format: "battle"}); err != nil {
 		t.Fatal(err)
 	}

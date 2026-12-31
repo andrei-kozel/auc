@@ -177,6 +177,9 @@ type OwnWheelWrite struct {
 type OwnSpinRequest struct {
 	Version      int    `json:"version"`
 	ClientSpinID string `json:"clientSpinId"`
+	// Game names the game whose next round is meant; when it is over or given up the answer is
+	// spin_stale, not a normal spin.
+	Game string `json:"game,omitempty"`
 	// Start starts a game and plays its first round. Without it the next round of a running
 	// game is played, else a normal spin.
 	Start *OwnGameStart `json:"start,omitempty"`

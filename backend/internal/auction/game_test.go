@@ -217,7 +217,7 @@ func TestGameShape(t *testing.T) {
 		for _, show := range []int{2, 10, 50} {
 			for _, group := range []int{2, 3, 4} {
 				g := mustStart(t, testSlots(weights...), GameOptions{Format: format, Group: group, Show: show}, nil, random)
-				if len(g.Left) > show || len(g.Left) < 2 && format != FormatBattle || g.Opened != 300-len(g.Left) {
+				if len(g.Left) > max(show, group) || len(g.Left) < 2 || g.Rounds < 1 || g.Opened != 300-len(g.Left) {
 					t.Fatalf("%s/%d/%d: %d left after the opening, %d opened", format, group, show, len(g.Left), g.Opened)
 				}
 				rounds := g.Rounds
@@ -299,6 +299,48 @@ func TestWheelGameEndsTheAuction(t *testing.T) {
 		}
 		replayEquals(t, h)
 	}
+}
+
+// Every small battle leaves at least one spin to watch, whatever the group and the opening.
+func TestGameAlwaysHasASpin(t *testing.T) {
+	random := seededRandom(8)
+	for n := 2; n <= 60; n++ {
+		for group := MinGameGroup; group <= MaxGameGroup; group++ {
+			for show := MinGameShow; show <= 5; show++ {
+				if g := mustStart(t, testSlots(slices.Repeat([]int64{3}, n)...), GameOptions{Format: FormatBattle, Group: group, Show: show}, nil, random); g.Over() || g.Rounds < 1 {
+					t.Fatalf("%d lots, group %d, show %d: over at the start", n, group, show)
+				}
+			}
+		}
+	}
+}
+
+func TestWheelGameAndOtherTabs(t *testing.T) {
+	h := gameHarness(t, 100, 200, 300)
+	h.do(streamer, WheelSpin{})
+	h.now = h.state.Spin.EndsAt()
+	old := h.state.Spin.Seq
+	h.do(streamer, WheelStart{Format: "dropout"})
+	if _, err := h.try(streamer, WheelConfirm{SpinSeq: old}); CodeOf(err) != CodeGameRunning || SpinCurrent(h.state) {
+		t.Fatalf("the spin before the game was confirmed: %v", err)
+	}
+	if _, err := h.try(streamer, StartTimer{}); CodeOf(err) != CodeGameRunning {
+		t.Fatalf("the timer started during a game: %v", err)
+	}
+	id := h.state.Game.ID
+	for !h.state.Game.Over() {
+		h.do(streamer, WheelSpin{Game: id})
+		h.now = h.state.Spin.EndsAt()
+	}
+	// A late "next round" does not replace the result.
+	if _, err := h.try(streamer, WheelSpin{Game: id}); CodeOf(err) != CodeSpinStale || h.state.Game == nil {
+		t.Fatalf("late round: %v", err)
+	}
+	h.do(streamer, WheelCancel{})
+	if _, err := h.try(streamer, WheelSpin{Game: id}); CodeOf(err) != CodeSpinStale {
+		t.Fatalf("round of a game given up: %v", err)
+	}
+	h.do(streamer, StartTimer{})
 }
 
 func TestWheelGameAndBids(t *testing.T) {

@@ -41,6 +41,9 @@ func decideTimer(s *Auction, cmd Command, ctx DecideContext) ([]Payload, error) 
 		if running {
 			return out, nil
 		}
+		if gameOn(s) { // the wheel needs a stopped timer, and bids wait until the game ends
+			return nil, errorf(CodeGameRunning, "finish the wheel game or give it up first")
+		}
 		rem := from.RemainingMs
 		if rem <= 0 {
 			rem = ctx.Rules.initialMs()
