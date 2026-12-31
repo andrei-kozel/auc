@@ -225,3 +225,20 @@ test('the lots to place a bid in stand beside it: the bid and the timer stay', a
     }
   }
 })
+
+test('solid red is for Start and the first bid; the wheel once the time is up', async ({
+  page,
+}) => {
+  const solid = () =>
+    page
+      .locator('main .a-button--primary, main .a-badge--solid')
+      .evaluateAll((all) =>
+        all.map((el) => el.closest('[data-test]')?.getAttribute('data-test')).sort(),
+      )
+  const pending = ['q-1', 'q-2', 'q-3'].map((id) => bid(id, 90, { message: 'minecraft pls' }))
+  await open(page, 'streamer', [1360, 850], { pending })
+  expect(await solid()).toEqual(['bid-new-lot', 'timer-toggle'])
+  const timer = { ...boardState.timer, state: 'stopped' as const, remainingMs: 0, runMs: 60_000 }
+  await open(page, 'streamer', [1360, 850], { pending, timer })
+  expect(await solid()).toEqual(['bid-new-lot', 'timer-toggle', 'top-spin-wheel'])
+})

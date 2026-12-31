@@ -38,7 +38,7 @@ import ActorBadge from './ActorBadge.vue'
 
 /**
  * A queued bid, the same for the streamer and a moderator, on a desktop and a phone (UX-01, UX-17):
- * at most two named buttons, the likely next step first and the only green one, and the rest
+ * at most two named buttons, the likely next step first and the only solid one, and the rest
  * behind "⋯". What cannot work now (placing without lots) or is not permitted is not offered. With
  * a mouse the card can also be dragged onto a lot.
  */
@@ -50,6 +50,8 @@ const props = defineProps<{
   olderRules?: boolean
   /** On a phone (PG-01): lower, and nothing to drag. */
   compact?: boolean
+  /** Not the first in the queue: its main button is not solid (DT-22). */
+  quiet?: boolean
 }>()
 const emit = defineEmits<{ split: [bid: Bid] }>()
 
@@ -297,6 +299,7 @@ function onDragEnd() {
         </AButton>
         <AButton
           v-else-if="id === 'toLot' && match"
+          :variant="quiet ? 'secondary' : 'primary'"
           size="sm"
           icon-start="arrow-right"
           truncate
@@ -311,6 +314,7 @@ function onDragEnd() {
           v-else-if="id === 'newLot' && inline"
           :bid="bid"
           :busy="busy"
+          :quiet="quiet"
           @create="createLot"
         />
         <PlaceInLotPopover
@@ -318,14 +322,14 @@ function onDragEnd() {
           :bid="bid"
           :busy="busy"
           :hide-amounts="hidden"
-          :primary="buttons[0] === 'place'"
+          :primary="buttons[0] === 'place' && !quiet"
           @place="place"
         />
         <!-- No icon: at 320 px both names and the "⋯" just fit. -->
         <AButton
           v-else
           size="sm"
-          :variant="id === buttons[0] ? 'primary' : 'secondary'"
+          :variant="id === buttons[0] && !quiet ? 'primary' : 'secondary'"
           :soft-disabled="busy"
           :data-test="items[id].test"
           @click="act(id)"

@@ -19,6 +19,7 @@ import { MaxAuctionNameLength, type CustomAuctionType } from '@/shared/api/contr
 import { useAuctionStore } from '../store'
 import { useAuctionHeader } from '../useAuctionHeader'
 import { useBoardTable } from '../useBoardLayout'
+import { ranOut } from '../useBoardTimer'
 import { useCapabilities } from '../useCapabilities'
 import { useCutText } from '../useCutText'
 import { chipType } from '../auctionTypes'
@@ -71,8 +72,10 @@ const { meta, typeText, metaText, canRename, canRetype, canSpin, canEnd, canNew,
   header
 /** The log: a moderator reads the live auction's only (PD-16), the streamer an ended one's too. */
 const canReadLog = computed(() => store.isLive || caps.streamer())
-/** The wheel is the next step while there is something to spin (PG-10, PG-20). */
-const wheelFirst = computed(() => store.isLive && store.lotCount > 0)
+/** The wheel is the next step once the time is up; before that Start and the first bid are (DT-22). */
+const wheelFirst = computed(
+  () => store.isLive && store.lotCount > 0 && !!store.live && ranOut(store.live.timer),
+)
 
 const typeOpen = ref(false)
 const typeDialog = ref(false)

@@ -190,6 +190,9 @@ From 900 px (`e2e/boardDesk.spec.ts`):
 - `BoardTopBar` is one line of 44 px for both roles. What has no room is behind its "⋯", the whole
   name and the counts first: Log, New auction, a moderator's Leave and Log out; below 1100 px also
   the type and End auction. What needs the owner stays in the line, in words.
+- One thing leads: solid accent is for Start and the first bid's button, and for Spin wheel once the
+  time is up. Add, the later bids' buttons and counts are quiet.
+- An AI check is one line (score, verdict, the reason that decided) until someone opens it.
 
 On a phone the first bid and the first lot start within 250 px (`e2e/boardPhone.spec.ts`):
 

@@ -9,7 +9,12 @@ import { newLotName } from '../newLot'
  * "New lot" on a bid card: a lot named after the title AI found, else the bid message; editable
  * (M1-02, M6-07).
  */
-const props = defineProps<{ bid: Bid; busy?: boolean }>()
+const props = defineProps<{
+  bid: Bid
+  busy?: boolean
+  /** Not the first bid in the queue: not solid (DT-22). */
+  quiet?: boolean
+}>()
 const emit = defineEmits<{ create: [name: string] }>()
 
 const { t } = useI18n()
@@ -34,6 +39,7 @@ function submit(close: () => void) {
   <APopover v-model:open="open" :label="t('queue.newLot')" :width="300" beside=".bid-card">
     <template #trigger="{ toggle, triggerProps }">
       <AButton
+        :variant="quiet ? 'secondary' : 'primary'"
         size="sm"
         icon-start="plus"
         v-bind="triggerProps"

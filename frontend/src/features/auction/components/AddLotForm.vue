@@ -99,6 +99,7 @@ defineExpose({ focus: () => nameInput.value?.focus() })
       <AButton
         v-if="!sheet"
         type="submit"
+        variant="secondary"
         size="sm"
         icon-start="plus"
         class="add-lot__submit"

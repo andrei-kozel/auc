@@ -150,14 +150,7 @@ const twitchConnected = computed(() => integrations.connected)
         <QueueFilterBar v-if="filterShown" v-model="filter" :counts="counts" slim />
         <span v-else class="queue__order" aria-hidden="true">{{ sortName }}</span>
       </template>
-      <ABadge
-        v-else
-        tone="accent"
-        variant="solid"
-        size="sm"
-        numeric
-        :aria-label="t('queue.count', { count: bids.length })"
-      >
+      <ABadge v-else size="sm" numeric :aria-label="t('queue.count', { count: bids.length })">
         {{ fmt.num(bids.length) }}
       </ABadge>
       <span v-if="!flat" class="queue__spacer" />
@@ -229,13 +222,14 @@ const twitchConnected = computed(() => integrations.connected)
         }}</AButton>
       </AEmptyState>
       <ol v-else ref="list" class="queue__list" :aria-label="t('queue.listLabel')">
-        <li v-for="bid in visibleBids" :key="bid.id">
+        <li v-for="(bid, at) in visibleBids" :key="bid.id">
           <BidCard
             :bid="bid"
             :readonly="readonly"
             :hide-amounts="hideAmounts"
             :older-rules="isOlder(bid)"
             :compact="flat"
+            :quiet="!flat && at > 0"
             @split="(b) => emit('split', b)"
           />
         </li>

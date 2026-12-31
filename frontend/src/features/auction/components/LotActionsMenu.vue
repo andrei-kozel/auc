@@ -129,7 +129,7 @@ function pick(close: () => void, event: 'bids' | 'merge') {
     <template #trigger="{ toggle, triggerProps }">
       <AIconButton
         ref="menuButton"
-        icon="sliders"
+        icon="more"
         variant="ghost"
         size="sm"
         :label="t('lots.moreActions', { name: lot.name })"

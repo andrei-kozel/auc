@@ -50,5 +50,15 @@ const open = computed(() =>
   border-radius: var(--radius-pill);
   color: inherit;
   text-decoration: none;
+  transition: filter var(--duration-fast) var(--ease-standard);
+}
+
+/* The pill's colour says the state: hover only makes it lighter or darker. */
+.twitch-pill:hover {
+  filter: brightness(1.25);
+}
+
+[data-theme='light'] .twitch-pill:hover {
+  filter: brightness(0.94);
 }
 </style>

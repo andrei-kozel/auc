@@ -280,7 +280,6 @@ const en = {
     description: '{records}; the total is their sum.',
     close: 'Close',
     remove: 'Remove bid of {nickname}',
-    noMessage: 'No message',
     empty: 'No bids in this lot.',
     colNickname: 'From',
     colMessage: 'Message',

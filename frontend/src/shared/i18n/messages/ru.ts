@@ -284,7 +284,6 @@ const ru: MessageSchema = {
     description: '{records}; сумма лота — их сумма.',
     close: 'Закрыть',
     remove: 'Удалить ставку {nickname}',
-    noMessage: 'Без сообщения',
     empty: 'В этом лоте нет ставок.',
     colNickname: 'От кого',
     colMessage: 'Сообщение',
