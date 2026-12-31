@@ -66,7 +66,7 @@ const money = computed(() =>
       <span class="kpi__label">{{ t('dashboard.kpi.viewers') }}</span>
       <span class="kpi__value" data-test="kpi-viewers">{{ fmt.num(summary.activeViewers) }}</span>
     </div>
-    <div v-if="summary.totals.money.length" class="kpi">
+    <div v-if="summary.totals.money.length" class="kpi kpi--wide">
       <span class="kpi__label">{{ t('dashboard.kpi.money') }}</span>
       <span
         class="kpi__value kpi__value--money"
@@ -81,8 +81,9 @@ const money = computed(() =>
 <style scoped>
 .kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
-  gap: var(--space-4);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: dense;
+  gap: var(--space-3);
 }
 
 .kpi {
@@ -90,25 +91,28 @@ const money = computed(() =>
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-5);
+  padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-1);
 }
 
-/* Two columns: the tall card stands beside two others. */
-.kpi--accent {
-  grid-row: span 2;
+/* Two columns: auctions and viewers side by side, the points and the money across both. */
+.kpi--accent,
+.kpi--wide {
+  grid-column: 1 / -1;
 }
 
 /* Wider, all (four with the money) are in one row and one height. */
 @media (min-width: 768px) {
   .kpis {
     grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: var(--space-4);
   }
 
-  .kpi--accent {
-    grid-row: auto;
+  .kpi--accent,
+  .kpi--wide {
+    grid-column: auto;
   }
 }
 
@@ -123,6 +127,13 @@ const money = computed(() =>
   font-weight: var(--font-weight-semibold);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+
+/* Side by side on a phone: a label of two lines does not push its number out of line. */
+@media (max-width: 767px) {
+  .kpi__value {
+    margin-top: auto;
+  }
 }
 
 .kpi__value--money {

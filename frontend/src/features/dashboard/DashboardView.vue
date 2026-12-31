@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABanner, AButton, AEmptyState, ASkeleton } from '@/shared/ui'
+import { ABanner, AButton, AEmptyState, APageTitle, ASkeleton } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import { CodeForbidden, CodeNotFound, CodePlanRequired } from '@/shared/api/generated/dto'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useFormat } from '@/shared/i18n/format'
+import { useMediaQuery } from '@/shared/lib/useMediaQuery'
 import AppShell from '@/features/shell/AppShell.vue'
 import ModerationFrame from '@/features/moderation/components/ModerationFrame.vue'
 import ModTabs from '@/features/moderation/components/ModTabs.vue'
@@ -34,6 +35,8 @@ import ViewerSearch from './components/ViewerSearch.vue'
  * `/dashboard` (M5-05): the streamer's figures over ended auctions (m5-design §5). With
  * `handle` it is `/mod/:handle/dashboard`: the same figures of a streamer the user moderates
  * with View amounts (`?streamer=`), without viewer profiles, search or links to History.
+ * Below 900 px the numbers follow the title and one row of filters; what explains them and the
+ * search for a viewer come after them (PG-12).
  */
 const props = defineProps<{ handle?: string }>()
 
@@ -42,12 +45,21 @@ const fmt = useFormat()
 const auth = useAuthStore()
 const moderation = useModerationStore()
 
+/** Room for the explanation and the search next to the title. */
+const wide = useMediaQuery('(min-width: 900px)')
+
 const moderator = computed(() => props.handle !== undefined)
 const handleKey = computed(() => props.handle?.toLowerCase())
 const streamerName = computed(() => {
   if (!handleKey.value) return auth.me?.user.displayName ?? ''
   return moderation.byHandle(handleKey.value)?.streamerName ?? `@${handleKey.value}`
 })
+
+const lead = computed(() =>
+  moderator.value
+    ? t('dashboard.leadModerator', { name: streamerName.value })
+    : t('dashboard.lead'),
+)
 
 const preset = ref<RangePreset>('90d')
 const range = ref<DayRange>(presetDays('90d'))
@@ -83,15 +95,11 @@ onMounted(() => {
       <ModTabs v-if="handleKey" :handle="handleKey" current="dashboard" />
       <header class="dash__head">
         <div class="dash__intro">
-          <h1 class="dash__title" data-testid="truncation-check">{{ t('dashboard.title') }}</h1>
+          <APageTitle data-testid="truncation-check">{{ t('dashboard.title') }}</APageTitle>
           <p v-if="!gate" class="dash__period a-num" data-test="dashboard-period">{{ period }}</p>
-          <p class="dash__lead">
-            {{
-              moderator ? t('dashboard.leadModerator', { name: streamerName }) : t('dashboard.lead')
-            }}
-          </p>
+          <p v-if="wide || gate" class="dash__lead">{{ lead }}</p>
         </div>
-        <ViewerSearch v-if="!moderator && !gate" class="dash__search" />
+        <ViewerSearch v-if="wide && !moderator && !gate" class="dash__search" />
       </header>
 
       <AEmptyState
@@ -145,7 +153,10 @@ onMounted(() => {
         </div>
         <template v-else>
           <KpiCards :summary="summary.data.value" :aria-busy="summary.loading.value" />
-          <p class="dash__help">{{ t('dashboard.help') }}</p>
+          <p class="dash__help">
+            <template v-if="!wide">{{ lead }}{{ ' ' }}</template
+            >{{ t('dashboard.help') }}
+          </p>
           <div class="dash__row">
             <AuctionsChart v-model:bucket="bucket" :series="summary.data.value.auctions.series" />
             <ActivityPanel :activity="summary.data.value.activity" :range="range" />
@@ -154,7 +165,10 @@ onMounted(() => {
 
         <!-- Loads at the same time, but shows after what is above it: else it would be pushed down. -->
         <div v-show="summary.data.value || summary.error.value" class="dash__row">
-          <ViewersWidget :filter="filter" />
+          <div class="dash__column">
+            <ViewerSearch v-if="!wide && !moderator" />
+            <ViewersWidget :filter="filter" />
+          </div>
           <div class="dash__column">
             <LotsWidget :filter="filter" />
             <WinnersWidget :filter="filter" :link-results="!moderator" />
@@ -188,13 +202,6 @@ onMounted(() => {
   min-width: 0;
 }
 
-.dash__title {
-  font-family: var(--font-display);
-  font-size: var(--font-size-5xl);
-  font-weight: var(--font-weight-semibold);
-  overflow-wrap: anywhere;
-}
-
 .dash__period {
   font-weight: var(--font-weight-medium);
 }
@@ -214,7 +221,7 @@ onMounted(() => {
 
 .dash__loading {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
   gap: var(--space-4);
 }
 
@@ -239,12 +246,8 @@ onMounted(() => {
 }
 
 @media (max-width: 640px) {
-  .dash__title {
-    font-size: var(--font-size-3xl);
-  }
-
-  .dash__search {
-    flex-basis: 100%;
+  .dash {
+    gap: var(--space-3);
   }
 }
 </style>
