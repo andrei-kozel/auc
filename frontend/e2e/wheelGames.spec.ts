@@ -189,7 +189,8 @@ for (const width of [360, 1280]) {
       await expect(button).not.toHaveAttribute('aria-disabled', 'true')
     }
     await button.click()
-    await expect(page.locator(byData('game-result'))).toBeEmpty()
+    await expect(page.locator(byData('wheel-countdown'))).toBeVisible()
+    await expect(page.locator(byData('game-result')).filter({ hasText: /\S/ })).toHaveCount(0)
     const before = await top()
     await page.screenshot({ path: testInfo.outputPath('turning.png') })
     await expect(out(page)).toHaveCount(3)

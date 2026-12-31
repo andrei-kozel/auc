@@ -80,7 +80,7 @@ const wheelGame: WheelGameMessages = {
     winner: 'Победитель: {name}',
     turning: 'Крутится · итог через {n} с',
     stopped: 'Остановилось',
-    chance: '{chance} шанс',
+    chance: 'шанс {chance}',
     details: 'Подробнее',
     hideResult: 'Скрыть результат',
     confirm: 'Подтвердить',

@@ -75,7 +75,11 @@ function onClick() {
     v-else
     :icon-start="turning ? undefined : helps ? helps.icon : 'play'"
     class="spin-button"
-    :class="{ 'spin-button--turning': turning, 'spin-button--bar': bar }"
+    :class="{
+      'spin-button--turning': turning,
+      'spin-button--bar': bar,
+      'spin-button--way': !!helps,
+    }"
     :soft-disabled="turning || (!helps && (blocked || !!phase))"
     :loading="helps ? helps.busy : busy && !phase"
     :aria-busy="turning ? 'true' : undefined"
@@ -107,6 +111,21 @@ function onClick() {
   height: var(--control-height-lg);
   padding-inline: var(--space-2);
   font-size: var(--font-size-xl);
+}
+
+/* These words are longer than "Spin", and the reason above says what it is about. */
+.spin-button--bar.spin-button--way {
+  font-size: var(--font-size-lg);
+}
+
+@media (max-width: 359px) {
+  .spin-button--bar.spin-button--way {
+    font-size: var(--font-size-base);
+  }
+
+  .spin-button--bar.spin-button--way :deep(svg) {
+    display: none;
+  }
 }
 
 .spin-button--text,

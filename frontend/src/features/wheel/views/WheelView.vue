@@ -1492,7 +1492,8 @@ onBeforeUnmount(() => {
 
 .wheel__stage-card {
   display: flex;
-  flex: 999 1 520px;
+  /* Beside the list from 900 px on. */
+  flex: 999 1 440px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -1691,6 +1692,11 @@ onBeforeUnmount(() => {
 .wheel--stack .wheel__side {
   flex: none;
   order: 1;
+}
+
+/* The empty own list, with no wheel above it. */
+.wheel--compact .wheel__side:only-child {
+  margin-top: var(--space-3);
 }
 
 .wheel--stack .wheel__stage-card {

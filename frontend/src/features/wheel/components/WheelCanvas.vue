@@ -265,7 +265,8 @@ function draw(): boolean {
     }
     ctx.globalAlpha = piece.alpha
     ctx.beginPath()
-    ctx.moveTo(centre, centre)
+    // A whole circle has no sides: no line from the centre.
+    if (a1 - a0 < Math.PI * 2 - 1e-6) ctx.moveTo(centre, centre)
     ctx.arc(centre, centre, radius, a0, a1)
     ctx.closePath()
     ctx.fillStyle = fill[piece.colour - 1] ?? surface

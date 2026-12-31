@@ -13,6 +13,7 @@ import {
   MsgSubscribe,
   type ClientMessage,
 } from '@/shared/api/generated/realtime'
+import { spin as buildSpin } from '@/features/auction/__fixtures__/builders'
 import { gameSim, type GameSim } from '@/features/wheel/__fixtures__/gameSim'
 import { mockApi, type ApiRoutes } from './mockApi'
 
@@ -28,7 +29,7 @@ export interface WheelServer {
 export function wheelServer(options: {
   state: AuctionState
   routes: ApiRoutes
-  /** The lots the rounds hit, in order. */
+  /** The lots the rounds (or the spins without a game) hit, in order. */
   hits: string[]
   roundMs?: number
 }): WheelServer {
@@ -69,6 +70,18 @@ export function wheelServer(options: {
       if (turning) return 'spin_in_progress'
       const { game } = payload as { game?: string }
       const hit = hits.shift()
+      if (!game && hit) {
+        const at = state.lots.findIndex((lot) => lot.id === hit)
+        const before = state.lots.slice(0, at).reduce((sum, lot) => sum + lot.effective, 0)
+        state.seq += 1
+        state.spin = buildSpin(state.lots, before, {
+          seq: state.seq,
+          startAtMs: Date.now() + 50,
+          durationMs: roundMs,
+        })
+        push('WheelSpun', { op: 'spin', spin: state.spin })
+        return undefined
+      }
       if (!sim || game !== state.game?.id || !hit) return 'spin_stale'
       state.seq += 1
       const before = sim.game.out.length

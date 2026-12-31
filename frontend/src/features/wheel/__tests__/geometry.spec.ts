@@ -262,10 +262,10 @@ describe('the lot under the pointer (WH-01, WH-04)', () => {
   it('is the winner when the wheel has stopped, for every reference spin', () => {
     const list = vectors()
     expect(list.length).toBeGreaterThan(0)
-    for (const v of list)
-      expect(segmentUnder(v.segments, v.spin.total, v.endDeg)?.slot, v.name).toBe(
-        v.spin.winnerIndex,
-      )
+    const missed = list.filter(
+      (v) => segmentUnder(v.segments, v.spin.total, v.endDeg)?.slot !== v.spin.winnerIndex,
+    )
+    expect(missed.map((v) => v.name)).toEqual([])
   })
 
   it('is the slice drawn at twelve o’clock while the wheel turns', () => {

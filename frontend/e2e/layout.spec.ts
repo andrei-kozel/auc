@@ -377,6 +377,8 @@ test('navigation bar: always at the bottom, never over the end of the page', asy
 })
 
 test('wheel: nothing moves when a result comes, opens or closes', async ({ page }) => {
+  // The wide page; a phone's is in wheelPhone.spec.ts.
+  await page.setViewportSize({ width: 1360, height: 900 })
   await mockRealtime(page, serverTime, auctionStates)
   const boxes = async () => {
     const list = []

@@ -12,7 +12,7 @@ import WheelResult, { type WheelWinner } from './WheelResult.vue'
  * text and one row of buttons, always in view above the menu. Its height is the same in every
  * state but one, so the wheel keeps its place: the result comes up inside it.
  */
-const props = defineProps<{
+defineProps<{
   /** The line: why the wheel cannot spin (`warning`), or a word about the next or last spin. */
   text: string
   warning?: boolean
