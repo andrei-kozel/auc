@@ -179,7 +179,7 @@ func TestEndToEndOwnWheel(t *testing.T) {
 
 	resp = alice.do("POST", "/api/v1/wheel/spin", dto.OwnSpinRequest{Version: 1, ClientSpinID: "spin-1"}, true)
 	wantStatus(t, resp, http.StatusOK)
-	sp := decode[dto.Spin](t, resp)
+	sp := decode[dto.OwnSpinResult](t, resp).Spin
 	if sp.Total != 16 || !sp.Current || len(sp.Slots) != 3 {
 		t.Fatalf("own spin = %+v", sp)
 	}
@@ -195,7 +195,7 @@ func TestEndToEndOwnWheel(t *testing.T) {
 	}
 	// Retry with the same id: the same spin. A new id during the spin: spin_in_progress.
 	resp = alice.do("POST", "/api/v1/wheel/spin", dto.OwnSpinRequest{Version: 1, ClientSpinID: "spin-1"}, true)
-	if again := decode[dto.Spin](t, resp); resp.StatusCode != http.StatusOK || again.ID != sp.ID {
+	if again := decode[dto.OwnSpinResult](t, resp).Spin; resp.StatusCode != http.StatusOK || again.ID != sp.ID {
 		t.Fatalf("retry = %d %+v", resp.StatusCode, again)
 	}
 	for _, ws := range []*websocket.Conn{tabA, tabB} { // published again: clients skip a known id

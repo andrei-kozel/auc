@@ -139,6 +139,20 @@ func applyOps(t testing.TB, s dto.AuctionState, events []dto.LiveEvent) dto.Auct
 				sp := *s.Spin
 				sp.Current = *op.Current
 				s.Spin = &sp
+			case dto.OpGame:
+				s.Game = op.Game
+			case dto.OpGameRound:
+				g := *s.Game
+				g.Left, g.Round, g.Out = op.Round.Left, op.Round.Round, append(slices.Clone(g.Out), op.Round.Out...)
+				s.Game = &g
+			case dto.OpGameCurrent:
+				g := *s.Game
+				g.Current = *op.Current
+				s.Game = &g
+			case dto.OpSeal:
+				s.Seal = op.Seal
+			case dto.OpWheelOut:
+				s.WheelOut = append([]string{}, op.LotIDs...)
 			case dto.OpReset:
 				s = cloneState(*op.State)
 			default:

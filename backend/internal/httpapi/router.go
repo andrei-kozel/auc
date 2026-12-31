@@ -204,6 +204,7 @@ func NewRouter(d Deps) http.Handler {
 	if d.Wheel != nil {
 		v1.Handle("GET /api/v1/wheel", user(http.HandlerFunc(d.Wheel.Get)))
 		v1.Handle("POST /api/v1/wheel/spin", user(http.HandlerFunc(d.Wheel.Spin)))
+		v1.Handle("DELETE /api/v1/wheel/game", user(http.HandlerFunc(d.Wheel.CancelGame)))
 		// The whole list (≤ 2,000 items) in one body: the 1 MiB chain.
 		big := http.NewServeMux()
 		big.Handle("PUT /api/v1/wheel", user(http.HandlerFunc(d.Wheel.Put)))

@@ -144,6 +144,7 @@ type PublicHistoryQueries interface {
 	Auction(ctx context.Context, streamerID, auctionID string, withContributors bool) (history.AuctionRow, []history.LotRowPublic, error)
 	Participants(ctx context.Context, streamerID, typ string) ([]history.ParticipantRank, error)
 	PopularLots(ctx context.Context, streamerID, lotType string) ([]history.PopularLot, error)
+	Ticket(ctx context.Context, id string, now time.Time) (history.TicketRow, error)
 }
 
 // publicHistory implements PublicHandlers (m5-design §3.1–§3.4; M5 PR 7).

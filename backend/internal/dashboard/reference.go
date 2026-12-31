@@ -372,7 +372,7 @@ func popularLots(inF []*auction.Auction, staff func(string) bool, lotType string
 
 // winnerLotID is the winning lot of an ended auction, "" for method none.
 func winnerLotID(a *auction.Auction) string {
-	if w := a.Winner; w != nil && (w.Method == auction.EndTopBid || w.Method == auction.EndWheel) {
+	if w := a.Winner; w != nil && w.Method != auction.EndNone {
 		return w.LotID
 	}
 	return ""

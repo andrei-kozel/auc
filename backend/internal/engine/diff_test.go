@@ -375,8 +375,20 @@ func (m *mem) randomPaidOrWheel(r *rand.Rand) (string, []dto.LiveEvent, error) {
 		return "timer.pause for a spin", evs, err
 	}
 	m.now = m.now.Add(15 * time.Second) // past the previous spin
-	evs, err := m.run(auction.CmdWheelSpin, auction.WheelSpin{})
-	return "wheel.spin", evs, err
+	typ, payload := auction.CmdWheelSpin, any(auction.WheelSpin{})
+	lots := m.lotIDs()
+	switch {
+	case r.IntN(4) == 0:
+		typ, payload = auction.CmdWheelStart, auction.WheelStart{Format: []string{"dropout", "dropoutClassic", "battle"}[r.IntN(3)], Show: 2 + r.IntN(5)}
+	case r.IntN(12) == 0:
+		typ, payload = auction.CmdWheelCancel, auction.WheelCancel{}
+	case r.IntN(8) == 0 && len(lots) > 0:
+		typ, payload = auction.CmdWheelExclude, auction.WheelExclude{LotID: lots[r.IntN(len(lots))], Out: r.IntN(2) == 0}
+	case m.wheel.Verifiable && m.state.Seal == nil:
+		typ, payload = auction.CmdWheelSeal, auction.WheelSeal{}
+	}
+	evs, err := m.run(typ, payload)
+	return typ, evs, err
 }
 
 // M3 review test gap: the M2 wheel and M3 paid-bid events keep the client equal to the
@@ -389,6 +401,7 @@ func TestDiffMatchesStateUnderRandomPaidAndWheelCommands(t *testing.T) {
 			m := newMem(t, auction.Entitlements{})
 			m.rules = auction.TimerRules{InitialMs: 600_000, ExtendOnBidMs: 10_000}
 			m.intake = auction.IntakeRules{AutoAdd: auction.AutoAddWhenMatches, NameFrom: auction.NameFromMessage}
+			m.wheel.Verifiable = seed%2 == 0
 			for i := range 300 {
 				m.now = m.now.Add(time.Duration(r.IntN(3000)) * time.Millisecond)
 				var (
@@ -413,6 +426,11 @@ func TestDiffMatchesStateUnderRandomPaidAndWheelCommands(t *testing.T) {
 					applied[e.Type]++
 				}
 				m.sync(evs, fmt.Sprintf("step %d %s", i, what))
+				wantNoSecrets(t, &m.state, evs, m.v.state(&m.state))
+			}
+			m.wheel.Verifiable = false
+			for m.state.Game != nil && !m.state.Game.Over() {
+				m.sync(m.mustRun(auction.CmdWheelCancel, auction.WheelCancel{}), "finale wheel.cancel")
 			}
 			// The end: a spin on a lot with an amount, confirmed at once.
 			finale := []struct {
@@ -442,7 +460,8 @@ func TestDiffMatchesStateUnderRandomPaidAndWheelCommands(t *testing.T) {
 		})
 	}
 	for _, typ := range []auction.EventType{auction.EventBidQueued, auction.EventBidPlaced, auction.EventPaidBidsRemoved,
-		auction.EventWheelSpun, auction.EventAuctionEnded} {
+		auction.EventWheelSpun, auction.EventWheelGameStarted, auction.EventWheelGameCancelled, auction.EventWheelLotExcluded,
+		auction.EventWheelSealed, auction.EventAuctionEnded} {
 		if applied[string(typ)] == 0 {
 			t.Errorf("no %s exercised: %v", typ, applied)
 		}

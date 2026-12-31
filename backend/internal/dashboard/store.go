@@ -128,7 +128,7 @@ const qWinners = `
 SELECT a.id::text, a.name, a.type, a.type_label, coalesce(a.winner_name, ''), a.end_method,
        coalesce(a.winner_effective, 0), coalesce(a.winner_pool, 0), coalesce(a.winner_total, 0), a.ended_at
   FROM auctions a
- WHERE ` + filterF + ` AND a.end_method IN ('topBid', 'wheel')
+ WHERE ` + filterF + ` AND a.end_method <> 'none'
    AND ($5::timestamptz IS NULL OR (a.ended_at, a.id) < ($5::timestamptz, $6::uuid))
  ORDER BY a.ended_at DESC, a.id DESC
  LIMIT $7`

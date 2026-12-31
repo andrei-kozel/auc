@@ -334,6 +334,7 @@ type fakeM5 struct{}
 func (fakeM5) Auctions(w http.ResponseWriter, r *http.Request)        { reply("Auctions")(w, r) }
 func (fakeM5) Auction(w http.ResponseWriter, r *http.Request)         { reply("Auction")(w, r) }
 func (fakeM5) Participants(w http.ResponseWriter, r *http.Request)    { reply("Participants")(w, r) }
+func (fakeM5) Ticket(w http.ResponseWriter, r *http.Request)          { reply("Ticket")(w, r) }
 func (fakeM5) Lots(w http.ResponseWriter, r *http.Request)            { reply("Lots")(w, r) }
 func (fakeM5) GetSettings(w http.ResponseWriter, r *http.Request)     { reply("GetSettings")(w, r) }
 func (fakeM5) PutSettings(w http.ResponseWriter, r *http.Request)     { reply("PutSettings")(w, r) }

@@ -502,3 +502,59 @@ func TestOwnListIsPerStreamer(t *testing.T) {
 		t.Fatalf("alice's list changed: %+v", got)
 	}
 }
+
+func TestOwnGame(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	user := f.streamer("player")
+	n := 0
+	spin := func(start *dto.OwnGameStart) (SpinResult, error) {
+		n++
+		f.clock.Add(int64(10 * time.Second))
+		return f.store.Spin(ctx, user, dto.OwnSpinRequest{Version: 1, ClientSpinID: fmt.Sprint("g", n), Start: start}, rules)
+	}
+	// Names may repeat: keys are the item numbers.
+	if _, err := f.store.Put(ctx, user, dto.OwnWheelWrite{Items: items("Alice", 5, "Alice", 1, "Bob", 10, "Carol", 3)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"dropout", "dropoutClassic", "battle"} {
+		res, err := spin(&dto.OwnGameStart{Format: format})
+		if err != nil || res.Game == nil || res.Game.Round != 1 || res.Game.Rounds != 3 || res.Spin.Game != res.Game.ID || res.Game.Slots[1] != (dto.WheelSlot{Key: "2", Name: "Alice", Weight: 1}) {
+			t.Fatalf("%s: %+v, %v", format, res, err)
+		}
+		_, err = spin(&dto.OwnGameStart{Format: format})
+		wantDomain(t, "start during a game", err, auction.CodeGameRunning)
+		if got, err := f.store.Get(ctx, user); err != nil || got.Game == nil || got.Game.Round != 1 || !got.Game.Current || !got.Spin.Current {
+			t.Fatalf("%s: get %+v, %v", format, got.Game, err)
+		}
+		for len(res.Game.Left) > 1 {
+			if res, err = spin(nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if res.Game.Round != 3 || len(res.Game.Out) != 3 {
+			t.Fatalf("%s: end %+v", format, res.Game)
+		}
+	}
+	res, err := spin(nil) // after the end: a normal spin
+	if err != nil || res.Game != nil || res.Spin.Game != "" || len(res.Spin.Slots) != 4 {
+		t.Fatalf("normal spin %+v, %v", res, err)
+	}
+
+	if _, err := spin(&dto.OwnGameStart{Format: "battle"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.store.CancelGame(ctx, user)
+	if err != nil || got.Game != nil || got.Spin == nil || got.Spin.Current {
+		t.Fatalf("given up: %+v %+v, %v", got.Game, got.Spin, err)
+	}
+	if _, err := spin(&dto.OwnGameStart{Format: "battle"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.store.Put(ctx, user, dto.OwnWheelWrite{Version: 1, Items: items("Alice", 5, "Bob", 1)}); err != nil || got.Game != nil || got.Spin == nil || got.Spin.Current {
+		t.Fatalf("an edit during a game: %+v, %v", got, err)
+	}
+	if _, err := f.store.CancelGame(ctx, f.streamer("nolist")); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -180,8 +180,8 @@ func renameBytes(m *mem) uint64 {
 func TestSpinAddsNoPerEventCost(t *testing.T) {
 	plain, spun := bigMem(t, false), bigMem(t, true)
 	eff := auction.Effective(spun.state.Lots)
-	if a := testing.AllocsPerRun(20, func() { spinCurrent(&spun.state, eff) }); a != 0 {
-		t.Fatalf("spinCurrent allocates %.0f times", a)
+	if a := testing.AllocsPerRun(20, func() { auction.SpinCurrentIn(&spun.state, eff) }); a != 0 {
+		t.Fatalf("SpinCurrentIn allocates %.0f times", a)
 	}
 	without, with := renameBytes(plain), renameBytes(spun)
 	if with > without+16<<10 {

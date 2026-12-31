@@ -20,6 +20,7 @@ type PublicHandlers interface {
 	Auction(w http.ResponseWriter, r *http.Request)      // GET /api/public/s/{handle}/auctions/{id}
 	Participants(w http.ResponseWriter, r *http.Request) // GET /api/public/s/{handle}/participants?type=
 	Lots(w http.ResponseWriter, r *http.Request)         // GET /api/public/s/{handle}/lots?type=
+	Ticket(w http.ResponseWriter, r *http.Request)       // GET /api/public/tickets/{id}
 }
 
 // PublicPageHandlers serve the streamer's settings for the public page (§3.2; engineer B,
@@ -51,6 +52,7 @@ func mountPublic(public, v1 *http.ServeMux, d Deps) {
 	public.Handle("GET /api/public/s/{handle}/auctions/{id}", publicStub(d.Public == nil, http.HandlerFunc(p.Auction)))
 	public.Handle("GET /api/public/s/{handle}/participants", publicStub(d.Public == nil, http.HandlerFunc(p.Participants)))
 	public.Handle("GET /api/public/s/{handle}/lots", publicStub(d.Public == nil, http.HandlerFunc(p.Lots)))
+	public.Handle("GET /api/public/tickets/{id}", publicStub(d.Public == nil, http.HandlerFunc(p.Ticket)))
 	var live http.Handler = publicStub(true, http.HandlerFunc(notImplemented))
 	if d.PublicLive != nil {
 		live = d.PublicLive

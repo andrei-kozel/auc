@@ -774,6 +774,7 @@ fill:
 		consumed []consumedRow
 		settle   []redemptionWrite
 		checks   []auction.CheckRequest
+		tickets  []auction.TicketUpdate
 	)
 	inBatch := map[idemKey]*envelope{}
 	inboxInBatch := map[string]int64{} // inbox rows delivered earlier in this batch
@@ -915,6 +916,7 @@ fill:
 			settle = append(settle, redemptionWrite{InboxID: r.InboxID, Status: r.Status, UserID: env.userID, env: env})
 		}
 		checks = append(checks, d.Checks...)
+		tickets = append(tickets, d.Tickets...)
 		env.res = reply{res: dto.CommandResult{Seq: a.state.Seq}}
 		if len(d.Events) > 0 {
 			env.res.res.FirstSeq = d.Events[0].Seq
@@ -935,7 +937,7 @@ fill:
 	if len(stored) > 0 || len(settle) > 0 {
 		cb := commitBatch{
 			AuctionID: a.id, StreamerID: a.streamerID, Instance: e.opts.InstanceID, Epoch: a.epoch,
-			Events: stored, Texts: texts, Consumed: consumed, Redemptions: settle, Checks: checks,
+			Events: stored, Texts: texts, Consumed: consumed, Redemptions: settle, Checks: checks, Tickets: tickets,
 			Result: &commitResult{},
 		}
 		if after := auction.SummaryOf(a.state); !after.Equal(summaryBefore) {

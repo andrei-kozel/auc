@@ -46,10 +46,10 @@ type PublicQueries struct {
 type AuctionRow struct {
 	ID, Name, Type, TypeLabel string
 	CreatedAt, EndedAt        time.Time
-	EndMethod                 string // topBid | wheel | none
+	EndMethod                 string // topBid | wheel | dropout | battle | none
 	LotCount                  int
 	ParticipantCount          int
-	// The winning lot (EndMethod topBid or wheel), from history_lots.
+	// The winning lot (any EndMethod but none), from history_lots.
 	WinnerNumber     int
 	WinnerName       string
 	WinnerNameHidden bool
@@ -59,7 +59,7 @@ type AuctionRow struct {
 
 // HasWinner reports whether the auction ended with a winning lot.
 func (a AuctionRow) HasWinner() bool {
-	return (a.EndMethod == string(auction.EndTopBid) || a.EndMethod == string(auction.EndWheel)) && a.WinnerNumber > 0
+	return a.EndMethod != string(auction.EndNone) && a.WinnerNumber > 0
 }
 
 // AuctionFilter narrows the public list. Zero values do not filter. ParticipantIDs non-nil

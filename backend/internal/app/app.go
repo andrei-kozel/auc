@@ -378,8 +378,8 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	wheelHandler := wheel.NewHandler(a.logger,
 		wheel.NewStore(a.pool, wheel.Options{NewID: newID, Spins: a.metrics.WheelSpin(obs.WheelOwn)}),
 		settingsStore,
-		func(userID string, version int, spin *dto.Spin) {
-			hub.PublishUser(userID, realtime.ServerMessage{Type: realtime.MsgWheel, Version: version, Spin: spin})
+		func(userID string, version int, spin *dto.Spin, game *dto.WheelGame) {
+			hub.PublishUser(userID, realtime.ServerMessage{Type: realtime.MsgWheel, Version: version, Spin: spin, Game: game})
 		})
 	go wheelHandler.Run(bgCtx)
 

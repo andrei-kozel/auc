@@ -141,7 +141,10 @@
       "durationMs": 12000,
       "dividing": 1,
       "current": false
-    }
+    },
+    "game": null,
+    "seal": null,
+    "wheelOut": []
   },
   "events": [
     {
@@ -320,6 +323,9 @@
       "durationMs": 12000,
       "dividing": 1,
       "current": true
-    }
+    },
+    "game": null,
+    "seal": null,
+    "wheelOut": []
   }
 }

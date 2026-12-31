@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,7 +29,7 @@ import (
 const TTL = 30 * 24 * time.Hour
 
 // Errors returned by the store besides domain errors (*auction.Error: CodeInvalid,
-// CodeWheelEmpty, CodeSpinInProgress, CodeSpinStale).
+// CodeWheelEmpty, CodeSpinInProgress, CodeSpinStale, CodeGameRunning).
 var (
 	// ErrHandleRequired: lists belong to streamers, so a user picks a handle first.
 	ErrHandleRequired = errors.New("wheel: the user has no handle yet")
@@ -83,6 +84,9 @@ type lastSpin struct {
 	Spin         auction.Spin `json:"spin"`
 	ListVersion  int          `json:"listVersion"`  // the list version it was drawn on
 	ClientSpinID string       `json:"clientSpinId"` // for idempotent retries
+	// Game is the list's game: this spin is its latest round. It ends with a normal spin, a new
+	// list version or CancelGame.
+	Game *auction.Game `json:"game,omitempty"`
 	// Earlier clientSpinIds of this list, oldest first (at most recentSpinIDs).
 	Earlier []string `json:"earlier,omitempty"`
 }
@@ -113,14 +117,24 @@ func (r row) dto() dto.OwnWheel {
 		out.Items = []auction.WheelItem{}
 	}
 	if r.last != nil {
-		sp := dto.NewSpin(r.last.Spin, r.last.ListVersion == r.version)
+		// A round of a game that was given up is not a result.
+		sp := dto.NewSpin(r.last.Spin, r.last.ListVersion == r.version && (r.last.Spin.Game == "" || r.last.Game != nil))
 		out.Spin = &sp
+		out.Game = r.game()
 	}
 	if !r.expiresAt.IsZero() {
 		t := r.expiresAt
 		out.ExpiresAt = &t
 	}
 	return out
+}
+
+// game is the row's game as clients see it, or nil.
+func (r row) game() *dto.WheelGame {
+	if r.last == nil {
+		return nil
+	}
+	return dto.NewWheelGame(r.last.Game, r.last.ListVersion == r.version)
 }
 
 // expire drops the content of a list whose expiry has passed: it reads as empty (with its
@@ -197,7 +211,7 @@ func (s *Store) Put(ctx context.Context, streamerID string, in dto.OwnWheelWrite
 		// An expired list's spin goes with its content.
 		q = s.pool.QueryRow(ctx, `
 			UPDATE wheel_lists SET version = version + 1, items = $3, item_count = $4, updated_at = $5, expires_at = $6,
-			       last_spin = CASE WHEN expires_at <= $5 THEN NULL ELSE last_spin END
+			       last_spin = CASE WHEN expires_at <= $5 THEN NULL ELSE last_spin - 'game' END
 			 WHERE streamer_id = $1 AND version = $2
 			RETURNING version, items, last_spin, expires_at`, streamerID, in.Version, raw, len(items), now, expires)
 	}
@@ -221,6 +235,7 @@ func (s *Store) Put(ctx context.Context, streamerID string, in dto.OwnWheelWrite
 // SpinResult is a drawn (or, for a retry, the earlier) own-list spin.
 type SpinResult struct {
 	Spin    dto.Spin
+	Game    *dto.WheelGame
 	Version int  // the list version
 	Fresh   bool // drawn by this call (false: a retry with the same clientSpinId)
 }
@@ -250,7 +265,7 @@ func (s *Store) Spin(ctx context.Context, streamerID string, req dto.OwnSpinRequ
 		}
 		r.expire(now)
 		if r.last != nil && r.last.ClientSpinID == req.ClientSpinID {
-			out = SpinResult{Spin: dto.NewSpin(r.last.Spin, r.last.ListVersion == r.version), Version: r.version}
+			out = SpinResult{Spin: dto.NewSpin(r.last.Spin, r.last.ListVersion == r.version), Game: r.game(), Version: r.version}
 			return nil
 		}
 		if r.last != nil && slices.Contains(r.last.Earlier, req.ClientSpinID) {
@@ -269,11 +284,11 @@ func (s *Store) Spin(ctx context.Context, streamerID string, req dto.OwnSpinRequ
 				return &auction.Error{Code: auction.CodeSpinInProgress, Msg: "the previous spin has not stopped yet"}
 			}
 		}
-		sp, err := auction.DrawSpin(auction.ItemSlots(r.items), prev, rules, now, s.opts.Random, s.opts.NewID)
+		sp, game, err := s.draw(r, req.Start, prev, rules, now)
 		if err != nil {
 			return err
 		}
-		next := lastSpin{Spin: sp, ListVersion: r.version, ClientSpinID: req.ClientSpinID}
+		next := lastSpin{Spin: sp, ListVersion: r.version, ClientSpinID: req.ClientSpinID, Game: game}
 		if r.last != nil {
 			next.Earlier = append(r.last.Earlier, r.last.ClientSpinID)
 			next.Earlier = next.Earlier[max(0, len(next.Earlier)-recentSpinIDs):]
@@ -286,7 +301,7 @@ func (s *Store) Spin(ctx context.Context, streamerID string, req dto.OwnSpinRequ
 			streamerID, raw, now, now.Add(TTL)); err != nil {
 			return fmt.Errorf("wheel: store spin: %w", err)
 		}
-		out = SpinResult{Spin: dto.NewSpin(sp, true), Version: r.version, Fresh: true}
+		out = SpinResult{Spin: dto.NewSpin(sp, true), Game: dto.NewWheelGame(game, true), Version: r.version, Fresh: true}
 		return nil
 	})
 	if err != nil {
@@ -296,6 +311,47 @@ func (s *Store) Spin(ctx context.Context, streamerID string, req dto.OwnSpinRequ
 		s.opts.Spins.Inc()
 	}
 	return out, nil
+}
+
+// draw draws the next spin of r: the first round of a new game, the next round of a running
+// one, or a normal spin.
+func (s *Store) draw(r row, start *dto.OwnGameStart, prev *auction.Spin, rules auction.WheelRules, now time.Time) (auction.Spin, *auction.Game, error) {
+	slots := auction.ItemSlots(r.items)
+	var game auction.Game
+	running := r.last != nil && r.last.Game != nil && !r.last.Game.Over()
+	switch {
+	case start != nil && running:
+		return auction.Spin{}, nil, &auction.Error{Code: auction.CodeGameRunning, Msg: "the wheel game is not over"}
+	case start != nil:
+		for i := range slots {
+			slots[i].Key = strconv.Itoa(i + 1) // names may repeat, keys may not
+		}
+		g, err := auction.StartGame(slots, auction.GameOptions{Format: auction.Format(start.Format), Group: start.Group, Show: start.Show},
+			nil, s.opts.Random, s.opts.NewID)
+		if err != nil {
+			return auction.Spin{}, nil, err
+		}
+		game = g
+	case running:
+		game = *r.last.Game
+	default:
+		sp, err := auction.DrawSpin(slots, prev, rules, now, s.opts.Random, s.opts.NewID)
+		return sp, nil, err
+	}
+	sp, err := game.DrawRound(prev, rules, now, s.opts.Random, s.opts.NewID)
+	if err != nil {
+		return auction.Spin{}, nil, err
+	}
+	next, err := game.Play(sp)
+	return sp, &next, err
+}
+
+// CancelGame gives up the list's game, if there is one, and returns the list.
+func (s *Store) CancelGame(ctx context.Context, streamerID string) (dto.OwnWheel, error) {
+	if _, err := s.pool.Exec(ctx, `UPDATE wheel_lists SET last_spin = last_spin - 'game' WHERE streamer_id = $1 AND last_spin ? 'game'`, streamerID); err != nil {
+		return dto.OwnWheel{}, fmt.Errorf("wheel: cancel game: %w", err)
+	}
+	return s.Get(ctx, streamerID)
 }
 
 // WipeExpired removes the items and the spin of every list whose expiry has passed (the
