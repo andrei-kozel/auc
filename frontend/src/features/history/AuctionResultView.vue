@@ -428,7 +428,6 @@ function chanceText(lot: Lot): string {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  max-width: 960px;
 }
 
 .result__card {

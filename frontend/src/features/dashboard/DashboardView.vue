@@ -90,8 +90,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <component :is="moderator ? ModerationFrame : AppShell">
-    <div class="dash">
+  <component :is="moderator ? ModerationFrame : AppShell" :wide="moderator">
+    <div class="dash" :class="{ 'dash--moderator': moderator }">
       <ModTabs v-if="handleKey" :handle="handleKey" current="dashboard" />
       <header class="dash__head">
         <div class="dash__intro">
@@ -185,6 +185,18 @@ onMounted(() => {
   flex-direction: column;
   gap: var(--space-5);
   min-width: 0;
+}
+
+/* As wide as the streamer's own (DT-11), from the same edge. */
+.dash--moderator {
+  max-width: var(--layout-max-width);
+}
+
+@media (max-width: 899px) {
+  .dash--moderator {
+    max-width: 720px;
+    margin: 0 auto;
+  }
 }
 
 .dash__head {

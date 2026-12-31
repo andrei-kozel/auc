@@ -10,7 +10,8 @@ import ProfileMenu from './ProfileMenu.vue'
 
 /**
  * Page frame for signed-in pages: the navigation rail from the board design and a main area.
- * `wide` lets the board use the full desktop width.
+ * Every page starts beside the rail; `wide` lets the board and the wheel use the full desktop
+ * width, the others end at `--layout-max-width` (DT-12).
  */
 withDefaults(defineProps<{ wide?: boolean }>(), { wide: false })
 
@@ -177,7 +178,6 @@ function isItemActive(
   flex: 1 1 auto;
   min-width: 0;
   max-width: var(--layout-max-width);
-  margin: 0 auto;
 }
 
 .shell__notices:not(:empty) {
@@ -260,12 +260,10 @@ function isItemActive(
     justify-content: center;
   }
 
-  /* In the column layout auto margins would stop main from stretching, so it grew to its
-     content (a wide table) and the page scrolled sideways (QA-6). Wide content scrolls inside
-     its own container instead. */
+  /* In the column layout main must not grow to its content (a wide table), or the page scrolls
+     sideways (QA-6). Wide content scrolls inside its own container instead. */
   .shell__main {
     width: 100%;
-    margin: 0;
   }
 
   /* Tabbing to a control under the bar scrolls it into the open. */
