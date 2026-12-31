@@ -6,6 +6,7 @@ import {
   ABadge,
   ABanner,
   AButton,
+  AButtonRow,
   ACard,
   ACheckbox,
   AChip,
@@ -13,6 +14,7 @@ import {
   AIcon,
   AIconButton,
   AInput,
+  AMenu,
   AModal,
   APopover,
   AProgress,
@@ -36,6 +38,7 @@ import {
   ATr,
   iconNames,
   useToast,
+  type MenuItem,
 } from '@/shared/ui'
 import {
   breakpoints,
@@ -74,6 +77,10 @@ onMounted(readValues)
 watch(() => props.palette, readValues)
 
 /* ── Component state ── */
+const menuItems: MenuItem[] = [
+  { id: 'split', label: 'Split', icon: 'split' },
+  { id: 'delete', label: 'Delete', icon: 'trash', danger: true },
+]
 const name = ref('Friday games night')
 const amount = ref('−50')
 const search = ref('')
@@ -273,6 +280,28 @@ const mods = [
         <AIconButton icon="reset" label="Reset timer" variant="ghost" size="xl" />
         <AIconButton icon="pin" label="Pin lot" variant="ghost" size="sm" :pressed="true" />
         <AIconButton icon="lock" label="Lock winning chance" size="sm" disabled />
+      </div>
+
+      <p class="a-text-label">AButtonRow · AMenu, in 300 and 180 px</p>
+      <div
+        v-for="width in [300, 180]"
+        :key="width"
+        class="sc__rows"
+        :style="{ width: `${width}px` }"
+      >
+        <AButtonRow fill>
+          <AButton truncate>To The Lord of the Rings</AButton>
+          <AMenu label="More actions" :items="menuItems" :to="portal" />
+        </AButtonRow>
+        <AButtonRow stack align="end">
+          <AButton variant="secondary">Cancel</AButton>
+          <AButton>Confirm winner</AButton>
+        </AButtonRow>
+        <AButtonRow :stack="280">
+          <AButton size="sm">Save</AButton>
+          <AButton size="sm" variant="secondary">Export</AButton>
+          <AButton size="sm" variant="ghost">Cancel</AButton>
+        </AButtonRow>
       </div>
     </ACard>
 
@@ -608,6 +637,12 @@ const mods = [
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
+}
+
+.sc__rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
 .sc__section {

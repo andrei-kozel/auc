@@ -182,8 +182,10 @@ are required. Every user-visible string comes in through props or slots (i18n).
 
 | Component | Key props | Emits / model | Notes |
 | --- | --- | --- | --- |
-| `AButton` | `variant` primary·secondary·ghost·danger·danger-solid, `size` sm 32·md 44·lg 52, `loading`, `disabled`, `softDisabled`, `iconStart`, `iconEnd`, `block`, `href`, `type` | `click` | `softDisabled` keeps focus (aria-disabled) so a tooltip can say why: use it for permission-denied actions |
+| `AButton` | `variant` primary·secondary·ghost·danger·danger-solid, `size` sm 32·md 44·lg 52, `loading`, `disabled`, `softDisabled`, `iconStart`, `iconEnd`, `block`, `truncate`, `href`, `type` | `click` | `softDisabled` keeps focus (aria-disabled) so a tooltip can say why: use it for permission-denied actions |
 | `AIconButton` | `icon` **req**, `label` **req**, `variant` secondary·ghost·subtle·primary·inverse, `size` sm 32·md 40·lg 44·xl 52, `pressed`, `softDisabled` | `click` | `pressed` renders aria-pressed |
+| `AButtonRow` | `stack` true·px, `fill`, `align` start·end | | Every row of two or more buttons. One line by default; `stack` = one line or one button per row, never in between (`stack` for two buttons, `:stack="420"` for more: one line from that width of the row). `fill` shares the width. In an `end` row (dialogs) the main button is last in the line and first in the stack |
+| `AMenu` | `items` **req** `{id,label,icon,danger,disabled,test}[]`, `label` **req**, `icon`, `variant`, `size`, `softDisabled` | `select` (id) | The "⋯" for the actions a row has no room for. Arrows, Home, End; `select` comes after it closed and gave focus back to its button |
 | `AInput` | `label` **req**, `hideLabel`, `type`, `variant` default·search, `size`, `hint`, `error`, `iconStart`, `numeric`, `disabled`, `readonly` | `v-model` | Extra attributes go to the `<input>`; slots `start`, `end`; `focus()` exposed |
 | `ATextarea` | `label` **req**, `rows`, `maxlength`, `showCount`, `resize`, `hint`, `error` | `v-model` | |
 | `ASelect` | `label` **req**, `options` **req** `{value,label,disabled}[]`, `placeholder`, `hint`, `error`, `size` | `v-model` | Native `<select>` (best keyboard and mobile support) |
@@ -235,7 +237,9 @@ AChip, initials, useTheme, and a smoke test that the style guide renders without
    (`softDisabled`) with a tooltip naming the missing permission, as the design shows.
 8. Errors use `role="alert"` (ABanner danger, error toasts); everything else is polite.
 9. Shared components contain no business logic or copy; features pass text and decide states.
-10. Don't animate without a duration token; reduced motion must still work.
+10. A row of buttons is an `AButtonRow`: a button never drops to a second line by accident. What does
+   not fit goes into an `AMenu` at the end of the row.
+11. Don't animate without a duration token; reduced motion must still work.
 
 ## Inconsistencies and gaps in the design
 
