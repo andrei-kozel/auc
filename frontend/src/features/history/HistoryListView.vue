@@ -3,7 +3,16 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { winnerChances } from './winnerFacts'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
-import { ABanner, AButton, AChip, AEmptyState, ASkeleton, ASwitch, useToast } from '@/shared/ui'
+import {
+  ABanner,
+  AButton,
+  AChip,
+  AEmptyState,
+  ASkeleton,
+  APageTitle,
+  ASwitch,
+  useToast,
+} from '@/shared/ui'
 import { api } from '@/shared/api/http'
 import type { AuctionList, AuctionSummary } from '@/shared/api/contract'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
@@ -15,6 +24,8 @@ import SettingsFailedNotice from '@/features/settings/components/SettingsFailedN
 import { auctionTypeLabel, chipType } from '@/features/auction/auctionTypes'
 import { useAuthStore } from '@/features/auth/store'
 import { publicPageApi } from '@/features/settings/publicPageApi'
+import { useMediaQuery } from '@/shared/lib/useMediaQuery'
+import HistoryRow from './HistoryRow.vue'
 
 /** /history: the streamer's ended auctions, newest first (M1-08; private in M1). */
 const { t } = useI18n()
@@ -26,6 +37,9 @@ const settingsStore = useSettingsStore()
  * setting is on, and until the settings are known, so a blind auction never flashes its numbers.
  */
 const hideAmounts = computed(() => settingsStore.effectiveHideAmounts)
+
+/** Cards with everything on them; narrower, rows of name, winner and date (PG-11). */
+const wide = useMediaQuery('(min-width: 900px)')
 
 const items = shallowRef<AuctionSummary[]>([])
 const cursor = ref<string | undefined>()
@@ -113,7 +127,7 @@ async function setHidden(item: AuctionSummary, hidden: boolean) {
   <AppShell>
     <div class="history">
       <header>
-        <h1 class="a-text-h1">{{ t('history.title') }}</h1>
+        <APageTitle>{{ t('history.title') }}</APageTitle>
         <p class="history__lead">{{ t('history.lead') }}</p>
       </header>
 
@@ -147,7 +161,18 @@ async function setHidden(item: AuctionSummary, hidden: boolean) {
       </AEmptyState>
 
       <template v-else>
-        <ul class="history__list" :aria-label="t('history.listLabel')">
+        <ul v-if="!wide" class="history__rows" :aria-label="t('history.listLabel')">
+          <HistoryRow
+            v-for="item in items"
+            :key="item.id"
+            :item="item"
+            :hide-amounts="hideAmounts"
+            :handle="handle"
+            :busy="visibilityBusy.has(item.id)"
+            @hide="(hidden) => setHidden(item, hidden)"
+          />
+        </ul>
+        <ul v-else class="history__list" :aria-label="t('history.listLabel')">
           <li v-for="item in items" :key="item.id" class="history__item" data-test="history-item">
             <div class="history__main">
               <h2 class="history__name">
@@ -258,6 +283,15 @@ async function setHidden(item: AuctionSummary, hidden: boolean) {
   gap: var(--space-3);
   margin: 0;
   padding: 0;
+  list-style: none;
+}
+
+.history__rows {
+  margin: 0;
+  padding: var(--space-1) 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
   list-style: none;
 }
 
