@@ -188,6 +188,31 @@ function isItemActive(
   max-width: none;
 }
 
+/* A phone on its side: the rail is as high as the window, so every page keeps its height for its
+   content. The logo leads to the board, like the first link. */
+@media (max-height: 500px) and (min-width: 641px) {
+  .shell {
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+
+  .shell__rail {
+    top: var(--space-3);
+    flex-basis: 60px;
+    gap: 0;
+    min-height: calc(100dvh - 2 * var(--space-3));
+    padding: var(--space-1) 0;
+  }
+
+  .shell__logo {
+    display: none;
+  }
+
+  .shell__group {
+    gap: 0;
+  }
+}
+
 /* Phones: the rail is a bar fixed to the bottom of the screen. Six destinations and the profile
    menu fit 360 px at full touch size without the logo, which leads to the board like the first of
    them. */
