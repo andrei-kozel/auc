@@ -20,8 +20,8 @@ This is the delivery plan for **auc** (working name). Each milestone is somethin
 | M4 | Moderators | Invite links, permissions, event log, undo and rollback | M1 | 🟨 |
 | M5 | Public pages and admin | Public history and live board, streamer dashboard, admin area | M1, M3 | 🟨 |
 | M9 | Billing | Free and Pro plans through Paddle, enforced on the server | M5 | ⬜ |
-| M6 | AI enrichment | Links and 1–10 rule scores on incoming bids (Pro) | M3, M9 | ⬜ |
-| M7 | Breadth | Dropout and battle wheels, tip services, Kick, verifiable random | M2, M3 | ⬜ |
+| M6 | AI enrichment | Links and 1–10 rule scores on incoming bids (Pro) | M3, M9 | 🟨 |
+| M7 | Breadth | Dropout and battle wheels, tip services, Kick, verifiable random | M2, M3 | 🟨 |
 | M8 | Launch hardening | Load-tested, DDoS protection, GDPR review, monitoring | All | ⬜ |
 
 ```mermaid
@@ -208,10 +208,13 @@ Design: [`docs/architecture/m5-design.md`](docs/architecture/m5-design.md) (acce
 
 Design of M7-01, M7-02 and M7-03: [`docs/architecture/m7-wheels-design.md`](docs/architecture/m7-wheels-design.md) (2026-12-31).
 - Decisions (2026-12-31): verifiable random is our own, without random.org; StreamElements, Streamlabs, Ko-fi and Kick start when their developer accounts exist; Donation Alerts, DonatePay and VK wait for the lawyer.
+- QA (2026-12-31): five testers went over the whole app in real browsers on local stacks (wheels, live auction and channel points, moderators, public pages and admin, AI and settings), with a fake Twitch. Found and fixed, among others: AI verdicts that skipped rules or compared numbers wrongly, webhook bursts refused at 10 at a time, open redemptions lost after a forced disconnect, a wheel result that a second key press threw away, and the log telling a result before the wheel stopped.
+- Not covered by that QA: real Twitch with an Affiliate channel, real phones, Safari and Firefox.
+- Known: a reconnect after a disconnect resets a custom reward prefix to "Auction".
 
-- [ ] M7-01 Dropout wheel (simulated and classic)
-- [ ] M7-02 Battle Royale wheel with grouping
-- [ ] M7-03 Verifiable random (our own sealed numbers and public tickets, Pro)
+- [x] M7-01 Dropout wheel (simulated and classic)
+- [x] M7-02 Battle Royale wheel with grouping
+- [x] M7-03 Verifiable random (our own sealed numbers and public tickets, Pro)
 - [ ] M7-04 StreamElements tips
 - [ ] M7-05 Streamlabs tips
 - [ ] M7-06 Donation Alerts
