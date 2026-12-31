@@ -120,6 +120,17 @@ function onKeydown(event: KeyboardEvent) {
   background: transparent;
 }
 
+/* Touch screens: the buttons are full-size targets inside the border. */
+@media (pointer: coarse) {
+  .a-stepper__control {
+    height: calc(var(--touch-target-min) + 2 * var(--border-width));
+  }
+
+  .a-stepper__button {
+    width: var(--touch-target-min);
+  }
+}
+
 .a-stepper__button:hover:not(:disabled) {
   background: var(--color-surface-3);
 }
