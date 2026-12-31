@@ -216,6 +216,8 @@ async function unhide(redaction: PublicRedaction) {
 }
 
 .public-page__open {
+  display: inline-block;
+  padding-block: var(--space-1) var(--space-3);
   color: var(--color-accent-fg);
   font-weight: var(--font-weight-medium);
 }

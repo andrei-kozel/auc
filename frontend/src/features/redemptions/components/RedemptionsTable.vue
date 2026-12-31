@@ -375,6 +375,7 @@ function amountText(row: Redemption): string {
           <tr>
             <ATh width="40px">
               <ACheckbox
+                class="redemptions-table__check"
                 :model-value="allSelected"
                 :indeterminate="someSelected"
                 data-test="redemptions-select-all"
@@ -400,6 +401,7 @@ function amountText(row: Redemption): string {
           >
             <ATd>
               <ACheckbox
+                class="redemptions-table__check"
                 :model-value="selected.has(row.id)"
                 data-test="redemption-select"
                 @update:model-value="(on: boolean) => toggle(row.id, on)"
@@ -516,6 +518,11 @@ function amountText(row: Redemption): string {
   .redemptions-table__do {
     flex: none;
   }
+}
+
+/* The box alone is 20 px high: less than a mouse target needs (UX-22). */
+.redemptions-table__check {
+  min-height: var(--space-6);
 }
 
 .redemptions-table__selected {
