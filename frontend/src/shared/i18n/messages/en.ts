@@ -1248,15 +1248,32 @@ const en = {
     selectAll: 'Select every redemption shown',
     selectRow: 'Select the redemption of {nickname}',
     selected: '{n} selected',
+    someOpen: '{n} of them open',
+    noneOpen: 'nothing left to settle',
+    points: '{n}\u00a0pts',
+    all: 'All',
+    clear: 'Clear the selection',
+    barLabel: 'Selected redemptions',
     accept: 'Accept',
     refund: 'Refund',
     confirmTitle: {
       accept: 'Accept {n} redemption? | Accept {n} redemptions?',
       refund: 'Refund {n} redemption? | Refund {n} redemptions?',
     },
+    confirmOne: {
+      accept: 'Accept {points} from {nickname}?',
+      refund: 'Refund {points} to {nickname}?',
+    },
+    confirmOneHidden: {
+      accept: 'Accept the redemption of {nickname}?',
+      refund: 'Refund the redemption of {nickname}?',
+    },
+    namesMore: '{names} and {n} more',
+    confirmLeft:
+      '{n} of the selected is settled or in progress already and stays as it is. | {n} of the selected are settled or in progress already and stay as they are.',
     confirmHint: {
       accept: 'The points stay spent.',
-      refund: 'Viewers get their points back.',
+      refund: 'The viewer gets the points back. | Viewers get their points back.',
     },
     final: 'This can’t be undone — Twitch is updated now.',
     cancel: 'Cancel',
