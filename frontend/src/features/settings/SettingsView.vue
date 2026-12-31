@@ -10,7 +10,17 @@ import {
   watch,
 } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABanner, AButton, AButtonRow, ASelect, ASkeleton, ASwitch, useToast } from '@/shared/ui'
+import {
+  ABackLink,
+  ABanner,
+  AButton,
+  AButtonRow,
+  APageTitle,
+  ASelect,
+  ASkeleton,
+  ASwitch,
+  useToast,
+} from '@/shared/ui'
 import { MaxTimerMs, type Settings } from '@/shared/api/contract'
 import AppShell from '@/features/shell/AppShell.vue'
 import { commandErrorMessage } from '@/features/auction/commandErrors'
@@ -150,6 +160,12 @@ const { phone, section, linked, listed, shown, open, toList } = usePhoneSections
   toc.value.map((item) => item.id),
 )
 
+/** On a phone the keyboard shortcuts come last: it has no keyboard (PG-17). */
+const phoneList = computed(() => [
+  ...toc.value.filter((item) => item.id !== 'hotkeys'),
+  ...toc.value.filter((item) => item.id === 'hotkeys'),
+])
+
 /** The sections of the settings draft: the ones the save bar is for. */
 const draftSections = ['timer', 'display', 'types', 'wheel', 'bids']
 const drafting = computed(() => !section.value || draftSections.includes(section.value))
@@ -270,18 +286,15 @@ onBeforeUnmount(() => {
 <template>
   <AppShell>
     <div class="settings">
-      <AButton
+      <ABackLink
         v-if="section"
-        class="settings__back"
-        variant="ghost"
-        icon-start="chevron-left"
+        :label="t('settings.allSections')"
         data-testid="truncation-check"
         data-test="settings-back"
         @click="toList"
-        >{{ t('settings.allSections') }}</AButton
-      >
+      />
       <header :class="{ 'a-visually-hidden': section }">
-        <h1 class="a-text-h1" data-testid="truncation-check">{{ t('settings.title') }}</h1>
+        <APageTitle data-testid="truncation-check">{{ t('settings.title') }}</APageTitle>
         <p class="settings__lead">{{ t('settings.lead') }}</p>
       </header>
 
@@ -362,7 +375,8 @@ onBeforeUnmount(() => {
                     :description="t('settings.timer.extendHint')"
                     :data-test="`settings-${rule.key}`"
                   />
-                  <div class="settings__extend-ms">
+                  <!-- Only for a rule that is on (PG-17); hidden, not removed: a half-typed time stays. -->
+                  <div v-show="draft.timer[rule.key].enabled" class="settings__extend-ms">
                     <!-- The field keeps the full name for screen readers; on screen the row title says it. -->
                     <span class="settings__extend-label a-text-small" aria-hidden="true">{{
                       t('settings.timer.extendBy')
@@ -510,7 +524,7 @@ onBeforeUnmount(() => {
 
           <!-- Not part of the settings draft: the connection and rewards save on their own. -->
           <template v-if="settled">
-            <SettingsList v-if="listed" :items="toc" :unsaved="unsaved" />
+            <SettingsList v-if="listed" :items="phoneList" :unsaved="unsaved" />
             <section
               v-show="shown('twitch')"
               id="twitch"
@@ -586,11 +600,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-}
-
-.settings__back {
-  align-self: flex-start;
-  margin-inline-start: calc(-1 * var(--space-3));
 }
 
 .settings__loading {

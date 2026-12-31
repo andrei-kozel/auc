@@ -119,7 +119,14 @@ onBeforeUnmount(() => releaseSocket?.())
 
 @media (max-width: 640px) {
   .redemptions__card {
-    padding: var(--space-4);
+    padding: var(--space-3) var(--space-4) var(--space-2);
+  }
+}
+
+/* The cards have their own room above the first line. */
+@media (max-width: 899px) {
+  .redemptions__card :deep(.a-tabs__panel) {
+    padding-top: var(--space-1);
   }
 }
 </style>

@@ -175,7 +175,7 @@ const links = [
     name: 'history result',
     path: `/history/${boardAuctionId}`,
     routes: historyRoutes,
-    links: ['.result__back', byData('result-public-link')],
+    links: [byData('result-back'), byData('result-public-link')],
   },
   {
     name: 'settings',

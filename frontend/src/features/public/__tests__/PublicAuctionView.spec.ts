@@ -119,4 +119,12 @@ describe('PublicAuctionView (/@handle/auctions/:id)', () => {
     // The route's view is a lazy chunk: the navigation ends once it has loaded.
     await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/@carlic_live'))
   })
+
+  it('says the type once when every lot has the auction’s own (PG-20)', async () => {
+    const detail = publicAuctionDetail()
+    const lots = detail.lots.map((lot) => ({ ...lot, type: detail.type }))
+    const { wrapper } = await open(() => json(200, { ...detail, lots }))
+    expect(wrapper.findAll('[data-test="detail-lot"]')).toHaveLength(3)
+    expect(wrapper.findAll('[data-test="lot-type"]')).toHaveLength(0)
+  })
 })

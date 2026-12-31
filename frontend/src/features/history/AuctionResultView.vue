@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import {
+  ABackLink,
   ABanner,
   AButton,
   AChip,
   AConsoleLogo,
+  AEmptyState,
+  APageTitle,
   ASkeleton,
   ATable,
   ATd,
@@ -55,6 +58,8 @@ const status = ref<'loading' | 'ready' | 'error'>('loading')
 const failure = ref('')
 /** The error may go away by itself (network, server busy): offer Retry. */
 const retryable = ref(false)
+/** There is no such auction: a page of its own says so, not an error (PG-15). */
+const missing = ref(false)
 
 /** Largest first, ranked; with Hide amounts by number and unranked, as order is a standing (H8). */
 const lots = computed<Lot[]>(() =>
@@ -98,11 +103,10 @@ async function load(id: string) {
     if (request !== mine || mine.signal.aborted) return
     const notFound = isApiError(error, CodeAuctionNotFound) || isApiError(error, CodeNotFound)
     const forbidden = isApiError(error) && error.status === 403
-    failure.value = notFound
-      ? t('history.notFound')
-      : forbidden
-        ? t('board.forbidden')
-        : `${t('history.resultLoadFailed')} ${apiErrorMessage(error, t)}`
+    missing.value = notFound
+    failure.value = forbidden
+      ? t('board.forbidden')
+      : `${t('history.resultLoadFailed')} ${apiErrorMessage(error, t)}`
     retryable.value = !notFound && !forbidden
     status.value = 'error'
   }
@@ -217,7 +221,7 @@ function chanceText(lot: Lot): string {
 <template>
   <AppShell>
     <div class="result">
-      <RouterLink to="/history" class="result__back">← {{ t('history.back') }}</RouterLink>
+      <ABackLink to="/history" :label="t('history.back')" data-test="result-back" />
 
       <SettingsFailedNotice />
 
@@ -231,6 +235,14 @@ function chanceText(lot: Lot): string {
         <ASkeleton v-for="n in 5" :key="n" shape="block" height="40px" />
       </section>
 
+      <AEmptyState
+        v-else-if="status === 'error' && missing"
+        icon="search"
+        :title="t('history.notFound')"
+        :description="t('history.notFoundBody')"
+        :heading-level="1"
+        data-test="result-not-found"
+      />
       <ABanner v-else-if="status === 'error'" tone="danger" data-test="result-error"
         >{{ failure }}
         <template v-if="retryable" #actions>
@@ -242,7 +254,7 @@ function chanceText(lot: Lot): string {
 
       <template v-else-if="state && meta">
         <header class="result__header">
-          <h1 class="a-text-h1" data-test="result-name">{{ meta.name }}</h1>
+          <APageTitle data-test="result-name">{{ meta.name }}</APageTitle>
           <p class="result__meta">
             <AChip :type="chipType(meta.type)">{{
               auctionTypeLabel(meta.type, meta.typeLabel, t)
@@ -447,15 +459,6 @@ function chanceText(lot: Lot): string {
     color: var(--color-text);
     font-weight: var(--font-weight-medium);
   }
-}
-
-.result__back {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height-xs);
-  align-self: flex-start;
-  color: var(--color-accent-fg);
-  font-weight: var(--font-weight-medium);
 }
 
 .result__header {

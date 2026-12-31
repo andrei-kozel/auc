@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
-import { AChip, AConsoleLogo, AIcon, AIconButton, ASkeleton } from '@/shared/ui'
+import { ABackLink, AChip, AConsoleLogo, AIcon, AIconButton, ASkeleton } from '@/shared/ui'
 import type { PublicAuctionDetail, PublicHistoryLot } from '@/shared/api/generated/dto'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useFormat } from '@/shared/i18n/format'
@@ -57,6 +56,11 @@ watch(
 )
 onBeforeUnmount(() => request?.abort())
 
+/** The page says the auction's type once: a lot has its own label only when the types differ. */
+const mixed = computed(() =>
+  Boolean(detail.value?.lots.some((lot) => lot.type && lot.type !== detail.value?.type)),
+)
+
 const winnerLot = computed(() => detail.value?.lots.find((lot) => lot.won))
 
 function lotName(lot: { name: string; nameHidden?: boolean }): string {
@@ -91,10 +95,10 @@ usePageMeta({
 
 <template>
   <PublicLayout :handle="handle" :report-target="pageTarget">
-    <RouterLink :to="{ name: 'public-history', params: { handle } }" class="back">
-      <AIcon name="chevron-left" :size="16" />
-      {{ t('public.allAuctions') }}
-    </RouterLink>
+    <ABackLink
+      :to="{ name: 'public-history', params: { handle } }"
+      :label="t('public.allAuctions')"
+    />
 
     <section v-if="status === 'loading'" class="head" aria-busy="true" role="status">
       <span class="a-visually-hidden">{{ t('public.loading') }}</span>
@@ -215,7 +219,7 @@ usePageMeta({
                 <LotLinks class="lot__links" :links="lot.links" :name="lot.name" />
               </p>
               <p class="lot__facts">
-                <AChip v-if="lot.type" :type="chipType(lot.type)" data-test="lot-type">{{
+                <AChip v-if="mixed && lot.type" :type="chipType(lot.type)" data-test="lot-type">{{
                   lotTypeLabel(lot.type, detail, t)
                 }}</AChip>
                 <span class="a-num">{{
@@ -262,17 +266,6 @@ usePageMeta({
 </template>
 
 <style scoped>
-.back {
-  display: inline-flex;
-  align-self: flex-start;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-height: var(--control-height-md);
-  color: var(--color-accent-fg);
-  font-weight: var(--font-weight-semibold);
-  text-decoration: none;
-}
-
 .top {
   display: flex;
   flex-wrap: wrap;

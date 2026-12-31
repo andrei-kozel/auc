@@ -45,7 +45,8 @@ async function drawnWith(page: Page, selector: string): Promise<string[]> {
 }
 
 const heading = '.hero__name'
-const lead = '.hero__lead'
+/** Text in both scripts that every width shows: "Made with auc", "Сделано в auc". */
+const text = '.public__made'
 
 test.describe('fonts', { tag: '@english' }, () => {
   // A desktop browser measures every option of the language switch, "Русский" included.
@@ -62,7 +63,7 @@ test.describe('fonts', { tag: '@english' }, () => {
         await expect(page.locator('[data-test="public-auction"]').first()).toBeVisible()
         await page.evaluate(() => document.fonts.ready)
         expect(await drawnWith(page, heading)).toEqual(['Outfit'])
-        expect(await drawnWith(page, lead)).toEqual(['DM Sans'])
+        expect(await drawnWith(page, text)).toEqual(['DM Sans'])
         expect([...fonts].sort()).toEqual(['dm-sans-latin', 'outfit-latin'])
       })
     })
@@ -78,7 +79,7 @@ test.describe('fonts', { tag: '@english' }, () => {
       await expect(page.locator(heading)).toHaveText('Карлик Live')
       await page.evaluate(() => document.fonts.ready)
       expect(await drawnWith(page, heading)).toEqual(['Onest', 'Outfit'])
-      expect(await drawnWith(page, lead)).toEqual(['DM Sans', 'Onest'])
+      expect(await drawnWith(page, text)).toEqual(['DM Sans', 'Onest'])
       expect(await drawnWith(page, '.public__handle')).toEqual(['DM Sans'])
       expect([...fonts].sort()).toEqual(['dm-sans-latin', 'onest-cyrillic', 'outfit-latin'])
     })

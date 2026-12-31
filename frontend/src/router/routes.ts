@@ -210,4 +210,9 @@ if (import.meta.env.DEV) {
   })
 }
 
-routes.push({ path: '/:pathMatch(.*)*', redirect: '/' })
+// An unknown address says so, to anyone; it does not open the board without a word (PG-15).
+routes.push({
+  path: '/:pathMatch(.*)*',
+  name: 'not-found',
+  component: () => import('@/features/notfound/NotFoundView.vue'),
+})

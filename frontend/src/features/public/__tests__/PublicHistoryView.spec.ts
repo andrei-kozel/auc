@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { json, lastOf, mockApi } from '@/__tests__/fetchMock'
+import { deferred, json, lastOf, mockApi } from '@/__tests__/fetchMock'
 import PublicHistoryView from '../PublicHistoryView.vue'
 import {
   publicAuction,
   publicAuctionList,
+  publicLive,
   publicParticipants,
   publicPopularLots,
   publicStreamer,
@@ -13,7 +14,10 @@ import { mountPublic } from './publicHarness'
 
 const base = '/api/public/s/carlic_live'
 
+const mounted: { unmount(): void }[] = []
+
 afterEach(() => {
+  for (const wrapper of mounted.splice(0)) wrapper.unmount()
   vi.unstubAllGlobals()
   document.head.querySelectorAll('meta[name="robots"]').forEach((m) => m.remove())
 })
@@ -24,14 +28,15 @@ async function open(routes: Parameters<typeof mockApi>[0], locale: 'en' | 'ru' =
     [`GET ${base}/auctions`]: () => json(200, publicAuctionList()),
     ...routes,
   })
-  const mounted = await mountPublic(
+  const page = await mountPublic(
     PublicHistoryView,
     '/@carlic_live',
     { handle: 'carlic_live' },
     { locale },
   )
+  mounted.push(page.wrapper)
   await flushPromises()
-  return { ...api, ...mounted }
+  return { ...api, ...page }
 }
 
 describe('PublicHistoryView (/@handle)', () => {
@@ -82,14 +87,90 @@ describe('PublicHistoryView (/@handle)', () => {
   it.each([
     ['en', 'Dates in UTC'],
     ['ru', 'Даты по UTC'],
-  ] as const)('says at the date filter that its days are UTC (%s)', async (locale, text) => {
-    const { wrapper } = await open({}, locale)
-    for (const name of ['filter-from', 'filter-to']) {
-      const hint = wrapper.get(`input[data-test="${name}"]`).attributes('aria-describedby') ?? ''
-      expect(document.getElementById(hint)?.textContent ?? wrapper.get(`#${hint}`).text()).toBe(
-        text,
-      )
-    }
+  ] as const)(
+    'says once, of both date fields, that their days are UTC (%s)',
+    async (locale, text) => {
+      const { wrapper } = await open({}, locale)
+      const note = wrapper.get('[data-test="filter-utc"]')
+      expect(note.text()).toBe(text)
+      const group = wrapper.get(`[role="group"][aria-labelledby="${note.attributes('id')}"]`)
+      expect(group.findAll('input[type="date"]')).toHaveLength(2)
+      expect(wrapper.text().split(text)).toHaveLength(2)
+    },
+  )
+
+  it('names what is searched for in labels that remove it', async () => {
+    const { wrapper, requests } = await open({
+      [`GET ${base}/auctions?from=2026-11-01`]: () => json(200, { items: [publicAuction()] }),
+      [`GET ${base}/auctions?from=2026-11-01&nickname=Kira`]: () => json(200, { items: [] }),
+      [`GET ${base}/auctions?nickname=Kira`]: () => json(200, { items: [publicAuction()] }),
+    })
+    expect(wrapper.find('[data-test="filter-active"]').exists()).toBe(false)
+    await wrapper.get('input[data-test="filter-from"]').setValue('2026-11-01')
+    await wrapper.get('input[data-test="filter-nickname"]').setValue('Kira')
+    await wrapper.get('form[role="search"]').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[data-test="active-dates"]').text()).toBe('From Nov 1, 2026')
+    expect(wrapper.get('[data-test="active-nickname"]').text()).toBe('Kira')
+
+    await wrapper.get('[aria-label="Remove the filter From Nov 1, 2026"]').trigger('click')
+    await flushPromises()
+    expect(lastOf(requests)?.url).toBe(`${base}/auctions?nickname=Kira`)
+    expect(wrapper.find('[data-test="active-dates"]').exists()).toBe(false)
+    expect(wrapper.get('p[role="status"]').text()).toBe('Auctions shown: 1')
+  })
+
+  describe('the link to the live page (PG-13)', () => {
+    const live = `GET ${base}/live`
+    const isRed = (wrapper: Awaited<ReturnType<typeof open>>['wrapper']) =>
+      wrapper.get('[data-test="public-live-link"]').classes('hero__live--on')
+    const asked = (requests: { url: string }[]) =>
+      requests.filter((r) => r.url === `${base}/live`).length
+
+    it('is red only while an auction runs; asked once, after the auctions', async () => {
+      const answer = deferred<Response>()
+      const { wrapper, requests } = await open({ [live]: () => answer.promise })
+      expect(wrapper.findAll('[data-test="public-auction"]')).toHaveLength(3)
+      expect(lastOf(requests)?.url).toBe(`${base}/live`)
+      expect(isRed(wrapper)).toBe(false)
+      answer.resolve(json(200, publicLive()))
+      await flushPromises()
+      expect(isRed(wrapper)).toBe(true)
+      expect(asked(requests)).toBe(1)
+    })
+
+    it.each([
+      ['no auction', () => json(200, publicLive({ state: 'none', auction: undefined }))],
+      ['an error', () => json(503, { code: 'unavailable', message: 'x' })],
+    ])('stays quiet with %s', async (_name, answer) => {
+      const { wrapper, requests } = await open({ [live]: answer })
+      expect(asked(requests)).toBe(1)
+      expect(isRed(wrapper)).toBe(false)
+    })
+
+    it('asks again when the tab is shown after a minute, not sooner', async () => {
+      let state = 'none'
+      const { wrapper, requests } = await open({ [live]: () => json(200, publicLive({ state })) })
+      state = 'live'
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 30_000)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      expect(asked(requests)).toBe(1)
+      clock.mockReturnValue(now + 61_000)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      expect(asked(requests)).toBe(2)
+      expect(isRed(wrapper)).toBe(true)
+      clock.mockRestore()
+    })
+
+    it('is not asked for a private page', async () => {
+      const { requests } = await open({
+        [`GET ${base}`]: () => json(200, publicStreamer({ private: true })),
+      })
+      expect(asked(requests)).toBe(0)
+    })
   })
 
   it('filters by type and dates with canonical URLs, and validates the range', async () => {

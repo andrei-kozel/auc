@@ -234,7 +234,12 @@ describe('history', () => {
       props: { id: 'zz' },
     })
     await flushPromises()
-    expect(wrapper.get('[data-test="result-error"]').text()).toBe('This auction doesn’t exist.')
+    // A page of its own with a heading, not an error strip (PG-15).
+    expect(wrapper.find('[data-test="result-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="result-not-found"] h1').text()).toBe(
+      'This auction doesn’t exist.',
+    )
+    expect(wrapper.get('[data-test="result-back"]').attributes('href')).toBe('/history')
   })
 
   it('explains a forbidden auction', async () => {

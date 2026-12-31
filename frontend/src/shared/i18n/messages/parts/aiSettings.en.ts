@@ -1,7 +1,7 @@
 /** Settings → AI checks (M6-05). */
 const aiSettings = {
   title: 'AI checks',
-  lead: 'AI finds the game, film, series or anime a bid asks for. The bid then shows its name and links; point at the name to see the message. With rules you also get a score from 1 to 10 and the reasons.',
+  lead: 'AI finds the game, film, series or anime a bid asks for. The bid then shows its name and links; hover over or tap the name to see the message. With rules you also get a score from 1 to 10 and the reasons.',
   privacy: 'Only the text of the message goes to the AI provider, never the viewer’s name.',
   needsPro: 'AI checks are part of the Pro plan. Your plan doesn’t include them.',
   loading: 'Loading AI settings',

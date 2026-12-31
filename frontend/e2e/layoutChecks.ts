@@ -116,16 +116,18 @@ export function measureLayout(page: Page, width: number): Promise<LayoutReport> 
         return null
       }
 
-      /** The part that can be touched: a list or dialog that scrolls hides the rest. */
+      /** The part that can be touched: a list, dialog or row of chips that scrolls hides the rest. */
       function visiblePart(el: Element, box: DOMRect) {
-        let { top, bottom } = box
+        let { top, right, bottom, left } = box
         for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
           if (getComputedStyle(p).overflowY === 'visible') continue
           const area = p.getBoundingClientRect()
           top = Math.max(top, area.top)
           bottom = Math.min(bottom, area.bottom)
+          left = Math.max(left, area.left)
+          right = Math.min(right, area.right)
         }
-        return { top, bottom }
+        return { top, right, bottom, left }
       }
 
       const boxes = targets.map((el) => {
@@ -145,7 +147,7 @@ export function measureLayout(page: Page, width: number): Promise<LayoutReport> 
           // Other controls of the card lie above its stretched link on purpose.
           if (stretched || other.stretched || other.fixed !== fixed) continue
           if (other.el.contains(el) || el.contains(other.el)) continue
-          const x = Math.min(box.right, other.box.right) - Math.max(box.left, other.box.left)
+          const x = Math.min(part.right, other.part.right) - Math.max(part.left, other.part.left)
           const y = Math.min(part.bottom, other.part.bottom) - Math.max(part.top, other.part.top)
           if (x > 1 && y > 1) badTargets.push(`overlap: ${describe(el)} and ${describe(other.el)}`)
         }

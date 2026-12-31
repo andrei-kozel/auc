@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { ABanner, AButton, AChip, AEmptyState, AIcon, AInput, ASkeleton } from '@/shared/ui'
@@ -13,8 +13,14 @@ import { publicApi, type AuctionFilters } from '../api'
 import { MaxRangeDays, bpToPercent, daysBetween, durationText, methodText } from '../format'
 import TypeFilter from './TypeFilter.vue'
 
-/** M5-01: the streamer's ended auctions, newest first, with type, date and nickname filters. */
+/**
+ * M5-01: the streamer's ended auctions, newest first, with type, date and nickname filters. Where
+ * there is no room for all of them, dates and nickname open from "Search", and what is being
+ * searched for stands above the list as labels that can be removed (PG-04).
+ */
 const props = defineProps<{ handle: string; showNicknames: boolean }>()
+/** The first answer is on the screen. */
+const emit = defineEmits<{ shown: [] }>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -54,6 +60,7 @@ const filtered = computed(() =>
 )
 
 let request: AbortController | undefined
+let told = false
 
 async function load() {
   if (rangeError.value) return
@@ -81,6 +88,11 @@ async function load() {
     }
     failure.value = apiErrorMessage(error, t)
     status.value = 'error'
+  } finally {
+    if (request === mine && !told) {
+      told = true
+      void nextTick(() => emit('shown'))
+    }
   }
 }
 
@@ -111,8 +123,45 @@ watch(
   { immediate: true },
 )
 
-function searchNickname() {
+const searchId = useId()
+const searchOpen = ref(false)
+const searchButton = ref<InstanceType<typeof AButton>>()
+
+/** Closes the fields; the focus goes to the button they came from (none on wide screens). */
+function closeSearch() {
+  searchOpen.value = false
+  const button = searchButton.value?.$el as HTMLElement | undefined
+  if (button?.offsetParent) button.focus()
+}
+
+function find() {
   nickname.value = nicknameText.value.trim().slice(0, MaxNicknameLength)
+  if (!rangeError.value) closeSearch()
+}
+
+/** A `YYYY-MM-DD` as that day everywhere, not the day before west of Greenwich. */
+const day = (value: string) => fmt.date(`${value}T00:00`)
+
+/** The dates and the nickname in force; the type shows in its own row. */
+const active = computed(() => {
+  const labels: { id: 'dates' | 'nickname'; text: string }[] = []
+  if ((from.value || to.value) && !rangeError.value) {
+    const text =
+      from.value && to.value
+        ? `${day(from.value)} – ${day(to.value)}`
+        : from.value
+          ? `${t('public.filters.from')} ${day(from.value)}`
+          : `${t('public.filters.to')} ${day(to.value)}`
+    labels.push({ id: 'dates', text })
+  }
+  if (props.showNicknames && nickname.value) labels.push({ id: 'nickname', text: nickname.value })
+  return labels
+})
+
+function removeFilter(id: 'dates' | 'nickname') {
+  if (id === 'dates') from.value = to.value = ''
+  else nicknameText.value = nickname.value = ''
+  closeSearch()
 }
 
 function clearFilters() {
@@ -121,6 +170,7 @@ function clearFilters() {
   to.value = ''
   nicknameText.value = ''
   nickname.value = ''
+  closeSearch()
 }
 
 onBeforeUnmount(() => {
@@ -140,30 +190,48 @@ function winnerName(item: PublicAuctionSummary): string {
       class="auctions__filters"
       role="search"
       :aria-label="t('public.filters.label')"
-      @submit.prevent="searchNickname"
+      @submit.prevent="find"
+      @keydown.esc="searchOpen && closeSearch()"
     >
-      <TypeFilter v-model="type" :label="t('public.filters.type')" />
-      <div class="auctions__row">
-        <div class="auctions__date">
+      <div class="auctions__top">
+        <TypeFilter v-model="type" class="auctions__types" :label="t('public.filters.type')" />
+        <AButton
+          ref="searchButton"
+          variant="secondary"
+          icon-start="search"
+          class="auctions__toggle"
+          :aria-expanded="searchOpen"
+          :aria-controls="searchId"
+          data-test="filter-search"
+          @click="searchOpen = !searchOpen"
+          >{{ t('public.filters.search') }}</AButton
+        >
+      </div>
+      <div
+        :id="searchId"
+        class="auctions__fields"
+        :class="{ 'auctions__fields--open': searchOpen }"
+        data-test="filter-fields"
+      >
+        <div class="auctions__dates" role="group" :aria-labelledby="`${searchId}-utc`">
           <AInput
             v-model="from"
             type="date"
             size="sm"
             :label="t('public.filters.from')"
-            :hint="t('public.filters.utc')"
             data-test="filter-from"
           />
-        </div>
-        <div class="auctions__date">
           <AInput
             v-model="to"
             type="date"
             size="sm"
             :label="t('public.filters.to')"
-            :hint="t('public.filters.utc')"
             :error="rangeError || undefined"
             data-test="filter-to"
           />
+          <p :id="`${searchId}-utc`" class="auctions__utc" data-test="filter-utc">
+            {{ t('public.filters.utc') }}
+          </p>
         </div>
         <div v-if="showNicknames" class="auctions__nick">
           <AInput
@@ -177,21 +245,45 @@ function winnerName(item: PublicAuctionSummary): string {
             :hint="t('public.filters.nicknameHint')"
             data-test="filter-nickname"
           />
-          <AButton type="submit" variant="secondary" size="sm" data-test="filter-find">{{
-            t('public.filters.find')
-          }}</AButton>
         </div>
+        <AButton
+          type="submit"
+          variant="secondary"
+          size="sm"
+          class="auctions__find"
+          :class="{ 'auctions__find--dates': !showNicknames }"
+          data-test="filter-find"
+          >{{ t('public.filters.find') }}</AButton
+        >
       </div>
-      <AButton
+      <div
         v-if="filtered"
-        variant="ghost"
-        size="sm"
-        class="auctions__clear"
-        data-test="filter-clear"
-        @click="clearFilters"
-        >{{ t('public.filters.clear') }}</AButton
+        class="auctions__active"
+        :class="{ 'auctions__active--type': active.length === 0 }"
+        data-test="filter-active"
       >
+        <AChip
+          v-for="label in active"
+          :key="label.id"
+          class="auctions__label"
+          :remove-label="t('public.filters.remove', { name: label.text })"
+          :data-test="`active-${label.id}`"
+          @remove="removeFilter(label.id)"
+          >{{ label.text }}</AChip
+        >
+        <AButton variant="ghost" size="sm" data-test="filter-clear" @click="clearFilters">{{
+          t('public.filters.clear')
+        }}</AButton>
+      </div>
     </form>
+    <!-- What a search found is told: with the fields closed the list is all that changes. -->
+    <p class="a-visually-hidden" role="status">
+      {{
+        filtered && status === 'ready'
+          ? t('public.filters.shown', { n: fmt.num(items.length) })
+          : ''
+      }}
+    </p>
 
     <div v-if="status === 'loading'" class="auctions__grid" aria-busy="true" role="status">
       <span class="a-visually-hidden">{{ t('public.loading') }}</span>
@@ -293,37 +385,84 @@ function winnerName(item: PublicAuctionSummary): string {
   gap: var(--space-3);
 }
 
-.auctions__row {
+.auctions__top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.auctions__types {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.auctions__fields {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-3);
 }
 
-.auctions__date {
-  flex: 1 1 150px;
-  max-width: 220px;
+/* The two dates, and one line under both about their days. */
+.auctions__dates {
+  display: grid;
+  flex: 1 1 312px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  max-width: 452px;
+}
+
+.auctions__utc {
+  grid-column: 1 / -1;
+  color: var(--color-text-2);
+  font-size: var(--font-size-sm);
 }
 
 .auctions__nick {
-  display: flex;
-  flex: 2 1 260px;
-  align-items: flex-end;
-  gap: var(--space-2);
-}
-
-.auctions__nick > :first-child {
-  flex: 1 1 auto;
+  flex: 1 1 160px;
   min-width: 0;
 }
 
-/* The button sits next to the input, not next to its hint. */
-.auctions__nick > :last-child {
-  margin-bottom: calc(var(--font-size-sm) * 1.4 + var(--space-1));
+/* Beside the field, not beside its label. */
+.auctions__find {
+  margin-top: calc(var(--font-size-md) * var(--line-height-body) + var(--space-1-5));
 }
 
-.auctions__clear {
-  align-self: flex-start;
+.auctions__active {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Wide: all the fields are in view, so they need no button and no labels. */
+@media (min-width: 900px) {
+  .auctions__toggle,
+  .auctions__label,
+  .auctions__find--dates {
+    display: none;
+  }
+}
+
+@media (max-width: 899px) {
+  .auctions__fields:not(.auctions__fields--open),
+  .auctions__active--type {
+    display: none;
+  }
+
+  .auctions__fields {
+    padding: var(--space-4);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-1);
+  }
+}
+
+@media (max-width: 480px) {
+  .auctions__find--dates {
+    flex: 1 1 100%;
+    margin-top: 0;
+  }
 }
 
 .auctions__grid {

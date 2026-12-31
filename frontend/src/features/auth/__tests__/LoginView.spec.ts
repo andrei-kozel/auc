@@ -50,6 +50,11 @@ describe('LoginView', () => {
     expect(await lead('/login?returnTo=%2Fsettings')).toContain('you stream from')
     expect(await lead(fromForm)).toBe('Log in with your Twitch account.')
     expect(await lead(fromForm, 'ru')).toBe('Войдите через свой аккаунт Twitch.')
+    // PG-14: an invited moderator need not stream.
+    expect(await lead('/login?returnTo=%2Finvite')).toBe(
+      'Log in with Twitch to accept the moderator invite.',
+    )
+    expect(await lead('/login?returnTo=%2Finvited')).toContain('you stream from')
   })
 
   it('goes to Twitch with the sanitised returnTo', async () => {

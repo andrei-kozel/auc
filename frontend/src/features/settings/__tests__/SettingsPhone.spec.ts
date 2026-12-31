@@ -49,6 +49,9 @@ describe('SettingsView on a phone (UX-29)', () => {
     const { wrapper } = await mountAt('/settings')
     expect(wrapper.findAll('[data-section]').length).toBeGreaterThan(9)
     expect(shown(wrapper, 'timer')).toBe(false)
+    // A phone has no keyboard: its shortcuts are last (PG-17).
+    const order = wrapper.findAll('[data-section]').map((link) => link.attributes('data-section'))
+    expect(order.indexOf('hotkeys')).toBe(order.length - 1)
     expect(wrapper.find('[data-test="settings-back"]').exists()).toBe(false)
   })
 

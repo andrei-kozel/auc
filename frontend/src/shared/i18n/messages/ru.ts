@@ -25,6 +25,11 @@ const ru: MessageSchema = {
     unavailable: 'Сервис ненадолго недоступен. Попробуйте чуть позже.',
     unknown: 'Что-то пошло не так. Попробуйте ещё раз.',
   },
+  notFound: {
+    title: 'Страница не найдена',
+    body: 'По этому адресу ничего нет. Возможно, в нём опечатка или страница переехала.',
+    start: 'На главную',
+  },
   login: {
     aboutLabel: 'О сервисе {app}',
     tagline: 'Пусть решает чат',
@@ -33,6 +38,7 @@ const ru: MessageSchema = {
     title: 'Вход в {app}',
     lead: 'Войдите через аккаунт Twitch, с которого вы стримите.',
     leadViewer: 'Войдите через свой аккаунт Twitch.',
+    leadInvite: 'Войдите через Twitch, чтобы принять приглашение в модераторы.',
     button: 'Войти через Twitch',
     privacy:
       'Мы получаем только ваш ID и имя в Twitch. {app} никогда не хранит ваш адрес электронной почты.',
@@ -615,6 +621,8 @@ const ru: MessageSchema = {
     endedAt: 'Завершён {date}',
     winner: 'Победитель: {name} · {amount} б.',
     winnerHidden: 'Победитель: {name}',
+    winnerLabel: 'Победитель',
+    winnerShort: '{name} · {amount}\u00a0б.',
     noWinner: 'Без победителя',
     counts: '{lots} · {bids} · {total} б.',
     loadMoreFailed: 'Не удалось загрузить ещё аукционы.',
@@ -622,6 +630,7 @@ const ru: MessageSchema = {
     back: 'Все аукционы',
     resultLoadFailed: 'Не удалось загрузить этот аукцион.',
     notFound: 'Такого аукциона нет.',
+    notFoundBody: 'Возможно, он удалён или ссылка неверна.',
     created: 'Начат {date}',
     stillLive: 'Этот аукцион ещё идёт.',
     openBoard: 'Открыть доску',
@@ -635,6 +644,10 @@ const ru: MessageSchema = {
     chanceUnknown: 'Шанс не записан (аукцион завершён до того, как шансы стали сохраняться)',
     publicHidden: 'Скрыт с публичной страницы',
     viewPublic: 'Открыть на публичной странице',
+    hidePublic: 'Скрыть с публичной страницы',
+    showPublic: 'Показать на публичной странице',
+    hidden: 'Скрыт',
+    more: 'Другие действия с аукционом {name}',
     hiddenToast: 'Скрыто с вашей публичной страницы.',
     shownToast: 'Снова показано на вашей публичной странице.',
     visibilityFailed: 'Не удалось изменить публичную страницу.',
@@ -1285,6 +1298,12 @@ const ru: MessageSchema = {
     selectAll: 'Выбрать все показанные покупки',
     selectRow: 'Выбрать покупку {nickname}',
     selected: 'Выбрана {n} | Выбрано {n} | Выбрано {n}',
+    someOpen: 'из них открыто {n}',
+    noneOpen: 'разбирать нечего',
+    points: '{n}\u00a0б.',
+    all: 'Все',
+    clear: 'Снять выбор',
+    barLabel: 'Выбранные покупки',
     accept: 'Принять',
     refund: 'Вернуть',
     confirmTitle: {
@@ -1292,9 +1311,21 @@ const ru: MessageSchema = {
       refund:
         'Вернуть баллы за {n} покупку? | Вернуть баллы за {n} покупки? | Вернуть баллы за {n} покупок?',
     },
+    confirmOne: {
+      accept: 'Принять {points} от {nickname}?',
+      refund: 'Вернуть {points} зрителю {nickname}?',
+    },
+    confirmOneHidden: {
+      accept: 'Принять покупку от {nickname}?',
+      refund: 'Вернуть баллы за покупку {nickname}?',
+    },
+    namesMore: '{names} и ещё {n}',
+    confirmLeft:
+      '{n} из выбранных уже разобрана или в работе и не изменится. | {n} из выбранных уже разобраны или в работе и не изменятся. | {n} из выбранных уже разобраны или в работе и не изменятся.',
     confirmHint: {
       accept: 'Баллы останутся потраченными.',
-      refund: 'Зрители получат баллы обратно.',
+      refund:
+        'Зритель получит баллы обратно. | Зрители получат баллы обратно. | Зрители получат баллы обратно.',
     },
     final: 'Это нельзя отменить — Twitch обновится сразу.',
     cancel: 'Отмена',
@@ -1749,6 +1780,9 @@ const ru: MessageSchema = {
     streamer: 'Стример',
     lead: 'Аукционы, где зрители {name} выбирают, что будет дальше.',
     liveLink: 'Аукцион в эфире',
+    liveShort: 'В эфире',
+    livePage: 'Страница эфира',
+    livePageShort: 'Эфир',
     duration: {
       underMinute: '< 1 мин',
       minutes: '{m} мин',
@@ -1797,6 +1831,9 @@ const ru: MessageSchema = {
       nicknameHint: 'Точный ник, регистр не важен.',
       find: 'Найти',
       clear: 'Сбросить фильтры',
+      search: 'Поиск',
+      remove: 'Убрать фильтр {name}',
+      shown: 'Показано аукционов: {n}',
     },
     auctionsLabel: 'Завершённые аукционы',
     auctionsFailed: 'Не удалось загрузить аукционы.',

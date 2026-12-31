@@ -311,7 +311,6 @@ async function settle() {
 .settle__radio {
   flex: none;
   margin-top: var(--space-0-5);
-  accent-color: var(--color-accent);
 }
 
 .settle__mode-text {

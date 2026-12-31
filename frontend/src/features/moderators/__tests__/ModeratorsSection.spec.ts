@@ -389,6 +389,8 @@ describe('ModeratorsSection', () => {
       await rowButton(0, 'moderator-edit').trigger('click')
       await flushPromises()
       expect(q('[data-test="permission-editor"]')).not.toBeNull()
+      // Save is in the dialog's bottom row, not under the permissions (PG-07).
+      expect(q('.a-modal__footer [data-test="editor-save"]')).not.toBeNull()
       await toggleFirstPermission()
       q<HTMLButtonElement>('[data-test="editor-save"]')!.click()
       await flushPromises()

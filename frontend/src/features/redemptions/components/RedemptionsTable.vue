@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import {
@@ -8,7 +8,6 @@ import {
   AButtonRow,
   ACheckbox,
   AEmptyState,
-  AModal,
   ASkeleton,
   ATable,
   ATd,
@@ -28,12 +27,19 @@ import { useFormat } from '@/shared/i18n/format'
 import { useSettingsStore } from '@/features/settings/store'
 import { commandErrorMessage } from '@/features/auction/commandErrors'
 import { createReloader } from '@/shared/lib/reloader'
+import { useMediaQuery } from '@/shared/lib/useMediaQuery'
 import { redemptionsApi } from '../api'
-import { actionErrorText, skippedSummary, stateText, twitchText } from '../wording'
+import { isOpen, type RedemptionQuestion } from '../selection'
+import { stateText, twitchText } from '../wording'
+import ConfirmRedemptions from './ConfirmRedemptions.vue'
+import RedemptionCard from './RedemptionCard.vue'
+import RedemptionsBar from './RedemptionsBar.vue'
+import RedemptionsResult from './RedemptionsResult.vue'
 
 /**
  * One list of the redemptions page (M3-05, M3-06): newest first, 50 a page, multi-select →
  * Accept / Refund with a result summary (skipped rows explained). Refetches on `redemptions`.
+ * A table on wide screens; below them cards, with the actions in a bar at the bottom (PG-03).
  */
 const props = withDefaults(
   defineProps<{
@@ -50,6 +56,8 @@ const fmt = useFormat()
 const toast = useToast()
 const settings = useSettingsStore()
 const hideAmounts = computed(() => settings.effectiveHideAmounts)
+/** The table's eight columns need 900 px; narrower they were off the screen (PG-03). */
+const wide = useMediaQuery('(min-width: 900px)')
 
 const items = shallowRef<Redemption[]>([])
 const nextCursor = ref<string | undefined>()
@@ -98,7 +106,7 @@ const loader = createReloader(
     nextCursor.value = list.nextCursor
     emit('unsettled', list.unsettled ?? 0)
     // Rows that are gone (settled, refunded) leave the selection. The confirm dialog asks about
-    // its own frozen copy (confirmIds), so this is safe while it is open too (review M26).
+    // its own frozen copy (question), so this is safe while it is open too (review M26).
     const ids = new Set(items.value.map((r) => r.id))
     selected.value = new Set([...selected.value].filter((id) => ids.has(id)))
     status.value = 'ready'
@@ -188,31 +196,66 @@ function toggle(id: string, on: boolean) {
   selected.value = next
 }
 
+const selectedRows = computed(() => items.value.filter((row) => selected.value.has(row.id)))
+const openSelected = computed(() => selectedRows.value.filter(isOpen).length)
+const barHeight = ref(0)
+/** The table's own line: how many are ticked, and how many of them can still be changed. */
+const selectedText = computed(() => {
+  const n = selectedRows.value.length
+  const text = t('redemptions.selected', { n: fmt.num(n) }, n)
+  if (openSelected.value === n) return text
+  const rest =
+    openSelected.value === 0
+      ? t('redemptions.noneOpen')
+      : t('redemptions.someOpen', { n: fmt.num(openSelected.value) })
+  return `${text} · ${rest}`
+})
+
 // ── actions ──
-const asking = ref<RedemptionActionKind | null>(null)
-/** The rows the confirm dialog asks about, frozen when it opens (review M3). */
-const confirmIds = ref<string[]>([])
+const asking = ref(false)
+/** What the confirm dialog asks about, frozen when it opens (review M3). */
+const question = shallowRef<RedemptionQuestion | null>(null)
 const acting = ref(false)
 const result = shallowRef<RedemptionActionResult | null>(null)
 /** The request error that stopped a bulk action after some chunks went through (M23). */
 const resultFailure = shallowRef<unknown>(null)
 const confirmOpen = computed({
-  get: () => asking.value !== null,
+  get: () => asking.value,
   set: (value: boolean) => {
-    if (!value && !acting.value) asking.value = null
+    if (!value && !acting.value) asking.value = false
   },
 })
 
 function ask(action: RedemptionActionKind) {
-  if (selected.value.size === 0) return
-  confirmIds.value = [...selected.value]
-  asking.value = action
+  const rows = selectedRows.value.filter(isOpen)
+  if (rows.length === 0) return
+  question.value = { action, rows, left: selectedRows.value.length - rows.length }
+  asking.value = true
+}
+
+const root = ref<HTMLElement>()
+const resultEl = ref<InstanceType<typeof RedemptionsResult>>()
+/** The bar of the cards: while something is ticked, or a result is to be read. */
+const barShown = computed(
+  () => !wide.value && (selectedRows.value.length > 0 || result.value !== null),
+)
+
+/** The buttons that had the focus are gone: it goes to what they did. */
+async function focusResult() {
+  await nextTick()
+  await nextTick()
+  resultEl.value?.focus()
+}
+
+function closeResult() {
+  result.value = null
+  root.value?.focus({ preventScroll: true })
 }
 
 async function act() {
-  const action = asking.value
-  const ids = confirmIds.value
-  if (!action || ids.length === 0) return
+  if (!question.value || acting.value) return
+  const { action } = question.value
+  const ids = question.value.rows.map((row) => row.id)
   acting.value = true
   // The server takes 1..500 ids per call.
   const total: RedemptionActionResult = { accepted: 0, refunded: 0, skipped: [] }
@@ -244,7 +287,8 @@ async function act() {
     result.value = total
     resultFailure.value = stoppedBy
     selected.value = new Set()
-    asking.value = null
+    asking.value = false
+    void focusResult()
     await reload()
   } catch (error) {
     toast.show({ message: commandErrorMessage(error, t, undefined, fmt.num), tone: 'danger' })
@@ -261,21 +305,6 @@ function notDone(action: RedemptionActionKind): string {
   return action === 'refund' ? 'failed' : 'not_sent'
 }
 
-const skippedLines = computed(() => {
-  const current = result.value
-  if (!current) return []
-  const lines = skippedSummary(current.skipped, t, fmt.num)
-  if (resultFailure.value !== null)
-    lines.push(
-      t('redemptions.failedBecause', {
-        reason: commandErrorMessage(resultFailure.value, t, undefined, fmt.num),
-      }),
-    )
-  else if (current.error)
-    lines.push(t('redemptions.failedBecause', { reason: actionErrorText(current.error, t) }))
-  return lines
-})
-
 /** The Twitch column of every row, worked out once per change (not three times a row). */
 const twitchTexts = computed(() => new Map(items.value.map((row) => [row.id, twitchText(row, t)])))
 
@@ -285,34 +314,20 @@ function amountText(row: Redemption): string {
 </script>
 
 <template>
-  <div class="redemptions-table">
-    <ABanner
-      v-if="result"
-      :tone="
-        result.error || resultFailure !== null
-          ? 'danger'
-          : result.skipped.length
-            ? 'warning'
-            : 'success'
-      "
-      compact
-      data-test="redemptions-result"
-    >
-      <span class="a-num">{{
-        t('redemptions.result', {
-          accepted: fmt.num(result.accepted),
-          refunded: fmt.num(result.refunded),
-        })
-      }}</span>
-      <span v-for="line in skippedLines" :key="line" class="redemptions-table__skip a-num">{{
-        line
-      }}</span>
-      <template #actions>
-        <AButton variant="ghost" size="sm" @click="result = null">{{
-          t('redemptions.close')
-        }}</AButton>
-      </template>
-    </ABanner>
+  <div
+    ref="root"
+    class="redemptions-table"
+    tabindex="-1"
+    :class="{ 'redemptions-table--bar': barShown }"
+    :style="{ '--bar-height': `${barHeight}px` }"
+  >
+    <RedemptionsResult
+      v-if="wide && result"
+      ref="resultEl"
+      :result="result"
+      :failure="resultFailure"
+      @close="closeResult"
+    />
 
     <div
       v-if="status === 'loading'"
@@ -341,17 +356,15 @@ function amountText(row: Redemption): string {
       compact
       data-test="redemptions-empty"
     />
-    <template v-else>
+    <template v-else-if="wide">
       <div class="redemptions-table__bar" role="group" :aria-label="t('redemptions.title')">
-        <span class="redemptions-table__selected a-num" aria-live="polite">{{
-          t('redemptions.selected', { n: fmt.num(selected.size) }, selected.size)
-        }}</span>
+        <span class="redemptions-table__selected a-num" aria-live="polite">{{ selectedText }}</span>
         <AButtonRow stack align="end" class="redemptions-table__do">
           <AButton
             variant="secondary"
             size="sm"
             icon-start="check"
-            :disabled="selected.size === 0"
+            :disabled="openSelected === 0"
             data-test="redemptions-accept"
             @click="ask('accept')"
           >
@@ -361,7 +374,7 @@ function amountText(row: Redemption): string {
             variant="secondary"
             size="sm"
             icon-start="undo"
-            :disabled="selected.size === 0"
+            :disabled="openSelected === 0"
             data-test="redemptions-refund"
             @click="ask('refund')"
           >
@@ -445,49 +458,59 @@ function amountText(row: Redemption): string {
           </ATr>
         </tbody>
       </ATable>
-
-      <div v-if="nextCursor" class="redemptions-table__more">
-        <AButton
-          variant="secondary"
-          size="sm"
-          :loading="loadingMore"
-          data-test="redemptions-more"
-          @click="loadMore"
-        >
-          {{ t('redemptions.loadMore') }}
-        </AButton>
-      </div>
     </template>
+    <ul v-else class="redemptions-table__cards" :aria-label="t('redemptions.caption')">
+      <RedemptionCard
+        v-for="row in items"
+        :key="row.id"
+        :row="row"
+        :hide-amounts="hideAmounts"
+        :selected="selected.has(row.id)"
+        @update:selected="(on: boolean) => toggle(row.id, on)"
+      />
+    </ul>
 
-    <AModal
-      v-model:open="confirmOpen"
-      :title="
-        asking
-          ? t(
-              `redemptions.confirmTitle.${asking}`,
-              { n: fmt.num(confirmIds.length) },
-              confirmIds.length,
-            )
-          : ''
-      "
-      :close-label="t('redemptions.close')"
-      :icon="asking === 'refund' ? 'undo' : 'check'"
-      icon-tone="warning"
-      :persistent="acting"
+    <div v-if="status === 'ready' && nextCursor" class="redemptions-table__more">
+      <AButton
+        variant="secondary"
+        size="sm"
+        :loading="loadingMore"
+        data-test="redemptions-more"
+        @click="loadMore"
+      >
+        {{ t('redemptions.loadMore') }}
+      </AButton>
+    </div>
+
+    <RedemptionsBar
+      v-if="barShown"
+      :rows="selectedRows"
+      :all="allSelected"
+      :hide-amounts="hideAmounts"
+      @ask="ask"
+      @all="toggleAll"
+      @height="(px) => (barHeight = px)"
     >
-      <div class="redemptions-table__confirm" data-test="redemptions-confirm">
-        <p v-if="asking">{{ t(`redemptions.confirmHint.${asking}`) }}</p>
-        <p class="redemptions-table__final" role="note">{{ t('redemptions.final') }}</p>
-        <AButtonRow stack align="end">
-          <AButton variant="ghost" :disabled="acting" @click="asking = null">{{
-            t('redemptions.cancel')
-          }}</AButton>
-          <AButton :loading="acting" data-test="redemptions-confirm-submit" @click="act">
-            {{ asking === 'refund' ? t('redemptions.refund') : t('redemptions.accept') }}
-          </AButton>
-        </AButtonRow>
-      </div>
-    </AModal>
+      <template #result>
+        <RedemptionsResult
+          v-if="result"
+          ref="resultEl"
+          :result="result"
+          :failure="resultFailure"
+          @close="closeResult"
+        />
+      </template>
+    </RedemptionsBar>
+
+    <ConfirmRedemptions
+      v-if="question"
+      v-model:open="confirmOpen"
+      :question="question"
+      :hide-amounts="hideAmounts"
+      :busy="acting"
+      @confirm="act"
+      @cancel="asking = false"
+    />
   </div>
 </template>
 
@@ -509,17 +532,6 @@ function amountText(row: Redemption): string {
   flex: 1 1 0;
 }
 
-@media (max-width: 479px) {
-  .redemptions-table__bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .redemptions-table__do {
-    flex: none;
-  }
-}
-
 /* The box alone is 20 px high: less than a mouse target needs (UX-22).
    Touch screens have their own, larger size. */
 @media not (pointer: coarse) {
@@ -532,11 +544,6 @@ function amountText(row: Redemption): string {
   flex: 1 1 auto;
   color: var(--color-text-2);
   font-size: var(--font-size-md);
-}
-
-.redemptions-table__skip {
-  display: block;
-  font-weight: var(--font-weight-regular);
 }
 
 .redemptions-table__message {
@@ -568,17 +575,20 @@ function amountText(row: Redemption): string {
   justify-content: center;
 }
 
-.redemptions-table__confirm {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+.redemptions-table:focus {
+  outline: none;
 }
 
-.redemptions-table__final {
-  padding: var(--space-2-5) var(--space-3-5);
-  border-radius: var(--radius-md);
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-  font-weight: var(--font-weight-medium);
+/* The phone's bar is over the page: the end of the list can be scrolled out from under it. */
+@media (max-width: 640px) {
+  .redemptions-table--bar {
+    padding-bottom: var(--bar-height);
+  }
+}
+
+.redemptions-table__cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 </style>
