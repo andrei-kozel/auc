@@ -123,6 +123,12 @@ for (const [width, height] of [
     await expect(page.locator(byData('wheel-confirm'))).toBeInViewport({ ratio: 1 })
     expect(await brokenRows(page)).toEqual([])
 
+    // Playwright scrolls the page to press a button that still moves: the result has come up first.
+    await page
+      .locator(byData('wheel-bar'))
+      .evaluate((bar) =>
+        Promise.all(bar.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {}))),
+      )
     await page.locator(byData('wheel-winner-close')).click()
     await expect(page.locator(byData('wheel-spin'))).toBeVisible()
     expect(await fits('result hidden', byData('wheel-spin'))).toEqual(ready)
