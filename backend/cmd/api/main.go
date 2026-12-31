@@ -38,6 +38,7 @@ import (
 	"auc/backend/internal/migrations"
 	"auc/backend/internal/platform/crypto"
 	"auc/backend/internal/platform/db"
+	"auc/backend/internal/platform/httpx"
 	"auc/backend/internal/privacy"
 )
 
@@ -119,7 +120,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if cmd != "serve" {
 		logOut = stderr
 	}
-	logger := slog.New(slog.NewJSONHandler(logOut, &slog.HandlerOptions{Level: cfg.LogLevel})).
+	logger := slog.New(httpx.QuietCanceled(slog.NewJSONHandler(logOut, &slog.HandlerOptions{Level: cfg.LogLevel}))).
 		With("instance", cfg.InstanceID)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

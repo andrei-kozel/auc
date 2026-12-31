@@ -202,7 +202,13 @@ switch), `AI_DAILY_CAP_USD`, `AI_CHECKS_PRO`, `AI_CHECKS_TRIAL`, `STEAM_API_KEY`
 ## 6. Rules and score
 
 A rule is `{id, text (1–200 characters), kind: hard | soft, weight 1–10}`; at most 20 per type. For
-each rule the model returns `{ruleId, verdict: pass | partly | fail | unknown, factKey, value}`.
+each rule the model returns `{factKey, value, compare, amount, limit, result: pass | partly | fail | unknown}`.
+
+- **Every rule is answered.** The answer has one required field per rule; one that leaves a rule out is
+  not usable and goes to the backup. *Check again* asks once more when a stored verdict is unknown.
+- **Numbers.** For a rule about one number the model names the title's number and the limit, and the
+  server compares them; the model's own result does not count then (QA 2026-12-31: 201 minutes passed
+  "not longer than 3 hours").
 
 - **Basis.** If `factKey` names a fact we sent, the verdict is *from the catalogue*. Otherwise it is an
   *AI estimate* and is labelled so on the card (PD6-3).

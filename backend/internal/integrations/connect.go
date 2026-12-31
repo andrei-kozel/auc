@@ -439,6 +439,7 @@ func (s *Service) storeConnection(ctx context.Context, userID string, v twitch.V
 	if oldBroadcaster != "" && oldBroadcaster != v.UserID {
 		s.forgetBroadcaster(oldBroadcaster) // its webhooks must no longer resolve to this connection
 	}
+	s.repeatOpen(userID)
 	s.notify(userID, version)
 	return nil
 }

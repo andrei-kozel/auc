@@ -149,14 +149,15 @@ rather than *try to hide data*:
 - **Rogue moderator containment:** every action logged with actor; *Undo others* and rollback
   (ADR-0004; rollback needs its own *Roll back* permission); per-auction and per-user command
   rate limits; streamer can revoke instantly (the moderator's subscriptions to that auction end
-  with `error{forbidden}`, the next command is refused); "bulk destructive" commands (clear all,
-  merge > 10 lots) require the *Delete* permission and are rate-limited; removing channel-point
+  with `error{forbidden}`, the next command is refused); "bulk destructive" commands (clear all, load)
+  require the *Delete* permission and are rate-limited; merging needs *Group lots* and can be undone; removing channel-point
   bids, with or without refund, requires *Refunds* (M4 product decision), so the Helper and
   Moderator presets cannot spend viewers' points.
 - **Untrusted bid content:** nicknames and messages are stored raw, length-capped (nickname 64,
   message 500 chars), rendered as text only (Vue `{{ }}`, never `v-html`); the rules panel's
   rich text is sanitised server-side with an allow-list (e.g. `bluemonday`) and rendered with a
-  strict CSP. Links are only from the catalogue allow-list.
+  strict CSP. Links added by the AI are built from catalogue
+  ids only; people can add any http(s) link to a lot, and pages show its real host next to it.
 - **Profanity filter:** on lot names and nicknames in public DTOs (en + ru word lists, normalised
   for leetspeak/homoglyphs), on by default, streamer can switch it off; raw values are kept so the
   switch is instant (ADR-0013 §6).

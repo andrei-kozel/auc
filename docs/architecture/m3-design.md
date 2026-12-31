@@ -706,7 +706,9 @@ Rewards cannot be cleaned up later (the user token is revoked): any left on Twit
 open redemptions, or Twitch down) are ours and manageable, so the next connect adopts them by
 title instead of creating duplicates. With `force`, open
 redemptions stay unfulfilled; paid bids in a live auction stay and can no longer be refunded
-(refunds then end with `status_error needs_reauth`).
+(refunds then end with `status_error needs_reauth`). The next connect of the same channel takes the
+open redemptions of our rewards over (setup, before the backfill), so they can be settled again; a
+timer that already runs opens the new connection's rewards.
 
 ---
 
@@ -723,7 +725,8 @@ Own chain, **not** the public per-IP limiter: `MaxBytes(64 KiB)` → handler:
 3. `eventsub.Verify(h, body, secrets, now)` (D): each secret of `TWITCH_EVENTSUB_SECRET` tried;
    timestamp older than 10 min or more than 1 min in the future → 403 `stale`; bad signature → 403.
    Both count as failures.
-4. **After verification:** global in-flight semaphore 256 (→ 503) and a per-broadcaster bucket
+4. **After verification:** half the database pool is processed at a time, up to 256 requests wait
+   their turn within the 8 s limit (more → 503; QA 2026-12-31: bursts were refused at 10), and a per-broadcaster bucket
    200/s, burst 2,000 (→ 429). They only bound a leaked secret; Twitch retries 5xx/429.
 5. In-memory LRU of message ids (10,000 per instance, 15 min): seen → 204. Correctness does not
    depend on it (natural keys below).

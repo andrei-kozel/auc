@@ -157,6 +157,9 @@ func (s *Service) setupLocked(ctx context.Context, connID string, backfill bool,
 		}
 	}
 	if backfill {
+		if err := s.relink(ctx, c); err != nil {
+			return guard, err
+		}
 		if err := s.backfill(ctx, c); err != nil {
 			return guard, err
 		}
@@ -463,6 +466,38 @@ func (s *Service) finishSetup(ctx context.Context, connID string) error {
 		status = StatusPaused
 	}
 	return s.setStatus(ctx, connID, status, "")
+}
+
+// relink gives open redemptions of an earlier, disconnected connection to this one, so they
+// can be refunded or accepted again. Only those of rewards we manage on this channel: the
+// streamer may have connected another one. Rewards kept on Twitch under an old title count too.
+func (s *Service) relink(ctx context.Context, c conn) error {
+	var open bool
+	if err := s.opts.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbox
+		WHERE streamer_id = $1 AND source = 'twitch' AND connection_id IS NULL AND redemption_status = 'unfulfilled')`, c.StreamerID).Scan(&open); err != nil || !open {
+		return err
+	}
+	rewards, err := s.client.ForConnection(c.ID).GetCustomRewards(ctx, true)
+	if err != nil {
+		if errors.Is(err, twitch.ErrNotAffiliate) {
+			return nil
+		}
+		return err
+	}
+	ids := make([]string, len(rewards))
+	for i, r := range rewards {
+		ids[i] = r.ID
+	}
+	tag, err := s.opts.Pool.Exec(ctx, `UPDATE inbox SET connection_id = $2, status_error = NULL
+		WHERE streamer_id = $1 AND source = 'twitch' AND connection_id IS NULL
+		  AND redemption_status = 'unfulfilled' AND reward_id = ANY($3)`, c.StreamerID, c.ID, ids)
+	if err != nil {
+		return err
+	}
+	if n := tag.RowsAffected(); n > 0 {
+		s.opts.Logger.InfoContext(ctx, "twitch redemptions of an earlier connection taken over", "connection_id", c.ID, "count", n)
+	}
+	return nil
 }
 
 // backfill inserts the UNFULFILLED redemptions of our rewards (all pages) through ingest,

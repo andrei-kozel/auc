@@ -240,6 +240,13 @@ func (e *env) conn() conn {
 	return c
 }
 
+func (e *env) exec(q string, args ...any) {
+	e.t.Helper()
+	if _, err := e.pool.Exec(e.ctx, q, args...); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func (e *env) count(q string, args ...any) int {
 	e.t.Helper()
 	var n int

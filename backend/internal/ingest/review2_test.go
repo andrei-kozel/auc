@@ -3,10 +3,12 @@ package ingest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -87,7 +89,24 @@ func TestWebhookInFlightLimit(t *testing.T) {
 	}
 	f := newFixture(t)
 	h := NewWebhook(WebhookOptions{Secrets: []string{testSecret}, Ingest: f.svc, Events: f.events, MaxInFlight: 1})
-	h.inFlight <- struct{}{} // one request in progress
+	send := func(id string) int {
+		return sendTo(wrapServer(h), body(t, eventsub.TypeRedemptionAdd, redemption(id, "A", "", 100, ourReward)), req{}, time.Now()).Code
+	}
+	// A burst over the cap waits its turn: nothing is refused (QA 2026-12-31).
+	var wg sync.WaitGroup
+	codes := make([]int, 60)
+	for i := range codes {
+		wg.Go(func() { codes[i] = send(fmt.Sprint("burst-", i)) })
+	}
+	wg.Wait()
+	for i, code := range codes {
+		if code != http.StatusNoContent {
+			t.Fatalf("request %d of a burst: %d, want 204", i, code)
+		}
+	}
+	for range maxInFlight { // the waiting line is full
+		h.accepted <- struct{}{}
+	}
 	rec := sendTo(wrapServer(h), body(t, eventsub.TypeRedemptionAdd, redemption("r-1", "A", "", 100, ourReward)), req{}, time.Now())
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("over the in-flight cap: %d, want 503", rec.Code)

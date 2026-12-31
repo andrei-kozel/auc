@@ -354,6 +354,15 @@ func TestACheckAgainAsksAgain(t *testing.T) {
 	if res := f.work(f.start(id, "")); res.Item == nil || res.Item.ID != "Q1" || len(f.model.asked) != 2 {
 		t.Errorf("again: %+v after %d questions", res, len(f.model.asked))
 	}
+	// A verdict that was left open is asked again too; a complete answer is not.
+	f.rules(catalog.KindGames, soft)
+	for i, result := range []enrich.Result{enrich.ResultUnknown, enrich.ResultPass, enrich.ResultFail} {
+		f.model.verdicts = []enrich.Verdict{{RuleID: "a", Result: result}}
+		res := f.work(f.start(id, ""))
+		if want := []int{0, 10, 10}[i]; res.Score != want || f.model.judged != min(i+1, 2) {
+			t.Errorf("check %d: score %d after %d judgements, want %d", i, res.Score, f.model.judged, want)
+		}
+	}
 }
 
 func TestUnavailable(t *testing.T) {

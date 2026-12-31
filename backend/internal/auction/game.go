@@ -177,6 +177,33 @@ func (g Game) DrawRound(prev *Spin, rules WheelRules, now time.Time, random func
 	return sp, nil
 }
 
+// drawn repeats a finished game with its seal and returns every number drawn: those of the
+// start (the winner of a dropout, the opening), then one per round.
+func (g Game) drawn(seal Seal) []int64 {
+	var out []int64
+	record := func(random func(int64) (int64, error)) func(int64) (int64, error) {
+		return func(n int64) (int64, error) {
+			v, err := random(n)
+			out = append(out, v)
+			return v, err
+		}
+	}
+	o := GameOptions{Format: g.Format, Group: g.Group, Show: g.Show}
+	again, err := StartGame(g.Slots, o, nil, record(seal.Random("start", g.Slots)), func() string { return g.ID })
+	for err == nil && !again.Over() {
+		var ticket int64
+		slots := again.nextSlots()
+		if ticket, err = again.draw(slots, record(seal.Random("round/"+strconv.Itoa(again.Round+1), g.Slots))); err != nil {
+			break
+		}
+		again, err = again.Play(Spin{Game: g.ID, Round: again.Round + 1, Slots: slots, WinnerIndex: slotOf(slots, ticket)})
+	}
+	if err != nil || !slices.Equal(again.Out, g.Out) { // not played from this seal
+		return nil
+	}
+	return out
+}
+
 // Play moves the game on by its next spin.
 func (g Game) Play(sp Spin) (Game, error) {
 	if sp.Game != g.ID || sp.Round != g.Round+1 || g.Over() {

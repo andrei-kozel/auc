@@ -66,6 +66,10 @@ func TestPublicLiveHandler(t *testing.T) {
 		t.Fatal("engine asked without a live auction")
 	}
 
+	if rec := f.get("/api/public/s/live_one/live?x=1"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown parameter: %d", rec.Code)
+	}
+
 	// A live auction with stored settings and board switches: the rules.
 	auctionID := uuid.NewString()
 	f.exec(`INSERT INTO auctions (id, streamer_id, name, type, created_at) VALUES ($1, $2, 'Live', 'games', now())`, auctionID, s)

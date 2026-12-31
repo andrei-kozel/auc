@@ -156,7 +156,7 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"WheelRound":     {WheelRound{}, "left out round"},
 		"Seal":           {Seal{}, "id n hash seed"},
 		"WheelTicket":    {WheelTicket{}, "id n state hash seed createdAt draw tickets handle auction"},
-		"TicketDraw":     {TicketDraw{}, "format group show slots out winner"},
+		"TicketDraw":     {TicketDraw{}, "format group show slots out winner drawn"},
 		"TicketSlot":     {TicketSlot{}, "key number name weight"},
 		"TicketRef":      {TicketRef{}, "id n state"},
 		"WheelSlot":      {WheelSlot{}, "key name weight"},

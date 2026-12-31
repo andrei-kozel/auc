@@ -23,6 +23,9 @@ type TicketDraw struct {
 	Slots  []TicketSlot `json:"slots"`            // as the spin or game started
 	Out    []string     `json:"out,omitempty"`    // games: keys out, first to last
 	Winner string       `json:"winner,omitempty"` // key
+	// Drawn are the numbers drawn, in order, each below the total it was drawn from. With only
+	// the winner to compare, changed weights would pass whenever they hit the same lot.
+	Drawn []int64 `json:"drawn,omitempty"`
 }
 
 // TicketSlot is a lot of a TicketDraw.
@@ -69,10 +72,10 @@ func ticketUpdates(s *Auction, events []Event) []TicketUpdate {
 				u := TicketUpdate{Seal: *seal, OpenAt: p.Spin.EndsAt()}
 				if p.Spin.Game == "" {
 					u.Draw = draw("normal", p.Spin.Slots)
-					u.Draw.Winner = p.Spin.Slots[p.Spin.WinnerIndex].Key
+					u.Draw.Winner, u.Draw.Drawn = p.Spin.Slots[p.Spin.WinnerIndex].Key, []int64{p.Spin.Ticket}
 				} else if g, err := s.Game.Play(p.Spin); err == nil { // decided from the same game
 					u.Draw = gameDraw(g)
-					u.Draw.Out, u.Draw.Winner = slices.Clone(g.Out), g.Left[0].Key
+					u.Draw.Out, u.Draw.Winner, u.Draw.Drawn = slices.Clone(g.Out), g.Left[0].Key, g.drawn(*seal)
 				}
 				out = append(out, u)
 			}
