@@ -364,10 +364,10 @@ a proxy is added then.
   at the current progress; after `EndsAt` it shows the rest position and the result.
 - Wheel at rest without a spin: rotation 0; after a spin: `endDeg` of the latest spin.
 - **Reduced motion** (`matchMedia('(prefers-reduced-motion: reduce)')`): no rotation; the wheel is
-  drawn at `endDeg` with a countdown "Result in N s"; the winner is revealed at `EndsAt`, the same
-  moment as in animating tabs.
+  drawn at its start angle; the winner is revealed at `EndsAt`, the same
+  moment as in animating tabs. The countdown ("Spinning · result in N s") is the same for everyone.
 - Rendering: one `<canvas>` drawn once per spin/layout and rotated with a CSS transform (no redraw
-  per frame); labels only for segments ≥ 3°; colours from a fixed palette by lot number (auction)
+  per frame); labels only where a name of at least 12 px fits, none for a single lot; colours from a fixed palette by lot number (auction)
   or slot index (own list). Above 300 segments labels are off.
 - Dev overlay `?wheelDebug=1`: shows `p`, rotation in degrees and `serverNow − startAtMs` (for QA).
 - **Winner and elimination animations** (added after M4, 2026-12-08; none with reduced motion):

@@ -83,8 +83,8 @@ None can be undone, and none touches a lot. All need *Pick the winner*.
 
 ## 4. Verifiable random
 
-1. **Before:** the server draws a 32-byte seed and shows `SHA-256(seed)` and a ticket address on the
-   wheel page. The next seal is made in the same event as the spin that uses the last one, so a
+1. **Before:** the server draws a 32-byte seed and shows a ticket address on the wheel page ("Fair
+   spin · Ticket 12"). `SHA-256(seed)` is one press away there (copy), and on the ticket's page. The next seal is made in the same event as the spin that uses the last one, so a
    fingerprint is always out before the bids of the spin are final.
 2. **Draws:** `random(n)` number *k* of a step is the first 8 bytes of
    `HMAC-SHA256(seed, "auc-wheel-1\n" + step + "\n" + digest + "\n" + k)`, big-endian; values from
@@ -130,7 +130,29 @@ The wheel page gets a format choice above the wheel, a line "Round 3 of 9 · 7 l
 the button text "Start", "Next round", and "Give up". The list strikes out dropped lots, or shows
 points won in a battle. After a round a short line says who dropped out or who took whose points; the
 winner dialog opens only at the end. Each lot has "Take off the wheel". With verifiable random on, the
-fingerprint and the ticket link are under the wheel. Phones: moderators do not see the wheel (as today).
+line "Fair spin · Ticket 12" is under the wheel. Phones: moderators do not see the wheel (as today).
+
+**The same in every size.** A line above the wheel names the lot under the pointer while the wheel
+turns. It is read from the angle that is drawn, never from the result, and written only when the lot
+changes. When the wheel cannot spin, the main button does what helps ("Go to the queue", "Pause the
+timer") and the reason stands beside it.
+
+**Below 900 px** (`useWheelLayout`: `stack`, or `side` for a phone on its side) nothing above the
+wheel, and nothing in the resting height of the bar, depends on the state, so the wheel never moves:
+
+| Place | What |
+| --- | --- |
+| Top row | Back, Auction / Own list, "⋯": spin settings, last result, lots on the wheel, copy the fingerprint, Give up or Show all lots |
+| Line | The auction and its lots; the round of a game; the lot under the pointer; "Result"; the last winner |
+| Wheel | All of it, between the line and the bar; `side`: at full height on the left |
+| Bar, ready | Fair spin and ticket · format, Spin |
+| Bar, blocked | The reason · format, the button that helps |
+| Bar, turning | Fair spin and ticket, or the round · "Spinning · result in 5 s" |
+| Bar, game | What the last round changed · Auto, Next round |
+| Bar, result | Winner, chance, points, check and details · Spin again, Confirm winner. It may cover the wheel's lowest edge |
+
+"Details" opens the winner dialog. The result takes the focus only from the bar, the hub or from
+nowhere. A page that loads with a winner that is not confirmed yet shows it again.
 
 ## 8. Tests
 

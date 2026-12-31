@@ -195,7 +195,7 @@ are required. Every user-visible string comes in through props or slots (i18n).
 | `AFilePicker` | `label` **req**, `button` **req**, `fileName`, `disabled` | `change` | The browser's file field in the app's looks and language. Extra attributes (`accept`) go to the `<input>` |
 | `ATextarea` | `label` **req**, `rows`, `maxlength`, `showCount`, `resize`, `hint`, `error` | `v-model` | |
 | `ASelect` | `label` **req**, `options` **req** `{value,label,disabled}[]`, `placeholder`, `hint`, `error`, `size` | `v-model` | Native `<select>` (best keyboard and mobile support) |
-| `AStepper` | `label`, `decreaseLabel`, `increaseLabel` **req**, `min`, `max`, `step`, `format` | `v-model` (number) | `role="spinbutton"`: arrows, PageUp/Down, Home/End |
+| `AStepper` | `label`, `decreaseLabel`, `increaseLabel` **req**, `min`, `max`, `step`, `format` | `v-model` (number) | `role="spinbutton"`: arrows, PageUp/Down, Home/End. Buttons are 44 px on touch screens |
 | `ACheckbox` | `label` or slot, `description`, `indeterminate`, `card`, `disabled` | `v-model` (boolean) | Native checkbox, `accent-color` |
 | `ASwitch` | `label` or slot, `description`, `disabled` | `v-model` (boolean) | `role="switch"` button |
 | `ASlider` | `label` **req**, `min`, `max`, `step`, `format`, `hideValue` | `v-model` (number) | Native range; `format` also sets aria-valuetext |
@@ -247,7 +247,14 @@ AChip, initials, useTheme, and a smoke test that the style guide renders without
    not fit goes into an `AMenu` at the end of the row.
    `e2e/buttonRows.spec.ts` checks it at 320, 360 and 390 px in both languages.
 11. Don't animate without a duration token; reduced motion must still work.
-12. Loading blocks have the places and sizes of what they stand for (`BoardSkeleton`), so nothing
+12. A page with one main action keeps it in a bar at the bottom on phones (`WheelBar`): `position:
+   sticky` above `--shell-bar-height`, one height in every resting state, so that nothing above it
+   moves. The home line's inset is in `--shell-bar-height` already. Heights that must not jump when
+   Safari hides its bars use `svh`. An action that is not possible gives its place to the one that
+   helps, with the reason in the line above.
+13. No `aspect-ratio` on an absolutely placed box with flex content: Safari stretches it. Give it a
+   width and a height.
+14. Loading blocks have the places and sizes of what they stand for (`BoardSkeleton`), so nothing
    moves when the content comes.
 
 ## Inconsistencies and gaps in the design
