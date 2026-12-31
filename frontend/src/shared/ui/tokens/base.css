@@ -63,6 +63,29 @@ textarea {
   color: inherit;
 }
 
+/* Drawn here, not by the browser, like ACheckbox: Safari changes the shade of an accent-color. */
+input[type='radio'] {
+  appearance: none;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: var(--border-width-strong) solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+}
+
+input[type='radio']:checked {
+  border: 5px solid var(--color-accent);
+  background: var(--color-on-accent);
+}
+
+@media (forced-colors: active) {
+  input[type='radio'] {
+    appearance: auto;
+  }
+}
+
 button {
   cursor: pointer;
 }

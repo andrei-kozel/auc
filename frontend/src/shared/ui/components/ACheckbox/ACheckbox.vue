@@ -83,13 +83,60 @@ watchEffect(() => {
   cursor: not-allowed;
 }
 
+/* Drawn here, not by the browser: Safari changes the shade of an accent-color. */
 .a-checkbox__input {
+  appearance: none;
+  display: grid;
+  place-content: center;
   flex: none;
   width: 20px;
   height: 20px;
   margin: 0;
-  accent-color: var(--color-accent);
+  border: var(--border-width-strong) solid var(--color-border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-2);
   cursor: inherit;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.a-checkbox__input:is(:checked, :indeterminate) {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+
+.a-checkbox__input::before {
+  width: 12px;
+  height: 12px;
+  background: var(--color-on-accent);
+  clip-path: polygon(14% 48%, 0 62%, 38% 98%, 100% 24%, 86% 10%, 38% 70%);
+  content: '';
+  visibility: hidden;
+}
+
+.a-checkbox__input:is(:checked, :indeterminate)::before {
+  visibility: visible;
+}
+
+.a-checkbox__input:indeterminate::before {
+  clip-path: inset(5px 1px);
+}
+
+.a-checkbox__input:disabled {
+  border-style: dashed;
+  opacity: 0.6;
+}
+
+/* High-contrast modes replace our colours: the browser draws its own box there. */
+@media (forced-colors: active) {
+  .a-checkbox__input {
+    appearance: auto;
+  }
+
+  .a-checkbox__input::before {
+    content: none;
+  }
 }
 
 .a-checkbox__text {

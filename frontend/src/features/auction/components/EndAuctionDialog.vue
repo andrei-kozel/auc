@@ -247,7 +247,6 @@ async function confirm() {
 }
 
 .end__option input {
-  margin-top: 3px;
-  accent-color: var(--color-accent);
+  margin-top: var(--space-0-5);
 }
 </style>
