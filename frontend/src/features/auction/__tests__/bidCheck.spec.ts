@@ -8,7 +8,7 @@ import type { AuctionState, Bid, BidCheck } from '@/shared/api/contract'
 import type { PermissionName } from '@/shared/api/generated/commands'
 import { bid, lot, state } from '../__fixtures__/builders'
 import { checkItem, rejectedCheck, reviewCheck, unsureCheck } from '../__fixtures__/checks'
-import { cleanup, commands, mountBoard, page } from './boardHarness'
+import { bidAction, bidActions, cleanup, commands, mountBoard, page } from './boardHarness'
 
 afterEach(() => {
   cleanup()
@@ -64,15 +64,17 @@ describe('AI check on a queued bid (M6-07)', () => {
   })
 
   it('says "Checking…" and keeps every button of the card working', async () => {
-    const { find, api } = await open([paid('q-1', { state: 'checking' })])
+    const { find, wrapper, api } = await open([paid('q-1', { state: 'checking' })])
     expect(find('check-running').text()).toBe('Checking…')
-    expect(find('check-again').exists()).toBe(false)
-    for (const name of ['bid-new-lot', 'bid-random', 'bid-delete']) {
-      expect(find(name).attributes('disabled')).toBeUndefined()
+    expect(await bidActions(wrapper)).toEqual([
+      'bid-new-lot',
+      'bid-place',
+      'bid-random',
+      'bid-delete',
+    ])
+    for (const name of ['bid-new-lot', 'bid-more'])
       expect(find(name).attributes('aria-disabled')).toBeUndefined()
-    }
-    await find('bid-random').trigger('click')
-    await flushPromises()
+    await bidAction(wrapper, 'bid-random')
     expect(commands(api.requests)[0]).toEqual({
       type: 'queue.place',
       payload: { bidId: 'q-1', lotId: 'lot-1' },
@@ -185,12 +187,13 @@ describe('AI check on a queued bid (M6-07)', () => {
   })
 
   it('shows only the title and its links without rules', async () => {
-    const { find } = await open([
+    const { find, wrapper } = await open([
       paid('q-1', { state: 'done', route: 'links', item: checkItem(), candidates: [checkItem()] }),
     ])
     expect(find('check-item').exists()).toBe(true)
-    for (const name of ['check-score', 'check-toggle', 'check-titles', 'check-set-score'])
+    for (const name of ['check-score', 'check-toggle', 'check-titles'])
       expect(find(name).exists()).toBe(false)
+    expect(await bidActions(wrapper)).not.toContain('check-set-score')
   })
 
   it('offers the candidates when AI was not sure, and sends the choice', async () => {
@@ -234,30 +237,31 @@ describe('AI check on a queued bid (M6-07)', () => {
     ['refused', 'AI refused to check this message.'],
     ['off', 'AI checks were turned off.'],
   ] as const)('explains in one line why there is no result: %s', async (reason, text) => {
-    const { find } = await open([paid('q-1', { state: 'unavailable', reason })])
+    const { find, wrapper } = await open([paid('q-1', { state: 'unavailable', reason })])
     expect(find('check-unavailable').text()).toBe(text)
     expect(find('check-score').exists()).toBe(false)
-    expect(find('check-set-score').exists()).toBe(false)
-    expect(find('check-again').exists()).toBe(true)
+    const actions = await bidActions(wrapper)
+    expect(actions).not.toContain('check-set-score')
+    expect(actions).toContain('check-again')
   })
 
   it('shows a person’s score in place of the AI’s, and no longer as rejected', async () => {
-    const { find } = await open([paid('q-1', rejectedCheck({ override: 8 }))])
+    const { find, wrapper } = await open([paid('q-1', rejectedCheck({ override: 8 }))])
     expect(find('check-score').text()).toContain('8/10')
     expect(find('check-score').text()).toContain('Set by a person')
     expect(find('check-score').text()).not.toContain('Rejected')
     expect(find('bid-refund').exists()).toBe(false)
-    expect(find('bid-delete').exists()).toBe(true)
+    expect(await bidActions(wrapper)).toContain('bid-delete')
   })
 
   it('sets a score from 1 to 10 and checks again', async () => {
-    const { find, api } = await open([paid('q-1', reviewCheck())])
-    await find('check-set-score').trigger('click')
+    const { wrapper, api } = await open([paid('q-1', reviewCheck())])
+    await bidAction(wrapper, 'check-set-score')
     await flushPromises()
     expect(page().findAll('[data-test^="check-score-"]')).toHaveLength(10)
     await page().get('[data-test="check-score-9"]').trigger('click')
     await flushPromises()
-    await find('check-again').trigger('click')
+    await bidAction(wrapper, 'check-again')
     await flushPromises()
     expect(commands(api.requests)).toEqual([
       { type: 'ai.override', payload: { bidId: 'q-1', score: 9 } },
@@ -270,13 +274,13 @@ describe('AI check on a queued bid (M6-07)', () => {
     [409, 'conflict', 'That doesn’t fit the auction any more. Look at the board and try again.'],
     [404, 'not_found', 'That lot or bid is gone: someone changed it a moment ago.'],
   ])('tells why checking again failed: %s %s', async (status, code, message) => {
-    const { find } = await open([paid('q-1', reviewCheck())], {
+    const { wrapper } = await open([paid('q-1', reviewCheck())], {
       routes: {
         'POST /api/v1/auctions/auc-1/commands': () =>
           json(status, { code, message: 'x' }, { 'Retry-After': '20' }),
       },
     })
-    await find('check-again').trigger('click')
+    await bidAction(wrapper, 'check-again')
     await flushPromises()
     expect(lastOf(useToast().toasts)?.message).toBe(message)
   })
@@ -289,7 +293,8 @@ describe('AI check on a queued bid (M6-07)', () => {
     expect(find('check-score').text()).toContain('5/10')
     expect(find('check-reasons').exists()).toBe(true)
     expect(find('check-titles').find('button').exists()).toBe(false)
-    for (const name of ['check-set-score', 'check-again']) expect(find(name).exists()).toBe(false)
+    // Placing is all this moderator may do, whatever AI found.
+    expect(await bidActions(wrapper)).toEqual(['bid-new-lot', 'bid-place', 'bid-random'])
     await wrapper.get('[data-test="check-title"]').trigger('click')
     expect(commands(api.requests)).toEqual([])
     // The rules belong to the streamer: a moderator's board does not ask for them.
@@ -297,9 +302,9 @@ describe('AI check on a queued bid (M6-07)', () => {
   })
 
   it('makes a lot of the title AI found, and a plain lot under another name', async () => {
-    const { find, api } = await open([paid('q-1', reviewCheck())])
+    const { wrapper, api } = await open([paid('q-1', reviewCheck())])
     const create = async (name?: string) => {
-      await find('bid-new-lot').trigger('click')
+      await bidAction(wrapper, 'bid-new-lot')
       await flushPromises()
       const form = page().get('[data-test="bid-new-lot-form"]')
       if (name) await form.get('input').setValue(name)
@@ -328,7 +333,7 @@ describe('AI checks switched off by the operator', () => {
     () =>
       json(200, aiStatus({ available: available() }))
   const partsOfAI = (find: (name: string) => { exists: () => boolean }) =>
-    ['bid-check', 'queue-filter', 'check-set-score', 'check-again'].filter((n) => find(n).exists())
+    ['bid-check', 'queue-filter'].filter((n) => find(n).exists())
 
   it('hides results, filter and actions; the bid is an ordinary one', async () => {
     const hades = checkItem({ title: 'Hades II' })
@@ -338,9 +343,14 @@ describe('AI checks switched off by the operator', () => {
     )
     expect(partsOfAI(find)).toEqual([])
     expect(wrapper.findAll('[data-test="bid-card"]')).toHaveLength(2)
+    expect(await bidActions(wrapper.get('[data-test="bid-card"]'))).toEqual([
+      'bid-new-lot',
+      'bid-place',
+      'bid-random',
+      'bid-delete',
+    ])
     // No refund first, no lot and no name suggested by AI.
     expect(find('bid-refund').exists()).toBe(false)
-    expect(find('bid-delete').exists()).toBe(true)
     expect(find('bid-to-lot').exists()).toBe(false)
     expect(api.requests.some((r) => r.url.includes('/ai/rules/'))).toBe(false)
   })

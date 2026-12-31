@@ -119,7 +119,7 @@ const scenarios: Scenario[] = [
     name: 'moderator, queue',
     path: modPage,
     routes: moderatorRoutes,
-    ready: byData('phone-bid'),
+    ready: byData('bid-card'),
   },
   {
     name: 'moderator, queue with AI checks',
@@ -164,28 +164,28 @@ const scenarios: Scenario[] = [
         .locator(`${byData('queue-filter')} [role="radio"]`)
         .nth(2)
         .click()
-      await expect(page.locator(byData('phone-bid'))).toHaveCount(1)
+      await expect(page.locator(byData('bid-card'))).toHaveCount(1)
     },
   },
   {
     name: 'moderator, lots',
     path: modPage,
     routes: moderatorRoutes,
-    ready: byData('phone-bid'),
+    ready: byData('bid-card'),
     act: openTab(1, byData('phone-lot-name')),
   },
   {
     name: 'moderator, log',
     path: modPage,
     routes: moderatorRoutes,
-    ready: byData('phone-bid'),
+    ready: byData('bid-card'),
     act: openTab(2, byData('phone-log-open')),
   },
   {
     name: 'moderator, log opened',
     path: modPage,
     routes: moderatorRoutes,
-    ready: byData('phone-bid'),
+    ready: byData('bid-card'),
     act: async (page) => {
       await openTab(2, byData('phone-log-open'))(page)
       await page.locator(byData('phone-log-open')).click()
@@ -196,14 +196,14 @@ const scenarios: Scenario[] = [
     name: 'moderator, team',
     path: modPage,
     routes: moderatorRoutes,
-    ready: byData('phone-bid'),
+    ready: byData('bid-card'),
     act: openTab(3, byData('team-permissions')),
   },
   {
     name: 'moderator who streams, queue',
     path: modPage,
     routes: signedInRoutes,
-    ready: byData('phone-bid'),
+    ready: byData('bid-card'),
   },
   {
     name: 'moderator dashboard',

@@ -11,7 +11,7 @@ import { usePaidRemoval } from '@/features/auction/usePaidRemoval'
 import { useCapabilities } from '@/features/auction/useCapabilities'
 import { paidCountOf } from '@/features/auction/paidBids'
 import { checkAmount } from '@/features/auction/amountInput'
-import PromptSheet from './PromptSheet.vue'
+import PromptSheet from '@/features/auction/components/PromptSheet.vue'
 
 /**
  * A lot on a phone (M4-08, m4-design §8): number, name, total and chance, and the lot actions

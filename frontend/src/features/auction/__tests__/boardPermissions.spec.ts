@@ -5,7 +5,7 @@ import { emitAccess } from '@/shared/api/ws'
 import type { AuctionState, TeamMember, Viewer } from '@/shared/api/contract'
 import type { PermissionName } from '@/shared/api/generated/commands'
 import { presetPermissions } from '@/features/moderators/presets'
-import { cleanup, commands, mountBoard, page } from './boardHarness'
+import { bidAction, bidActions, cleanup, commands, mountBoard, page } from './boardHarness'
 import { bid, lot, sampleState, state } from '../__fixtures__/builders'
 
 /** M4-03: the board hides every control the viewer may not use (m4-design §3.1, §3.3, §8). */
@@ -74,12 +74,6 @@ const streamerControls = [
   'add-lot-form',
   'add-lot-amount',
   'queue-add-toggle',
-  'bid-to-lot',
-  'bid-place',
-  'bid-new-lot',
-  'bid-random',
-  'bid-split',
-  'bid-delete',
   'lot-rename',
   'lot-pin',
   'lot-lock',
@@ -100,6 +94,16 @@ const streamerControls = [
   'tools-clear',
 ]
 
+/** The first card's, in order: its button, then its "⋯". */
+const streamerBidActions = [
+  'bid-to-lot',
+  'bid-new-lot',
+  'bid-place',
+  'bid-random',
+  'bid-split',
+  'bid-delete',
+]
+
 describe('board controls follow the viewer’s permissions (M4-03)', () => {
   it('a Helper places, adds and renames lots, pins and merges; nothing else', async () => {
     const { wrapper } = await mountBoard({
@@ -108,10 +112,6 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
     const allowed = [
       'add-lot-form',
       'add-lot-name',
-      'bid-to-lot',
-      'bid-place',
-      'bid-new-lot',
-      'bid-random',
       'lot-rename',
       'lot-pin',
       'lot-actions',
@@ -124,9 +124,7 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
       'add-lot-amount',
       'queue-add-toggle',
       'lot-lock',
-      // split, delete
-      'bid-split',
-      'bid-delete',
+      // delete
       'tools-clear',
       // timer
       'timer-toggle',
@@ -146,7 +144,10 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
       'top-new-auction',
     ]
     expect(shown(wrapper, refused)).toEqual([])
-    expect(wrapper.get('[data-test="bid-card"]').attributes('draggable')).toBe('true')
+    const card = wrapper.get('[data-test="bid-card"]')
+    expect(card.attributes('draggable')).toBe('true')
+    // No split, no delete.
+    expect(await bidActions(card)).toEqual(['bid-to-lot', 'bid-new-lot', 'bid-place', 'bid-random'])
     expect(await lotMenu(wrapper)).toEqual({
       addCost: false,
       setAmount: false,
@@ -170,9 +171,7 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
     const { wrapper, api } = await mountBoard({ state: boardFor(moderator(['editLots'])) })
     const card = wrapper.get('[data-test="bid-card"]')
     expect(card.attributes('draggable')).toBe('false')
-    expect(has(wrapper, 'bid-place')).toBe(false)
-    expect(has(wrapper, 'bid-new-lot')).toBe(false)
-    expect(has(wrapper, 'bid-to-lot')).toBe(false)
+    expect(await bidActions(card)).toEqual([])
     // A drop from elsewhere (another tab's drag) is not accepted either.
     const row = wrapper.get('[data-test="lot-row"]')
     const dataTransfer = {
@@ -205,6 +204,7 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
     expect(shown(wrapper, streamerControls)).toEqual(
       streamerControls.filter((test) => !streamerOnly.includes(test)),
     )
+    expect(await bidActions(wrapper.get('[data-test="bid-card"]'))).toEqual(streamerBidActions)
     expect(await lotMenu(wrapper)).toEqual({
       addCost: true,
       setAmount: true,
@@ -219,6 +219,7 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
   ])('%s sees every control as before', async (_name, viewer) => {
     const { wrapper } = await mountBoard({ state: boardFor(viewer) })
     expect(shown(wrapper, streamerControls)).toEqual(streamerControls)
+    expect(await bidActions(wrapper.get('[data-test="bid-card"]'))).toEqual(streamerBidActions)
     expect(await lotMenu(wrapper)).toEqual({
       addCost: true,
       setAmount: true,
@@ -236,7 +237,7 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
     const { wrapper } = await mountBoard({
       state: boardFor(moderator([...presetPermissions.moderator]), base),
     })
-    expect(has(wrapper, 'bid-delete')).toBe(false)
+    expect(await bidActions(wrapper.get('[data-test="bid-card"]'))).not.toContain('bid-delete')
     expect(has(wrapper, 'tools-clear')).toBe(false)
     expect((await lotMenu(wrapper)).delete).toBe(false)
   })
@@ -250,7 +251,7 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
     const { wrapper } = await mountBoard({
       state: boardFor(moderator([...presetPermissions.moderator, 'refunds']), base),
     })
-    expect(has(wrapper, 'bid-delete')).toBe(true)
+    expect(await bidActions(wrapper.get('[data-test="bid-card"]'))).toContain('bid-delete')
     expect(has(wrapper, 'tools-clear')).toBe(true)
     expect((await lotMenu(wrapper)).delete).toBe(true)
   })
@@ -324,7 +325,7 @@ describe('board controls follow the viewer’s permissions (M4-03)', () => {
     const { wrapper } = await mountBoard({
       state: boardFor(moderator(presetPermissions.moderator)),
     })
-    await wrapper.get('[data-test="bid-split"]').trigger('click')
+    await bidAction(wrapper, 'bid-split')
     await flushPromises()
     expect(page().find('[data-test="split-total"]').exists()).toBe(true)
     emitAccess({

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
 import { json, lastOf } from '@/__tests__/fetchMock'
-import { cleanup, commands, mountBoard, page } from './boardHarness'
+import { bidAction, cleanup, commands, mountBoard, page } from './boardHarness'
 import { draggingBid } from '../dragState'
 import { bid, sampleState } from '../__fixtures__/builders'
 
@@ -47,7 +47,11 @@ describe('bid queue', () => {
       'Bid of 600 pts from kira_m',
       'Bid of 300 pts from pixel_pete',
     ])
-    await wrapper.get('select[data-test="queue-sort"]').setValue('lowest')
+    const sort = wrapper.get('[data-test="queue-sort"]')
+    expect(sort.attributes('aria-label')).toBe('Sort queue: Oldest first')
+    await sort.trigger('click')
+    await flushPromises()
+    await page().get('[data-test="queue-sort-lowest"]').trigger('click')
     await flushPromises()
     expect(api.requests.find((r) => r.method === 'PUT')?.body).toMatchObject({
       display: { queueSort: 'lowest' },
@@ -136,21 +140,21 @@ describe('bid queue', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.99)
     const { wrapper, api } = await mountBoard()
     const card = cards(wrapper)[2]!
-    await card.get('[data-test="bid-place"]').trigger('click')
+    await bidAction(card, 'bid-place')
     const options = page().findAll('[data-test="bid-place-option"]')
     expect(options).toHaveLength(4)
     await options[2]!.trigger('click')
     await flushPromises()
-    await card.get('[data-test="bid-new-lot"]').trigger('click')
+    await bidAction(card, 'bid-new-lot')
     expect(
       (page().get('[data-test="bid-new-lot-form"] input').element as HTMLInputElement).value,
     ).toBe('some indie horror idk, signalis?')
     await page().get('[data-test="bid-new-lot-form"] input').setValue('Signalis')
     await page().get('[data-test="bid-new-lot-form"]').trigger('submit')
     await flushPromises()
-    await card.get('[data-test="bid-random"]').trigger('click')
+    await bidAction(card, 'bid-random')
     await flushPromises()
-    await card.get('[data-test="bid-delete"]').trigger('click')
+    await bidAction(card, 'bid-delete')
     await flushPromises()
     expect(commands(api.requests)).toEqual([
       { type: 'queue.place', payload: { bidId: 'q-3', lotId: 'lot-3' } },
@@ -196,7 +200,7 @@ describe('bid queue', () => {
           }),
       },
     })
-    await cards(wrapper)[0]!.get('[data-test="bid-delete"]').trigger('click')
+    await bidAction(cards(wrapper)[0]!, 'bid-delete')
     await flushPromises()
     expect(lastOf(useToast().toasts)).toMatchObject({
       tone: 'danger',
@@ -224,7 +228,7 @@ describe('bid queue', () => {
   it('moves focus to the next card when the focused card disappears', async () => {
     const { wrapper, fake } = await mountBoard()
     document.body.append(wrapper.element)
-    const remove = cards(wrapper)[1]!.get('[data-test="bid-delete"]').element as HTMLButtonElement
+    const remove = cards(wrapper)[1]!.get('[data-test="bid-more"]').element as HTMLButtonElement
     remove.focus()
     expect(document.activeElement).toBe(remove)
     fake.events('auc-1', [
@@ -249,7 +253,7 @@ describe('bid queue', () => {
           new Response(JSON.stringify({ code: 'unauthorized', message: 'x' }), { status: 401 }),
       },
     })
-    await cards(wrapper)[0]!.get('[data-test="bid-delete"]').trigger('click')
+    await bidAction(cards(wrapper)[0]!, 'bid-delete')
     await flushPromises()
     expect(lastOf(useToast().toasts)).toMatchObject({
       message: 'Your session ended. Log in again to keep going.',
@@ -264,7 +268,7 @@ describe('new lot from a bid (nit)', () => {
     const s = sampleState()
     s.pending = [bid('q-9', 10, { message, fromQueue: true, nickname: 'emoji_fan' })]
     const { wrapper } = await mountBoard({ state: s })
-    await cards(wrapper)[0]!.get('[data-test="bid-new-lot"]').trigger('click')
+    await bidAction(cards(wrapper)[0]!, 'bid-new-lot')
     const value = (page().get('[data-test="bid-new-lot-form"] input').element as HTMLInputElement)
       .value
     expect(value).toBe(`${'a'.repeat(199)}😀`)
@@ -299,12 +303,12 @@ describe('focus after the last queued bid goes (QA NEW-A1)', () => {
     expect(document.activeElement).toBe(wrapper.get('[data-test="queue-add-toggle"]').element)
   })
 
-  it('also when the only card is deleted from its own button', async () => {
+  it('also when the only card is deleted from its own menu', async () => {
     const s = sampleState()
     s.pending = [bid('q-1', 10, { message: 'x', fromQueue: true, nickname: 'solo' })]
     const { wrapper, fake } = await mountBoard({ state: s })
     document.body.append(wrapper.element)
-    ;(cards(wrapper)[0]!.get('[data-test="bid-delete"]').element as HTMLButtonElement).focus()
+    ;(cards(wrapper)[0]!.get('[data-test="bid-more"]').element as HTMLButtonElement).focus()
     fake.events('auc-1', [
       {
         seq: 13,

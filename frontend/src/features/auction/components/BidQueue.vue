@@ -2,7 +2,7 @@
 import { useIntegrationsStore } from '@/features/integrations/store'
 import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABadge, AButton, AEmptyState, ASelect, useFocusRecovery } from '@/shared/ui'
+import { ABadge, AButton, AEmptyState, AIconButton, AMenu, useFocusRecovery } from '@/shared/ui'
 import type { Bid } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import BidCard from './BidCard.vue'
@@ -18,6 +18,8 @@ const props = defineProps<{
   sort: string
   readonly: boolean
   hideAmounts: boolean
+  /** On a phone: no panel and no scrolling of its own, the cards lie on the page. */
+  flat?: boolean
 }>()
 const emit = defineEmits<{ 'update:sort': [value: string]; split: [bid: Bid] }>()
 
@@ -38,7 +40,7 @@ const visibleBids = computed(() =>
 const { isOlder } = useOlderRules(() => props.bids, caps.streamer)
 const list = ref<HTMLElement>()
 const heading = ref<HTMLElement>()
-const addToggle = ref<InstanceType<typeof AButton>>()
+const addToggle = ref<InstanceType<typeof AIconButton>>()
 // After a placed/deleted card disappears, keep focus on the card now in its place; after the
 // last one, on "Add bid" (else the heading), never on the page itself.
 useFocusRecovery(
@@ -50,12 +52,25 @@ useFocusRecovery(
 const hidden = computed(() => Math.max(0, filtered.value.length - shown.value))
 const form = ref<InstanceType<typeof AddQueueBidForm>>()
 
-const sortOptions = computed(() => [
-  { value: 'oldest', label: t('queue.sortOldest') },
-  { value: 'newest', label: t('queue.sortNewest') },
-  { value: 'lowest', label: t('queue.sortLowest') },
-  { value: 'highest', label: t('queue.sortHighest') },
-])
+const sortNames = computed(() => ({
+  oldest: t('queue.sortOldest'),
+  newest: t('queue.sortNewest'),
+  lowest: t('queue.sortLowest'),
+  highest: t('queue.sortHighest'),
+}))
+const sortItems = computed(() =>
+  Object.entries(sortNames.value).map(([id, label]) => ({
+    id,
+    label,
+    checked: id === props.sort,
+    test: `queue-sort-${id}`,
+  })),
+)
+const sortLabel = computed(() =>
+  t('queue.sortLabel', {
+    value: sortNames.value[props.sort as keyof typeof sortNames.value] ?? '',
+  }),
+)
 
 async function focusAdd() {
   if (!canAdd.value) return
@@ -91,7 +106,12 @@ const twitchConnected = computed(() => integrations.connected)
 </script>
 
 <template>
-  <section class="queue" :aria-labelledby="'queue-title'" data-test="bid-queue">
+  <section
+    class="queue"
+    :class="{ 'queue--flat': flat }"
+    :aria-labelledby="'queue-title'"
+    data-test="bid-queue"
+  >
     <div class="queue__head">
       <h2 id="queue-title" ref="heading" class="queue__title" tabindex="-1">
         {{ t('queue.title') }}
@@ -106,38 +126,35 @@ const twitchConnected = computed(() => integrations.connected)
         {{ fmt.num(bids.length) }}
       </ABadge>
       <span class="queue__spacer" />
-      <div class="queue__sort">
-        <ASelect
-          :model-value="props.sort"
-          :options="sortOptions"
-          :label="t('queue.sortLabel')"
-          hide-label
-          size="sm"
-          data-test="queue-sort"
-          @update:model-value="(value) => value && emit('update:sort', value)"
-        />
-      </div>
-    </div>
-
-    <template v-if="canAdd">
-      <AButton
-        v-if="!adding"
-        ref="addToggle"
+      <AMenu
+        :items="sortItems"
+        :label="sortLabel"
+        :title="sortLabel"
+        icon="sort"
         variant="ghost"
-        size="sm"
-        icon-start="plus"
+        size="md"
+        data-test="queue-sort"
+        @select="(value) => emit('update:sort', value)"
+      />
+      <AIconButton
+        v-if="canAdd && !adding"
+        ref="addToggle"
+        icon="plus"
+        variant="ghost"
+        size="md"
+        :label="t('queue.addToggle')"
+        :title="t('queue.addToggle')"
         data-test="queue-add-toggle"
         @click="focusAdd"
-      >
-        {{ t('queue.addToggle') }}
-      </AButton>
-      <AddQueueBidForm v-else ref="form" @done="closeAdd" />
-    </template>
+      />
+    </div>
+
+    <AddQueueBidForm v-if="canAdd && adding" ref="form" @done="closeAdd" />
 
     <QueueFilterBar v-if="filterShown" v-model="filter" :counts="counts" />
 
     <!-- Only this part scrolls: the header, sort and manual entry stay in view. -->
-    <div class="queue__scroll a-scroll" data-test="queue-scroll">
+    <div class="queue__scroll" :class="{ 'a-scroll': !flat }" data-test="queue-scroll">
       <AEmptyState
         v-if="bids.length === 0"
         :title="t('queue.emptyTitle')"
@@ -201,6 +218,8 @@ const twitchConnected = computed(() => integrations.connected)
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  /* The icons at its end line up with the cards; their boxes reach into the padding. */
+  margin-inline-end: calc(-1 * var(--space-2));
 }
 
 .queue__title {
@@ -213,11 +232,6 @@ const twitchConnected = computed(() => integrations.connected)
   flex: 1 1 auto;
 }
 
-.queue__sort {
-  width: 172px;
-  flex: 0 0 auto;
-}
-
 .queue__scroll {
   display: flex;
   flex: 1 1 auto;
@@ -227,6 +241,31 @@ const twitchConnected = computed(() => integrations.connected)
   /* Room for focus rings, and the thin scrollbar sits in the panel's padding like a dialog's. */
   margin: 0 calc(-1 * var(--space-3)) 0 calc(-1 * var(--space-1));
   padding: 0 var(--space-1-5) 0 var(--space-1);
+}
+
+/* Touch screens draw the scrollbar over the content: it needs no room, and the cards keep the same
+   margin on both sides. */
+@media (pointer: coarse) {
+  .queue__scroll {
+    margin-right: calc(-1 * var(--space-1));
+    padding-right: var(--space-1);
+  }
+}
+
+.queue--flat {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.queue--flat .queue__head {
+  margin-inline-end: 0;
+}
+
+.queue--flat .queue__scroll {
+  margin: 0;
+  padding: 0;
 }
 
 .queue__list {

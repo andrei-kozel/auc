@@ -16,10 +16,10 @@ import PaidBidsDialog from '@/features/auction/components/PaidBidsDialog.vue'
 import EventLogPanel from '@/features/auction/log/EventLogPanel.vue'
 import QueueFilterBar from '@/features/auction/components/QueueFilterBar.vue'
 import { useQueueFilter } from '@/features/auction/useQueueFilter'
-import PhoneBidCard from './PhoneBidCard.vue'
+import BidCard from '@/features/auction/components/BidCard.vue'
+import PromptSheet from '@/features/auction/components/PromptSheet.vue'
 import PhoneLotCard from './PhoneLotCard.vue'
 import PhoneTimer from './PhoneTimer.vue'
-import PromptSheet from './PromptSheet.vue'
 import TeamPanel from './TeamPanel.vue'
 import ModeratedEndedBanner from './ModeratedEndedBanner.vue'
 
@@ -169,7 +169,7 @@ async function submitLot(name: string) {
       <template #queue>
         <div class="phone__list" data-test="phone-queue">
           <QueueFilterBar v-if="filterShown" v-model="queueFilter" :counts="filterCounts" />
-          <PhoneBidCard
+          <BidCard
             v-for="bid in filtered.slice(0, queueShown)"
             :key="bid.id"
             :bid="bid"

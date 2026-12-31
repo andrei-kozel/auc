@@ -11,7 +11,12 @@ import type { PermissionName } from '@/shared/api/generated/commands'
 import { presetPermissions } from '@/features/moderators/presets'
 import { aiStatus } from '@/features/ai/__fixtures__/ai'
 import { useSettingsStore } from '@/features/settings/store'
-import { commands, summaryOf } from '@/features/auction/__tests__/boardHarness'
+import {
+  bidAction,
+  bidActions,
+  commands,
+  summaryOf,
+} from '@/features/auction/__tests__/boardHarness'
 import {
   createFakeRealtime,
   type FakeRealtimeClient,
@@ -131,26 +136,28 @@ describe('ModeratorView on a phone', () => {
       'Log',
       'Team',
     ])
-    expect(wrapper.findAll('[data-test="phone-bid"]')).toHaveLength(3)
+    expect(wrapper.findAll('[data-test="bid-card"]')).toHaveLength(3)
     // Nothing on the phone drags.
     expect(wrapper.find('[draggable="true"]').exists()).toBe(false)
   })
 
   it('a Helper places bids and makes lots, but cannot split, delete or run the timer', async () => {
     const { wrapper } = await open({ permissions: presetPermissions.helper })
-    const card = wrapper.findAll('[data-test="phone-bid"]')[0]!
-    expect(card.find('[data-test="phone-bid-place"]').exists()).toBe(true)
-    expect(card.find('[data-test="phone-bid-new-lot"]').exists()).toBe(true)
-    expect(card.find('[data-test="phone-bid-split"]').exists()).toBe(false)
-    expect(card.find('[data-test="phone-bid-delete"]').exists()).toBe(false)
+    // No split, no delete.
+    expect(await bidActions(wrapper.findAll('[data-test="bid-card"]')[0]!)).toEqual([
+      'bid-to-lot',
+      'bid-new-lot',
+      'bid-place',
+      'bid-random',
+    ])
     expect(has(wrapper, 'phone-timer')).toBe(true)
     expect(has(wrapper, 'phone-timer-toggle')).toBe(false)
   })
 
   it('places a bid through the lot picker instead of dragging', async () => {
     const { wrapper, api } = await open()
-    const card = wrapper.findAll('[data-test="phone-bid"]')[2]!
-    await card.get('[data-test="phone-bid-place"]').trigger('click')
+    const card = wrapper.findAll('[data-test="bid-card"]')[2]!
+    await card.get('[data-test="bid-place"]').trigger('click')
     await flushPromises()
     const picker = page().get('[data-test="lot-picker"]')
     await picker.get('[data-test="lot-picker-search"]').setValue('#3')
@@ -166,8 +173,8 @@ describe('ModeratorView on a phone', () => {
 
   it('makes a new lot from a bid in a sheet', async () => {
     const { wrapper, api } = await open()
-    const card = wrapper.findAll('[data-test="phone-bid"]')[2]!
-    await card.get('[data-test="phone-bid-new-lot"]').trigger('click')
+    const card = wrapper.findAll('[data-test="bid-card"]')[2]!
+    await card.get('[data-test="bid-new-lot"]').trigger('click')
     await flushPromises()
     const sheet = page().get('[data-test="prompt-sheet"]')
     expect((sheet.get('input').element as HTMLInputElement).value).toBe(
@@ -189,11 +196,11 @@ describe('ModeratorView on a phone', () => {
       base.pending[2]!,
     ]
     const { wrapper, api } = await open({ state: stateFor(presetPermissions.cohost, base) })
-    const cards = () => wrapper.findAll('[data-test="phone-bid"]')
-    expect(cards()[0]!.get('.phone-bid__actions button').text()).toBe('Refund…')
+    const cards = () => wrapper.findAll('[data-test="bid-card"]')
+    expect(cards()[0]!.get('.bid-card__actions button').text()).toBe('Refund…')
     expect(cards()[1]!.get('[data-test="check-toggle"]').attributes('aria-expanded')).toBe('false')
 
-    await cards()[1]!.get('[data-test="phone-bid-new-lot"]').trigger('click')
+    await cards()[1]!.get('[data-test="bid-new-lot"]').trigger('click')
     await flushPromises()
     await page().get('[data-test="prompt-sheet"]').trigger('submit')
     await flushPromises()
@@ -225,17 +232,16 @@ describe('ModeratorView on a phone', () => {
       state: stateFor(presetPermissions.cohost, base),
       routes: { 'GET /api/v1/ai/status': () => json(200, aiStatus({ available: false })) },
     })
-    expect(has(wrapper, wide ? 'bid-card' : 'phone-bid')).toBe(true)
-    const ofAI = ['bid-check', 'queue-filter', 'bid-refund', 'phone-bid-refund']
+    expect(has(wrapper, 'bid-card')).toBe(true)
+    const ofAI = ['bid-check', 'queue-filter', 'bid-refund']
     expect(ofAI.filter((name) => has(wrapper, name))).toEqual([])
   })
 
   it('a Moderator splits, deletes and runs the timer', async () => {
     const { wrapper, api } = await open({ permissions: presetPermissions.moderator })
-    const card = wrapper.findAll('[data-test="phone-bid"]')[0]!
-    expect(card.find('[data-test="phone-bid-split"]').exists()).toBe(true)
-    await card.get('[data-test="phone-bid-delete"]').trigger('click')
-    await flushPromises()
+    const card = wrapper.findAll('[data-test="bid-card"]')[0]!
+    expect(await bidActions(card)).toContain('bid-split')
+    await bidAction(card, 'bid-delete')
     await wrapper.get('[data-test="phone-timer-toggle"]').trigger('click')
     await flushPromises()
     expect(commands(api.requests)).toEqual([
@@ -272,7 +278,7 @@ describe('ModeratorView on a phone', () => {
     const { wrapper } = await open({
       item: { display: { hideAmounts: true, showChances: true, pinning: true } },
     })
-    expect(wrapper.get('[data-test="phone-bid"]').text()).toContain('•••••')
+    expect(wrapper.get('[data-test="bid-card"]').text()).toContain('•••••')
     await tab(wrapper, 'Lots')
     expect(wrapper.get('[data-test="phone-lot-total"]').text()).toBe('•••••')
     expect(wrapper.get('[data-test="phone-lot-chance"]').text()).toBe('•••')
@@ -284,7 +290,7 @@ describe('ModeratorView on a phone', () => {
       permissions,
       state: stateFor(permissions, maskedState(sampleState())),
     })
-    expect(wrapper.get('[data-test="phone-bid"]').text()).toContain('•••••')
+    expect(wrapper.get('[data-test="bid-card"]').text()).toContain('•••••')
     await tab(wrapper, 'Lots')
     expect(wrapper.findAll('[data-test="phone-lot-total"]').map((d) => d.text())).toContain('7,000')
   })
@@ -369,7 +375,7 @@ describe('ModeratorView on a phone', () => {
       'Lots 4',
       'Team',
     ])
-    expect(wrapper.findAll('[data-test="phone-bid"]')).toHaveLength(3)
+    expect(wrapper.findAll('[data-test="bid-card"]')).toHaveLength(3)
   })
 })
 
@@ -413,8 +419,9 @@ describe('ModeratorView on a desktop', () => {
   it('the board follows the viewer’s permissions', async () => {
     const { wrapper } = await open({ permissions: presetPermissions.helper })
     expect(has(wrapper, 'top-end-auction')).toBe(false)
-    expect(has(wrapper, 'bid-delete')).toBe(false)
-    expect(has(wrapper, 'bid-place')).toBe(true)
+    const actions = await bidActions(wrapper.get('[data-test="bid-card"]'))
+    expect(actions).toContain('bid-place')
+    expect(actions).not.toContain('bid-delete')
   })
 
   it('shows the main navigation rail with /mod active for a streamer', async () => {

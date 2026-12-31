@@ -21,9 +21,17 @@ const props = withDefaults(
     maxlength?: number
     /** Shown under the field after a submit. */
     error?: string
+    hint?: string
     busy?: boolean
   }>(),
-  { initial: '', numeric: false, maxlength: undefined, error: undefined, busy: false },
+  {
+    initial: '',
+    numeric: false,
+    maxlength: undefined,
+    error: undefined,
+    hint: undefined,
+    busy: false,
+  },
 )
 const emit = defineEmits<{ submit: [value: string] }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -33,13 +41,18 @@ const value = ref('')
 const tried = ref(false)
 const field = ref<InstanceType<typeof AInput>>()
 
-watch(open, async (isOpen) => {
-  if (!isOpen) return
-  value.value = props.initial
-  tried.value = false
-  await nextTick()
-  field.value?.focus()
-})
+// Immediate: a card mounts its sheet when it is first asked for, already open.
+watch(
+  open,
+  async (isOpen) => {
+    if (!isOpen) return
+    value.value = props.initial
+    tried.value = false
+    await nextTick()
+    field.value?.focus()
+  },
+  { immediate: true },
+)
 
 function submit() {
   tried.value = true
@@ -50,7 +63,7 @@ function submit() {
 </script>
 
 <template>
-  <AModal v-model:open="open" :title="title" :close-label="t('moderating.close')" size="sm">
+  <AModal v-model:open="open" :title="title" :close-label="t('tableTools.close')" size="sm">
     <form class="prompt" data-test="prompt-sheet" @submit.prevent="submit">
       <AInput
         ref="field"
@@ -60,6 +73,7 @@ function submit() {
         :inputmode="numeric ? 'numeric' : undefined"
         :maxlength="maxlength"
         :error="tried ? error : undefined"
+        :hint="hint"
         enterkeyhint="done"
         data-test="prompt-input"
       />

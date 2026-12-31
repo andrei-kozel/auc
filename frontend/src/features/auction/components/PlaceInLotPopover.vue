@@ -8,7 +8,13 @@ import { useFormat } from '@/shared/i18n/format'
 import { matchesSearch } from '../derive'
 
 /** Keyboard alternative to dragging a queued bid onto a lot (M1-05 accessibility). */
-const props = defineProps<{ bid: Bid; busy?: boolean; hideAmounts?: boolean }>()
+const props = defineProps<{
+  bid: Bid
+  busy?: boolean
+  hideAmounts?: boolean
+  /** The card's main step: the viewer may not make lots. */
+  primary?: boolean
+}>()
 const emit = defineEmits<{ place: [lotId: string] }>()
 
 const { t } = useI18n()
@@ -21,7 +27,6 @@ const store = useAuctionStore()
 const matches = computed(() =>
   open.value ? store.orderedLots.filter((lot) => matchesSearch(lot, query.value)).slice(0, 50) : [],
 )
-const noLots = computed(() => store.lotCount === 0)
 // A bid without an amount (no View amounts, m4-design §6.3) reads as hidden, never as 0.
 const label = computed(() =>
   props.hideAmounts || props.bid.amount === undefined
@@ -46,11 +51,10 @@ function place(lotId: string, close: () => void) {
   <APopover v-model:open="open" :label="label" :width="280">
     <template #trigger="{ toggle, triggerProps }">
       <AButton
-        variant="secondary"
+        :variant="primary ? 'primary' : 'secondary'"
         size="sm"
         icon-start="arrow-right"
         v-bind="triggerProps"
-        :disabled="noLots"
         :soft-disabled="busy"
         data-test="bid-place"
         @click="toggle"

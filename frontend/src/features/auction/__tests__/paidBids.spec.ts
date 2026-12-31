@@ -4,7 +4,7 @@ import { useToast } from '@/shared/ui'
 import { json, lastOf, type Handler } from '@/__tests__/fetchMock'
 import { disposeStores } from '@/__tests__/pinia'
 import type { AuctionState, Bid } from '@/shared/api/contract'
-import { cleanup, commands, mountBoard, page } from './boardHarness'
+import { bidAction, cleanup, commands, mountBoard, page } from './boardHarness'
 import { bid, lot, meta, state } from '../__fixtures__/builders'
 import { fromState } from '../ops'
 import { affectedPaid, paidCountOf } from '../paidBids'
@@ -173,7 +173,7 @@ async function openLotMenu(wrapper: Board['wrapper'], name: string) {
 describe('PaidBidsDialog (M3-05)', () => {
   it('delete a queued paid bid → Refund points sends paidBids=refund', async () => {
     const { wrapper, api, router } = await board()
-    await queueCard(wrapper, 'night_owl_ru').get('[data-test="bid-delete"]').trigger('click')
+    await bidAction(queueCard(wrapper, 'night_owl_ru'), 'bid-delete')
     await flushPromises()
     expect(dialog().exists()).toBe(true)
     expect(page().text()).toContain('Delete a channel-point bid?')
@@ -201,7 +201,7 @@ describe('PaidBidsDialog (M3-05)', () => {
 
   it('Cancel changes nothing', async () => {
     const { wrapper, api } = await board()
-    await queueCard(wrapper, 'night_owl_ru').get('[data-test="bid-delete"]').trigger('click')
+    await bidAction(queueCard(wrapper, 'night_owl_ru'), 'bid-delete')
     await flushPromises()
     await click('[data-test="paid-cancel"]')
     expect(dialog().exists()).toBe(false)
@@ -210,7 +210,7 @@ describe('PaidBidsDialog (M3-05)', () => {
 
   it('a manual queued bid is deleted at once, as before', async () => {
     const { wrapper, api } = await board()
-    await queueCard(wrapper, 'pixel_pete').get('[data-test="bid-delete"]').trigger('click')
+    await bidAction(queueCard(wrapper, 'pixel_pete'), 'bid-delete')
     await flushPromises()
     expect(dialog().exists()).toBe(false)
     expect(commands(api.requests)).toEqual([
@@ -452,7 +452,7 @@ describe('PaidBidsDialog (M3-05)', () => {
           json(403, { code: 'forbidden', message: 'x' }),
       },
     })
-    await queueCard(wrapper, 'night_owl_ru').get('[data-test="bid-delete"]').trigger('click')
+    await bidAction(queueCard(wrapper, 'night_owl_ru'), 'bid-delete')
     await flushPromises()
     await click('[data-test="paid-refund"]')
     expect(lastOf(useToast().toasts)?.message).toBe(
@@ -462,7 +462,7 @@ describe('PaidBidsDialog (M3-05)', () => {
 
   it('Hide amounts masks the points', async () => {
     const { wrapper } = await board({ hideAmounts: true })
-    await queueCard(wrapper, 'night_owl_ru').get('[data-test="bid-delete"]').trigger('click')
+    await bidAction(queueCard(wrapper, 'night_owl_ru'), 'bid-delete')
     await flushPromises()
     expect(summary()).toBe('night_owl_ru’s bid leaves the auction.')
     await click('[data-test="paid-cancel"]')
@@ -489,7 +489,7 @@ describe('PaidBidsDialog (M3-05)', () => {
 
   it('closes without sending when its bids leave the auction meanwhile', async () => {
     const { wrapper, api, fake } = await board()
-    await queueCard(wrapper, 'night_owl_ru').get('[data-test="bid-delete"]').trigger('click')
+    await bidAction(queueCard(wrapper, 'night_owl_ru'), 'bid-delete')
     await flushPromises()
     expect(dialog().exists()).toBe(true)
     // Cancelled on Twitch while the streamer decides.
@@ -565,7 +565,7 @@ describe('PaidBidsDialog (M3-05)', () => {
           json(409, { code: 'conflict', message: 'x', seq: 20 }),
       },
     })
-    await queueCard(wrapper, 'night_owl_ru').get('[data-test="bid-delete"]').trigger('click')
+    await bidAction(queueCard(wrapper, 'night_owl_ru'), 'bid-delete')
     await flushPromises()
     await click('[data-test="paid-refund"]')
     expect(lastOf(useToast().toasts)?.message).toBe(
@@ -580,7 +580,7 @@ describe('PaidBidsDialog (M3-05)', () => {
       pending: [paid('q-don', 700, 'donor', { source: 'donationalerts' })],
     })
     const { wrapper } = await mountBoard({ state: paidOnly })
-    await queueCard(wrapper, 'donor').get('[data-test="bid-delete"]').trigger('click')
+    await bidAction(queueCard(wrapper, 'donor'), 'bid-delete')
     await flushPromises()
     expect(dialog().exists()).toBe(true)
     expect(page().find('[data-test="paid-refund"]').exists()).toBe(false)

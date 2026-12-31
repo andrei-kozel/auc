@@ -1,15 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AButton, AModal, useToast } from '@/shared/ui'
 import { useAuctionStore } from '../store'
-import { isApiError } from '@/shared/api/http'
-import { CodeRateLimited } from '@/shared/api/generated/dto'
-import { commandErrorMessage } from '../commandErrors'
 import { useFormat } from '@/shared/i18n/format'
 import { useCommand } from '../useCommand'
 import { useCapabilities } from '../useCapabilities'
 import { usePaidRemoval } from '../usePaidRemoval'
+import { useUndoOffer } from '../useUndoOffer'
 import { affectedPaid } from '../paidBids'
 import { tableOf } from '../derive'
 import { downloadText, lotsFileName, toLotsFile } from '../lotsFile'
@@ -24,6 +22,7 @@ const fmt = useFormat()
 const store = useAuctionStore()
 const clear = useCommand()
 const removal = usePaidRemoval(clear)
+const undo = useUndoOffer()
 const caps = useCapabilities()
 
 // What this viewer may do (M4-03). Saves are the streamer's (§3.3); import offers what the viewer
@@ -96,12 +95,6 @@ function exportTable() {
   })
 }
 
-function seqRange(first: number, last: number): number[] {
-  const seqs: number[] = []
-  for (let seq = first; seq <= last; seq++) seqs.push(seq)
-  return seqs
-}
-
 /** "Clear all": with channel-point bids in the lots the paid-bids dialog is the confirmation. */
 function askClear() {
   if (affectedPaid(store.live, { kind: 'clear' }).count > 0) void clearAll()
@@ -125,95 +118,12 @@ async function clearAll() {
     toast.show({ message, tone: 'success', ...outcome.toastAction })
     return
   }
-  const { result } = outcome
-  if (!auctionId || result.firstSeq === 0) return
-  offerUndo(auctionId, seqRange(result.firstSeq, result.seq))
-}
-
-/** Countdown intervals still running (stopped when the board goes away). */
-const countdowns = new Map<ReturnType<typeof setInterval>, number>()
-
-onBeforeUnmount(() => {
-  for (const [timer, toastId] of countdowns) {
-    clearInterval(timer)
-    toast.dismiss(toastId)
-  }
-  countdowns.clear()
-})
-
-/**
- * The clear-all toast with Undo. Undo is rate-limited per auction: on a 429 the offer stays
- * (QA BUG-02) as a countdown toast; Undo clicked during the wait is sent when it ends.
- */
-function offerUndo(auctionId: string, seqs: number[]) {
-  toast.show({
+  undo.offer(auctionId, outcome.result, {
     message: t('tableTools.cleared'),
-    actionLabel: t('tableTools.undo'),
-    duration: 15000,
-    onAction: () => void sendUndo(auctionId, seqs),
+    undone: t('tableTools.undone'),
+    ready: t('tableTools.undoReady'),
+    gone: t('tableTools.undoGone'),
   })
-}
-
-async function sendUndo(auctionId: string, seqs: number[]) {
-  // Another auction is open now (the cleared one ended): its seqs mean nothing there.
-  if (store.current?.id !== auctionId) {
-    toast.show({ message: t('tableTools.undoGone'), tone: 'danger' })
-    return
-  }
-  try {
-    await store.send('undo', { seqs })
-    toast.show({ message: t('tableTools.undone'), tone: 'success' })
-  } catch (error) {
-    if (isApiError(error, CodeRateLimited)) {
-      waitThenOfferUndo(auctionId, seqs, error.retryAfter ?? 3)
-      return
-    }
-    toast.show({
-      message: commandErrorMessage(error, t, store.live?.limits, fmt.num),
-      tone: 'danger',
-    })
-  }
-}
-
-function waitThenOfferUndo(auctionId: string, seqs: number[], seconds: number) {
-  let left = Math.max(1, Math.ceil(seconds))
-  let requested = false
-  let timer: ReturnType<typeof setInterval> | undefined
-  const id = toast.show({
-    message: t('tableTools.undoWait', { seconds: left }),
-    actionLabel: t('tableTools.undo'),
-    duration: 0,
-    // Clicked during the wait: the region dismisses this toast; send when the wait is over.
-    onAction: () => {
-      requested = true
-    },
-  })
-  const stop = () => {
-    if (timer === undefined) return
-    clearInterval(timer)
-    countdowns.delete(timer)
-    timer = undefined
-  }
-  timer = setInterval(() => {
-    left -= 1
-    if (left > 0) {
-      if (!toast.update(id, { message: t('tableTools.undoWait', { seconds: left }) }) && !requested)
-        stop()
-      return
-    }
-    stop()
-    if (requested) {
-      void sendUndo(auctionId, seqs)
-      return
-    }
-    // Ready again: the same toast offers Undo for its normal lifetime.
-    toast.update(id, {
-      message: t('tableTools.undoReady'),
-      onAction: () => void sendUndo(auctionId, seqs),
-      duration: 15000,
-    })
-  }, 1000)
-  countdowns.set(timer, id)
 }
 </script>
 

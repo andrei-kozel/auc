@@ -8,6 +8,8 @@ export interface MenuItem {
   /** Deletes or ends something: red. */
   danger?: boolean
   disabled?: boolean
+  /** One of a set: marks the current choice. */
+  checked?: boolean
   /** `data-test` of the item. */
   test?: string
 }
@@ -104,11 +106,13 @@ function onKeydown(event: KeyboardEvent) {
             class="a-menu__item"
             :class="{ 'a-menu__item--danger': item.danger }"
             :disabled="item.disabled"
+            :aria-pressed="item.checked"
             :data-test="item.test"
             @click="pick(item.id, close)"
           >
             <AIcon v-if="item.icon" :name="item.icon" :size="18" />
             <span class="a-menu__label">{{ item.label }}</span>
+            <AIcon v-if="item.checked" name="check" :size="18" class="a-menu__check" />
           </button>
         </li>
       </ul>
@@ -157,6 +161,11 @@ function onKeydown(event: KeyboardEvent) {
 
 .a-menu__item:disabled {
   color: var(--color-text-3);
+}
+
+.a-menu__check {
+  margin-inline-start: auto;
+  color: var(--color-accent-fg);
 }
 
 .a-menu__label {

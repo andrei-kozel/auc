@@ -4,7 +4,7 @@ import { useToast } from '@/shared/ui'
 import { deferred, json, lastOf, stubLocalStorage } from '@/__tests__/fetchMock'
 import { defaultSettings } from '@/features/settings/store'
 import type { AuctionState, AuctionSummary } from '@/shared/api/contract'
-import { cleanup, commands, mountBoard, page } from './boardHarness'
+import { bidAction, cleanup, commands, mountBoard, page } from './boardHarness'
 import { bid, lot, meta, sampleState, state, timer } from '../__fixtures__/builders'
 import { checkAmount } from '../amountInput'
 import { resetLocalSettingsCache, useLocalSettings } from '@/features/settings/local'
@@ -189,7 +189,7 @@ describe('split target deleted elsewhere (BUG-11)', () => {
       pending: [bid('q1', 100, { message: '30 Game A, 70 Game B', fromQueue: true })],
     })
     const { wrapper, fake } = await mountBoard({ state: s })
-    await wrapper.get('[data-test="bid-split"]').trigger('click')
+    await bidAction(wrapper, 'bid-split')
     await flushPromises()
     const apply = document.querySelector<HTMLButtonElement>('[data-test="split-apply"]')!
     expect(apply.disabled).toBe(false)
@@ -384,7 +384,7 @@ describe('QA round 2', () => {
     const { wrapper } = await mountBoard()
     const scroller = wrapper.get('[data-test="queue-scroll"]')
     expect(scroller.find('[data-test="bid-card"]').exists()).toBe(true)
-    expect(scroller.find('select[data-test="queue-sort"]').exists()).toBe(false)
+    expect(scroller.find('[data-test="queue-sort"]').exists()).toBe(false)
   })
 })
 
@@ -492,11 +492,11 @@ describe('hide amounts covers every dialog and label (M1 review H9)', () => {
     const { wrapper } = await mountBoard({ settings: hidden })
     const card = wrapper.findAll('[data-test="bid-card"]')[0]!
     expect(card.attributes('aria-label')).toBe('Bid from night_owl_ru')
-    expect(card.get('[data-test="bid-place"]').attributes('aria-label') ?? '').not.toMatch(/\d/)
-    await card.get('[data-test="bid-place"]').trigger('click')
+    expect(card.get('[data-test="bid-more"]').attributes('aria-label')).not.toMatch(/\d/)
+    await bidAction(card, 'bid-place')
     await flushPromises()
     const dialog = document.querySelector('[role="dialog"]')
-    expect(dialog?.getAttribute('aria-label') ?? '').toBe(
+    expect(dialog?.querySelector('h2')?.textContent).toBe(
       'Place the bid from night_owl_ru in a lot',
     )
     const data = new Map<string, string>()

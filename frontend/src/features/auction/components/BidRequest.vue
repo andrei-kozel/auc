@@ -186,7 +186,7 @@ const pinned = ref(false)
 }
 
 .bid-request__message--empty {
-  font-style: italic;
+  color: var(--color-text-3);
 }
 
 .bid-request__links {

@@ -1,16 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import {
-  ABadge,
-  AButton,
-  AConsoleLogo,
-  AIcon,
-  APopover,
-  ASpinner,
-  breakpoints,
-  type IconName,
-} from '@/shared/ui'
+import { ABadge, AConsoleLogo, AIcon, ASpinner, breakpoints, type IconName } from '@/shared/ui'
 import type { Bid, CheckItem, CheckVerdict } from '@/shared/api/contract'
 import { checkScore, otherTitles } from '../check'
 import { useCapabilities } from '../useCapabilities'
@@ -18,20 +9,21 @@ import { useCommand } from '../useCommand'
 
 /**
  * The AI check on a queued bid (M6-07, m6-design §8) under the title it found (BidRequest): the
- * score and the reasons, titles to pick from, or one quiet line when there is no result. Its own
- * actions change only what is shown here; the card's buttons place and refund, and keep working
- * while a check runs. Everything from the server is shown as text.
+ * score and the reasons, titles to pick from, or one quiet line when there is no result. The card's
+ * "⋯" sets a score and checks again. Everything from the server is shown as text.
  */
 const props = defineProps<{
   bid: Bid
   readonly: boolean
   /** The rules changed after this check (known for the streamer only). */
   olderRules?: boolean
+  /** The card is setting a score or asking for a new check. */
+  busy?: boolean
 }>()
 
 const { t, te } = useI18n()
 const caps = useCapabilities()
-const { run, busy } = useCommand()
+const { run, busy: choosing } = useCommand()
 const uid = useId()
 
 const check = computed(() => props.bid.check)
@@ -41,7 +33,6 @@ const item = computed(() => check.value?.item)
 const linksOnly = computed(() => check.value?.route === 'links')
 
 const canReview = computed(() => !props.readonly && caps.canCommand('ai.recheck'))
-const canScore = computed(() => canReview.value && state.value === 'done' && !linksOnly.value)
 
 /** Folded on a phone, where a card with every reason would fill the screen. */
 const open = ref(window.matchMedia?.(`(min-width: ${breakpoints.lg}px)`)?.matches ?? true)
@@ -95,16 +86,8 @@ function exclusiveLabel(title: CheckItem): string {
 }
 
 function choose(title: CheckItem) {
-  if (!busy.value) void run('ai.choose', { bidId: props.bid.id, itemId: title.id })
-}
-
-function setScore(value: number, close: () => void) {
-  close()
-  if (!busy.value) void run('ai.override', { bidId: props.bid.id, score: value })
-}
-
-function recheck() {
-  void run('ai.recheck', { bidId: props.bid.id })
+  if (!choosing.value && !props.busy)
+    void run('ai.choose', { bidId: props.bid.id, itemId: title.id })
 }
 </script>
 
@@ -114,7 +97,7 @@ function recheck() {
     class="bid-check"
     role="group"
     :aria-label="t('aiCheck.label')"
-    :aria-busy="state === 'checking' || busy || undefined"
+    :aria-busy="state === 'checking' || choosing || busy || undefined"
     :data-state="state"
     data-test="bid-check"
   >
@@ -148,16 +131,8 @@ function recheck() {
           </span>
           <template v-else>{{ verdict.text }}</template>
         </ABadge>
-        <ABadge
-          v-if="olderRules"
-          size="sm"
-          :title="t('aiCheck.olderRulesHint')"
-          data-test="check-older-rules"
-          >{{ t('aiCheck.olderRules')
-          }}<span class="a-visually-hidden">. {{ t('aiCheck.olderRulesHint') }}</span></ABadge
-        >
         <button
-          v-if="verdicts.length"
+          v-if="verdicts.length || olderRules"
           type="button"
           class="bid-check__toggle"
           :aria-expanded="open"
@@ -176,7 +151,7 @@ function recheck() {
       </div>
 
       <ul
-        v-if="verdicts.length"
+        v-if="verdicts.length || (verdict && olderRules)"
         v-show="open"
         :id="`${uid}-reasons`"
         class="bid-check__reasons"
@@ -203,6 +178,9 @@ function recheck() {
             >
           </span>
         </li>
+        <li v-if="olderRules" class="bid-check__muted" data-test="check-older-rules">
+          {{ t('aiCheck.olderRulesHint') }}
+        </li>
       </ul>
 
       <div v-if="titles.length" class="bid-check__titles" data-test="check-titles">
@@ -216,7 +194,7 @@ function recheck() {
               :type="canReview ? 'button' : undefined"
               class="bid-check__pick"
               :class="{ 'bid-check__pick--button': canReview }"
-              :aria-disabled="canReview && busy ? 'true' : undefined"
+              :aria-disabled="canReview && (choosing || busy) ? 'true' : undefined"
               data-test="check-title"
               v-on="canReview ? { click: () => choose(title) } : {}"
             >
@@ -226,49 +204,6 @@ function recheck() {
             </component>
           </li>
         </ul>
-      </div>
-
-      <div v-if="canReview" class="bid-check__actions">
-        <APopover v-if="canScore" :label="t('aiCheck.setScoreTitle')" :width="264">
-          <template #trigger="{ toggle, triggerProps }">
-            <AButton
-              variant="ghost"
-              size="sm"
-              icon-start="pencil"
-              v-bind="triggerProps"
-              :soft-disabled="busy"
-              data-test="check-set-score"
-              @click="toggle"
-              >{{ t('aiCheck.setScore') }}</AButton
-            >
-          </template>
-          <template #default="{ close }">
-            <p class="bid-check__score-title">{{ t('aiCheck.setScoreTitle') }}</p>
-            <div class="bid-check__scores">
-              <button
-                v-for="n in 10"
-                :key="n"
-                type="button"
-                class="bid-check__score a-num"
-                :aria-label="t('aiCheck.scoreLabel', { score: n })"
-                :aria-pressed="n === score"
-                :data-test="`check-score-${n}`"
-                @click="setScore(n, close)"
-              >
-                {{ n }}
-              </button>
-            </div>
-          </template>
-        </APopover>
-        <AButton
-          variant="ghost"
-          size="sm"
-          icon-start="refresh"
-          :soft-disabled="busy"
-          data-test="check-again"
-          @click="recheck"
-          >{{ t('aiCheck.recheck') }}</AButton
-        >
       </div>
     </template>
   </div>
@@ -413,54 +348,10 @@ function recheck() {
   overflow-wrap: anywhere;
 }
 
-/* The ghost buttons' text lines up with the text above them. */
-.bid-check__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin-inline: calc(-1 * var(--space-3));
-}
-
-.bid-check__score-title {
-  padding-bottom: var(--space-2);
-  font-weight: var(--font-weight-medium);
-}
-
-.bid-check__scores {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: var(--space-1);
-}
-
-.bid-check__score {
-  height: var(--control-height-sm);
-  padding: 0;
-  border: var(--border-width) solid var(--color-border-strong);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  font-weight: var(--font-weight-medium);
-}
-
-.bid-check__score:hover {
-  background: var(--color-surface-2);
-}
-
-.bid-check__score[aria-pressed='true'] {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-}
-
 @media (pointer: coarse) {
-  .bid-check__link,
   .bid-check__toggle,
-  .bid-check__pick--button,
-  .bid-check__score {
+  .bid-check__pick--button {
     min-height: var(--touch-target-min);
-  }
-
-  .bid-check__link {
-    min-width: var(--touch-target-min);
   }
 }
 </style>

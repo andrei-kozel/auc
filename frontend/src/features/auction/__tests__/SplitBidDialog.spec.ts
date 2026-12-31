@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useToast } from '@/shared/ui'
 import { lastOf } from '@/__tests__/fetchMock'
-import { cleanup, commands, mountBoard } from './boardHarness'
+import { bidAction, cleanup, commands, mountBoard } from './boardHarness'
 import { bid, lot, state } from '../__fixtures__/builders'
 
 afterEach(() => {
@@ -53,7 +53,7 @@ async function openSplit(
     state: board(message, options.amount),
     settings: options.settings,
   })
-  await mounted.wrapper.get('[data-test="bid-split"]').trigger('click')
+  await bidAction(mounted.wrapper, 'bid-split')
   await flushPromises()
   return mounted
 }

@@ -33,7 +33,7 @@ function pick(lotId: string) {
 </script>
 
 <template>
-  <AModal v-model:open="open" :title="title" :close-label="t('moderating.close')" size="sm">
+  <AModal v-model:open="open" :title="title" :close-label="t('tableTools.close')" size="sm">
     <div class="picker" data-test="lot-picker">
       <AInput
         v-model="search"

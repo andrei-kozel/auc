@@ -6,7 +6,7 @@ import { maskedAmount } from '@/shared/i18n/format'
 import type { AuctionState, TeamMember, Viewer } from '@/shared/api/contract'
 import type { PermissionName } from '@/shared/api/generated/commands'
 import { presetPermissions } from '@/features/moderators/presets'
-import { cleanup, commands, mountBoard, page } from './boardHarness'
+import { bidAction, cleanup, commands, mountBoard, page } from './boardHarness'
 import { bid, lot, masked, maskedState, sampleState, state } from '../__fixtures__/builders'
 import { bidAmountsHidden, seesBidAmounts } from '../capabilities'
 import { contributorsOf } from '../derive'
@@ -156,7 +156,7 @@ describe('the board for a moderator without View amounts', () => {
       expect(amount.classes()).toContain('a-hidden-amount')
       expect(card.attributes('aria-label')).toMatch(/^Bid from /)
     }
-    await cards(wrapper)[0]!.get('[data-test="bid-place"]').trigger('click')
+    await bidAction(cards(wrapper)[0]!, 'bid-place')
     await flushPromises()
     const html = page().html()
     expect(html).toContain('Place the bid from night_owl_ru in a lot')
@@ -213,7 +213,7 @@ describe('the board for a moderator without View amounts', () => {
     const { wrapper, api } = await mountBoard({
       state: maskedFor(presetPermissions.moderator),
     })
-    await cards(wrapper)[1]!.get('[data-test="bid-split"]').trigger('click')
+    await bidAction(cards(wrapper)[1]!, 'bid-split')
     await flushPromises()
     expect(page().get('[data-test="split-unavailable"]').text()).toContain(
       'You can’t see this bid’s amount',
@@ -229,7 +229,7 @@ describe('the board for a moderator without View amounts', () => {
     const { wrapper, fake } = await mountBoard({
       state: maskedFor(presetPermissions.moderator, full),
     })
-    await cards(wrapper)[1]!.get('[data-test="bid-split"]').trigger('click')
+    await bidAction(cards(wrapper)[1]!, 'bid-split')
     await flushPromises()
     expect(page().find('[data-test="split-row"]').exists()).toBe(false)
     fake.snapshot(full.auction.id, {
@@ -271,7 +271,7 @@ describe('the board for a moderator without View amounts', () => {
     const { wrapper } = await mountBoard({
       state: maskedFor(['delete', 'refunds', 'placeBids'], base),
     })
-    await cards(wrapper)[0]!.get('[data-test="bid-delete"]').trigger('click')
+    await bidAction(cards(wrapper)[0]!, 'bid-delete')
     await flushPromises()
     expect(page().get('[data-test="paid-summary"]').text()).toBe(
       'night_owl_ru’s bid leaves the auction.',

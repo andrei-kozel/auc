@@ -34,7 +34,6 @@ function submit(close: () => void) {
   <APopover v-model:open="open" :label="t('queue.newLot')" :width="300">
     <template #trigger="{ toggle, triggerProps }">
       <AButton
-        variant="secondary"
         size="sm"
         icon-start="plus"
         v-bind="triggerProps"

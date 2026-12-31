@@ -1,4 +1,4 @@
-import { DOMWrapper, flushPromises } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { setRealtimeClient } from '@/shared/api/ws'
 import { json, mockApi, type Handler, type RecordedRequest } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
@@ -83,4 +83,35 @@ export function cleanup() {
 /** The whole document: popover panels are teleported to <body>, outside the mounted board. */
 export function page() {
   return new DOMWrapper(document.body)
+}
+
+/** What a bid card offers, as `data-test` names: its buttons, then what is behind its "⋯". */
+export async function bidActions(
+  card: Pick<DOMWrapper<Element> | VueWrapper, 'find' | 'findAll' | 'get'>,
+): Promise<string[]> {
+  const shown = card.findAll('.bid-card__actions button').map((b) => b.attributes('data-test'))
+  if (!shown.includes('bid-more')) return shown as string[]
+  await card.get('[data-test="bid-more"]').trigger('click')
+  await flushPromises()
+  const behind = page()
+    .findAll('.a-menu__item')
+    .map((b) => b.attributes('data-test'))
+  await card.get('[data-test="bid-more"]').trigger('click')
+  await flushPromises()
+  return [...shown.filter((name) => name !== 'bid-more'), ...behind] as string[]
+}
+
+/** Uses an action of a bid card: its button, else the one behind "⋯". */
+export async function bidAction(
+  card: Pick<DOMWrapper<Element> | VueWrapper, 'find' | 'findAll' | 'get'>,
+  name: string,
+): Promise<void> {
+  const button = card.find(`[data-test="${name}"]`)
+  if (button.exists()) await button.trigger('click')
+  else {
+    await card.get('[data-test="bid-more"]').trigger('click')
+    await flushPromises()
+    await page().get(`.a-menu__item[data-test="${name}"]`).trigger('click')
+  }
+  await flushPromises()
 }
