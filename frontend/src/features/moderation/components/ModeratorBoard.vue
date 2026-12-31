@@ -27,6 +27,7 @@ import EndedHero from '@/features/auction/components/EndedHero.vue'
 import PhoneBoard from '@/features/auction/components/PhoneBoard.vue'
 import PhoneHeader from '@/features/auction/components/PhoneHeader.vue'
 import EventLogPanel from '@/features/auction/log/EventLogPanel.vue'
+import { useLogout } from '../useLogout'
 import TeamPanel from './TeamPanel.vue'
 
 /**
@@ -54,6 +55,7 @@ const store = useAuctionStore()
 const caps = useCapabilities()
 const place = useCommand()
 const auth = useAuthStore()
+const { logout } = useLogout()
 
 /** The streamer's timer settings are not shared with moderators: the defaults are used. */
 const timerDefaults = defaultSettings().timer
@@ -162,9 +164,15 @@ async function dropBid(lotId: string, bidId: string) {
     <BoardTopBar v-if="wide" moderated @end-auction="endOpen = true" @log="logOpen = true" />
     <PhoneHeader
       v-else
-      :moderated="{ streamer: moderating.streamerName, role, dashboard }"
+      :moderated="{
+        streamer: moderating.streamerName,
+        role,
+        dashboard,
+        logout: !auth.hasHandle,
+      }"
       :clock="store.isLive && timerReadonly ? timer : undefined"
       @end-auction="endOpen = true"
+      @logout="logout"
     />
 
     <EndedHero

@@ -183,7 +183,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <ModerationFrame :wide="wide">
+  <ModerationFrame :wide="wide" :bare="!wide && view === 'board'">
     <div class="mod-view" :class="{ 'mod-view--wide': wide }">
       <!-- On a phone the board's own header has all of this (PhoneHeader). -->
       <div v-if="wide || view !== 'board'" class="mod-view__context">

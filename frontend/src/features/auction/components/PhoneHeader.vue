@@ -38,6 +38,8 @@ export interface ModeratedBoard {
   role: string
   /** The streamer's dashboard; left out without the right to see amounts. */
   dashboard?: RouteLocationRaw
+  /** This viewer has no other place to log out: a moderator without a channel of their own. */
+  logout?: boolean
 }
 
 const props = defineProps<{
@@ -47,7 +49,7 @@ const props = defineProps<{
   /** Set for a viewer who can only read the timer: the time stands here and stays in view. */
   clock?: BoardTimerProps
 }>()
-const emit = defineEmits<{ newAuction: []; endAuction: [] }>()
+const emit = defineEmits<{ newAuction: []; endAuction: []; logout: [] }>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -177,6 +179,12 @@ const menu = computed<MenuItem[]>(() => {
       danger: true,
       test: 'top-end-auction',
     },
+    !!props.moderated?.logout && {
+      id: 'logout',
+      label: t('common.logout'),
+      icon: 'log-out',
+      test: 'mod-logout',
+    },
   ]
   return items.filter((item) => !!item)
 })
@@ -192,6 +200,7 @@ function act(id: string) {
   } else if (id === 'rename') renameOpen.value = true
   else if (id === 'spin') void router.push('/wheel')
   else if (id === 'new') emit('newAuction')
+  else if (id === 'logout') emit('logout')
   else emit('endAuction')
 }
 

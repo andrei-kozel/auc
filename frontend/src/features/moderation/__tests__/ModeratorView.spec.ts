@@ -315,6 +315,13 @@ describe('ModeratorView on a phone', () => {
     expect(second.wrapper.find('[data-test="mod-tabs"]').exists()).toBe(false)
   })
 
+  it('has one header, with Log out in it for a moderator without a channel', async () => {
+    const { wrapper } = await open()
+    expect(has(wrapper, 'mod-back')).toBe(true)
+    expect(wrapper.find('.mod-frame__bar').exists()).toBe(false)
+    expect(await menuItems(wrapper, 'top-more')).toContain('mod-logout')
+  })
+
   it('Show chances off hides the chance column', async () => {
     const { wrapper } = await open({
       item: { display: { hideAmounts: false, showChances: false, pinning: true } },

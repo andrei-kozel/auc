@@ -159,7 +159,7 @@ const menu = computed<MenuItem[]>(() => {
   >
     <div v-if="compact" class="lot-card__line">
       <div class="lot-card__about">
-        <p class="lot-card__head">
+        <p class="lot-card__head" data-testid="truncation-check">
           <AIcon
             v-if="leader"
             name="crown"
@@ -168,9 +168,7 @@ const menu = computed<MenuItem[]>(() => {
             :label="t('lots.leader')"
           />
           <span class="lot-card__number a-num">#{{ lot.number }}</span>
-          <span class="lot-card__name" data-testid="truncation-check" data-test="phone-lot-name">{{
-            lot.name
-          }}</span>
+          <span class="lot-card__name" data-test="phone-lot-name">{{ lot.name }}</span>
           <AIcon
             v-if="lot.pinned"
             name="pin"

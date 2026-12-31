@@ -252,13 +252,10 @@ function onDragEnd() {
   >
     <div v-if="compact" class="bid-card__head">
       <!-- Text, so that a long name goes to the next line and nothing is cut. -->
-      <p class="bid-card__line">
-        <span
-          class="bid-card__amount a-num"
-          :class="{ 'a-hidden-amount': hidden }"
-          data-testid="truncation-check"
-          >{{ hidden ? maskedAmount : amount }}</span
-        >
+      <p class="bid-card__line" data-testid="truncation-check">
+        <span class="bid-card__amount a-num" :class="{ 'a-hidden-amount': hidden }">{{
+          hidden ? maskedAmount : amount
+        }}</span>
         <span class="bid-card__unit">{{ ` ${t('queue.pts')} ` }}</span>
         <span class="bid-card__by">
           <strong>{{ bid.nickname }}</strong>{{ ' '

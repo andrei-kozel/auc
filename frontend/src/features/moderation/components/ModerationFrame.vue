@@ -1,38 +1,23 @@
 <script setup lang="ts">
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRouter } from 'vue-router'
-import { AButton, ALogo, useToast } from '@/shared/ui'
-import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
+import { RouterLink } from 'vue-router'
+import { AButton, ALogo } from '@/shared/ui'
 import { useAuthStore } from '@/features/auth/store'
 import AppShell from '@/features/shell/AppShell.vue'
+import { useLogout } from '../useLogout'
 
 /**
  * Page frame of the moderator pages (M4-08): streamers (users with a handle) keep the main
  * navigation rail (`AppShell`) so `/mod` and `/mod/:handle` stay part of the app's navigation;
  * moderators without a handle get a slim header with no streamer-only links. `wide` lets the
- * desktop board use the full width.
+ * desktop board use the full width. `bare` leaves the slim header out: the board on a phone has its
+ * own (PhoneHeader), with the way back and Log out in it.
  */
-withDefaults(defineProps<{ wide?: boolean }>(), { wide: false })
+withDefaults(defineProps<{ wide?: boolean; bare?: boolean }>(), { wide: false, bare: false })
 
 const { t } = useI18n()
 const auth = useAuthStore()
-const router = useRouter()
-const toast = useToast()
-const loggingOut = ref(false)
-
-async function logout() {
-  if (loggingOut.value) return
-  loggingOut.value = true
-  try {
-    await auth.logout()
-    await router.push('/login')
-  } catch (error) {
-    toast.show({ message: apiErrorMessage(error, t), tone: 'danger' })
-  } finally {
-    loggingOut.value = false
-  }
-}
+const { loggingOut, logout } = useLogout()
 </script>
 
 <template>
@@ -42,7 +27,7 @@ async function logout() {
     </div>
   </AppShell>
   <div v-else class="mod-frame">
-    <header class="mod-frame__bar">
+    <header v-if="!bare" class="mod-frame__bar">
       <RouterLink to="/mod" class="mod-frame__home" :aria-label="t('moderating.title')">
         <ALogo :label="t('app.name')" tone="accent" mark-only />
         <span class="mod-frame__brand">{{ t('moderating.title') }}</span>
@@ -71,7 +56,7 @@ async function logout() {
   flex-direction: column;
   gap: var(--space-4);
   min-height: 100dvh;
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom));
   background: var(--color-bg);
 }
 
@@ -121,7 +106,7 @@ async function logout() {
 
 @media (min-width: 768px) {
   .mod-frame {
-    padding: var(--space-5);
+    padding: var(--space-5) var(--space-5) calc(var(--space-5) + env(safe-area-inset-bottom));
   }
 }
 </style>
