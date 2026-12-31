@@ -4,7 +4,9 @@ import { useI18n } from 'vue-i18n'
 import { AButton, AIcon, AIconButton, ASourceBadge, useToast } from '@/shared/ui'
 import type { Bid } from '@/shared/api/contract'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
+import { isRejected } from '../check'
 import { nameKey } from '../derive'
+import { createLotPayload } from '../newLot'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
 import { usePaidRemoval } from '../usePaidRemoval'
@@ -15,11 +17,18 @@ import { sourceLabel } from '../sources'
 import { BidDragType } from '../amountInput'
 import { draggingBid } from '../dragState'
 import PlaceInLotPopover from './PlaceInLotPopover.vue'
+import BidCheckPanel from './BidCheckPanel.vue'
 import NewLotFromBidPopover from './NewLotFromBidPopover.vue'
 import ActorBadge from './ActorBadge.vue'
 
 /** A queued bid (design 1): drag onto a lot, or use the buttons (keyboard). */
-const props = defineProps<{ bid: Bid; readonly: boolean; hideAmounts: boolean }>()
+const props = defineProps<{
+  bid: Bid
+  readonly: boolean
+  hideAmounts: boolean
+  /** The rules changed after this bid's AI check. */
+  olderRules?: boolean
+}>()
 const emit = defineEmits<{ split: [bid: Bid] }>()
 
 const { t } = useI18n()
@@ -41,6 +50,8 @@ const canSplit = computed(() => !props.readonly && caps.canCommand('queue.split'
 const canDelete = computed(
   () => !props.readonly && caps.canCommand('queue.delete', { paid: isPaid(props.bid) }),
 )
+/** Rejected by AI: giving the points back is the likely next step, so it comes first (M6-07). */
+const refundFirst = computed(() => canDelete.value && isRejected(props.bid.check))
 const anyAction = computed(
   () => canPlace.value || canCreateLot.value || canSplit.value || canDelete.value,
 )
@@ -55,8 +66,13 @@ const store = useAuctionStore()
 // O(1): the store keeps one name → lot map; this card re-renders only if its match changes.
 // A message's line breaks read as spaces, as the server's auto-add does (`intakeName`).
 const match = computed(() => {
-  const key = nameKey(props.bid.message?.replace(/\r\n|\r|\n/g, ' '))
-  return key ? store.lotByName.get(key) : undefined
+  const named = (name: string | undefined) => {
+    const key = nameKey(name)
+    return key ? store.lotByName.get(key) : undefined
+  }
+  return (
+    named(props.bid.message?.replace(/\r\n|\r|\n/g, ' ')) ?? named(props.bid.check?.item?.title)
+  )
 })
 const lotCount = computed(() => store.lotCount)
 // With amounts hidden the amount stays out of the accessible name and the drag data too.
@@ -88,7 +104,7 @@ function placeRandom() {
 }
 
 function createLot(name: string) {
-  void run('queue.createLot', { bidId: props.bid.id, name })
+  void run('queue.createLot', createLotPayload(props.bid, name))
 }
 
 function remove() {
@@ -147,7 +163,19 @@ function onDragEnd() {
     </p>
     <p v-if="bid.message" class="bid-card__message">{{ bid.message }}</p>
     <p v-else class="bid-card__message bid-card__message--empty">{{ t('queue.noMessage') }}</p>
+    <BidCheckPanel :bid="bid" :readonly="readonly" :older-rules="olderRules" />
     <div v-if="anyAction" class="bid-card__actions">
+      <AButton
+        v-if="refundFirst"
+        variant="danger"
+        size="sm"
+        icon-start="undo"
+        :soft-disabled="busy"
+        data-test="bid-refund"
+        @click="remove"
+      >
+        {{ isPaid(bid) ? t('aiCheck.refund') : t('aiCheck.delete') }}
+      </AButton>
       <AButton
         v-if="canPlace && match"
         size="sm"
@@ -191,7 +219,7 @@ function onDragEnd() {
         {{ t('queue.split') }}
       </AButton>
       <AIconButton
-        v-if="canDelete"
+        v-if="canDelete && !refundFirst"
         class="bid-card__delete"
         icon="trash"
         variant="ghost"

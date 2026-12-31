@@ -4,13 +4,16 @@ import { useI18n } from 'vue-i18n'
 import { AButton, AIconButton, ASourceBadge, useToast } from '@/shared/ui'
 import { MaxLotNameLength, type Bid } from '@/shared/api/contract'
 import { maskedAmount, useFormat } from '@/shared/i18n/format'
+import { isRejected } from '@/features/auction/check'
 import { nameKey } from '@/features/auction/derive'
+import { createLotPayload, newLotName } from '@/features/auction/newLot'
 import { useAuctionStore } from '@/features/auction/store'
 import { useCommand } from '@/features/auction/useCommand'
 import { usePaidRemoval } from '@/features/auction/usePaidRemoval'
 import { useCapabilities } from '@/features/auction/useCapabilities'
 import { isPaid } from '@/features/auction/paidBids'
 import { sourceLabel } from '@/features/auction/sources'
+import BidCheckPanel from '@/features/auction/components/BidCheckPanel.vue'
 import LotPickerSheet from './LotPickerSheet.vue'
 import PromptSheet from './PromptSheet.vue'
 
@@ -37,6 +40,8 @@ const canSplit = computed(() => !props.readonly && caps.canCommand('queue.split'
 const canDelete = computed(
   () => !props.readonly && caps.canCommand('queue.delete', { paid: isPaid(props.bid) }),
 )
+/** Rejected by AI: giving the points back is the likely next step, so it comes first (M6-07). */
+const refundFirst = computed(() => canDelete.value && isRejected(props.bid.check))
 const anyAction = computed(
   () => canPlace.value || canCreateLot.value || canSplit.value || canDelete.value,
 )
@@ -51,16 +56,17 @@ const label = computed(() =>
     : t('queue.cardLabel', { amount: amount.value, nickname: props.bid.nickname }),
 )
 const match = computed(() => {
-  const key = nameKey(props.bid.message?.replace(/\r\n|\r|\n/g, ' '))
-  return key ? store.lotByName.get(key) : undefined
+  const named = (name: string | undefined) => {
+    const key = nameKey(name)
+    return key ? store.lotByName.get(key) : undefined
+  }
+  return (
+    named(props.bid.message?.replace(/\r\n|\r|\n/g, ' ')) ?? named(props.bid.check?.item?.title)
+  )
 })
 
 const pickerOpen = ref(false)
 const newLotOpen = ref(false)
-const newLotName = computed(() => {
-  const text = (props.bid.message || props.bid.nickname).trim()
-  return [...text].slice(0, MaxLotNameLength).join('').trim()
-})
 
 async function place(lotId: string) {
   const lot = store.lotById(lotId)
@@ -75,7 +81,7 @@ async function place(lotId: string) {
 }
 
 async function createLot(name: string) {
-  if (await run('queue.createLot', { bidId: props.bid.id, name })) newLotOpen.value = false
+  if (await run('queue.createLot', createLotPayload(props.bid, name))) newLotOpen.value = false
 }
 
 function remove() {
@@ -108,7 +114,18 @@ function remove() {
       <span class="phone-bid__time a-num">{{ fmt.time(bid.createdAt) }}</span>
     </p>
     <p v-if="bid.message" class="phone-bid__message">{{ bid.message }}</p>
+    <BidCheckPanel :bid="bid" :readonly="readonly" />
     <div v-if="anyAction" class="phone-bid__actions">
+      <AButton
+        v-if="refundFirst"
+        variant="danger"
+        icon-start="undo"
+        :soft-disabled="busy"
+        data-test="phone-bid-refund"
+        @click="remove"
+      >
+        {{ isPaid(bid) ? t('aiCheck.refund') : t('aiCheck.delete') }}
+      </AButton>
       <AButton
         v-if="canPlace && match"
         class="phone-bid__to"
@@ -151,7 +168,7 @@ function remove() {
         {{ t('queue.split') }}
       </AButton>
       <AIconButton
-        v-if="canDelete"
+        v-if="canDelete && !refundFirst"
         class="phone-bid__delete"
         icon="trash"
         variant="ghost"
@@ -181,7 +198,7 @@ function remove() {
       :title="t('queue.newLot')"
       :label="t('queue.newLotLabel')"
       :submit-label="t('queue.create')"
-      :initial="newLotName"
+      :initial="newLotName(bid)"
       :maxlength="MaxLotNameLength"
       :busy="busy"
       @submit="createLot"

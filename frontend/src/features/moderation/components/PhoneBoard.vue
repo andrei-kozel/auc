@@ -13,6 +13,8 @@ import LotBidsDialog from '@/features/auction/components/LotBidsDialog.vue'
 import SplitBidDialog from '@/features/auction/components/SplitBidDialog.vue'
 import PaidBidsDialog from '@/features/auction/components/PaidBidsDialog.vue'
 import EventLogPanel from '@/features/auction/log/EventLogPanel.vue'
+import QueueFilterBar from '@/features/auction/components/QueueFilterBar.vue'
+import { useQueueFilter } from '@/features/auction/useQueueFilter'
 import PhoneBidCard from './PhoneBidCard.vue'
 import PhoneLotCard from './PhoneLotCard.vue'
 import PhoneTimer from './PhoneTimer.vue'
@@ -64,6 +66,12 @@ const timerReadonly = computed(() => readonly.value || !caps.canCommand('timer.s
 const canAddLot = computed(() => !readonly.value && caps.canCommand('lot.add'))
 
 const queue = computed(() => store.sortedPending('oldest'))
+const {
+  filter: queueFilter,
+  available: filterShown,
+  counts: filterCounts,
+  filtered,
+} = useQueueFilter(() => queue.value)
 const lots = computed(() =>
   store.visibleLots({ search: search.value, pinning: props.display.pinning, lotSort: 'amount' }),
 )
@@ -159,8 +167,9 @@ async function submitLot(name: string) {
     <ATabs v-model="tab" :tabs="tabs" :label="t('moderating.tabs.label')" class="phone__tabs">
       <template #queue>
         <div class="phone__list" data-test="phone-queue">
+          <QueueFilterBar v-if="filterShown" v-model="queueFilter" :counts="filterCounts" />
           <PhoneBidCard
-            v-for="bid in queue.slice(0, queueShown)"
+            v-for="bid in filtered.slice(0, queueShown)"
             :key="bid.id"
             :bid="bid"
             :readonly="readonly"
@@ -175,15 +184,29 @@ async function submitLot(name: string) {
             compact
             :heading-level="2"
           />
+          <AEmptyState
+            v-else-if="filtered.length === 0"
+            :title="t('aiCheck.filter.empty')"
+            icon="check"
+            compact
+            :heading-level="2"
+            data-test="queue-filter-empty"
+          >
+            <AButton variant="secondary" @click="queueFilter = 'all'">{{
+              t('aiCheck.filter.showAll')
+            }}</AButton>
+          </AEmptyState>
           <AButton
-            v-if="queue.length > queueShown"
+            v-if="filtered.length > queueShown"
             variant="secondary"
             block
             data-test="phone-queue-more"
             @click="queueShown += pageSize"
           >
             {{
-              t('queue.showMore', { count: fmt.num(Math.min(pageSize, queue.length - queueShown)) })
+              t('queue.showMore', {
+                count: fmt.num(Math.min(pageSize, filtered.length - queueShown)),
+              })
             }}
           </AButton>
         </div>

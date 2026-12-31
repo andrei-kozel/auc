@@ -16,6 +16,7 @@ import {
   type FakeRealtimeClient,
 } from '@/features/auction/__fixtures__/fakeRealtime'
 import { maskedState, sampleState } from '@/features/auction/__fixtures__/builders'
+import { rejectedCheck, reviewCheck } from '@/features/auction/__fixtures__/checks'
 import { moderating } from '../__fixtures__/moderating'
 import ModeratorView from '../ModeratorView.vue'
 
@@ -176,6 +177,39 @@ describe('ModeratorView on a phone', () => {
     expect(commands(api.requests)).toEqual([
       { type: 'queue.createLot', payload: { bidId: 'q-3', name: 'Signalis' } },
     ])
+  })
+
+  it('shows the AI check folded, makes the lot of its title and filters by result (M6-07)', async () => {
+    const base = sampleState()
+    base.pending = [
+      { ...base.pending[0]!, source: 'twitch', check: rejectedCheck() },
+      { ...base.pending[1]!, source: 'twitch', check: reviewCheck() },
+      base.pending[2]!,
+    ]
+    const { wrapper, api } = await open({ state: stateFor(presetPermissions.cohost, base) })
+    const cards = () => wrapper.findAll('[data-test="phone-bid"]')
+    expect(cards()[0]!.get('.phone-bid__actions button').text()).toBe('Refund…')
+    expect(cards()[1]!.get('[data-test="check-toggle"]').attributes('aria-expanded')).toBe('false')
+
+    await cards()[1]!.get('[data-test="phone-bid-new-lot"]').trigger('click')
+    await flushPromises()
+    await page().get('[data-test="prompt-sheet"]').trigger('submit')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      {
+        type: 'queue.createLot',
+        payload: {
+          bidId: 'q-2',
+          name: 'S.T.A.L.K.E.R. 2: Heart of Chornobyl',
+          itemId: 'w-stalker2',
+        },
+      },
+    ])
+
+    await wrapper.findAll('[data-test="queue-filter"] [role="radio"]')[2]!.trigger('click')
+    expect(cards()).toHaveLength(1)
+    // The rules are the streamer's: a moderator's phone does not ask for them.
+    expect(api.requests.some((r) => r.url.includes('/ai/'))).toBe(false)
   })
 
   it('a Moderator splits, deletes and runs the timer', async () => {
