@@ -3,27 +3,16 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { DashboardSummary } from '@/shared/api/generated/dto'
 import { useFormat } from '@/shared/i18n/format'
+import { useMediaQuery } from '@/shared/lib/useMediaQuery'
 import { formatMoney } from '../format'
+import PointsSplit from './PointsSplit.vue'
 
 /** Auctions, points (with where they came from), active viewers and money donations. */
 const props = defineProps<{ summary: DashboardSummary }>()
 const { t, locale } = useI18n()
 const fmt = useFormat()
-
-const split = computed(() => {
-  const totals = props.summary.totals
-  const parts = [
-    { key: 'channelPoints', value: totals.channelPoints },
-    { key: 'donations', value: totals.donations },
-    { key: 'manual', value: totals.manual },
-  ] as const
-  // Negative manual corrections can make a part negative: the bar shows only what was added.
-  const positive = parts.reduce((sum, p) => sum + Math.max(0, p.value), 0)
-  return parts.map((p) => ({
-    ...p,
-    share: positive > 0 ? (Math.max(0, p.value) / positive) * 100 : 0,
-  }))
-})
+/** The split of the points has a card of its own. */
+const wide = useMediaQuery('(min-width: 900px)')
 
 const money = computed(() =>
   props.summary.totals.money
@@ -43,28 +32,14 @@ const money = computed(() =>
       <span class="kpi__value" data-testid="truncation-check" data-test="kpi-points">{{
         fmt.num(summary.totals.points)
       }}</span>
-      <div class="kpi__split" role="img" :aria-label="t('dashboard.kpi.split')">
-        <span
-          v-for="part in split"
-          :key="part.key"
-          class="kpi__segment"
-          :class="`kpi__segment--${part.key}`"
-          :style="{ width: `${part.share}%` }"
-        />
-      </div>
-      <dl class="kpi__parts" data-test="kpi-split">
-        <div v-for="part in split" :key="part.key" class="kpi__part">
-          <dt>
-            <span class="kpi__dot" :class="`kpi__segment--${part.key}`" aria-hidden="true" />
-            {{ t(`dashboard.kpi.${part.key}`) }}
-          </dt>
-          <dd>{{ fmt.num(part.value) }}</dd>
-        </div>
-      </dl>
+      <PointsSplit v-if="!wide" :totals="summary.totals" />
     </div>
     <div class="kpi">
       <span class="kpi__label">{{ t('dashboard.kpi.viewers') }}</span>
       <span class="kpi__value" data-test="kpi-viewers">{{ fmt.num(summary.activeViewers) }}</span>
+    </div>
+    <div v-if="wide" class="kpi kpi--split">
+      <PointsSplit :totals="summary.totals" wide />
     </div>
     <div v-if="summary.totals.money.length" class="kpi kpi--wide">
       <span class="kpi__label">{{ t('dashboard.kpi.money') }}</span>
@@ -140,57 +115,41 @@ const money = computed(() =>
   font-size: var(--font-size-2xl);
 }
 
-.kpi__split {
-  display: flex;
-  height: var(--space-2);
-  overflow: hidden;
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-3);
+/* Low cards of one height, the split of the points in one of its own (DT-11): beside the numbers
+   where all fit; else, and with the money, in a second row. */
+@media (min-width: 900px) {
+  .kpis {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .kpi {
+    grid-column: span 2;
+    gap: var(--space-1);
+    justify-content: center;
+    min-height: 84px;
+    padding-block: var(--space-3);
+  }
+
+  .kpi--split {
+    grid-column: 1 / -1;
+    gap: var(--space-2);
+  }
+
+  .kpi--wide,
+  .kpi--split:has(+ .kpi--wide) {
+    grid-column: span 3;
+  }
 }
 
-.kpi__segment--channelPoints {
-  background: var(--color-accent);
-}
+@media (min-width: 1200px) {
+  .kpis:not(:has(.kpi--wide)) {
+    grid-template-columns:
+      minmax(max-content, 1fr) minmax(max-content, 1.2fr) minmax(max-content, 1fr)
+      minmax(0, 2.6fr);
+  }
 
-.kpi__segment--donations {
-  background: var(--color-type-movies);
-}
-
-.kpi__segment--manual {
-  background: var(--color-type-other);
-}
-
-.kpi__parts {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0;
-  font-size: var(--font-size-md);
-}
-
-/* A number too long to stand beside its label goes under it. */
-.kpi__part {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 var(--space-3);
-}
-
-.kpi__part dt {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--color-text-2);
-}
-
-.kpi__part dd {
-  margin: 0 0 0 auto;
-  font-variant-numeric: tabular-nums;
-}
-
-.kpi__dot {
-  width: var(--space-2);
-  height: var(--space-2);
-  border-radius: var(--radius-pill);
+  .kpis:not(:has(.kpi--wide)) > .kpi {
+    grid-column: auto;
+  }
 }
 </style>

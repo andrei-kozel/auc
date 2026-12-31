@@ -3,6 +3,7 @@
  * thing, and what matters above the fold.
  */
 import { expect, test, type Page } from '@playwright/test'
+import { dashboardSummary } from '@/features/dashboard/__fixtures__/dashboard'
 import type { AuctionSummary, Redemption } from '@/shared/api/contract'
 import {
   boardAuctionId,
@@ -295,5 +296,62 @@ test.describe('redemptions: one line each, seven columns that fit (DT-04)', () =
     await expect(refund).toBeInViewport({ ratio: 1 })
     await refund.click()
     await expect(page.getByRole('dialog').getByRole('heading')).toContainText('2')
+  })
+})
+
+test.describe('dashboard: the numbers first, no empty cards (DT-11)', () => {
+  const lines = (page: Page, selector: string) =>
+    page
+      .locator(selector)
+      .evaluateAll(
+        (all) => new Set(all.map((el) => Math.round(el.getBoundingClientRect().top))).size,
+      )
+
+  const summary = dashboardSummary({
+    totals: { points: 2_016_252_598, channelPoints: 500, donations: 0, manual: 2e9, money: [] },
+  })
+  const noMoney: Screen = {
+    ...dashboard,
+    routes: { ...signedInRoutes, 'GET /api/v1/dashboard/summary': summary },
+  }
+  const heights = (page: Page) =>
+    page.locator('.kpi').evaluateAll((all) => all.map((el) => el.getBoundingClientRect().height))
+
+  test('low cards of one height, and both filters on one line', async ({ page }, testInfo) => {
+    for (const [width, rows] of [
+      [900, 2],
+      [1024, 2],
+      [1366, 1],
+      [1920, 1],
+    ] as const) {
+      await open(page, noMoney, width, 850)
+      await page.screenshot({ path: testInfo.outputPath(`dashboard-${width}.png`) })
+      expect(Math.max(...(await heights(page))), `${width} px`).toBeLessThanOrEqual(86)
+      expect(await lines(page, '.kpi')).toBe(rows)
+      const report = await measureLayout(page, width)
+      expect(report.scrollWidth).toBeLessThanOrEqual(width)
+      expect(report.clipped).toEqual([])
+      if (rows > 1) continue
+      expect(await lines(page, '.filters__top .a-chip')).toBe(1)
+      expect((await box(page, byData('kpi-auctions'))).y).toBeLessThanOrEqual(215)
+    }
+  })
+
+  test('money donations stand beside the split of the points', async ({ page }, testInfo) => {
+    for (const width of [900, 1366]) {
+      await open(page, dashboard, width, 850)
+      await page.screenshot({ path: testInfo.outputPath(`money-${width}.png`) })
+      expect(await lines(page, '.kpi')).toBe(2)
+      // Three currencies with the longest amounts take a second line in a narrow window.
+      expect(Math.max(...(await heights(page)))).toBeLessThanOrEqual(width > 1000 ? 86 : 104)
+    }
+  })
+
+  test('the chart is as high as what is beside it, a winner is one line', async ({ page }) => {
+    await open(page, dashboard)
+    const chart = await box(page, byData('dashboard-chart'))
+    const activity = await box(page, '.activity')
+    expect(Math.abs(chart.height - activity.height)).toBeLessThanOrEqual(1)
+    expect((await page.locator(byData('winner-row')).nth(1).boundingBox())!.height).toBeLessThan(50)
   })
 })

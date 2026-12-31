@@ -157,7 +157,7 @@ onMounted(() => {
             <template v-if="!wide">{{ lead }}{{ ' ' }}</template
             >{{ t('dashboard.help') }}
           </p>
-          <div class="dash__row">
+          <div class="dash__row dash__row--top">
             <AuctionsChart v-model:bucket="bucket" :series="summary.data.value.auctions.series" />
             <ActivityPanel :activity="summary.data.value.activity" :range="range" />
           </div>
@@ -171,8 +171,8 @@ onMounted(() => {
           </div>
           <div class="dash__column">
             <LotsWidget :filter="filter" />
-            <WinnersWidget :filter="filter" :link-results="!moderator" />
           </div>
+          <WinnersWidget class="dash__all" :filter="filter" :link-results="!moderator" />
         </div>
       </template>
     </div>
@@ -250,10 +250,19 @@ onMounted(() => {
   min-width: 0;
 }
 
+.dash__all {
+  grid-column: 1 / -1;
+}
+
 @media (min-width: 1100px) {
   .dash__row {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     align-items: start;
+  }
+
+  /* The chart is as high as what stands beside it. */
+  .dash__row--top {
+    align-items: stretch;
   }
 }
 

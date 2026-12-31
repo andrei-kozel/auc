@@ -98,11 +98,13 @@ async function more() {
           </span>
           <span class="winner__facts">
             <span>{{ methodText(row.method, t) }}</span>
-            <span v-if="row.chanceBp !== undefined">
+            <span v-if="row.chanceBp !== undefined" class="winner__chance">
               {{ t('dashboard.winners.chance', { p: fmt.pct(row.chanceBp / 100) }) }}
             </span>
-            <span>{{ t('dashboard.points', { n: fmt.num(row.total) }) }}</span>
-            <span>{{ fmt.date(row.endedAt) }}</span>
+            <span class="winner__points">{{
+              t('dashboard.points', { n: fmt.num(row.total) })
+            }}</span>
+            <span class="winner__date">{{ fmt.date(row.endedAt) }}</span>
           </span>
         </li>
       </ul>
@@ -191,5 +193,60 @@ a.winner__auction {
   gap: 0 var(--space-3);
   color: var(--color-text-2);
   font-size: var(--font-size-sm);
+}
+
+@media (min-width: 900px) and (pointer: fine) {
+  a.winner__auction {
+    min-height: 24px;
+  }
+}
+
+/* One line a winner, in columns (DT-11): lot, auction, type, how, chance, points, date. */
+@media (min-width: 1100px) {
+  .winners__list {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) max-content repeat(4, max-content);
+    column-gap: var(--space-5);
+  }
+
+  .winner {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: inherit;
+    grid-template-columns: subgrid;
+    gap: 0 var(--space-5);
+    align-items: center;
+    padding: var(--space-1-5) 0;
+  }
+
+  .winner__meta > .a-chip {
+    justify-self: start;
+    max-width: 180px;
+  }
+
+  .winner__meta,
+  .winner__facts {
+    display: contents;
+  }
+
+  .winner__facts > span {
+    color: var(--color-text-2);
+    font-size: var(--font-size-md);
+  }
+
+  .winner__chance {
+    grid-column: 5;
+  }
+
+  .winner__facts > .winner__points {
+    grid-column: 6;
+    color: var(--color-text);
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+
+  .winner__date {
+    grid-column: 7;
+  }
 }
 </style>

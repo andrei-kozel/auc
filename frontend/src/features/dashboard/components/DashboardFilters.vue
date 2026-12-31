@@ -9,7 +9,7 @@ import { presetDays, rangeProblem, type DayRange, type RangePreset } from '../ra
 /**
  * Period (presets or two dates) and auction type of the dashboard. A preset or a type applies
  * at once; custom dates apply with Show, after the same checks the server makes (≤ 366 days).
- * Below 900 px the type is a list next to the periods, not a row of its own (PG-12).
+ * Both are on one line (DT-11); below 900 px the type is a list there (PG-12).
  */
 const range = defineModel<DayRange>('range', { required: true })
 const type = defineModel<string>('type', { required: true })
@@ -97,6 +97,20 @@ function apply() {
           data-test="dashboard-type"
         />
       </div>
+      <div v-else class="filters__chips" role="group" :aria-label="t('dashboard.filters.types')">
+        <AChip :pressed="type === ''" data-test="dashboard-type-all" @toggle="type = ''">{{
+          t('dashboard.filters.allTypes')
+        }}</AChip>
+        <AChip
+          v-for="value in BuiltinAuctionTypes"
+          :key="value"
+          :type="value"
+          :pressed="type === value"
+          :data-test="`dashboard-type-${value}`"
+          @toggle="type = type === value ? '' : value"
+          >{{ t(`auctionTypes.${value}`) }}</AChip
+        >
+      </div>
     </div>
     <form v-if="preset === 'custom'" class="filters__dates" novalidate @submit.prevent="apply">
       <div class="filters__date" data-test="dashboard-from">
@@ -109,20 +123,6 @@ function apply() {
         {{ t('dashboard.filters.apply') }}
       </AButton>
     </form>
-    <div v-if="wide" class="filters__chips" role="group" :aria-label="t('dashboard.filters.types')">
-      <AChip :pressed="type === ''" data-test="dashboard-type-all" @toggle="type = ''">{{
-        t('dashboard.filters.allTypes')
-      }}</AChip>
-      <AChip
-        v-for="value in BuiltinAuctionTypes"
-        :key="value"
-        :type="value"
-        :pressed="type === value"
-        :data-test="`dashboard-type-${value}`"
-        @toggle="type = type === value ? '' : value"
-        >{{ t(`auctionTypes.${value}`) }}</AChip
-      >
-    </div>
   </section>
 </template>
 
@@ -146,6 +146,18 @@ function apply() {
 
 .filters__type {
   flex: 0 0 132px;
+}
+
+/* Two groups of chips; the types go under the periods only where both do not fit. */
+@media (min-width: 900px) {
+  .filters__top {
+    flex-wrap: wrap;
+    gap: var(--space-3) var(--space-4);
+  }
+
+  .filters__top > .filters__chips {
+    flex: 0 1 auto;
+  }
 }
 
 .filters__dates {
