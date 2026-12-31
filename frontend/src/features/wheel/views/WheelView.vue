@@ -451,7 +451,7 @@ onBeforeUnmount(() => {
           <AIcon name="chevron-left" :size="18" />
         </RouterLink>
         <div class="wheel__title">
-          <h1 class="a-text-h1">{{ t('wheel.title') }}</h1>
+          <h1 class="a-text-h1" data-testid="truncation-check">{{ t('wheel.title') }}</h1>
           <p v-if="!deciding" class="wheel__subtitle a-num" data-test="wheel-subtitle">
             {{ subtitle }}
           </p>
@@ -478,10 +478,11 @@ onBeforeUnmount(() => {
             <AIcon name="sliders" :size="16" />
             {{ durationChip }}
           </button>
+          <!-- Always in its place, also without a result: coming and going would move the wheel. -->
           <AButton
-            v-if="revealed && !resultOpen && !celebrating"
             variant="secondary"
             icon-start="trophy"
+            :disabled="!revealed || celebrating"
             data-test="wheel-show-result"
             @click="resultOpen = true"
           >
@@ -709,8 +710,12 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+/* One line: a long winner name would push the wheel down (the result shows it in full). */
 .wheel__subtitle {
+  overflow: hidden;
   color: var(--color-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wheel__toolbar {
@@ -902,6 +907,23 @@ onBeforeUnmount(() => {
 
   .wheel__stage-card {
     padding: var(--space-4);
+  }
+}
+
+/* Phones: the controls take a row of their own, with Spin on the space left. */
+@media (max-width: 640px) {
+  .wheel__toolbar {
+    flex: 1 1 100%;
+  }
+
+  .wheel__toolbar > * {
+    padding-inline: var(--space-2-5);
+  }
+
+  .wheel__toolbar > :deep(.spin-button) {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-inline: var(--space-2);
   }
 }
 </style>

@@ -20,6 +20,7 @@ import type {
   Moderating,
   ModeratingList,
   ModeratorList,
+  OwnWheel,
   PrivacyStatus,
   PublicClientConfig,
   PublicLive,
@@ -49,7 +50,7 @@ import {
 } from '@/features/dashboard/__fixtures__/dashboard'
 import { rewardSet } from '@/features/integrations/__fixtures__/integrations'
 import { moderating } from '@/features/moderation/__fixtures__/moderating'
-import { bid, lot, meta, sampleState, T0_MS } from '@/features/auction/__fixtures__/builders'
+import { bid, lot, meta, sampleState, spin, T0_MS } from '@/features/auction/__fixtures__/builders'
 import { presetPermissions } from '@/features/moderators/presets'
 import { defaultSettings } from '@/features/settings/store'
 import type { ApiRoutes } from './mockApi'
@@ -353,6 +354,36 @@ export const settingsRoutes: ApiRoutes = {
   'GET /api/v1/moderators': moderators,
   'GET /api/v1/public-settings': publicSettings,
   'GET /api/v1/public-redactions': { items: [] } satisfies PublicRedactionList,
+}
+
+const wheelItems = [
+  { name: longWord, amount: 3 },
+  { name: 'Disco Elysium', amount: 2 },
+  { name: 'Hades II', amount: 1 },
+]
+const ownWheel: OwnWheel = { version: 1, items: wheelItems, spin: null }
+
+/** The wheel of the streamer's own list, before its first spin. */
+export const wheelRoutes: ApiRoutes = {
+  ...signedInRoutes,
+  'GET /api/v1/auctions/current': { auction: null },
+  'GET /api/v1/wheel': ownWheel,
+}
+
+/** The same wheel with a finished spin. */
+export const spunWheelRoutes: ApiRoutes = {
+  ...wheelRoutes,
+  'GET /api/v1/wheel': {
+    ...ownWheel,
+    spin: {
+      ...spin(
+        wheelItems.map(({ name, amount }) => ({ id: '', name, effective: amount })),
+        0,
+        { startAtMs: T0_MS - 60_000 },
+      ),
+      seq: undefined,
+    },
+  } satisfies OwnWheel,
 }
 
 /** A moderator who does not stream: the slim header instead of the navigation rail. */

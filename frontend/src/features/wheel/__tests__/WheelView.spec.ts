@@ -170,9 +170,12 @@ describe('WheelView — auction wheel', () => {
     await flushPromises()
     // The wheel celebrates first: the dialog and the toolbar button wait.
     expect(page().find('[data-test="wheel-winner"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="wheel-show-result"]').exists()).toBe(false)
+    const showResult = () => wrapper.get('[data-test="wheel-show-result"]')
+    expect(showResult().attributes('disabled')).toBeDefined()
     vi.advanceTimersByTime(900)
     await flushPromises()
+    // It keeps its place under the dialog, so nothing moves when that opens or closes.
+    expect(showResult().attributes('disabled')).toBeUndefined()
     // The result opens as a dialog by itself.
     expect(page().find('[data-test="wheel-winner-name"]').text()).toBe('Frieren')
     expect(page().find('[data-test="wheel-winner-chance"]').text()).toBe('70.00%')
@@ -535,7 +538,7 @@ describe('WheelView — review regressions', () => {
         path: '/wheel?source=own',
         routes: { 'GET /api/v1/wheel': ownWithSpin },
       })
-      expect(page().find('[data-test="wheel-show-result"]').exists()).toBe(true)
+      expect(page().get('[data-test="wheel-show-result"]').attributes('disabled')).toBeUndefined()
       fake.events(state.auction.id, [endedBy(state)])
       await flushPromises()
       expect(page().find('[data-test="wheel-winner"]').exists()).toBe(false)
@@ -589,7 +592,7 @@ describe('WheelView — review regressions', () => {
     vi.advanceTimersByTime(4500)
     await flushPromises()
     expect(page().find('[data-test="wheel-winner"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="wheel-show-result"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="wheel-show-result"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-test="wheel-announcer"]').text()).toBe('')
     expect(wrapper.find('[data-test="own-locked"]').exists()).toBe(false)
   })

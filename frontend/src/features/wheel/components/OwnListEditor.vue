@@ -809,6 +809,7 @@ const status = computed(() => {
 }
 
 .own__import summary {
+  padding-block: var(--space-3);
   cursor: pointer;
   font-weight: var(--font-weight-medium);
 }

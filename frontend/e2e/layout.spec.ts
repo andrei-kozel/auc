@@ -18,7 +18,9 @@ import {
   serverTime,
   settingsRoutes,
   signedInRoutes,
+  spunWheelRoutes,
   viewerId,
+  wheelRoutes,
 } from './fixtures'
 import { expectGoodLayout, measureLayout, settle } from './layoutChecks'
 import { mockApi, mockRealtime, serveAdminHtml, type ApiRoutes } from './mockApi'
@@ -166,6 +168,12 @@ const scenarios: Scenario[] = [
     ready: byData('settings-initial'),
   },
   {
+    name: 'wheel',
+    path: '/wheel?source=own',
+    routes: spunWheelRoutes,
+    ready: byData('wheel-spin'),
+  },
+  {
     name: 'settings, profile menu',
     path: '/settings',
     routes: settingsRoutes,
@@ -289,6 +297,38 @@ test('navigation bar: always at the bottom, never over the end of the page', asy
   // Its menu opens upwards, in full view.
   await page.locator(byData('profile-menu')).click()
   await expect(page.locator('[role="dialog"] a[href="/account"]')).toBeInViewport({ ratio: 1 })
+})
+
+test('wheel: nothing moves when a result comes, opens or closes', async ({ page }) => {
+  await mockRealtime(page, serverTime, auctionStates)
+  const boxes = async () => {
+    const list = []
+    for (const name of ['wheel-source', 'wheel-settings-open', 'wheel-show-result', 'wheel-spin'])
+      list.push(await page.locator(byData(name)).boundingBox())
+    list.push(await page.locator('.wheel__stage-card').boundingBox())
+    return list
+  }
+  const result = page.locator(byData('wheel-show-result'))
+
+  await mockApi(page, wheelRoutes)
+  await page.goto('/wheel?source=own')
+  await expect(result).toBeDisabled()
+  const before = await boxes()
+
+  await page.unrouteAll()
+  await mockApi(page, spunWheelRoutes)
+  await page.reload()
+  await expect(result).toBeEnabled()
+  expect(await boxes()).toEqual(before)
+
+  await result.click()
+  await expect(page.locator(byData('wheel-winner'))).toBeVisible()
+  expect(await boxes()).toEqual(before)
+
+  await page.keyboard.press('Escape')
+  await expect(page.locator(byData('wheel-winner'))).toBeHidden()
+  await expect(result).toBeFocused()
+  expect(await boxes()).toEqual(before)
 })
 
 test('settings: the section links stay in one row on top and follow the scrolling', async ({
