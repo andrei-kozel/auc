@@ -818,7 +818,7 @@ describe('WheelView — design update (wheel page)', () => {
       },
     })
     const chip = wrapper.find('[data-test="wheel-settings-open"]')
-    expect(chip.text()).toBe('12 s')
+    expect(chip.text()).toBe('Normal · 12 s')
     await chip.trigger('click')
     await flushPromises()
     const form = page().find('[data-test="wheel-settings-form"]')
@@ -829,7 +829,7 @@ describe('WheelView — design update (wheel page)', () => {
     await flushPromises()
     expect(saved?.wheel.duration.mode).toBe('random')
     expect(page().find('[data-test="wheel-settings-form"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="wheel-settings-open"]').text()).toBe('8–16 s')
+    expect(wrapper.find('[data-test="wheel-settings-open"]').text()).toBe('Normal · 8–16 s')
   })
 })
 

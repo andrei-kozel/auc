@@ -242,7 +242,7 @@ describe('a Dropout on the auction wheel (M7-01)', () => {
     expect(w.text('game-round')).toBe('Round 2 of 2 · 2 left')
     expect(w.rows().filter((r) => r.includes('out'))).toHaveLength(1)
     expect(w.wrapper.html()).not.toContain('The game is over')
-    expect(w.wrapper.get('[data-test="wheel-show-result"]').attributes('disabled')).toBeDefined()
+    expect(w.has('wheel-show-result')).toBe(false)
     await pass(3100)
     await pass(1800)
     expect(page().get('[data-test="wheel-winner-name"]').text()).toBe('Elden Ring')
@@ -386,17 +386,37 @@ describe('a Battle Royale (M7-02)', () => {
 })
 
 describe('format choice', () => {
-  it('is used at once and remembered', async () => {
+  it('is made in the spin settings only, and said on their button (DT-02)', async () => {
     const w = await mountWheel()
-    const formats = w.wrapper.findAll('[data-test="game-format"] [role="radio"]')
-    expect(formats.map((f) => f.text())).toEqual(['Normal', 'Dropout', 'Battle'])
-    await formats[2]!.trigger('click')
-    expect(w.text('wheel-spin')).toBe('Start')
-    await w.wrapper.findAll('[data-test="game-group"] [role="radio"]')[2]!.trigger('click')
-    await pass(700)
+    const formats = () => page().findAll('[data-test="game-format"] [role="radio"]')
+    expect(formats()).toHaveLength(0)
+    expect(w.text('wheel-settings-open')).toBe('Normal · 12 s')
+    await w.click('wheel-settings-open')
+    expect(formats().map((f) => f.text())).toEqual(['Normal', 'Dropout', 'Battle'])
+    await formats()[2]!.trigger('click')
+    await page().findAll('[data-test="game-group"] [role="radio"]')[2]!.trigger('click')
+    await page().get('[data-test="wheel-settings-form"]').trigger('submit')
+    await flushPromises()
     const saves = w.api.requests.filter((r) => r.method === 'PUT')
     expect(saves).toHaveLength(1)
     expect(saves[0]?.body).toMatchObject({ wheel: { format: 'battle', group: 4, show: 10 } })
+    expect(w.text('wheel-settings-open')).toMatch(/^Battle · /)
+    expect(w.text('wheel-spin')).toBe('Start')
+  })
+
+  it('stays as it is while a game is on', async () => {
+    const w = await mountWheel({
+      wheel: { format: 'dropout' },
+      state: buildState({ seq: 10, lots, game: newGame('battle').game }),
+    })
+    // The button names the game that is on.
+    expect(w.text('wheel-settings-open')).toMatch(/^Battle · /)
+    await w.click('wheel-settings-open')
+    expect(w.has('wheel-format-locked')).toBe(true)
+    for (const radio of page().findAll('[data-test="game-format"] [role="radio"]'))
+      expect(radio.attributes('disabled')).toBeDefined()
+    await w.push({ op: 'game' })
+    expect(w.has('wheel-format-locked')).toBe(false)
   })
 
   it('needs two lots', async () => {

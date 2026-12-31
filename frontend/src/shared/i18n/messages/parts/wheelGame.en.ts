@@ -26,7 +26,6 @@ const wheelGame = {
   showHint: 'With more lots, the first rounds are played at once.',
   fewer: 'Fewer',
   more: 'More',
-  saveFailed: 'Couldn’t save the format. It applies to this page only.',
   start: 'Start',
   startAgain: 'Start again',
   nextRound: 'Next round',
@@ -105,6 +104,7 @@ const wheelGame = {
   settings: {
     formatTitle: 'Format',
     formatHint: 'How the wheel plays from the next spin on.',
+    formatLocked: 'A spin or a game is on. You can choose another format after it.',
     roundTitle: 'Round of a game',
     roundHint: 'How long each spin of a Dropout or a Battle Royale takes.',
     roundLabel: 'Seconds per round',
