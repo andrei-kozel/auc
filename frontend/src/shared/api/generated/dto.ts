@@ -366,6 +366,146 @@ export interface AccessExportBid {
 }
 
 //////////
+// source: ai.go
+
+/**
+ * AISettings answers GET /api/v1/ai/settings and is the body of its PUT. Version works like
+ * Settings.Version: a PUT with an older one answers 409 conflict with the current one in seq.
+ */
+export interface AISettings {
+  version: number /* int */;
+  on: boolean;
+  /**
+   * A score from AddFrom up adds the bid to the wheel, one up to RejectUpTo suggests a
+   * refund: 1 ≤ rejectUpTo < addFrom ≤ 10.
+   */
+  addFrom: number /* int */;
+  rejectUpTo: number /* int */;
+  minAmount: number /* int64 */; // smaller bids are not checked; 0 = every bid
+  /**
+   * AutoRefund refunds clear rejections without a person.
+   */
+  autoRefund: boolean;
+}
+/**
+ * AIStatus answers GET /api/v1/ai/status.
+ */
+export interface AIStatus {
+  /**
+   * Available: the operator switched AI checks on and a provider is configured. When false
+   * the app shows nothing about AI.
+   */
+  available: boolean;
+  inPlan: boolean; // the streamer's plan has AI checks
+  /**
+   * AutoRefund: the operator allows automatic refunds.
+   */
+  autoRefund: boolean;
+  used: number /* int */;
+  total: number /* int */;
+  /**
+   * ResetsAt is when Used starts again from 0; absent for a trial, whose total is for good.
+   */
+  resetsAt?: string /* RFC 3339 */;
+}
+/**
+ * AIRule is one rule in the streamer's own words.
+ */
+export interface AIRule {
+  id: string; // made by the client, 1–40 of [A-Za-z0-9_-], unique in the list
+  text: string; // 1–200 characters
+  hard: boolean; // must be met
+  /**
+   * Weight is 1–10 for a preference (hard = false) and 0 for a hard rule.
+   */
+  weight: number /* int */;
+}
+/**
+ * AIRules answers GET /api/v1/ai/rules/{kind} (games | movies | series | anime) and is the
+ * body of its PUT, which reads only version and rules. A moderator with Review AI adds
+ * ?streamer=<user id>.
+ */
+export interface AIRules {
+  kind: string;
+  version: number /* int */;
+  rules: AIRule[]; // at most 20
+  /**
+   * Hash equals BidCheck.rulesHash of the bids checked by exactly these rules.
+   */
+  hash: string;
+}
+/**
+ * Operator switches (AdminFeature.Name).
+ */
+export const FeatureAI = "ai"; // AI checks, for everyone
+/**
+ * Operator switches (AdminFeature.Name).
+ */
+export const FeatureAIAutoRefund = "aiAutoRefund"; // automatic refunds by AI, for everyone
+/**
+ * Title sources (AdminImport.Source).
+ */
+export const ImportWikidata = "wikidata";
+/**
+ * Title sources (AdminImport.Source).
+ */
+export const ImportSteam = "steam";
+/**
+ * AdminFeature is one switch. Without a change so far it is off.
+ */
+export interface AdminFeature {
+  name: string; // ai | aiAutoRefund
+  on: boolean;
+  changedAt?: string /* RFC 3339 */;
+  changedBy?: string; // display name
+}
+/**
+ * AdminImport is the state of one title source.
+ */
+export interface AdminImport {
+  source: string; // wikidata | steam
+  /**
+   * Ready: its setting (CATALOG_CONTACT_URL or STEAM_API_KEY) is present.
+   */
+  ready: boolean;
+  /**
+   * State: idle | queued | running | stopped (unfinished: a start continues it).
+   */
+  state: string;
+  /**
+   * Done of Total titles are read in the current or last run; Total 0 = not known.
+   */
+  done: number /* int */;
+  total: number /* int */;
+  titles: number /* int */; // titles in the catalogue from this source
+  startedAt?: string /* RFC 3339 */;
+  finishedAt?: string /* RFC 3339 */;
+}
+/**
+ * AdminFeatures answers GET /admin/api/features and every change below it.
+ */
+export interface AdminFeatures {
+  features: AdminFeature[];
+  /**
+   * Providers with a key, the one asked first at the start: anthropic | openai.
+   */
+  providers: string[];
+  /**
+   * Spending of all AI checks today (UTC), in millionths of a US dollar.
+   */
+  spentTodayMicros: number /* int64 */;
+  dailyCapMicros: number /* int64 */;
+  imports: AdminImport[];
+}
+/**
+ * AdminFeatureChange is the body of PUT /admin/api/features/{name}. The import buttons are
+ * POST /admin/api/imports/{source}/start and /stop, without a body.
+ */
+export interface AdminFeatureChange {
+  on: boolean;
+}
+
+//////////
 // source: auction.go
 
 /**
