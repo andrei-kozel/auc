@@ -313,3 +313,56 @@ func TestEraseExportAndRestoreReplay(t *testing.T) {
 		t.Fatalf("erasure_log replay rows = %d, want 2", got)
 	}
 }
+
+// A requester who proved who they are with Twitch has a login row with their name. It goes too,
+// unless the account is in use as a streamer, moderator or admin.
+func TestEraseLoginName(t *testing.T) {
+	f := &eraseFixture{t: t, pool: dbtest.New(t)}
+	ctx := context.Background()
+	s := f.streamer("login_names")
+	admin := newID()
+	f.exec(`INSERT INTO users (id, role) VALUES ($1, 'admin')`, admin)
+	viewer, mod := newID(), newID()
+	f.exec(`INSERT INTO users (id) VALUES ($1), ($2)`, viewer, mod)
+	f.exec(`INSERT INTO moderator_grants (id, streamer_id, user_id, source, preset, permissions, status)
+		VALUES ($1, $2, $3, 'invite', 'helper', 1, 'active')`, newID(), s, mod)
+	logPath := filepath.Join(t.TempDir(), "erasures.ndjson")
+	e := NewEraser(EraserOptions{Pool: f.pool, Logger: slog.New(slog.DiscardHandler), Exporter: NewFileErasureExporter(logPath)})
+	login := func(user string) string {
+		return f.str(`SELECT display_name FROM user_logins WHERE user_id = $1`, user)
+	}
+	for _, c := range []struct{ user, twitch, want string }{
+		{viewer, "tw-1", "Anonymous"}, {s, "tw-2", "Name_tw-2"}, {mod, "tw-3", "Name_tw-3"}, {admin, "tw-4", "Name_tw-4"},
+	} {
+		f.exec(`INSERT INTO user_logins (provider, provider_user_id, user_id, display_name) VALUES ('twitch', $1, $2, $3)`,
+			c.twitch, c.user, "Name_"+c.twitch)
+		req := f.request(admin, []string{f.participant(s, "twitch", c.twitch, "Name_"+c.twitch)})
+		f.exec(`UPDATE privacy_requests SET twitch_user_id = $2 WHERE id = $1`, req, c.twitch)
+		if _, err := e.Erase(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		if got := login(c.user); got != c.want {
+			t.Errorf("%s: login name %q, want %q", c.twitch, got, c.want)
+		}
+	}
+
+	// The record outside the database names the account by id only, and a replay after a
+	// restore removes the name again.
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), viewer) || strings.Contains(string(raw), "Name_") {
+		t.Fatalf("erasure record: %s", raw)
+	}
+	f.exec(`UPDATE user_logins SET display_name = 'Name_' || provider_user_id`)
+	if _, err := e.ReplayFile(ctx, logPath); err != nil {
+		t.Fatal(err)
+	}
+	if got := login(viewer); got != "Anonymous" {
+		t.Errorf("after the replay: %q", got)
+	}
+	if got := login(s); got != "Name_tw-2" {
+		t.Errorf("streamer after the replay: %q", got)
+	}
+}

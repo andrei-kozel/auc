@@ -356,6 +356,17 @@ func TestAccessExport(t *testing.T) {
 	if r := f.do(c, "GET", "/admin/api/privacy-requests/"+erasure+"/export?participantIds="+w.p1, nil); r.StatusCode != http.StatusConflict {
 		t.Errorf("erasure request: %d", r.StatusCode)
 	}
+	// PD5-17 as for an erasure: beyond the verified Twitch identity only the streamers named.
+	free := f.privacyRequest("access", "open", "", []string{"priv_one"}, []string{"Zyx_Quokka"})
+	for id, ids := range map[string]string{req: w.p1 + "," + w.p6, free: w.p2 + "," + w.p3} {
+		r := f.do(c, "GET", "/admin/api/privacy-requests/"+id+"/export?participantIds="+ids, nil)
+		if r.StatusCode != http.StatusBadRequest || !strings.Contains(string(r.Body), "named in the request") {
+			t.Errorf("out of scope: %d %s", r.StatusCode, r.Body)
+		}
+	}
+	if n := f.count(`SELECT count(*) FROM privacy_requests WHERE id = $1 AND status = 'open'`, free); n != 1 {
+		t.Error("a refused export closed the request")
+	}
 	f.advance(11 * time.Minute)
 	if r := f.do(c, "GET", path, nil); r.StatusCode != http.StatusUnauthorized {
 		t.Errorf("stale: %d", r.StatusCode)

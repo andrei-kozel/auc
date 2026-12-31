@@ -255,13 +255,20 @@ func (s *Service) insertTx(ctx context.Context, conn integrations.Connection, ev
 	inserted := false
 	err := pgx.BeginFunc(ctx, s.opts.Pool, func(tx pgx.Tx) error {
 		var participantID string
+		var erased bool
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO participants (id, streamer_id, source, source_user_key, nickname)
 			VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (streamer_id, source, source_user_key) DO UPDATE
 			   SET nickname = participants.nickname -- no change; DO UPDATE only so RETURNING sees the row
-			RETURNING id::text`, s.opts.NewID(), conn.StreamerID, string(auction.SourceTwitch), ev.UserID, nickname).Scan(&participantID); err != nil {
+			RETURNING id::text, erased_at IS NOT NULL`, s.opts.NewID(), conn.StreamerID, string(auction.SourceTwitch), ev.UserID, nickname).
+			Scan(&participantID, &erased); err != nil {
 			return fmt.Errorf("upsert participant: %w", err)
+		}
+		if erased {
+			// The bid counts, as Anonymous; the message and the payload (with the name) are not
+			// kept (PD5-16). The upsert holds the row, so a running erasure is before or after.
+			rawArg, message = nil, ""
 		}
 		var id string
 		err := tx.QueryRow(ctx, `

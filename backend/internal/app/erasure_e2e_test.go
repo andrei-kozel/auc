@@ -337,7 +337,8 @@ func TestErasureEndToEnd(t *testing.T) {
 		t.Errorf("after the request's redaction the nickname is still in %v", hits)
 	}
 
-	// PD5-16: a later bid of the erased Twitch account reaches the live auction as Anonymous.
+	// PD5-16: a later bid of the erased Twitch account reaches the live auction as Anonymous,
+	// and neither its message nor the name in the payload is stored.
 	wantStatus(t, bob.postWebhook("m-later", eventsub.MessageNotification, config.DevEventSubSecret,
 		redemptionFrom(t, broadcaster, "erase_bob", rewardID, "red-later", "tw-zq", erasedName, "back again")), http.StatusNoContent)
 	deadline = time.Now().Add(10 * time.Second)
@@ -347,15 +348,24 @@ func TestErasureEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if containsFold(string(raw), erasedName) {
-			t.Fatalf("a later bid brought the name back: %s", raw)
+		if containsFold(string(raw), erasedName) || strings.Contains(string(raw), "back again") {
+			t.Fatalf("a later bid brought the name or a message back: %s", raw)
 		}
-		if strings.Contains(string(raw), "back again") {
+		var now dto.AuctionState
+		if err := json.Unmarshal(raw, &now); err != nil {
+			t.Fatal(err)
+		}
+		if len(now.Pending) == len(st.Pending)+1 {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("the later bid did not arrive: %s", raw)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	for _, text := range []string{erasedName, "back again"} {
+		if hits := nicknameScan(t, pool, text); len(hits) != 0 {
+			t.Errorf("after a later bid %q is in %v", text, hits)
+		}
 	}
 }

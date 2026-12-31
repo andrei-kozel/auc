@@ -102,6 +102,33 @@ func (f *fixture) insert(id string) string {
 	return inboxID
 }
 
+// After an erasure (M5-09) a later redemption of that viewer still counts, but neither its
+// message nor the raw payload, which carries the name, is stored.
+func TestInsertStoresNoPersonalDataOfAnErasedViewer(t *testing.T) {
+	f := newFixture(t)
+	conn, _, _ := f.dir.ByBroadcaster(f.ctx, broadcaster)
+	raw := []byte(`{"user_name":"Alice"}`)
+	if _, err := f.svc.Insert(f.ctx, conn, redemption("r-1", "Alice", "", 100, ourReward), raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(f.ctx, `UPDATE participants SET nickname = 'Anonymous', erased_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	if ins, err := f.svc.Insert(f.ctx, conn, redemption("r-2", "Alice", "it is me, Alice", 200, ourReward), raw); err != nil || !ins {
+		t.Fatalf("insert: %v %v", ins, err)
+	}
+	if n := f.count(`SELECT count(*) FROM inbox i JOIN participants p ON p.id = i.participant_id
+		WHERE i.external_id = 'r-2' AND i.amount = 200 AND i.state = 'pending' AND i.raw IS NULL AND p.nickname = 'Anonymous'`); n != 1 {
+		t.Error("the later redemption is missing, or kept its raw payload or name")
+	}
+	if n := f.count(`SELECT count(*) FROM bid_texts`); n != 0 {
+		t.Errorf("stored %d messages of an erased viewer", n)
+	}
+	if n := f.jobsOf("inbox.deliver"); n != 2 {
+		t.Errorf("%d deliver jobs, want 2", n)
+	}
+}
+
 // §6.3 / §11: no live auction and over the cap are refunded at once (no holding).
 func TestDeliverRoutesOutcomes(t *testing.T) {
 	f := newFixture(t)

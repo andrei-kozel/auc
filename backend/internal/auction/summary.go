@@ -23,7 +23,7 @@ type Summary struct {
 // Stats are the figures stored when an auction ends.
 type Stats struct {
 	LotCount int
-	BidCount int
+	BidCount int   // original bids: a split bid counts once (PD5-11), unlike Auction.BidCount
 	Total    int64 // sum of all lot totals (pending bids not included), saturated at MaxInt64
 	FinalSeq int64
 }
@@ -50,12 +50,17 @@ func SummaryOf(s Auction) Summary {
 	if s.Winner != nil {
 		out.Winner = *s.Winner
 	}
-	out.Stats = Stats{LotCount: len(s.Lots), BidCount: s.BidCount, FinalSeq: s.Seq}
+	out.Stats = Stats{LotCount: len(s.Lots), FinalSeq: s.Seq}
+	bids := make(map[string]struct{}, s.BidCount)
 	for _, l := range s.Lots {
+		for _, b := range l.Bids {
+			bids[b.TextKey()] = struct{}{}
+		}
 		// Saturates instead of wrapping (M1 review L26). Unreachable with the caps (totals are
 		// at most ~1e13), and lot totals are never negative (Check).
 		out.Stats.Total = satAdd(out.Stats.Total, l.Total)
 	}
+	out.Stats.BidCount = len(bids) // the queue is empty at the end
 	return out
 }
 

@@ -56,10 +56,10 @@ const sum = computed(() => sumEffective(lots.value))
 const meta = computed(() => state.value?.auction)
 const winner = computed(() => meta.value?.winner)
 const chances = computed(() => winnerChances(winner.value))
-const bidCount = computed(() =>
-  state.value
-    ? state.value.pending.length + state.value.lots.reduce((n, lot) => n + lot.bids.length, 0)
-    : 0,
+/** Original bids, as in the history list and the dashboard: a split bid counts once (PD5-11). */
+const bidCount = computed(
+  () =>
+    new Set(state.value?.lots.flatMap((lot) => lot.bids.map((b) => b.splitGroupId ?? b.id))).size,
 )
 const total = computed(() => lots.value.reduce((s, lot) => s + lot.total, 0))
 /** M5-04: the streamer's handle for "View on public page" (ended auctions only). */

@@ -14,15 +14,18 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"auc/backend/internal/auction"
 )
 
 // ErasureRecord is one durable record exported outside the primary database after an erasure
-// transaction commits (m5-design §8.2, ADR-0013 §5). It holds participant IDs and timestamps
+// transaction commits (m5-design §8.2, ADR-0013 §5). It holds participant and user IDs and timestamps
 // only — never nicknames or messages — so a PITR or backup restore can replay erasures
 // executed after the backup point before the restored database takes traffic.
 type ErasureRecord struct {
 	RequestID      string    `json:"requestId,omitempty"`
 	ParticipantIDs []string  `json:"participantIds"`
+	UserIDs        []string  `json:"userIds,omitempty"` // accounts whose login name was erased
 	ExecutedAt     time.Time `json:"executedAt"`
 }
 
@@ -49,7 +52,7 @@ func (f *FileErasureExporter) Export(ctx context.Context, rec ErasureRecord) err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(rec.ParticipantIDs) == 0 {
+	if len(rec.ParticipantIDs) == 0 && len(rec.UserIDs) == 0 {
 		return nil
 	}
 	rec.ParticipantIDs = slices.Clone(rec.ParticipantIDs)
@@ -91,7 +94,7 @@ func (f *FileErasureExporter) Export(ctx context.Context, rec ErasureRecord) err
 func (e *Eraser) Replay(ctx context.Context, r io.Reader) (EraseResult, error) {
 	var res EraseResult
 	seen := map[string]struct{}{}
-	var ids []string
+	var ids, users []string
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 	lineNo := 0
@@ -104,6 +107,12 @@ func (e *Eraser) Replay(ctx context.Context, r io.Reader) (EraseResult, error) {
 		var rec ErasureRecord
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			return res, fmt.Errorf("privacy: replay line %d: %w", lineNo, err)
+		}
+		for _, id := range rec.UserIDs {
+			if uuid.Validate(id) != nil {
+				return res, fmt.Errorf("privacy: replay line %d: invalid user id %q", lineNo, id)
+			}
+			users = append(users, id)
 		}
 		for _, id := range rec.ParticipantIDs {
 			id = strings.ToLower(strings.TrimSpace(id))
@@ -132,7 +141,10 @@ func (e *Eraser) Replay(ctx context.Context, r io.Reader) (EraseResult, error) {
 			}
 		}
 	}
-	e.logger.InfoContext(ctx, "privacy: erasure replay done", "input_ids", len(ids),
+	if _, err := e.pool.Exec(ctx, eraseLoginSQL+` AND u.id = ANY($2::uuid[])`, auction.AnonymousNickname, users); err != nil {
+		return res, fmt.Errorf("privacy: replay login names: %w", err)
+	}
+	e.logger.InfoContext(ctx, "privacy: erasure replay done", "input_ids", len(ids), "input_users", len(users),
 		"participants", res.Participants, "renamed", res.Renamed, "messages", res.Messages)
 	return res, nil
 }

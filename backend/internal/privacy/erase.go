@@ -13,6 +13,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"auc/backend/internal/auction"
+	"auc/backend/internal/auth"
 	"auc/backend/internal/cdn"
 	"auc/backend/internal/platform/db"
 )
@@ -92,11 +93,11 @@ type EraseResult struct {
 // already-erased participants still lose any texts left and get a log row.
 func (e *Eraser) Erase(ctx context.Context, requestID string) (EraseResult, error) {
 	var res EraseResult
-	var status string
+	var status, twitchID string
 	var scope []string
 	var decidedBy *string
-	err := e.pool.QueryRow(ctx, `SELECT status, COALESCE(scope::text[], '{}'), decided_by::text
-		FROM privacy_requests WHERE id = $1 AND kind = 'erasure'`, requestID).Scan(&status, &scope, &decidedBy)
+	err := e.pool.QueryRow(ctx, `SELECT status, COALESCE(scope::text[], '{}'), decided_by::text, COALESCE(twitch_user_id, '')
+		FROM privacy_requests WHERE id = $1 AND kind = 'erasure'`, requestID).Scan(&status, &scope, &decidedBy, &twitchID)
 	if db.IsNoRows(err) {
 		return res, nil
 	}
@@ -131,6 +132,11 @@ func (e *Eraser) Erase(ctx context.Context, requestID string) (EraseResult, erro
 			}
 		}
 	}
+	if twitchID != "" {
+		if err := e.eraseLogin(ctx, requestID, twitchID); err != nil {
+			return res, err
+		}
+	}
 	if _, err := e.pool.Exec(ctx, `UPDATE privacy_requests SET status = 'done', closed_at = now()
 		WHERE id = $1 AND status = 'running'`, requestID); err != nil {
 		return res, fmt.Errorf("privacy: close request: %w", err)
@@ -138,6 +144,35 @@ func (e *Eraser) Erase(ctx context.Context, requestID string) (EraseResult, erro
 	e.logger.InfoContext(ctx, "privacy: erasure done", "request_id", requestID,
 		"participants", res.Participants, "renamed", res.Renamed, "messages", res.Messages)
 	return res, nil
+}
+
+// eraseLoginSQL replaces the login name of accounts nobody uses the site with: a viewer who only
+// logged in to prove who they are. A streamer's, moderator's or admin's name stays, since their
+// account shows it. Logging in again stores the name again.
+const eraseLoginSQL = `UPDATE user_logins l SET display_name = $1 FROM users u
+	WHERE u.id = l.user_id AND u.role <> 'admin'
+	  AND NOT EXISTS (SELECT 1 FROM streamers s WHERE s.user_id = u.id)
+	  AND NOT EXISTS (SELECT 1 FROM moderator_grants g WHERE g.user_id = u.id)`
+
+// eraseLogin erases the login name of the requester a Twitch login identified, and exports the
+// account's id for the restore replay (again on a re-run).
+func (e *Eraser) eraseLogin(ctx context.Context, requestID, twitchID string) error {
+	var userID string
+	err := e.pool.QueryRow(ctx, eraseLoginSQL+` AND l.provider = $2 AND l.provider_user_id = $3 RETURNING u.id::text`,
+		auction.AnonymousNickname, auth.ProviderTwitch, twitchID).Scan(&userID)
+	if db.IsNoRows(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("privacy: erase login name: %w", err)
+	}
+	if e.exporter == nil {
+		return nil
+	}
+	if err := e.exporter.Export(ctx, ErasureRecord{RequestID: requestID, UserIDs: []string{userID}, ExecutedAt: e.now().UTC()}); err != nil {
+		return fmt.Errorf("privacy: export erasure record: %w", err)
+	}
+	return nil
 }
 
 type erasedParticipant struct {

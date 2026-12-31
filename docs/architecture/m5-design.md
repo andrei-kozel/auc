@@ -1040,6 +1040,14 @@ own wheel lists (free names typed by the streamer, wiped 30 days after their las
 Twitch-keyed participants keep their Twitch id, so later bids from that account stay
 "Anonymous" (`upsertParticipant` never overwrites a nickname) (PD5-16).
 
+As built (2026-12-31, decided by the product owner after the QA):
+
+- **Later bids.** Ingest stores neither the message nor the raw payload of a redemption from an
+  erased participant; the bid itself counts. Migration 00015 removed what was stored before.
+- **Login name.** A request verified with Twitch also sets that login's `display_name` to
+  "Anonymous", unless the account is a streamer's, moderator's or admin's, which shows the name.
+  Logging in again stores it again. The erasure record then also carries the user id, for the replay.
+
 The ADR-0013 test ("erase a participant and grep all tables for the old nickname") is part of the
 erasure e2e test (§12.2): it scans every `text`/`jsonb` column of every table for the nickname.
 
@@ -1049,7 +1057,9 @@ erasure e2e test (§12.2): it scans every `text`/`jsonb` column of every table f
 `{generatedAt, participants: [{handle, source, nickname, bids: [{auctionId, auctionName, endedAt|null (live), lotName, amount, createdAt, message|null}]}]}`
 from `history_bids` (ended) and the live auction's state via `engine.State` as the streamer
 (live), messages from `bid_texts`. The admin hands it over by the channel the requester chose
-(out of band; no email stored).
+(out of band; no email stored). As built (2026-12-31): the scope rule of PD5-17 applies here as to
+an erasure (400 for participants of streamers the request does not name, unless they match its
+verified Twitch login).
 
 ### 8.4 Retention job `privacy.retention` (M5-10; daily, unique per 20 h, `RunOnStart`)
 
@@ -2022,7 +2032,7 @@ Built on B's PR 6 (merged into this branch): `httpapi.PublicResolve.Page` and
 | PD5-8 | What a private page shows | 404 like an unknown handle | **"This page is private"** (profile answers `private: true`); every other public endpoint 404 `private`, live board included |
 | PD5-9 | Nickname search on public pages | substring search with `pg_trgm` | **Exact, case-insensitive match**, only with *Show nicknames*. Lets a viewer find themself; resists scraping and costs one index lookup |
 | PD5-10 | Bids typed by the streamer/moderators for themselves (*Add cost*) | count as a viewer | **Staff:** counted in totals (as "manual"), never listed as a participant or bidder |
-| PD5-11 | What is "one bid"? | every record | **One original bid:** a split bid counts once; amounts sum every record, negative manual corrections included |
+| PD5-11 | What is "one bid"? | every record | **One original bid:** a split bid counts once; amounts sum every record, negative manual corrections included. `auctions.bid_count` and the history pages count the same way (2026-12-31); only the live board counts records, for the bid limit |
 | PD5-12 | Streak | longest only; current only | **Both:** longest and current run of consecutive auctions joined, within the filter |
 | PD5-13 | Profanity masking and scope | replace with a fixed "***"; filter everywhere | **First letter + asterisks of the same length**, on public auction names, type labels, lot names and nicknames only; on by default; one switch for history and live. The PO reviews the word lists and corpus |
 | PD5-14 | Report form protection | per-IP limits only, Turnstile in M8 | **Turnstile now** (managed widget, loaded only with the form) + 5/h per IP; CSP gains `challenges.cloudflare.com` for scripts and frames |

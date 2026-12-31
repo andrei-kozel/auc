@@ -614,6 +614,57 @@ func TestModeratorSchema(t *testing.T) {
 	}
 }
 
+// 00015 brings rows from before it in line: ended auctions count a split bid once, and nothing
+// personal is left of viewers erased earlier.
+func TestErasedLeftoversMigration(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	if err := migrations.DownTo(ctx, pool, quiet, 14); err != nil {
+		t.Fatal(err)
+	}
+	must := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	id := func() string { return uuid.Must(uuid.NewV7()).String() }
+	s, erased, kept, projected, waiting, group := id(), id(), id(), id(), id(), id()
+	must(`INSERT INTO users (id) VALUES ($1)`, s)
+	must(`INSERT INTO streamers (user_id, handle) VALUES ($1, 'leftovers')`, s)
+	must(`INSERT INTO participants (id, streamer_id, source, source_user_key, nickname, erased_at) VALUES
+		($1, $3, 'twitch', '1', 'Anonymous', now()), ($2, $3, 'twitch', '2', 'Kept', NULL)`, erased, kept, s)
+	for _, p := range []string{erased, kept} {
+		must(`INSERT INTO bid_texts (bid_id, streamer_id, participant_id, message, received_at, expires_at)
+			VALUES ($1, $2, $3, 'hello', now(), now() + interval '12 months')`, id(), s, p)
+		must(`INSERT INTO inbox (id, streamer_id, source, external_id, participant_id, amount, received_at, raw)
+			VALUES ($1, $2, 'twitch', $3, $4, 100, now(), '{"user_name": "x"}')`, id(), s, id(), p)
+	}
+	for auctionID, version := range map[string]any{projected: 1, waiting: nil} {
+		must(`INSERT INTO auctions (id, streamer_id, name, type, status, created_at, ended_at, end_method, final_seq, lot_count, bid_count, total, history_version)
+			VALUES ($1, $2, 'Old', 'games', 'ended', now(), now(), 'none', 9, 1, 3, 30, $3)`, auctionID, s, version)
+	}
+	for _, key := range []string{group, group, id()} {
+		must(`INSERT INTO history_bids (auction_id, bid_id, streamer_id, lot_id, participant_id, text_key, source, amount, staff, created_at, ended_at)
+			VALUES ($1, $2, $3, $4, $5, $6, 'twitch', 10, false, now(), now())`, projected, id(), s, id(), kept, key)
+	}
+	if err := migrations.Up(ctx, pool, quiet); err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string]int{
+		`SELECT bid_count FROM auctions WHERE history_version IS NOT NULL`:                                              2,
+		`SELECT bid_count FROM auctions WHERE history_version IS NULL`:                                                  3,
+		`SELECT count(*) FROM bid_texts t JOIN participants p ON p.id = t.participant_id WHERE p.erased_at IS NOT NULL`: 0,
+		`SELECT count(*) FROM bid_texts`:                                                                                1,
+		`SELECT count(*) FROM inbox WHERE raw IS NOT NULL`:                                                              1,
+	} {
+		var n int
+		if err := pool.QueryRow(ctx, q).Scan(&n); err != nil || n != want {
+			t.Errorf("%s = %d (%v), want %d", q, n, err, want)
+		}
+	}
+}
+
 // M5 (00013, m5-design §2.4): read models cascade with their auction, redactions and reports
 // have one shape each, privacy status tokens are SHA-256 hashes, overrides end after they
 // start, and admin_audit is append-only except for rows older than two years.

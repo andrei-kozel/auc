@@ -122,7 +122,10 @@ describe('history', () => {
               endedAt: '2026-11-20T21:00:00Z',
               winner: { lotId: 'l2', lotName: 'B', total: 300, effective: 300, method: 'topBid' },
             }),
-            lots: [lot('l1', 1, 'A', [bid('b1', 100)]), lot('l2', 2, 'B', [bid('b2', 300)])],
+            lots: [
+              lot('l1', 1, 'A', [{ ...bid('b1', 100), splitGroupId: 'q1' }]),
+              lot('l2', 2, 'B', [{ ...bid('b2', 200), splitGroupId: 'q1' }, bid('b3', 100)]),
+            ],
           }),
         ),
     })
@@ -132,6 +135,8 @@ describe('history', () => {
     })
     await flushPromises()
     expect(wrapper.get('[data-test="result-name"]').text()).toBe('Friday')
+    // A split bid counts once, as in the dashboard.
+    expect(wrapper.text()).toContain('2 lots · 2 bids')
     expect(wrapper.get('[data-test="result-winner"]').text()).toContain('Winner: B · 300 pts')
     const rows = wrapper.findAll('[data-test="result-lot"]').map((r) => r.text())
     expect(rows[0]).toContain('B')

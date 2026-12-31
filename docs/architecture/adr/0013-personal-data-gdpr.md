@@ -25,12 +25,12 @@ area; lawyer review in M8. This resolves old open question Q5.
 
 | Data | Where | Retention | Notes |
 | --- | --- | --- | --- |
-| Account: provider user id, display name, handle, role | `users`, `user_logins`, `streamers` | life of account; deleted 30 days after account deletion | no email, no avatar copy (hot-linked from the provider) |
+| Account: provider user id, display name, handle, role | `users`, `user_logins`, `streamers` | life of account; deleted 30 days after account deletion; a viewer's display name also goes with their erasure | no email, no avatar copy (hot-linked from the provider) |
 | Sessions | `sessions` (token hash, UA summary) | 30-day sliding, deleted on expiry | no IP |
 | Viewer nickname | `participants` (one row per streamer × source × source user key) | while referenced; "Anonymous" after erasure | only place nicknames live (ADR-0004) |
 | Bid message text | `bid_texts` | **12 months** from receipt, or until erasure | also deleted with the auction if the streamer deletes it |
 | Amount, source, time, lot | events / read models | life of the auction record | kept after erasure (linked to the pseudonymous participant) |
-| Raw provider payload | `inbox.raw` | 14 days, then nulled | debugging only |
+| Raw provider payload | `inbox.raw` | 14 days, then nulled; never stored for an erased viewer | debugging only |
 | Integration OAuth tokens | `integration_connections` | until disconnect/revoke | AES-256-GCM, key outside the DB (`security.md`) |
 | IP addresses | in-memory rate limiter; access logs | memory: minutes; logs: **14 days**, stored **truncated** (IPv4 /24, IPv6 /48) at write time | full IP never written to disk by us; Cloudflare's own logs are covered by its DPA |
 | Error reports | self-hosted GlitchTip | 30 days | scrubbed: no request bodies, cookies, headers, IPs or query strings; user = internal id only |

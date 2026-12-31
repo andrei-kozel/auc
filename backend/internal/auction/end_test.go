@@ -168,3 +168,16 @@ func TestEndRequiresEmptyQueue(t *testing.T) {
 		t.Fatal("Check accepted an ended auction with pending bids")
 	}
 }
+
+// A split bid counts once in the stored figures, as in the dashboard (PD5-11); the state's own
+// BidCount counts records, for the limit.
+func TestEndCountsASplitBidOnce(t *testing.T) {
+	h := newHarness(t)
+	a, b := h.addLot("Game A", 0), h.addLot("Game B", 10)
+	h.do(streamer, AddPendingBid{Nickname: "v", Amount: 100})
+	h.do(streamer, SplitBid{BidID: h.state.Pending[0].ID, Parts: []SplitPart{{a.ID, 30}, {b.ID, 70}}})
+	h.do(streamer, EndAuction{WinnerLotID: &b.ID})
+	if got := SummaryOf(h.state).Stats.BidCount; got != 2 || h.state.BidCount != 3 {
+		t.Fatalf("summary counts %d bids of %d records, want 2 of 3", got, h.state.BidCount)
+	}
+}
