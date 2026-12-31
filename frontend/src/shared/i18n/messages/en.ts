@@ -351,7 +351,6 @@ const en = {
     setScoreTitle: 'Your score, from 1 to 10',
     recheck: 'Check again',
     refund: 'Refund…',
-    delete: 'Delete',
     unavailable: {
       timeout: 'AI took too long. This bid is yours to decide.',
       provider: 'AI can’t be reached right now. This bid is yours to decide.',

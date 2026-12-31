@@ -577,4 +577,12 @@ async function applyType(close: () => void) {
 .top-bar--compact .top-bar__actions > .a-button {
   flex: 1 1 auto;
 }
+
+/* A finger gets 44 px without the chip growing. */
+@media (pointer: coarse) {
+  .top-bar__type {
+    margin-block: calc((28px - var(--touch-target-min)) / 2);
+    padding-block: calc((var(--touch-target-min) - 28px) / 2);
+  }
+}
 </style>

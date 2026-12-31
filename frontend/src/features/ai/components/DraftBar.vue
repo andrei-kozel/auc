@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { ABanner, AButton } from '@/shared/ui'
+import { ABanner, AButton, AButtonRow } from '@/shared/ui'
 
 /** The save bar of a draft with a version: unsaved edits, and the choice after a conflict. */
 defineProps<{
@@ -27,16 +27,18 @@ const { t } = useI18n()
   </ABanner>
   <div v-else-if="dirty" class="draft-bar" role="region" :aria-label="t('settings.unsaved')">
     <p>{{ t('settings.unsaved') }}</p>
-    <AButton
-      variant="ghost"
-      :disabled="saving"
-      data-test="draft-discard"
-      @click="emit('discard')"
-      >{{ t('settings.discard') }}</AButton
-    >
-    <AButton :loading="saving" data-test="draft-save" @click="emit('save')">{{
-      saveLabel
-    }}</AButton>
+    <AButtonRow stack align="end" class="draft-bar__buttons">
+      <AButton
+        variant="ghost"
+        :disabled="saving"
+        data-test="draft-discard"
+        @click="emit('discard')"
+        >{{ t('settings.discard') }}</AButton
+      >
+      <AButton :loading="saving" data-test="draft-save" @click="emit('save')">{{
+        saveLabel
+      }}</AButton>
+    </AButtonRow>
   </div>
 </template>
 
@@ -54,5 +56,10 @@ const { t } = useI18n()
 
 .draft-bar p {
   flex: 1 1 auto;
+}
+
+/* Next to the text where both fit; else a line of its own. */
+.draft-bar__buttons {
+  flex: 1 1 280px;
 }
 </style>
