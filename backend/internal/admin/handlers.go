@@ -32,19 +32,21 @@ type Options struct {
 	Effects  BlockEffects // after a block or unblock commits
 	Jobs     Jobs         // privacy.erase (River)
 	Live     LiveState    // the engine, for the access export
+	Features FeatureOptions
 	Now      func() time.Time
 }
 
 // Handlers implement httpapi.AdminHandlers.
 type Handlers struct {
-	pool    *pgxpool.Pool
-	logger  *slog.Logger
-	plans   *plan.Service
-	login   *auth.AdminLogin
-	effects BlockEffects
-	jobs    Jobs
-	live    LiveState
-	now     func() time.Time
+	pool     *pgxpool.Pool
+	logger   *slog.Logger
+	plans    *plan.Service
+	login    *auth.AdminLogin
+	effects  BlockEffects
+	jobs     Jobs
+	live     LiveState
+	features FeatureOptions
+	now      func() time.Time
 }
 
 // New returns the admin handlers.
@@ -59,7 +61,7 @@ func New(o Options) *Handlers {
 		}
 	}
 	return &Handlers{pool: o.Pool, logger: o.Logger, plans: o.Plans, login: o.Login, effects: o.Effects,
-		jobs: o.Jobs, live: o.Live, now: o.Now}
+		jobs: o.Jobs, live: o.Live, features: o.Features, now: o.Now}
 }
 
 // Login is GET /admin/api/auth/login.
@@ -115,9 +117,7 @@ func (h *Handlers) Me(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusUnauthorized, dto.CodeUnauthorized, "admin login required")
 		return
 	}
-	var name string
-	err := h.pool.QueryRow(r.Context(), `SELECT COALESCE((SELECT display_name FROM user_logins
-		WHERE user_id = $1 ORDER BY last_login_at DESC LIMIT 1), '')`, s.User.ID).Scan(&name)
+	name, err := auth.DisplayName(r.Context(), h.pool, s.User.ID)
 	if err != nil {
 		h.fail(w, r, "me", err)
 		return

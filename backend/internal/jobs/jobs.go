@@ -85,6 +85,9 @@ const (
 	// QueueCatalog fills the title catalogue (docs/architecture/m6-design.md §4), one job at a
 	// time. An import can take hours, so it must not hold a worker of the default queue.
 	QueueCatalog = "catalog"
+	// QueueEnrich runs the AI checks (m6-design §3). It hands results to the auction engine,
+	// so it runs where QueueInbox does.
+	QueueEnrich = "enrich"
 )
 
 // Fetch timing (M3 QA: delivery within 2 s, p50 ~100 ms, ~40 % at ~1 s). An inserting
@@ -102,6 +105,8 @@ const (
 const (
 	inboxMaxWorkers  = 20
 	twitchMaxWorkers = 4
+	// enrichWorkers mostly wait for an AI provider, without a database connection.
+	enrichWorkers = 16
 )
 
 // Deps are what the workers need.
@@ -148,6 +153,7 @@ func NewWorkerClient(d Deps) (*river.Client[pgx.Tx], error) {
 	}
 	if d.Inbox {
 		queues[QueueInbox] = river.QueueConfig{MaxWorkers: inboxWorkers(conns)}
+		queues[QueueEnrich] = river.QueueConfig{MaxWorkers: enrichWorkers}
 	}
 	client, err := river.NewClient(riverpgxv5.New(d.Pool), &river.Config{
 		Logger:     d.Logger,

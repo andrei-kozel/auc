@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"auc/backend/internal/admin"
+	"auc/backend/internal/aicheck"
 	"auc/backend/internal/auction"
 	"auc/backend/internal/auth"
 	"auc/backend/internal/billing/plan"
@@ -29,6 +30,8 @@ import (
 	"auc/backend/internal/config"
 	"auc/backend/internal/dashboard"
 	"auc/backend/internal/engine"
+	"auc/backend/internal/enrich"
+	"auc/backend/internal/features"
 	"auc/backend/internal/history"
 	"auc/backend/internal/httpapi"
 	"auc/backend/internal/httpapi/dto"
@@ -75,6 +78,9 @@ type App struct {
 	// plans answers entitlements (m5-design §5.4): PLAN_DEFAULT and admin overrides.
 	plans  *plan.Service
 	ingest *ingest.Service
+	// features are the operator's switches, ai the AI checks of bids (M6).
+	features *features.Store
+	ai       *aicheck.Service
 	// startWorker starts the worker (worker.Start); a seam for tests.
 	startWorker func(context.Context) error
 	servers     []*namedServer
@@ -144,7 +150,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 
 	a.moderators = moderators.NewStore(pool, moderators.Options{InviteTTL: cfg.InviteTTL})
 	a.pages = publicpage.NewResolver(pool)
-	a.plans = plan.NewService(pool, plan.Options{Default: plan.Plan(cfg.PlanDefault), MaxModerators: cfg.MaxModerators})
+	a.plans = plan.NewService(pool, plan.Options{Default: plan.Plan(cfg.PlanDefault), MaxModerators: cfg.MaxModerators,
+		AIChecksPro: cfg.AIChecksPro, AIChecksTrial: cfg.AIChecksTrial})
+	a.features = features.NewStore(pool)
+	a.buildAI()
 
 	// The River client exists before the API: handlers insert jobs in their own transactions
 	// (the webhook's inbox insert, m3-design §6.3). Workers start only in Serve, after the
@@ -161,7 +170,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			// Inbox delivery needs the engine, which only the api role builds.
 			Inbox: cfg.Has(config.RoleAPI),
 			Register: []func(*river.Workers){a.ingest.AddWorkers, a.integrations.AddWorkers,
-				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }, purge.AddWorkers, projector.AddWorkers, titles.AddWorkers,
+				func(w *river.Workers) { moderators.AddWorkers(w, a.moderators, logger) }, purge.AddWorkers, projector.AddWorkers, titles.AddWorkers, a.ai.AddWorkers,
 				func(w *river.Workers) { privacy.AddRetentionWorker(w, pool, retention, logger) },
 				func(w *river.Workers) {
 					var exporter privacy.ErasureExporter
@@ -175,7 +184,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 					}))
 				}},
 			Periodic: slices.Concat(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs(), moderators.PeriodicJobs(),
-				cdn.PeriodicJobs(), history.PeriodicJobs(), privacy.PeriodicJobs()),
+				cdn.PeriodicJobs(), history.PeriodicJobs(), privacy.PeriodicJobs(), a.aiSchedules()),
 		})
 		if err != nil {
 			a.closeAll()
@@ -193,6 +202,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	}
 	a.ingest.SetJobs(a.river)
 	a.integrations.SetJobs(a.river)
+	a.ai.SetJobs(a.river)
 	go a.ingest.Run(bgCtx)
 	go a.integrations.Run(bgCtx)
 
@@ -285,10 +295,13 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		},
 		OnRedemptions: a.ingest.RedemptionsWanted,
 		Grants:        a.moderators,
+		OnChecks:      a.ai.OnChecks,
+		AIIntake:      a.ai.Intake,
 	})
 	eng.Start(bgCtx)
 	a.engine = eng
 	a.ingest.SetEngine(eng)
+	a.ai.SetEngine(eng)
 
 	hub := realtime.NewHub(a.logger,
 		func(r *http.Request) (realtime.Principal, error) {
@@ -438,6 +451,7 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		PublicLive: httpapi.NewPublicLive(a.logger, pages, eng),
 		Reports:    intake, Privacy: intake,
 		Admin: adminHandlers, AdminAuth: adminAuth,
+		AI: &aicheck.Handler{Logger: a.logger, Service: a.ai, CanReview: a.canReviewAI, OnSettings: eng.AIChanged},
 	})
 	a.servers = append(a.servers, &namedServer{name: "http", srv: newServer(cfg.HTTPAddr, router)})
 	if cfg.InternalAddr != "" {
@@ -445,6 +459,52 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		a.servers = append(a.servers, &namedServer{name: "internal", srv: newServer(cfg.InternalAddr, internal)})
 	}
 	return nil
+}
+
+// newModel returns the AI providers; a seam for tests.
+var newModel = enrich.FromConfig
+
+// buildAI builds the AI checks. Without a provider they stay off, and so do they until the
+// operator's switch is on.
+func (a *App) buildAI() {
+	m := enrich.NewMetrics()
+	model, _ := newModel(a.cfg, m) // nil without a provider
+	a.ai = aicheck.New(aicheck.Options{Pool: a.pool, Logger: a.logger, Model: model, Switches: a.features, Plans: a.plans,
+		Titles: catalog.NewStore(a.pool), DailyCapMicros: a.cfg.AIDailyCapMicros})
+	a.metrics.Registry.MustRegister(m.Collectors()...)
+	a.metrics.Registry.MustRegister(a.ai.Collectors()...)
+}
+
+// aiSchedules are the sweep and the clean-up of the AI checks. The sweep hands results to the
+// engine, which only a process with the api role has.
+func (a *App) aiSchedules() []*river.PeriodicJob {
+	if !a.cfg.Has(config.RoleAPI) {
+		return nil
+	}
+	return aicheck.PeriodicJobs()
+}
+
+// canReviewAI reports whether userID moderates for streamerID with Review AI.
+func (a *App) canReviewAI(ctx context.Context, streamerID, userID string) (bool, error) {
+	grants, err := a.moderators.Active(ctx, streamerID)
+	return grants[userID].Permissions.Has(auction.PermReviewAI), err
+}
+
+// adminFeatures is the admin area's Features page.
+func (a *App) adminFeatures() admin.FeatureOptions {
+	var providers []string
+	for _, p := range []string{a.cfg.AIProvider, a.cfg.AIBackupProvider} {
+		if p != "" {
+			providers = append(providers, p)
+		}
+	}
+	return admin.FeatureOptions{
+		Switches: a.features,
+		Imports: &catalog.Control{Pool: a.pool, Jobs: a.river,
+			HasContact: a.cfg.CatalogContactURL != "", HasSteamKey: a.cfg.SteamAPIKey != ""},
+		SpentToday: a.ai.Store().SpentToday, DailyCapMicros: a.cfg.AIDailyCapMicros, Providers: providers,
+		Changed: func(string) { a.engine.AIChanged("") },
+	}
 }
 
 // buildAdmin builds the admin API and its session middleware (m5-design §7.2) when
@@ -464,7 +524,7 @@ func (a *App) buildAdmin(bgCtx context.Context, store *auth.Store, keyring *cryp
 	login := &auth.AdminLogin{Logger: a.logger, Store: store, Sessions: sessions, Provider: provider,
 		Keyring: keyring, Secure: cfg.SecureCookies()}
 	h := admin.New(admin.Options{Pool: a.pool, Logger: a.logger, Plans: a.plans, Login: login, Sessions: sessions,
-		Effects: effects, Jobs: a.river, Live: live})
+		Effects: effects, Jobs: a.river, Live: live, Features: a.adminFeatures()})
 	attach := httpx.Middleware(sessions.Attach)
 	if cfg.CFAccessEnabled() {
 		access := auth.NewAccessVerifier(bgCtx, cfg.CFAccessTeamDomain, cfg.CFAccessAUD, nil, a.logger)

@@ -65,6 +65,8 @@ type Deps struct {
 	Redemptions   RedemptionHandlers
 	TwitchWebhook http.Handler
 	RouteLimits   *RouteLimits
+	// AI serves the AI settings, rules and status (m6-design §7); nil = not mounted.
+	AI AIHandlers
 	// Moderators and AuctionLog serve the M4 routes (m4-design §7.1); nil mounts stubs that
 	// answer 501 until their handlers land.
 	Moderators ModeratorHandlers
@@ -191,6 +193,13 @@ func NewRouter(d Deps) http.Handler {
 	if d.Settings != nil {
 		v1.Handle("GET /api/v1/settings", user(http.HandlerFunc(d.Settings.Get)))
 		v1.Handle("PUT /api/v1/settings", user(http.HandlerFunc(d.Settings.Put)))
+	}
+	if d.AI != nil {
+		v1.Handle("GET /api/v1/ai/status", user(http.HandlerFunc(d.AI.Status)))
+		v1.Handle("GET /api/v1/ai/settings", user(http.HandlerFunc(d.AI.GetSettings)))
+		v1.Handle("PUT /api/v1/ai/settings", user(http.HandlerFunc(d.AI.PutSettings)))
+		v1.Handle("GET /api/v1/ai/rules/{kind}", user(http.HandlerFunc(d.AI.GetRules)))
+		v1.Handle("PUT /api/v1/ai/rules/{kind}", user(http.HandlerFunc(d.AI.PutRules)))
 	}
 	if d.Wheel != nil {
 		v1.Handle("GET /api/v1/wheel", user(http.HandlerFunc(d.Wheel.Get)))

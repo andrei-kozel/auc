@@ -279,10 +279,11 @@ func (e *Engine) precheck(ctx context.Context, a *actor, who auction.Actor, user
 			derr = errStaleSeq
 			return
 		}
+		a.refreshAI()
 		_, derr = auction.DecideCommand(a.state, probe, auction.DecideContext{
 			Now: e.now(), Actor: who, Entitlements: e.opts.Entitlements, Rules: a.rules,
 			ActorParticipantID: placeholderParticipant, NewID: e.opts.NewID,
-			Random: e.opts.Random, Wheel: a.wheel, Intake: a.intake,
+			Random: e.opts.Random, Wheel: a.wheel, Intake: a.intakeRules(),
 		})
 	})
 	if err != nil {

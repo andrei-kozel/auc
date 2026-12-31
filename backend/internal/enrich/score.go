@@ -14,7 +14,7 @@ const (
 	RouteAdd      Route = "add"      // onto the wheel
 	RouteReview   Route = "review"   // a person decides
 	RouteRejected Route = "rejected" // suggested for a refund
-	RouteLinks    Route = "links"    // no rules: the title and its links only
+	RouteLinks    Route = "links"    // a sure title, but no rules: only its links
 )
 
 // Thresholds split the scores: from AddFrom up a bid is added, up to RejectUpTo it is
@@ -109,10 +109,10 @@ func Score(rules []Rule, verdicts []Verdict) Judged {
 // type the auction collects.
 func Decide(j Judged, hasRules, sureMatch, sameType bool, t Thresholds) Route {
 	switch {
-	case !hasRules:
-		return RouteLinks
 	case !sureMatch || !sameType: // perhaps not what the viewer meant, so no verdict on it
 		return RouteReview
+	case !hasRules:
+		return RouteLinks
 	case j.HardFail:
 		return RouteRejected
 	case j.NeedsReview || j.Score == 0:

@@ -34,6 +34,9 @@ const (
 	PrivacyReject     = "privacy.reject"
 	PrivacyExport     = "privacy.export"
 	AuditView         = "audit.view"
+	FeatureSet        = "feature.set"
+	ImportStart       = "import.start"
+	ImportStop        = "import.stop"
 )
 
 // Target kinds (admin_audit.target_kind).
@@ -44,6 +47,8 @@ const (
 	TargetPlanOverride   = "plan_override"
 	TargetAudit          = "audit"
 	TargetParticipant    = "participant"
+	TargetFeature        = "feature"
+	TargetImport         = "import"
 )
 
 // Execer is a transaction (or, for tests, anything that can Exec).

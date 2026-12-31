@@ -185,6 +185,9 @@ func (im *Importer) wikidata(ctx context.Context, r *syncRun) error {
 		}
 		ids = ids[i:]
 	}
+	if err := r.listed(ctx, total, total-len(ids)); err != nil {
+		return err
+	}
 	im.opts.Logger.InfoContext(ctx, "catalogue: items listed", "source", r.source, "items", total, "left", len(ids))
 
 	n := 0
@@ -196,7 +199,7 @@ func (im *Importer) wikidata(ctx context.Context, r *syncRun) error {
 		if err := im.store.Upsert(ctx, items); err != nil {
 			return err
 		}
-		if err := r.done(ctx, qid(batch[len(batch)-1]), len(items)); err != nil {
+		if err := r.done(ctx, qid(batch[len(batch)-1]), len(batch), len(items)); err != nil {
 			return err
 		}
 		if n++; n%50 == 0 {

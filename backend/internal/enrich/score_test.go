@@ -62,6 +62,10 @@ func TestDecideNeedsTheRightTitle(t *testing.T) {
 			t.Errorf("other type, %+v: %s", j, got)
 		}
 	}
+	// Without rules an unsure title must not reach the wheel through the auto-add setting.
+	if a, b := Decide(Judged{}, false, false, true, DefaultThresholds), Decide(Judged{}, false, true, false, DefaultThresholds); a != RouteReview || b != RouteReview {
+		t.Errorf("no rules: unsure %s, other type %s", a, b)
+	}
 	if got := Decide(Judged{Score: 7}, true, true, true, Thresholds{AddFrom: 8, RejectUpTo: 7}); got != RouteRejected {
 		t.Errorf("own thresholds: %s", got)
 	}

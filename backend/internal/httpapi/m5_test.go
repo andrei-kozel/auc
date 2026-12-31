@@ -69,6 +69,10 @@ var m5Routes = []m5Route{
 	{"POST", "/admin/api/privacy-requests/" + testID + "/reject", "RejectPrivacy", "admin"},
 	{"GET", "/admin/api/privacy-requests/" + testID + "/export", "ExportPrivacy", "admin"},
 	{"GET", "/admin/api/audit", "Audit", "admin"},
+	{"GET", "/admin/api/features", "Features", "admin"},
+	{"PUT", "/admin/api/features/ai", "SetFeature", "admin"},
+	{"POST", "/admin/api/imports/steam/start", "StartImport", "admin"},
+	{"POST", "/admin/api/imports/steam/stop", "StopImport", "admin"},
 }
 
 const (
@@ -364,3 +368,7 @@ func (fakeM5) ExecutePrivacy(w http.ResponseWriter, r *http.Request)  { reply("E
 func (fakeM5) RejectPrivacy(w http.ResponseWriter, r *http.Request)   { reply("RejectPrivacy")(w, r) }
 func (fakeM5) ExportPrivacy(w http.ResponseWriter, r *http.Request)   { reply("ExportPrivacy")(w, r) }
 func (fakeM5) Audit(w http.ResponseWriter, r *http.Request)           { reply("Audit")(w, r) }
+func (fakeM5) Features(w http.ResponseWriter, r *http.Request)        { reply("Features")(w, r) }
+func (fakeM5) SetFeature(w http.ResponseWriter, r *http.Request)      { reply("SetFeature")(w, r) }
+func (fakeM5) StartImport(w http.ResponseWriter, r *http.Request)     { reply("StartImport")(w, r) }
+func (fakeM5) StopImport(w http.ResponseWriter, r *http.Request)      { reply("StopImport")(w, r) }

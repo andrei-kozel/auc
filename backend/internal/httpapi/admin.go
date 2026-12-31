@@ -39,6 +39,10 @@ type AdminHandlers interface {
 	RejectPrivacy(w http.ResponseWriter, r *http.Request)   // POST /admin/api/privacy-requests/{id}/reject
 	ExportPrivacy(w http.ResponseWriter, r *http.Request)   // GET  /admin/api/privacy-requests/{id}/export (re-login)
 	Audit(w http.ResponseWriter, r *http.Request)           // GET  /admin/api/audit?admin=&targetKind=&targetId=&cursor=
+	Features(w http.ResponseWriter, r *http.Request)        // GET  /admin/api/features
+	SetFeature(w http.ResponseWriter, r *http.Request)      // PUT  /admin/api/features/{name}
+	StartImport(w http.ResponseWriter, r *http.Request)     // POST /admin/api/imports/{source}/start
+	StopImport(w http.ResponseWriter, r *http.Request)      // POST /admin/api/imports/{source}/stop
 }
 
 // mountAdmin adds /admin/api to root when the admin area is configured. Requests for it on
@@ -79,6 +83,10 @@ func mountAdmin(root *http.ServeMux, d Deps, limits *RouteLimits, other http.Han
 	admin.Handle("POST /admin/api/privacy-requests/{id}/reject", guarded(h.RejectPrivacy))
 	admin.Handle("GET /admin/api/privacy-requests/{id}/export", guarded(h.ExportPrivacy))
 	admin.Handle("GET /admin/api/audit", guarded(h.Audit))
+	admin.Handle("GET /admin/api/features", guarded(h.Features))
+	admin.Handle("PUT /admin/api/features/{name}", guarded(h.SetFeature))
+	admin.Handle("POST /admin/api/imports/{source}/start", guarded(h.StartImport))
+	admin.Handle("POST /admin/api/imports/{source}/stop", guarded(h.StopImport))
 	admin.HandleFunc("/admin/api/", notFound)
 
 	attach := d.AdminAuth

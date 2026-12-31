@@ -168,7 +168,7 @@ func (r *syncRun) begin(ctx context.Context) error {
 	}
 	_, err = r.conn.Exec(ctx, `
 		INSERT INTO catalog_sync (source, cursor, started_at) VALUES ($1, $2, now())
-		ON CONFLICT (source) DO UPDATE SET cursor = excluded.cursor, started_at = now(), finished_at = NULL, items = 0`,
+		ON CONFLICT (source) DO UPDATE SET cursor = excluded.cursor, started_at = now(), finished_at = NULL, items = 0, done = 0, total = 0`,
 		r.source, r.cursor())
 	return err
 }
@@ -182,11 +182,20 @@ func (r *syncRun) cursor() string {
 	return strconv.FormatInt(since, 10) + ":" + r.last
 }
 
-// done records that everything up to and including id last is stored.
-func (r *syncRun) done(ctx context.Context, last string, stored int) error {
+// listed records how many entries the run reads in all and how many of them are done.
+func (r *syncRun) listed(ctx context.Context, total, done int) error {
+	if _, err := r.conn.Exec(ctx, `UPDATE catalog_sync SET total = $2, done = $3 WHERE source = $1`, r.source, total, done); err != nil {
+		return fmt.Errorf("save progress: %w", err)
+	}
+	return nil
+}
+
+// done records that everything up to and including id last, read entries more, is stored.
+func (r *syncRun) done(ctx context.Context, last string, read, stored int) error {
 	r.last = last
 	r.stored += stored
-	_, err := r.conn.Exec(ctx, `UPDATE catalog_sync SET cursor = $2, items = items + $3 WHERE source = $1`, r.source, r.cursor(), stored)
+	_, err := r.conn.Exec(ctx, `UPDATE catalog_sync SET cursor = $2, items = items + $3, done = done + $4 WHERE source = $1`,
+		r.source, r.cursor(), stored, read)
 	if err != nil {
 		return fmt.Errorf("save progress: %w", err)
 	}

@@ -173,6 +173,11 @@ type actor struct {
 	// stays registered until its loop exits, and the board must not be served meanwhile.
 	pubEnded atomic.Bool
 
+	// ai is the AI part of the intake rules (ai.go), with its generation and read time.
+	ai         auction.AIIntake
+	aiGen      int64
+	aiLoadedAt time.Time
+
 	// erasedGen is the engine's erasure generation captured before load(): if an erasure ran
 	// while the actor was activating in e.loading, registration refreshes the view before
 	// serving any reads or subscribers.
@@ -746,6 +751,7 @@ fill:
 		fail(ErrUnavailable)
 		return
 	}
+	a.refreshAI()
 	for _, env := range envs {
 		if !env.system {
 			a.lastCommand = e.opts.Now()
@@ -837,7 +843,7 @@ fill:
 		d, err := auction.DecideCommand(a.state, env.cmd, auction.DecideContext{
 			Now: now, Actor: env.actor, Entitlements: e.opts.Entitlements, Rules: a.rules,
 			ActorParticipantID: env.actorParticipantID, Log: log, NewID: e.opts.NewID,
-			Random: e.opts.Random, Wheel: a.wheel, Intake: a.intake,
+			Random: e.opts.Random, Wheel: a.wheel, Intake: a.intakeRules(),
 		})
 		if err != nil {
 			if auction.CodeOf(err) == auction.CodeConflict {

@@ -12,6 +12,8 @@ import (
 type Options struct {
 	Default       Plan             // PLAN_DEFAULT
 	MaxModerators int              // MAX_MODERATORS (until M9)
+	AIChecksPro   int              // AI_CHECKS_PRO
+	AIChecksTrial int              // AI_CHECKS_TRIAL
 	CacheTTL      time.Duration    // default 30 s
 	Now           func() time.Time // default time.Now
 }
@@ -116,7 +118,8 @@ func (s *Service) Compute(overrides []Override, now time.Time) Entitlements {
 }
 
 func (s *Service) compute(overrides []Override, now time.Time) Entitlements {
-	return Compute(Input{Default: s.opts.Default, Overrides: overrides, Now: now, MaxModerators: s.opts.MaxModerators})
+	return Compute(Input{Default: s.opts.Default, Overrides: overrides, Now: now, MaxModerators: s.opts.MaxModerators,
+		AIChecksPro: s.opts.AIChecksPro, AIChecksTrial: s.opts.AIChecksTrial})
 }
 
 // Invalidate drops userID's cached overrides after a write on this instance.

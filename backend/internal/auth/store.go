@@ -241,3 +241,14 @@ func (s *Store) resolveUser(ctx context.Context, who string) (string, error) {
 	}
 	return userID, nil
 }
+
+// DisplayName is the user's name at their latest login; "" when there is none.
+func DisplayName(ctx context.Context, pool *pgxpool.Pool, userID string) (string, error) {
+	var name string
+	err := pool.QueryRow(ctx, `SELECT COALESCE((SELECT display_name FROM user_logins
+		WHERE user_id = $1 ORDER BY last_login_at DESC LIMIT 1), '')`, userID).Scan(&name)
+	if err != nil {
+		return "", fmt.Errorf("auth: display name: %w", err)
+	}
+	return name, nil
+}

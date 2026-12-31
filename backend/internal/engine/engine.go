@@ -93,6 +93,9 @@ type Options struct {
 	// batch's own transaction: a bid is never marked as being checked without its job
 	// (m6-design §3). An error rolls the batch back. nil drops them (AI off).
 	OnChecks func(ctx context.Context, tx pgx.Tx, streamerID, auctionID string, reqs []auction.CheckRequest) error
+	// AIIntake answers the AI part of a streamer's intake rules; the engine reads it before a
+	// decision when AIChanged said so and at least every aiTTL. nil = AI is off.
+	AIIntake func(ctx context.Context, streamerID string) (auction.AIIntake, error)
 	// Rechecks (ai.recheck and ai.choose, which cost a model call) share one bucket per
 	// auction: RecheckBurst at once, then one per RecheckEvery.
 	RecheckEvery time.Duration // 6 s
@@ -206,6 +209,7 @@ type Engine struct {
 	selfParticipants sync.Map
 
 	grants grantsCache // per-streamer grants for access
+	ai     aiGens
 
 	prep       *rollbackPrep // rollback preparations: limits and cache (rollback.go)
 	readMu     sync.Mutex

@@ -72,7 +72,7 @@ func (im *Importer) steam(ctx context.Context, r *syncRun) error {
 			if err := im.store.Upsert(ctx, items); err != nil {
 				return err
 			}
-			if err := r.done(ctx, strconv.FormatInt(batch[len(batch)-1].AppID, 10), len(items)); err != nil {
+			if err := r.done(ctx, strconv.FormatInt(batch[len(batch)-1].AppID, 10), len(batch), len(items)); err != nil {
 				return err
 			}
 		}

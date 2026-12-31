@@ -55,10 +55,15 @@ type Entitlements struct {
 	Plan   Plan
 	Source string     // default | grant | trial
 	Until  *time.Time // the override's end; nil for the default or an open-ended override
+	Since  *time.Time // the override's start; nil for the default
 	// Dashboard: the streamer dashboard and viewer profiles (M5-05, M5-06).
 	Dashboard bool
 	// MaxModerators stays MAX_MODERATORS for every plan until M9 (m5-design §5.4).
 	MaxModerators int
+	// AI: AI checks of bids (M6), at most AIChecks of them per calendar month (UTC), or in
+	// all during a trial.
+	AI       bool
+	AIChecks int
 }
 
 // Input is everything Compute needs. M9 adds the subscription.
@@ -67,6 +72,8 @@ type Input struct {
 	Overrides     []Override
 	Now           time.Time
 	MaxModerators int // MAX_MODERATORS until M9
+	AIChecksPro   int // AI_CHECKS_PRO
+	AIChecksTrial int // AI_CHECKS_TRIAL
 }
 
 // Compute returns the entitlements: the newest active override wins (by created_at, then
@@ -85,6 +92,8 @@ func Compute(in Input) Entitlements {
 	}
 	if newest != nil {
 		e.Plan, e.Source = newest.Plan, newest.Kind
+		since := newest.StartsAt
+		e.Since = &since
 		if newest.ExpiresAt != nil {
 			until := *newest.ExpiresAt
 			e.Until = &until
@@ -94,6 +103,12 @@ func Compute(in Input) Entitlements {
 		e.Plan = Free // an unset default never grants anything
 	}
 	e.Dashboard = e.Plan == Pro
+	if e.Plan == Pro {
+		e.AI, e.AIChecks = true, in.AIChecksPro
+		if e.Source == SourceTrial {
+			e.AIChecks = in.AIChecksTrial
+		}
+	}
 	e.MaxModerators = in.MaxModerators
 	return e
 }

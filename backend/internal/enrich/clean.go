@@ -50,6 +50,17 @@ func CleanMessage(s string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// StoreLinks returns the links to known stores in a message, without query and fragment.
+func StoreLinks(s string) []string {
+	var out []string
+	for _, l := range linkPattern.FindAllString(s, -1) {
+		if l = storeLink(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 func cleanText(s string) string {
 	s = emailPattern.ReplaceAllString(s, "")
 	s = mentionPattern.ReplaceAllString(s, "")

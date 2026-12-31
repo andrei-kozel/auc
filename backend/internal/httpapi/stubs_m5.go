@@ -54,3 +54,7 @@ func (notImplementedM5) ExecutePrivacy(w http.ResponseWriter, r *http.Request)  
 func (notImplementedM5) RejectPrivacy(w http.ResponseWriter, r *http.Request)   { notImplemented(w, r) }
 func (notImplementedM5) ExportPrivacy(w http.ResponseWriter, r *http.Request)   { notImplemented(w, r) }
 func (notImplementedM5) Audit(w http.ResponseWriter, r *http.Request)           { notImplemented(w, r) }
+func (notImplementedM5) Features(w http.ResponseWriter, r *http.Request)        { notImplemented(w, r) }
+func (notImplementedM5) SetFeature(w http.ResponseWriter, r *http.Request)      { notImplemented(w, r) }
+func (notImplementedM5) StartImport(w http.ResponseWriter, r *http.Request)     { notImplemented(w, r) }
+func (notImplementedM5) StopImport(w http.ResponseWriter, r *http.Request)      { notImplemented(w, r) }
