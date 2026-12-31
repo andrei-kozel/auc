@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -365,5 +366,47 @@ func TestPublicHistoryRejectsBeforeDatabase(t *testing.T) {
 	}
 	if after := f.pool.Stat().AcquireCount(); after != before {
 		t.Fatalf("bad queries acquired %d connections", after-before)
+	}
+}
+
+// TestPublicHistorySwitchMatrix: every combination of the history switches decides alone what
+// the detail, the lists and the rankings carry (m5-design §3.2, §12.2).
+func TestPublicHistorySwitchMatrix(t *testing.T) {
+	f := newHistoryFixture(t)
+	a := f.ended("Fuck night", time.Now().UTC().Add(-time.Hour), "Silksong", "Hades fuck")
+	base := "/api/public/s/history_one"
+	f.exec(`INSERT INTO public_settings (streamer_id, version) VALUES ($1, 1)`, f.streamer)
+	f.exec(`UPDATE participants SET nickname = 'Anonymous', erased_at = now() WHERE id = $1`, f.p["erased"])
+	f.exec(`INSERT INTO public_redactions (id, streamer_id, kind, participant_id) VALUES ($1, $2, 'participant', $3)`,
+		uuid.NewString(), f.streamer, f.p["hidden"])
+	for i := range 8 {
+		nick, totals, filter := i&1 != 0, i&2 != 0, i&4 != 0
+		name := fmt.Sprintf("nicknames=%v totals=%v filter=%v", nick, totals, filter)
+		f.exec(`UPDATE public_settings SET version = version + 1, show_nicknames = $2, show_history_totals = $3, profanity_filter = $4 WHERE streamer_id = $1`,
+			f.streamer, nick, totals, filter)
+		raw := ""
+		for _, path := range []string{"/auctions", "/auctions/" + a.ID, "/participants", "/lots?type=games"} {
+			raw += f.get(base + path).Body.String()
+		}
+		for _, never := range []string{"Erased", "Anonymous", "HiddenOne", "TheStreamer", f.p["viewer"], f.p["typed"]} {
+			if strings.Contains(raw, never) {
+				t.Errorf("%s: %q is public", name, never)
+			}
+		}
+		if strings.Contains(raw, "Viewer") != nick || strings.Contains(raw, "Typed") != nick {
+			t.Errorf("%s: nicknames: %s", name, raw)
+		}
+		if strings.Contains(strings.ToLower(raw), "fuck") == filter {
+			t.Errorf("%s: profanity: %s", name, raw)
+		}
+		d := getJSON[dto.PublicAuctionDetail](t, f, base+"/auctions/"+a.ID)
+		if d.TotalsHidden == totals || d.NicknamesHidden == nick || (d.Winner.ChanceBp != nil) != totals {
+			t.Errorf("%s: detail %+v", name, d)
+		}
+		for _, l := range d.Lots {
+			if (l.Total != nil) != totals || (l.ChanceBp != nil) != totals {
+				t.Errorf("%s: lot %+v", name, l)
+			}
+		}
 	}
 }

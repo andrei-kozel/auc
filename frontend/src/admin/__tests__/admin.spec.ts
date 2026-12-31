@@ -13,6 +13,7 @@ import type {
 } from '@/shared/api/generated/dto'
 
 import { adminApi, isAdminApiError, loginUrl, navigation, query } from '../api'
+import { overrideState } from '../format'
 import { routes } from '../router'
 import { useAdminStore } from '../store'
 import PrivacyView from '../views/PrivacyView.vue'
@@ -254,7 +255,10 @@ describe('reports view', () => {
 
     const wrapper = await mountReports()
     // Open View -> step to second report -> Reveal operates on rep-2.
-    await wrapper.findAll('button').find((b) => b.text() === 'View')!.trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'View')!
+      .trigger('click')
     await flushPromises()
     expect(document.querySelector('[data-test="report-pager"]')?.textContent).toContain(
       'Report 1 of 205',
@@ -267,12 +271,23 @@ describe('reports view', () => {
     const revealBtn = Array.from(document.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Reveal'),
     )!
+    revealBtn.focus()
     revealBtn.click()
     await flushPromises()
     expect(document.body.textContent).toContain('secret for rep-2')
+    // The Reveal button is gone; focus stays in the dialog, so Escape still closes it.
+    expect(document.querySelector('[data-test="modal-close"]')).not.toBeNull()
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    )
+    await flushPromises()
+    expect(document.querySelector('[data-test="report-pager"]')).toBeNull()
 
     // Resolve all 205 reports -> splits into 200 + 5 batches.
-    await wrapper.findAll('button').find((b) => b.text() === 'Resolve')!.trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Resolve')!
+      .trigger('click')
     await flushPromises()
     const nextButtons = Array.from(document.querySelectorAll('button')).filter(
       (b) => b.textContent?.trim() === 'Next' && !b.hasAttribute('data-test'),
@@ -348,6 +363,16 @@ describe('user view', () => {
     resolveB(json(200, makeUser('u-b', 'bob')))
     await flushPromises()
     expect(wrapper.text()).toContain('@bob')
+  })
+})
+
+describe('plan overrides', () => {
+  it('tells an active override from an expired and a revoked one', () => {
+    const now = Date.parse('2026-12-31T12:00:00Z')
+    expect(overrideState({}, now)).toBe('active')
+    expect(overrideState({ expiresAt: '2026-12-31T12:00:01Z' }, now)).toBe('active')
+    expect(overrideState({ expiresAt: '2026-12-31T12:00:00Z' }, now)).toBe('expired')
+    expect(overrideState({ revokedAt: '2026-12-30T12:00:00Z' }, now)).toContain('revoked')
   })
 })
 

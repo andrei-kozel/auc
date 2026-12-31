@@ -34,7 +34,7 @@ func TestM5DTOFieldAllowlists(t *testing.T) {
 		"PublicWinner":          {PublicWinner{}, "lotNumber name nameHidden method chanceBp"},
 		"PublicAuctionSummary":  {PublicAuctionSummary{}, "id name type typeLabel endedAt durationMs lotCount participantCount winner"},
 		"PublicAuctionList":     {PublicAuctionList{}, "items nextCursor"},
-		"PublicHistoryLot":      {PublicHistoryLot{}, "PublicLot nameHidden place won bidderCount"},
+		"PublicHistoryLot":      {PublicHistoryLot{}, "PublicLot place won bidderCount"},
 		"PublicAuctionDetail":   {PublicAuctionDetail{}, "PublicAuctionSummary lots totalsHidden nicknamesHidden"},
 		"PublicParticipant":     {PublicParticipant{}, "nickname bids auctions wins"},
 		"PublicParticipantList": {PublicParticipantList{}, "hidden items"},

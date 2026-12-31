@@ -291,7 +291,7 @@ func (e *Engine) buildPublic(ctx context.Context, a *actor, r PublicRules) (*pub
 	for k, p := range in.lots {
 		l := p.lot
 		if hiddenLots[p.id] {
-			l.Name = ""
+			l.Name, l.NameHidden = "", true
 		} else {
 			l.Name = clean(l.Name)
 		}

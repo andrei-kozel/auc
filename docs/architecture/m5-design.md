@@ -1541,10 +1541,8 @@ Choices:
 **As built (M5 PR 16, blocking, reports, audit viewer).** Choices:
 
 - *Engine calls* go through `admin.Engine` (`Block(ctx, streamerID) error`, `Unblock(streamerID)`,
-  the signatures of A's `engine/public.go` stubs). Until **PR 15** `app.go` passes a no-op
-  (`noEngineBlock`): sessions, sockets, listening and the public pages react at once, but a
-  running actor keeps its auction until it stops on its own. **PR 16 must not be released
-  without PR 15;** once both are merged `app.go` passes `eng`.
+  the signatures of A's `engine/public.go`); `app.go` passes the engine, so a running auction
+  stops too. The cached resolution of the streamer's public page is dropped at once.
 - *Block* (re-login): 409 `conflict` when already blocked or when the admin blocks their own
   account. The transaction deletes **every** session of the user (app and admin), sets
   `listening = false`, queues `s:{handle}`; after commit: `Sessions.ForgetUser`, `hub.CloseUser`
@@ -1563,7 +1561,8 @@ Choices:
 - *Resolve:* 1–200 ids, all open (404 unknown, 409 when any is closed); `hide_lot_name`,
   `hide_nickname` and `block_streamer` need reports of one streamer, `hide_lot_name` of one
   auction and lot number (400 otherwise). The lot id is looked up in `history_lots` (ended),
-  else in the latest snapshot of the auction (live; a lot added after it is not found → 400),
+  else in the latest snapshot, else in the running or frozen auction (`engine.AdminState`;
+  snapshots are written every 200 events, so a new lot is usually only there),
   and the auction must be the streamer's (a report's `auctionId` is unchecked input). An
   existing streamer redaction is taken over (`by_admin = true`). `block_streamer` needs a
   fresh login and blocks like *Block* (already blocked → the reports still close). One
@@ -1577,11 +1576,12 @@ Choices:
 
 - *Engine call:* the job tells running actors through `privacy.ErasureNotifier`
   (`ParticipantsErased(ctx, streamerID, ids)`, A's stub signature), once per streamer per
-  committed batch. Until **PR 15** `app.go` passes a no-op (`noEngineErase`): the database is
-  erased, but a running actor shows the old names until it restarts. **PR 17 must not be
-  released without PR 15;** once both are merged `app.go` passes the engine. The erasure e2e
+  committed batch. `app.go` passes the engine; a process without the api role notifies the
+  instances that have one (`engine.NotifyErased`). The erasure e2e
   (`internal/app/erasure_e2e_test.go`) checks the ended auction, totals, `/verify`, the tables
-  and the nickname scan; the live-board assertion belongs to PR 15.
+  and the nickname scan, and the running auction.
+- *Scope* (PD5-17): Execute refuses (400) participants of streamers the request does not name,
+  unless they match its verified Twitch login.
 - *Candidates* (`GET /participants`, the request detail): a verified Twitch id matches the
   `twitch` identity at every streamer **and** the account's own manual identity
   (`user:<userId>` of the user with that Twitch login); handles × nicknames match exactly,
@@ -1606,7 +1606,7 @@ Choices:
 - *Export* (re-login): access requests only; the admin chooses the participants
   (`?participantIds=a,b`, 1–200, from the candidates); `open` or `done` (re-download). Ended
   bids from `history_bids` (lot name from `history_lots`), live bids from `engine.Current` +
-  `engine.State` as the streamer (lots and pending; text key = split group or bid id),
+  `engine.AdminState` (lots and pending, also of a blocked streamer; text key = split group or bid id),
   messages from `bid_texts`. The first export sets `done`, `closed_at`, `scope`, `decided_by`.
   Sent with `Content-Disposition: attachment`. One `privacy.export` row per download with
   counts only.
@@ -1757,11 +1757,8 @@ Where §2.2, §2.3, §5.2, §6.2 and §3.3 left a choice open:
 
 - **Gating seam.** The handlers depend on `dashboard.Plans{Dashboard(ctx, streamerID) (bool,
   error)}`, the streamer's `Entitlements.Dashboard`, not on `internal/billing/plan` (built in
-  parallel). `app.go` wires `dashboard.DefaultPlan(cfg.PlanDefault)` (pro → allowed, no
-  overrides). **When PR 3 and PR 9 meet**, replace it with
-  `dashboard.PlansFunc(func(ctx, id) (bool, error) { e, err := a.plans.For(ctx, id); return
-  e.Dashboard, err })`; until then an admin grant does not open the dashboard under
-  `PLAN_DEFAULT=free` (QA step M5-05 needs both PRs).
+  parallel). `app.go` adapts `plan.Service` to it with `dashboard.PlansFunc`, so an admin grant
+  opens the dashboard.
 - **F requires `history_version IS NOT NULL`.** An auction that ended seconds ago and is not
   projected yet is left out of every figure (counts, winners and bid figures alike) until its
   rows exist, so the figures always describe one set of auctions. Each figure query joins its
@@ -1774,7 +1771,7 @@ Where §2.2, §2.3, §5.2, §6.2 and §3.3 left a choice open:
   `forbidden`), as §12.2 expects. The plan is checked before any parameter (a free plan with a
   bad `from` is 403 `plan_required`).
 - **Parameters.** `to` defaults to now and `from` to `to − 90 days`; `from < to ≤ from + 366
-  days`; RFC 3339 only. `tz` defaults to `UTC`; `Local` and zones Go cannot load are 400, a
+  days` and one hour (366 local days that include the end of summer time); RFC 3339 only. `tz` defaults to `UTC`; `Local` and zones Go cannot load are 400, a
   zone PostgreSQL does not know is 400 too. `type`/`lotType` must be a built-in type or
   `custom:<id>`. Unknown parameters are ignored (these routes are private and `no-store`; V2 is
   for public routes only). `GET /dashboard/lots` takes no `type`: popular lots group the lots
@@ -1881,8 +1878,8 @@ Built on B's PR 6 (merged into this branch): `httpapi.PublicResolve.Page` and
 - **Build** copies the top 100 lots (effective desc, number asc), Σ max(0, effective) over all
   lots, the timer and each shown lot's distinct bidders by first bid out of the actor in one
   `query`; then, outside the actor, one query returns which of those bidders are erased, staff
-  (`manual`/`user:` keys) or redacted, and which lots of the auction an admin hid (name `""`; the
-  live `PublicLot` has no `nameHidden`). Contributors: first 20 that are not left out. Chances:
+  (`manual`/`user:` keys) or redacted, and which lots of the auction an admin hid (name `""` and
+  `nameHidden`). Contributors: first 20 that are not left out. Chances:
   half up over the whole pool, so the board's chances sum to less than 10000 when lots are cut.
   Profanity (`profanity.Default().Clean`) on the auction name, type label, lot names and
   nicknames. Concurrent misses with the same rules share one build (a per-actor in-flight call,
@@ -1915,11 +1912,8 @@ Built on B's PR 6 (merged into this branch): `httpapi.PublicResolve.Page` and
   winner and two labels).
 - **`AuctionSummary.hidden`:** `public_hidden` is one of the engine's summary columns, so
   `GET /api/v1/auctions?status=ended` items (and `GET /api/v1/auctions/current`) carry it.
-- **Still open on this branch:** the dashboard gates through `dashboard.DefaultPlan`
-  (`PLAN_DEFAULT`), not `plan.Service`: D's `internal/billing/plan` is in D's PR. When both are
-  in, wire `dashboard.PlansFunc` over `a.plans.For` as §11.6 says. Likewise D's admin passes
-  no-op engine hooks for `Block`/`Unblock`/`ParticipantsErased` until this branch's engine is
-  in the same tree.
+- **Wired (2026-12-31):** `app.go` gates the dashboard through `plan.Service` and passes the
+  engine to the admin area and the erasure job (`internal/app/m5_seams_e2e_test.go`).
 
 ---
 
@@ -1996,7 +1990,7 @@ Built on B's PR 6 (merged into this branch): `httpapi.PublicResolve.Page` and
 | M5-07 | Lot named with a Russian and an English swear word (incl. a homoglyph spelling) and a nickname likewise; view public pages; switch the filter off; submit a report on a lot | masked as "с****"/"f***" publicly, raw for the streamer; off shows raw within 30 s; the report appears in the admin queue grouped with a second report on the same lot |
 | M5-08 | `api admin grant @admin`; open `http://admin.localhost:5173`; log in; look up the streamer; grant/extend/revoke a trial; block and unblock (re-login asked); resolve the report with "hide lot name"; open the audit log | every action works and appears in the audit log with reason; blocked streamer's board and moderator view end, public page says unavailable; the public lot name is hidden |
 | M5-09 | As a viewer, log in with the fake Twitch and file an erasure request with `verifyTwitch`; as admin execute it | status page shows done; the nickname is "Anonymous" on the live board, history, dashboard and log of both streamers; messages gone; totals unchanged; `/verify` ok |
-| M5-10 | Seed `bid_texts` with `expires_at` in the past; run the job (dev endpoint or restart) | those messages gone, newer ones kept; metric updated |
+| M5-10 | Seed `bid_texts` with `expires_at` in the past; run the job (a restart runs it only if the last run is over 20 h old) | those messages gone, newer ones kept; metric updated |
 | M5-11 | §10.1 by hand | `cf-cache-check.sh` passes; the Q9 test passes or the fallback is decided; Russian timings recorded |
 | M5-12 | §10.2; real phones | Playwright suite green; no horizontal scroll on the phones |
 

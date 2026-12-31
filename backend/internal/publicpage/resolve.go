@@ -105,6 +105,18 @@ func (r *Resolver) Invalidate(handle string) {
 	r.mu.Unlock()
 }
 
+// InvalidateStreamer is Invalidate for a caller that knows the streamer, not the handle.
+func (r *Resolver) InvalidateStreamer(streamerID string) {
+	r.mu.Lock()
+	r.gen++
+	for handle, c := range r.cache {
+		if c.page.StreamerID == streamerID {
+			delete(r.cache, handle)
+		}
+	}
+	r.mu.Unlock()
+}
+
 func (r *Resolver) load(ctx context.Context, handle string) (Page, error) {
 	p := Page{Settings: dto.DefaultPublicSettings()}
 	var (

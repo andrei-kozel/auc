@@ -24,6 +24,7 @@ describe('LoginView', () => {
     ['login_cancelled', 'The Twitch login was cancelled. Nothing was changed.'],
     ['login_expired', 'The login took too long and expired. Try again.'],
     ['login_unavailable', 'Logging in with Twitch isn’t available on this server right now.'],
+    ['blocked', 'This account is blocked. Your data is kept.'],
     ['something_new', 'Logging in didn’t work. Try again.'],
   ])('shows ?error=%s as an alert', async (code, message) => {
     const { wrapper } = await mountView(LoginView, `/login?error=${code}`)

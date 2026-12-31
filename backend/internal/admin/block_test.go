@@ -232,6 +232,16 @@ func TestReportsQueueAndResolve(t *testing.T) {
 	if f.count(`SELECT count(*) FROM public_redactions WHERE lot_id = $1 AND by_admin`, lot3) != 1 {
 		t.Fatal("existing redaction not taken over")
 	}
+	// A lot added to the running auction after its last snapshot is found in the live state.
+	freshLot, seven := newUUID(), 7
+	f.live.states = map[string]dto.AuctionState{auction: {Lots: []dto.Lot{{ID: freshLot, Number: seven, Name: "Fresh"}}}}
+	fresh := report(s1, "lot", &seven, "Fresh", "offensive", "")
+	if r := resolve(dto.ReportResolve{IDs: []string{fresh}, Action: "hide_lot_name", Reason: "x"}); r.StatusCode != 204 {
+		t.Fatalf("fresh live lot: %d %s", r.StatusCode, r.Body)
+	}
+	if f.count(`SELECT count(*) FROM public_redactions WHERE auction_id = $1 AND lot_id = $2 AND by_admin`, auction, freshLot) != 1 {
+		t.Fatal("fresh live lot not hidden")
+	}
 	if r := resolve(dto.ReportResolve{IDs: []string{nick}, Action: "hide_nickname", ParticipantID: p2, Reason: "x"}); r.StatusCode != 400 {
 		t.Fatalf("other streamer's participant: %d", r.StatusCode)
 	}
@@ -261,7 +271,7 @@ func TestReportsQueueAndResolve(t *testing.T) {
 
 	r = f.do(c, "GET", "/admin/api/reports?status=closed", nil)
 	r.decode(t, &groups)
-	if len(groups.Groups) != 4 || groups.Groups[0].ReportIDs[0] != lot3r {
+	if len(groups.Groups) != 5 || groups.Groups[0].ReportIDs[0] != fresh || groups.Groups[1].ReportIDs[0] != lot3r {
 		t.Fatalf("closed groups: %s", r.Body)
 	}
 	if r := f.do(c, "GET", "/admin/api/reports?status=open", nil); !strings.Contains(string(r.Body), `"groups":[]`) {
@@ -269,7 +279,7 @@ func TestReportsQueueAndResolve(t *testing.T) {
 	}
 
 	want := []string{"report.list report ", "report.view report " + lotA, "report.reveal report " + lotA,
-		"report.resolve report " + lotA + "," + lotB, "report.resolve report " + lot3r, "report.resolve report " + nick,
+		"report.resolve report " + lotA + "," + lotB, "report.resolve report " + lot3r, "report.resolve report " + fresh, "report.resolve report " + nick,
 		"report.resolve report " + page, "report.list report ", "report.list report "}
 	if got := f.auditRows(); !slices.Equal(got, want) {
 		t.Fatalf("audit\n got %v\nwant %v", got, want)

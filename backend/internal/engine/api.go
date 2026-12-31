@@ -467,6 +467,28 @@ func (e *Engine) State(ctx context.Context, userID, auctionID string) (dto.Aucti
 	return out, nil
 }
 
+// AdminState is State as the streamer for the admin area, which also reads the frozen live
+// auction of a blocked streamer: no actor serves it, so its snapshot and the events after it
+// are read instead.
+func (e *Engine) AdminState(ctx context.Context, streamerID, auctionID string) (dto.AuctionState, error) {
+	out, err := e.State(ctx, streamerID, auctionID)
+	if !errors.Is(err, ErrBlocked) { // State checks whose auction it is before the block
+		return out, err
+	}
+	s, _, err := e.st.latestSnapshot(ctx, auctionID)
+	if err != nil {
+		return dto.AuctionState{}, err
+	}
+	if err := e.st.eachEventPaged(ctx, auctionID, s.Seq, 0, func(se storedEvent) error { return s.ApplyInPlace(se.Event) }); err != nil {
+		return dto.AuctionState{}, err
+	}
+	v, err := e.newView(ctx, &s, nil)
+	if err != nil {
+		return dto.AuctionState{}, err
+	}
+	return v.stateIn(&s, audienceOf(streamerActor(streamerID))), nil
+}
+
 // team is the team of streamerID's auctions by the engine's grants cache (teamOf), for an
 // ended auction, which has no actor. A failed load does not fail the read: only the streamer
 // reads an ended auction (PD-16), and they see a team of themselves alone, with a warning

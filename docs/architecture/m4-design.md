@@ -254,7 +254,7 @@ added `viewAmounts` to grants and invites on the Helper and Moderator presets, b
 | Resource | Who |
 | --- | --- |
 | `GET /auctions/{id}`, WS subscribe, `GET /auctions/{id}/events`, `GET /auctions/{id}/verify` | streamer or any active grant of the auction's streamer, live auctions only (PD-16) |
-| `GET /auctions/{id}/redemptions`, `POST …/redemptions/settle` (end dialog) | streamer, or a grant with `refunds` (PD-6) |
+| `GET /auctions/{id}/redemptions`, `POST …/redemptions/settle` (end dialog) | streamer, or a grant with `refunds` (PD-6), also once the auction has ended. As built (`engine.SettleAccess`): without *Refunds* 403, without a grant 404; without *View amounts* the preview leaves out the top contributor |
 | `GET /auctions/{id}/state?atSeq=`, rollback preview | streamer, or a grant with `rollback` |
 
 ### 3.5 Where enforcement lives
@@ -1050,6 +1050,14 @@ As built (QA, 2026-12-09), from the browser re-run at 360 px with touch emulatio
   layer: it fills the screen with its close button top right, so they go to the bottom. A dialog
   over it (a bottom sheet) sends them back to the top, off its confirm button.
 - **Team tab** lists the granted permissions without *Review AI*, which gates nothing until M6.
+
+As built (QA, 2026-12-31), from the browser run of §10.3:
+
+- **Log (M4-04, M4-05).** An undo, a rollback or a reconnect refetches every loaded page, since it
+  may mark entries of any age; other events still refetch the newest page only. Moderators lose
+  the Log button and tab when the auction ends (PD-16).
+- **Invites (M4-01).** Open invites count down in Settings and leave the list when they expire;
+  the server sends no message for that.
 
 ---
 

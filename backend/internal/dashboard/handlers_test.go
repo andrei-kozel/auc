@@ -187,6 +187,11 @@ func TestParams(t *testing.T) {
 	if code, body := call(h.Summary, g.streamer, "/x", q); code != 200 {
 		t.Errorf("366 days: %d %s", code, body)
 	}
+	// 366 local days are an hour longer when summer time ends twice in them.
+	q = url.Values{"from": {"2025-10-25T22:00:00Z"}, "to": {"2026-10-26T23:00:00Z"}, "tz": {"Europe/Stockholm"}}
+	if code, body := call(h.Summary, g.streamer, "/x", q); code != 200 {
+		t.Errorf("366 local days over the end of summer time: %d %s", code, body)
+	}
 	// Defaults: the last 90 days, UTC, weekly buckets.
 	s := serve[dto.DashboardSummary](t, h.Summary, g.streamer, "/x", url.Values{})
 	if s.Range.TZ != "UTC" || s.Range.Bucket != "week" || s.Range.To.Sub(s.Range.From) != DefaultRange || s.Auctions.Total != 6 {

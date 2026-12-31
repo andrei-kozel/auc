@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import type {
   AdminParticipant,
@@ -72,6 +72,7 @@ const viewingIndex = ref(0)
 const reportLoading = ref(false)
 let reportSeq = 0
 
+const message = ref<HTMLElement>()
 async function openReport(id: string, reveal = false) {
   if (!id) return
   const seq = ++reportSeq
@@ -83,6 +84,11 @@ async function openReport(id: string, reveal = false) {
     if (seq !== reportSeq) return
     report.value = loaded
     reportOpen.value = true
+    if (reveal) {
+      // The Reveal button is gone: keep focus in the dialog, or Escape no longer closes it.
+      await nextTick()
+      message.value?.focus()
+    }
   } catch (e) {
     if (seq !== reportSeq) return
     error.value = errorText(e)
@@ -221,7 +227,7 @@ async function resolve(reason: string) {
     </ATable>
     <AButton v-if="cursor" variant="secondary" :loading="busy" @click="load(true)">More</AButton>
 
-    <AModal v-model:open="reportOpen" title="Report" size="md">
+    <AModal v-model:open="reportOpen" title="Report" size="md" close-label="Close">
       <div
         v-if="viewingGroup && viewingGroup.reportIds.length > 1"
         class="reports__pager"
@@ -263,9 +269,13 @@ async function resolve(reason: string) {
         <dd>{{ report.status }} {{ report.resolution ?? '' }}</dd>
         <dt>Message</dt>
         <dd>
-          <span v-if="report.message !== undefined" class="reports__message">{{
-            report.message
-          }}</span>
+          <span
+            v-if="report.message !== undefined"
+            ref="message"
+            class="reports__message"
+            tabindex="-1"
+            >{{ report.message }}</span
+          >
           <AButton
             v-else-if="report.hasMessage"
             size="sm"

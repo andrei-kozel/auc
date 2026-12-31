@@ -69,6 +69,10 @@ const timerLabel = computed(() =>
       : t('public.live.stopped'),
 )
 
+function lotName(lot: { name: string; nameHidden?: boolean }): string {
+  return lot.nameHidden ? t('public.nameHidden') : lot.name
+}
+
 usePageMeta({
   title: () =>
     live.value?.auction ? `${live.value.auction.name} · @${props.handle}` : `@${props.handle}`,
@@ -157,21 +161,26 @@ usePageMeta({
             <div class="lot__main">
               <p class="lot__title">
                 <span class="a-lot-number lot__number">#{{ lot.number }}</span>
-                <span class="lot__name" data-testid="truncation-check">{{ lot.name }}</span>
+                <span
+                  class="lot__name"
+                  :class="{ 'lot__name--hidden': lot.nameHidden }"
+                  data-testid="truncation-check"
+                  >{{ lotName(lot) }}</span
+                >
                 <LotLinks :links="lot.links" :name="lot.name" />
                 <AIconButton
                   icon="flag"
                   variant="ghost"
                   size="sm"
                   class="lot__report"
-                  :label="t('report.lot', { name: lot.name })"
+                  :label="t('report.lot', { name: lotName(lot) })"
                   data-test="live-lot-report"
                   @click="
                     openReport(handle, {
                       kind: 'lot',
                       auctionId: live.auction?.id,
                       lotNumber: lot.number,
-                      text: lot.name,
+                      text: lot.nameHidden ? undefined : lot.name,
                       nicknames: lot.contributors ?? [],
                     })
                   "
@@ -342,6 +351,12 @@ usePageMeta({
   min-width: 0;
   font-weight: var(--font-weight-semibold);
   overflow-wrap: anywhere;
+}
+
+.lot__name--hidden {
+  color: var(--color-text-2);
+  font-style: italic;
+  font-weight: var(--font-weight-regular);
 }
 
 .lot__people {

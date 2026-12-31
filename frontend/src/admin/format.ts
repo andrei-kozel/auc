@@ -11,6 +11,15 @@ export function dateTime(iso?: string | null): string {
   return Number.isNaN(d.getTime()) ? '—' : dateTimeFormat.format(d)
 }
 
+/** The state of a plan override, as the server applies it (expires_at > now). */
+export function overrideState(
+  o: { expiresAt?: string; revokedAt?: string },
+  now = Date.now(),
+): string {
+  if (o.revokedAt) return `revoked ${dateTime(o.revokedAt)}`
+  return o.expiresAt && Date.parse(o.expiresAt) <= now ? 'expired' : 'active'
+}
+
 /** Shortens an id for tables; the full id is in the title attribute. */
 export function shortId(id?: string): string {
   return id ? id.slice(0, 8) : '—'

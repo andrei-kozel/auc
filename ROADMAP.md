@@ -143,40 +143,41 @@ Notes from the M1 code review: paid bids must arrive with `source ≠ manual` an
 
 - [x] M4-01 Invite links (single use, 24 h); import Twitch channel moderators
 - [x] M4-02 Permission model with presets (Helper, Moderator, Co-host) and per-permission toggles
-- [ ] M4-03 Enforce permissions on every server command, not only in the UI
-- [ ] M4-04 Event log with actor, before/after, filter by person and type
-- [ ] M4-05 Undo one action, with detection of dependent events
-- [ ] M4-06 Roll back to a point; the rollback itself can be undone
-- [ ] M4-07 Live "who did what" badges for the streamer
+- [x] M4-03 Enforce permissions on every server command, not only in the UI
+- [x] M4-04 Event log with actor, before/after, filter by person and type
+- [x] M4-05 Undo one action, with detection of dependent events
+- [x] M4-06 Roll back to a point; the rollback itself can be undone
+- [x] M4-07 Live "who did what" badges for the streamer
 - [ ] M4-08 Moderator view works on a phone (360 px)
 
 **Done when:** a moderator without *Delete* gets a server-side rejection, and rollback to any event reproduces that exact state.
 
 Design: [`docs/architecture/m4-design.md`](docs/architecture/m4-design.md) (accepted; §11 product decisions, 2026-12-08).
-- Progress (2026-12-09): PRs 1–10, 12 and 13 of the §9 work split are done. M4-03 waits for the e2e QA of §10.3; moderators without *View amounts* now read the live auction with per-bid amounts masked (PR 7). The event log (PR 8): `GET /auctions/{id}/events` with names, undone flags and filters by person and category, and a *Log* panel on the board. Undo from the log (PR 9): *Undo* on an action asks before taking later dependent changes back too (dependents by an undo-only footprint, so a rename no longer drags later bids along), and more than 50 events is refused with a pointer to rollback. PR 12: "who did what" badges (5 s, on the changed lot row or bid, "Twitch" for the integration, never one's own) and the team list in the board's top bar. The moderator view (PR 13): `/mod` lists the streamers one moderates, `/mod/:handle` shows the live auction with the board components from 1024 px and a one-column phone layout (Queue, Lots, Log, Team; Leave) below; M4-08 stays open until the real-phone QA of §10.3 and the rollback UI (PR 11).
-- Rollback, domain (PR 10, 2026-12-09): `rollback{toSeq, seenSeq}` is decided in `internal/auction` (`PrepareRollback`, the P5 carve-outs, `RolledBack`/`RollbackReverted`, undo of a rollback, the `rolled_back` refusal, `DescribeRollback`), covered by a property test and `FuzzRollback`. Rollback, engine and UI (PR 11, 2026-12-09): the engine prepares `state(N)` outside the actor (nearest snapshot, then the log streamed; one preparation per auction, two per instance, else `busy`; cached 60 s so preview then confirm reads the log once) and binds it into the command; `GET …/rollback-preview?toSeq=` (with the names of the people whose actions it reverts) and `GET …/state?atSeq=`; `/verify` decides every rollback that is not undone again; rollback rate limit (2, then 1 per 10 s per user) and preview/state reads (1 per 2 s per user, burst 3); log entries carry `rolledBackBy`. Benchmark (10,000 bids, 50,000 events, `rollback{toSeq: 1}`): p99 0.84 s, peak heap 21 MB for one rollback; the actor answers other commands in < 100 ms during the preparation (asserted in CI). On the board and the moderator view: "Roll back to here" on a log action (Roll back + Undo others) with the preview dialog; a conflict previews again; the undo hints open the rollback preview or undo the rollback. M4-06 stays open until the QA of §10.3.
+- Progress (2026-12-09): PRs 1–10, 12 and 13 of the §9 work split are done. Moderators without *View amounts* now read the live auction with per-bid amounts masked (PR 7). The event log (PR 8): `GET /auctions/{id}/events` with names, undone flags and filters by person and category, and a *Log* panel on the board. Undo from the log (PR 9): *Undo* on an action asks before taking later dependent changes back too (dependents by an undo-only footprint, so a rename no longer drags later bids along), and more than 50 events is refused with a pointer to rollback. PR 12: "who did what" badges (5 s, on the changed lot row or bid, "Twitch" for the integration, never one's own) and the team list in the board's top bar. The moderator view (PR 13): `/mod` lists the streamers one moderates, `/mod/:handle` shows the live auction with the board components from 1024 px and a one-column phone layout (Queue, Lots, Log, Team; Leave) below; M4-08 stays open until it is checked on a real phone.
+- Rollback, domain (PR 10, 2026-12-09): `rollback{toSeq, seenSeq}` is decided in `internal/auction` (`PrepareRollback`, the P5 carve-outs, `RolledBack`/`RollbackReverted`, undo of a rollback, the `rolled_back` refusal, `DescribeRollback`), covered by a property test and `FuzzRollback`. Rollback, engine and UI (PR 11, 2026-12-09): the engine prepares `state(N)` outside the actor (nearest snapshot, then the log streamed; one preparation per auction, two per instance, else `busy`; cached 60 s so preview then confirm reads the log once) and binds it into the command; `GET …/rollback-preview?toSeq=` (with the names of the people whose actions it reverts) and `GET …/state?atSeq=`; `/verify` decides every rollback that is not undone again; rollback rate limit (2, then 1 per 10 s per user) and preview/state reads (1 per 2 s per user, burst 3); log entries carry `rolledBackBy`. Benchmark (10,000 bids, 50,000 events, `rollback{toSeq: 1}`): p99 0.84 s, peak heap 21 MB for one rollback; the actor answers other commands in < 100 ms during the preparation (asserted in CI). On the board and the moderator view: "Roll back to here" on a log action (Roll back + Undo others) with the preview dialog; a conflict previews again; the undo hints open the rollback preview or undo the rollback.
+- Browser QA of §10.3 (2026-12-31): every row passes in emulation, after four fixes (settling as a Co-host, undo marks on older log pages, no Log for moderators after the end, expiring invites). Only the real phone of M4-08 is left.
 - Every preset includes *View amounts* (PD-25, 2026-12-09); the streamer can switch it off per moderator. Such a moderator cannot split bids (`queue.split` takes amounts); acceptable for now.
 - Product decisions: new *Roll back* permission (Co-host only); rollback restores lots, bids, queue and name/type exactly, except that channel-point bids that arrived since go to the queue and refunded or removed ones stay removed; it never touches the timer, the wheel spin or lot numbering, and is refused if someone acted since the preview; removing channel-point bids (refund or not) needs *Refunds*, which also covers the end-of-auction settle dialog; imported Twitch moderators get Helper and activate on first login (one-time consent, no stored token, pending ones forgotten after 30 days); no moderator limit until M9; moderators see the live auction and its log only, follow the streamer's *Hide amounts*, and can leave; badges for everyone, 5 s.
 
 ## M5 — Public pages, dashboard and admin
 
-- [ ] M5-01 Public history `/@handle`: auction list, detail, winners, links
-- [ ] M5-02 Public live board `/@handle/live`: polled snapshot cached at Cloudflare; totals can be hidden; no per-person amounts
-- [ ] M5-03 Most active participants and most popular lots (matched by link)
-- [ ] M5-04 Visibility rules: amounts never public; nickname list off by default; private page; hidden auctions
-- [ ] M5-05 Streamer dashboard (Pro): auction count, totals, active viewers, popular lots per type, winners, activity heatmap
-- [ ] M5-06 Viewer profile (streamer-only): one viewer's bids across auctions
-- [ ] M5-07 Report link on public pages; profanity filter on lot names and nicknames (streamer can switch off)
-- [ ] M5-08 Admin area: user lookup, plan and trial changes, blocking, reports, erasure requests, audit log
-- [ ] M5-09 GDPR erasure: nickname → "Anonymous" everywhere, messages deleted, amounts kept, logged
-- [ ] M5-10 Retention job: bid messages deleted after 12 months
+- [x] M5-01 Public history `/@handle`: auction list, detail, winners, links
+- [x] M5-02 Public live board `/@handle/live`: polled snapshot cached at Cloudflare; totals can be hidden; no per-person amounts
+- [x] M5-03 Most active participants and most popular lots (matched by link)
+- [x] M5-04 Visibility rules: amounts never public; nickname list off by default; private page; hidden auctions
+- [x] M5-05 Streamer dashboard (Pro): auction count, totals, active viewers, popular lots per type, winners, activity heatmap
+- [x] M5-06 Viewer profile (streamer-only): one viewer's bids across auctions
+- [x] M5-07 Report link on public pages; profanity filter on lot names and nicknames (streamer can switch off)
+- [x] M5-08 Admin area: user lookup, plan and trial changes, blocking, reports, erasure requests, audit log
+- [x] M5-09 GDPR erasure: nickname → "Anonymous" everywhere, messages deleted, amounts kept, logged
+- [x] M5-10 Retention job: bid messages deleted after 12 months
 - [ ] M5-11 Test public page load from Russia through Cloudflare; decide on mitigation if throttled
 - [ ] M5-12 Public pages, dashboard and moderator view checked at 360 px
 
 **Done when:** repeat visits to public pages are served from Cloudflare with no backend hit, and dashboard figures reconcile with the raw bid records.
 
 Design: [`docs/architecture/m5-design.md`](docs/architecture/m5-design.md) (accepted; §13 product decisions, 2026-12-31).
-- Progress (2026-12-31): the code of M5-01 to M5-10 is merged (PRs #30, #32, #33, #35, #36, #39). The stories stay open until the browser QA of §12.3; M5-11 needs Cloudflare in front of staging and Russian networks; M5-12 needs the Playwright suite of §10.2 and real phones.
+- Progress (2026-12-31): the code of M5-01 to M5-10 is merged (PRs #30, #32, #33, #35, #36, #39). Browser QA of §12.3 (2026-12-31): M5-01 to M5-10 pass, after fixes that mostly connect the parts (admin plan grants, erasure and blocking now reach the dashboard and running auctions). M5-11 needs Cloudflare in front of staging and Russian networks; M5-12 has its Playwright suite (§10.2) and still needs real phones.
 
 ## M9 — Billing
 

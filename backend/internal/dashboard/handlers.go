@@ -27,7 +27,7 @@ import (
 
 // Limits of the dashboard queries (m5-design §5.2, PD5-27).
 const (
-	MaxRange     = 366 * 24 * time.Hour
+	MaxRange     = 366*24*time.Hour + time.Hour // 366 local days; the hour is the end of summer time
 	DefaultRange = 90 * 24 * time.Hour
 	// Timeout is the statement budget of one dashboard request (privileged reads, §5.1).
 	Timeout = 5 * time.Second

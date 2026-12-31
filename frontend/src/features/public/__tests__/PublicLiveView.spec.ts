@@ -64,6 +64,19 @@ describe('PublicLiveView (/@handle/live)', () => {
     wrapper.unmount()
   })
 
+  it('says "Name hidden" for a lot whose name an admin hid', async () => {
+    const live = publicLive()
+    live.lots[0] = { ...live.lots[0]!, name: '', nameHidden: true }
+    answers(() => json(200, live))
+    const { wrapper } = await open()
+    const first = wrapper.findAll('[data-test="live-lot"]')[0]!
+    expect(first.get('.lot__name').text()).toBe('Name hidden')
+    expect(first.get('[data-test="live-lot-report"]').attributes('aria-label')).toContain(
+      'Name hidden',
+    )
+    wrapper.unmount()
+  })
+
   it('polls every 2 s with If-None-Match and keeps the snapshot on 304', async () => {
     const { requests } = answers(
       () => json(200, publicLive(), { ETag: '"a-41-1"' }),

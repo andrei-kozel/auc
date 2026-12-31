@@ -29,7 +29,7 @@ func (l *fakeLive) Current(_ context.Context, userID string) (*dto.AuctionSummar
 	return nil, nil
 }
 
-func (l *fakeLive) State(_ context.Context, _, auctionID string) (dto.AuctionState, error) {
+func (l *fakeLive) AdminState(_ context.Context, _, auctionID string) (dto.AuctionState, error) {
 	return l.states[auctionID], nil
 }
 
@@ -39,10 +39,10 @@ func newUUID() string { return uuid.Must(uuid.NewV7()).String() }
 // both, a typed name at one and a manual identity of their own account at the other, plus an
 // ended auction with two of the viewer's bids.
 type privacyWorld struct {
-	s1, s2, viewer       string
-	p1, p2, p3, p4, p5   string // p1 s1 twitch; p2 s1 typed; p3 s2 twitch; p4 s2 user:viewer; p5 s1 someone else
-	ended, lot           string
-	bidA, bidB, textKeyA string
+	s1, s2, viewer         string
+	p1, p2, p3, p4, p5, p6 string // p1 s1 twitch; p2 s1 typed; p3 s2 twitch; p4 s2 user:viewer; p5 s1 someone else; p6 s2 typed, someone else
+	ended, lot             string
+	bidA, bidB, textKeyA   string
 }
 
 func (f *fixture) privacyWorld() privacyWorld {
@@ -61,6 +61,7 @@ func (f *fixture) privacyWorld() privacyWorld {
 	w.p3 = part(w.s2, "twitch", "tw-77", "zyx_quokka")
 	w.p4 = part(w.s2, "manual", "user:"+w.viewer, "Zyx_Quokka")
 	w.p5 = part(w.s1, "twitch", "tw-88", "Someone")
+	w.p6 = part(w.s2, "manual", "name:other", "Other")
 
 	w.ended, w.lot = newUUID(), newUUID()
 	f.exec(`INSERT INTO auctions (id, streamer_id, name, type, status, created_at, ended_at, end_method, final_seq, history_version)
@@ -239,6 +240,14 @@ func TestExecuteErasure(t *testing.T) {
 		{ParticipantIDs: scope}, {ParticipantIDs: []string{newUUID()}, Reason: "x"}} {
 		if r := f.do(c, "POST", path, b); r.StatusCode != http.StatusBadRequest {
 			t.Errorf("%+v: %d", b, r.StatusCode)
+		}
+	}
+	// PD5-17: beyond the verified Twitch identity only the streamers named in the request.
+	free := f.privacyRequest("erasure", "open", "", []string{"priv_one"}, []string{"Zyx_Quokka"})
+	for id, ids := range map[string][]string{r1: {w.p1, w.p6}, free: {w.p2, w.p3}} {
+		r := f.do(c, "POST", "/admin/api/privacy-requests/"+id+"/execute", dto.PrivacyExecute{ParticipantIDs: ids, Reason: "x"})
+		if r.StatusCode != http.StatusBadRequest || !strings.Contains(string(r.Body), "named in the request") {
+			t.Errorf("out of scope: %d %s", r.StatusCode, r.Body)
 		}
 	}
 	if r := f.do(c, "POST", "/admin/api/privacy-requests/"+access+"/execute", body); r.StatusCode != http.StatusConflict {

@@ -13,6 +13,7 @@ const loginErrors = [
   'login_cancelled',
   'login_expired',
   'login_unavailable',
+  'blocked',
 ] as const
 type LoginError = (typeof loginErrors)[number]
 

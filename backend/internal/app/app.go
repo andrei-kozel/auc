@@ -167,9 +167,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 					} else if cfg.IsProd() {
 						logger.Warn("ERASURE_LOG_PATH is not set: completed erasures will not be exported outside PostgreSQL for restore replay")
 					}
-					// engine.ParticipantsErased arrives with M5 PR 15 (engineer A): pass the engine then.
 					privacy.AddEraseWorker(w, privacy.NewEraser(privacy.EraserOptions{
-						Pool: pool, Logger: logger, Notify: noEngineErase{}, Exporter: exporter,
+						Pool: pool, Logger: logger, Notify: engineErase{a}, Exporter: exporter,
 					}))
 				}},
 			Periodic: slices.Concat(a.ingest.PeriodicJobs(), a.integrations.PeriodicJobs(), moderators.PeriodicJobs(),
@@ -353,6 +352,8 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	settingsHandler := &settings.Handler{
 		Logger: a.logger, Store: settingsStore,
 		OnChange: func(userID string, s dto.Settings) {
+			// Hide amounts and Show chances gate the public live board (m5-design §3.2).
+			a.pages.InvalidateStreamer(userID)
 			eng.SettingsChanged(userID, s.Version, settings.TimerRules(s), settings.WheelRules(s), settings.IntakeRules(s))
 			a.publishTeam(bgCtx, userID, realtime.ServerMessage{Type: realtime.MsgSettings, Version: s.Version})
 		},
@@ -414,9 +415,9 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 	intake.Run(bgCtx)
 
 	adminHandlers, adminAuth := a.buildAdmin(bgCtx, store, keyring, eng, admin.BlockEffects{
-		// The engine's Block/Unblock arrive with M5 PR 15 (engineer A): pass eng then.
-		Engine:     noEngineBlock{},
+		Engine:     eng,
 		Listening:  a.integrations,
+		PageChange: a.pages.InvalidateStreamer,
 		ForgetUser: sessions.ForgetUser,
 		CloseUser:  func(userID string) { hub.CloseUser(userID, realtime.CloseUnauthorized, "blocked") },
 	})
@@ -429,9 +430,8 @@ func (a *App) buildAPI(bgCtx context.Context, store *auth.Store, keyring *crypto
 		Integrations: a.integrations.Handler(), Redemptions: a.ingest.Handlers(), TwitchWebhook: webhook,
 		RouteLimits: routeLimits, Moderators: modHandler,
 		PublicPages: pages, PublicPage: pageHandler, AuctionHidden: pageStore.AuctionHidden,
-		Public: httpapi.NewPublicHistory(&httpapi.PublicResolve{Logger: a.logger, Pages: pages}, &history.PublicQueries{Pool: a.pool}, nil),
-		// Dashboard (m5-design §5): PLAN_DEFAULT until internal/billing/plan is wired here.
-		Dashboard:  dashboard.NewHandler(dashboard.Options{Pool: a.pool, Plans: dashboard.DefaultPlan(cfg.PlanDefault), Logger: a.logger}),
+		Public:     httpapi.NewPublicHistory(&httpapi.PublicResolve{Logger: a.logger, Pages: pages}, &history.PublicQueries{Pool: a.pool}, nil),
+		Dashboard:  dashboard.NewHandler(dashboard.Options{Pool: a.pool, Plans: dashboard.PlansFunc(a.dashboardPlan), Logger: a.logger}),
 		PublicLive: httpapi.NewPublicLive(a.logger, pages, eng),
 		Reports:    intake, Privacy: intake,
 		Admin: adminHandlers, AdminAuth: adminAuth,
@@ -470,20 +470,25 @@ func (a *App) buildAdmin(bgCtx context.Context, store *auth.Store, keyring *cryp
 	return h, attach
 }
 
-// noEngineBlock stands in for engine.Block/Unblock until M5 PR 15 (m5-design §11.2): a
-// blocked streamer's sessions, sockets and listening end at once, but a running actor keeps
-// serving its auction until it stops on its own. PR 16 must not be released without 15.
-type noEngineBlock struct{}
+// dashboardPlan answers whether a streamer's plan includes the dashboard (m5-design §5.4):
+// PLAN_DEFAULT and the admin's overrides.
+func (a *App) dashboardPlan(ctx context.Context, streamerID string) (bool, error) {
+	e, err := a.plans.For(ctx, streamerID)
+	return e.Dashboard, err
+}
 
-func (noEngineBlock) Block(context.Context, string) error { return nil }
-func (noEngineBlock) Unblock(string)                      {}
+// engineErase tells the auction engine about an erasure (m5-design §8.2). The job is built
+// before the engine, so it reads a.engine when it runs; a process without the api role has
+// none and notifies the instances that do.
+type engineErase struct{ a *App }
 
-// noEngineErase stands in for engine.ParticipantsErased until M5 PR 15 (m5-design §11.3):
-// the erasure job edits the database, but a running actor shows the old names until it
-// restarts. PR 17 must not be released without 15.
-type noEngineErase struct{}
-
-func (noEngineErase) ParticipantsErased(context.Context, string, []string) {}
+func (n engineErase) ParticipantsErased(ctx context.Context, streamerID string, participantIDs []string) {
+	if n.a.engine != nil {
+		n.a.engine.ParticipantsErased(ctx, streamerID, participantIDs)
+		return
+	}
+	engine.NotifyErased(ctx, n.a.pool, n.a.logger, streamerID, participantIDs)
+}
 
 // publishUser sends a user message once the hub exists; before that (and without the api
 // role) there is no socket to send it to.

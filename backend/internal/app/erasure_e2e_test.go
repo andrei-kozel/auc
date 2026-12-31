@@ -304,9 +304,19 @@ func TestErasureEndToEnd(t *testing.T) {
 	if v := decode[dto.VerifyResult](t, alice.do("GET", "/api/v1/auctions/"+ended.ID+"/verify", nil, false)); !v.OK {
 		t.Errorf("verify after erasure: %+v", v)
 	}
-	// The live auction keeps its totals. Its running actor still shows the old names until
-	// engine.ParticipantsErased lands (M5 PR 15, engineer A): that assertion belongs to 15.
-	st = decode[dto.AuctionState](t, bob.do("GET", "/api/v1/auctions/"+live.ID, nil, false))
+	// The live auction keeps its totals; its running actor forgot the names and messages at
+	// once (engine.ParticipantsErased).
+	resp = bob.do("GET", "/api/v1/auctions/"+live.ID, nil, false)
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsFold(string(raw), erasedName) || strings.Contains(string(raw), "secret words") {
+		t.Errorf("the running auction still shows the erased viewer: %s", raw)
+	}
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatal(err)
+	}
 	total := 0
 	for _, b := range st.Pending {
 		total += int(*b.Amount)
@@ -325,5 +335,27 @@ func TestErasureEndToEnd(t *testing.T) {
 	}
 	if hits := nicknameScan(t, pool, erasedName); len(hits) != 0 {
 		t.Errorf("after the request's redaction the nickname is still in %v", hits)
+	}
+
+	// PD5-16: a later bid of the erased Twitch account reaches the live auction as Anonymous.
+	wantStatus(t, bob.postWebhook("m-later", eventsub.MessageNotification, config.DevEventSubSecret,
+		redemptionFrom(t, broadcaster, "erase_bob", rewardID, "red-later", "tw-zq", erasedName, "back again")), http.StatusNoContent)
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		resp := bob.do("GET", "/api/v1/auctions/"+live.ID, nil, false)
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if containsFold(string(raw), erasedName) {
+			t.Fatalf("a later bid brought the name back: %s", raw)
+		}
+		if strings.Contains(string(raw), "back again") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the later bid did not arrive: %s", raw)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

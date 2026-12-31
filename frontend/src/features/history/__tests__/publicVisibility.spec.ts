@@ -93,6 +93,8 @@ describe('/history/:id: hide a nickname publicly (M5-04)', () => {
           lot('l1', 1, 'A', [
             bid('b1', 100, { nickname: 'kira_m' }),
             bid('b2', 50, { nickname: 'viewer_one' }),
+            // The streamer's own bid: never on the public page, so not offered (PD5-10).
+            bid('b4', 20, { nickname: 'Carlic', staff: true }),
           ]),
           lot('l2', 2, 'B', [bid('b3', 30, { nickname: 'kira_m' })]),
         ],
