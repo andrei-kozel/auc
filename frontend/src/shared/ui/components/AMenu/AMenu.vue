@@ -27,8 +27,9 @@ import APopover from '../APopover/APopover.vue'
 
 /**
  * The "⋯" button and the actions behind it. `select` comes after the menu has closed and focus is
- * back on the button, so a dialog opened by it returns focus there. Extra attributes
- * (`data-test`) go to the button.
+ * back on the button, so a dialog opened by it returns focus there. The `head` slot is for what
+ * the row had to shorten (a whole name), above the actions. Extra attributes (`data-test`) go to
+ * the button.
  */
 defineOptions({ inheritAttrs: false })
 withDefaults(
@@ -100,7 +101,8 @@ function onKeydown(event: KeyboardEvent) {
       />
     </template>
     <template #default="{ close }">
-      <ul class="a-menu__list" @keydown="onKeydown">
+      <div v-if="$slots.head" class="a-menu__head"><slot name="head" /></div>
+      <ul v-if="items.length" class="a-menu__list" @keydown="onKeydown">
         <li v-for="item in items" :key="item.id">
           <button
             type="button"
@@ -124,6 +126,19 @@ function onKeydown(event: KeyboardEvent) {
 <style scoped>
 .a-menu {
   flex: none;
+}
+
+.a-menu__head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-1) var(--space-2);
+}
+
+.a-menu__head:has(+ .a-menu__list) {
+  margin-bottom: var(--space-2);
+  border-bottom: var(--border-width) solid var(--color-border);
 }
 
 .a-menu__list {

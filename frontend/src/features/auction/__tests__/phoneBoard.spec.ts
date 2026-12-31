@@ -46,6 +46,13 @@ function hotkey(code: string) {
   window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, altKey: true }))
 }
 
+/** Hotkeys wait while a sheet is open. */
+async function closeSheet() {
+  await page().get('.a-modal [aria-label="Close"]').trigger('click')
+  await flushPromises()
+  ;(document.activeElement as HTMLElement).blur()
+}
+
 beforeEach(() => screen(360))
 afterEach(() => {
   cleanup()
@@ -68,16 +75,68 @@ describe('the board on a phone', () => {
   })
 
   it('keeps one action in the header and the rest behind "⋯"', async () => {
-    const { wrapper } = await mountBoard()
+    const { wrapper, api } = await mountBoard()
     expect(has(wrapper, 'top-spin-wheel')).toBe(true)
     expect(has(wrapper, 'top-end-auction')).toBe(false)
     expect(await menuItems(wrapper, 'top-more')).toEqual([
+      'auction-type',
       'auction-rename',
       'top-new-auction',
       'top-end-auction',
     ])
     await menuAction(wrapper, 'top-more', 'auction-rename')
-    expect(has(wrapper, 'auction-rename-form')).toBe(true)
+    const sheet = page().get('[data-test="prompt-sheet"]')
+    await sheet.get('input').setValue('Saturday')
+    await sheet.trigger('submit')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      { type: 'auction.rename', payload: { name: 'Saturday' } },
+    ])
+    expect(page().find('[data-test="prompt-sheet"]').exists()).toBe(false)
+  })
+
+  it('changes the type in a sheet', async () => {
+    const { wrapper, api } = await mountBoard()
+    await menuAction(wrapper, 'top-more', 'auction-type')
+    const form = page().get('[data-test="auction-type-form"]')
+    await form.get('select').setValue('movies')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(commands(api.requests)).toEqual([
+      { type: 'auction.setType', payload: { type: 'movies' } },
+    ])
+  })
+
+  it('an auction without lots has the wheel behind "⋯", and real buttons in the empty list', async () => {
+    const { wrapper } = await mountBoard({ state: state({ lots: [] }) })
+    expect(has(wrapper, 'top-spin-wheel')).toBe(false)
+    expect(await menuItems(wrapper, 'top-more')).toContain('top-spin-wheel')
+    await tab(wrapper, 'Lots')
+    await wrapper.get('[data-test="lots-empty-import"]').trigger('click')
+    await flushPromises()
+    expect(page().find('[data-test="import-file"]').exists()).toBe(true)
+  })
+
+  it('an ended auction shows the winner and the lots: no timer, no empty queue', async () => {
+    const s = sampleState()
+    s.pending = []
+    s.auction = {
+      ...s.auction,
+      status: 'ended',
+      winner: {
+        lotId: 'lot-1',
+        lotName: 'Elden Ring',
+        total: 7000,
+        effective: 7000,
+        method: 'topBid',
+      },
+    }
+    const { wrapper } = await mountBoard({ state: s })
+    expect(wrapper.get('[data-test="ended-winner"]').text()).toBe('Elden Ring')
+    expect(wrapper.get('[data-test="ended-facts"]').text()).toContain('7,000 pts')
+    expect(has(wrapper, 'ended-new-auction')).toBe(true)
+    expect(has(wrapper, 'phone-timer')).toBe(false)
+    expect(wrapper.findAll('[role="tab"]').map((b) => b.text())).toEqual(['Lots 4', 'Log'])
   })
 
   it('runs the timer; the time is typed in a sheet', async () => {
@@ -111,6 +170,7 @@ describe('the board on a phone', () => {
     const card = wrapper.get('[data-test="phone-lot-2"]')
     expect(await menuItems(card, 'phone-lot-more')).toEqual([
       'phone-lot-bids',
+      'phone-lot-people',
       'phone-lot-rename',
       'phone-lot-pin',
       'phone-lot-add-cost',
@@ -119,6 +179,10 @@ describe('the board on a phone', () => {
       'phone-lot-merge',
       'phone-lot-delete',
     ])
+    await menuAction(card, 'phone-lot-more', 'phone-lot-people')
+    expect(page().find('.a-modal .contrib__list').exists()).toBe(true)
+    await page().get('.a-modal [aria-label="Close"]').trigger('click')
+    await flushPromises()
     const fill = async (name: string, value: string) => {
       await menuAction(card, 'phone-lot-more', name)
       const sheet = page().get('[data-test="prompt-sheet"], [data-test="lock-form"]')
@@ -143,15 +207,25 @@ describe('the board on a phone', () => {
     ])
   })
 
+  it('the bids of a lot have the message under the name', async () => {
+    const { wrapper } = await mountBoard()
+    await tab(wrapper, 'Lots')
+    await menuAction(wrapper.get('[data-test="phone-lot-1"]'), 'phone-lot-more', 'phone-lot-bids')
+    const rows = page().findAll('[data-test="lot-bid"]')
+    expect(rows[0]!.get('td').text()).toContain('elden ring pls')
+    expect(rows[2]!.text()).not.toContain('No message')
+  })
+
   it('adds a lot from the form behind "+", and has the table tools behind "⋯"', async () => {
     const { wrapper, api } = await mountBoard()
     await tab(wrapper, 'Lots')
     expect(has(wrapper, 'add-lot-form')).toBe(false)
     await wrapper.get('[data-test="phone-add-lot"]').trigger('click')
     await flushPromises()
-    await wrapper.get('input[data-test="add-lot-name"]').setValue('Silksong')
-    await wrapper.get('[data-test="add-lot-form"]').trigger('submit')
+    await page().get('input[data-test="add-lot-name"]').setValue('Silksong')
+    await page().get('[data-test="add-lot-form"]').trigger('submit')
     await flushPromises()
+    expect(page().find('[data-test="add-lot-form"]').exists()).toBe(false)
     expect(commands(api.requests)).toEqual([{ type: 'lot.add', payload: { name: 'Silksong' } }])
     expect(await menuItems(wrapper, 'tools-more')).toEqual([
       'tools-import',
@@ -169,12 +243,12 @@ describe('the board on a phone', () => {
     await flushPromises()
     expect(openTab(wrapper)).toBe('Lots 4')
     expect(document.activeElement?.getAttribute('data-test')).toBe('add-lot-name')
-    ;(document.activeElement as HTMLElement).blur()
+    await closeSheet()
     hotkey('KeyQ')
     await flushPromises()
     expect(openTab(wrapper)).toBe('Bids 3')
-    expect(wrapper.find('[data-test="queue-add-form"]').exists()).toBe(true)
-    ;(document.activeElement as HTMLElement).blur()
+    expect(page().find('[data-test="queue-add-form"]').exists()).toBe(true)
+    await closeSheet()
     hotkey('KeyF')
     await flushPromises()
     expect(document.activeElement?.getAttribute('data-test')).toBe('phone-lot-search')

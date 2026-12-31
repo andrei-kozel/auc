@@ -173,6 +173,8 @@ async function clearAll() {
     gone: t('tableTools.undoGone'),
   })
 }
+
+defineExpose({ canImport, openImport: () => (importOpen.value = true) })
 </script>
 
 <template>

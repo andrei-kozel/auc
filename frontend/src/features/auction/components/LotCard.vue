@@ -18,11 +18,12 @@ import ContributorsPopover from './ContributorsPopover.vue'
 
 /**
  * A lot where the table has no room (M4-08, UX-04): the name on its own lines, then total, chance
- * and contributors; what the viewer may do with the lot is behind "⋯". Amounts and chances follow
- * `hideAmounts` (the streamer's Hide amounts, PD-15).
+ * and contributors; what the viewer may do with the lot is behind "⋯". On a phone (`compact`,
+ * PG-01) the name is on the left, points and chance on the right, and who added to the lot is
+ * behind "⋯" too. Amounts and chances follow `hideAmounts` (the streamer's Hide amounts, PD-15).
  */
 export type LotAction =
-  'bids' | 'rename' | 'pin' | 'addCost' | 'setAmount' | 'lock' | 'merge' | 'delete'
+  'bids' | 'people' | 'rename' | 'pin' | 'addCost' | 'setAmount' | 'lock' | 'merge' | 'delete'
 
 const props = defineProps<{
   lot: Lot
@@ -31,6 +32,7 @@ const props = defineProps<{
   showChances: boolean
   showType: boolean
   leader: boolean
+  compact?: boolean
 }>()
 const emit = defineEmits<{ action: [id: LotAction]; dropBid: [bidId: string] }>()
 
@@ -56,11 +58,35 @@ const chanceText = computed(() =>
   props.hideAmounts ? '•••' : chance.value === null ? '—' : `${fmt.pct(chance.value)}%`,
 )
 
+/** "Contributors: kek +3": who added to the lot, the largest first. */
+const peopleText = computed(() => {
+  const [top, ...others] = contributors.value
+  return [
+    t('contributors.menu', { name: top?.nickname ?? '' }),
+    others.length ? t('contributors.more', { count: others.length }) : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+})
+
 // What this viewer may do (M4-03); the bid list is a read and always offered. Deleting a lot with
 // channel-point bids also needs refunds.
 const menu = computed<MenuItem[]>(() => {
   const items: (MenuItem & { id: LotAction; can?: boolean })[] = [
-    { id: 'bids', label: t('lots.bids'), icon: 'users', test: 'phone-lot-bids', can: true },
+    {
+      id: 'bids',
+      label: t('lots.bids'),
+      icon: props.compact ? 'coins' : 'users',
+      test: 'phone-lot-bids',
+      can: true,
+    },
+    {
+      id: 'people',
+      label: peopleText.value,
+      icon: 'users',
+      test: 'phone-lot-people',
+      can: props.compact && contributors.value.length > 0,
+    },
     {
       id: 'rename',
       label: t('lots.renameShort'),
@@ -85,7 +111,7 @@ const menu = computed<MenuItem[]>(() => {
     {
       id: 'setAmount',
       label: t('lots.setAmountShort'),
-      icon: 'coins',
+      icon: 'sliders',
       test: 'phone-lot-set-amount',
       can: caps.canCommand('lot.setAmount'),
     },
@@ -113,7 +139,7 @@ const menu = computed<MenuItem[]>(() => {
     },
   ]
   return items
-    .filter((item) => item.id === 'bids' || (!props.readonly && item.can))
+    .filter((item) => item.can && (!props.readonly || ['bids', 'people'].includes(item.id)))
     .map(({ id, label, icon, danger, test }) => ({ id, label, icon, danger, test }))
 })
 </script>
@@ -121,13 +147,75 @@ const menu = computed<MenuItem[]>(() => {
 <template>
   <article
     class="lot-card"
-    :class="{ 'lot-card--leader': leader, 'lot-card--drop': dropping }"
+    :class="{
+      'lot-card--leader': leader,
+      'lot-card--drop': dropping,
+      'lot-card--compact': compact,
+    }"
     :aria-label="`#${lot.number} ${lot.name}`"
     :data-lot-id="lot.id"
     :data-test="`phone-lot-${lot.number}`"
     v-on="target"
   >
-    <div class="lot-card__main">
+    <div v-if="compact" class="lot-card__line">
+      <div class="lot-card__about">
+        <p class="lot-card__head">
+          <AIcon
+            v-if="leader"
+            name="crown"
+            :size="16"
+            class="lot-card__mark"
+            :label="t('lots.leader')"
+          />
+          <span class="lot-card__number a-num">#{{ lot.number }}</span>
+          <span class="lot-card__name" data-testid="truncation-check" data-test="phone-lot-name">{{
+            lot.name
+          }}</span>
+          <AIcon
+            v-if="lot.pinned"
+            name="pin"
+            :size="14"
+            class="lot-card__sign lot-card__mark"
+            :label="t('moderating.lots.pinned')"
+          />
+          <AConsoleLogo
+            v-if="lot.exclusive"
+            :console="lot.exclusive"
+            class="lot-card__sign"
+            :label="t(`lots.exclusive.${lot.exclusive}`)"
+          />
+          <AIcon
+            v-if="hasPaid"
+            name="coins"
+            :size="14"
+            class="lot-card__sign lot-card__paid"
+            :label="t('paidBids.lotMark')"
+          />
+        </p>
+        <AChip v-if="showType" :type="chipType(lot.type)" :title="typeText">{{ typeText }}</AChip>
+        <ActorBadge v-if="badge" :badge="badge" />
+      </div>
+      <div class="lot-card__sum a-num">
+        <span
+          class="lot-card__total"
+          :class="{ 'a-hidden-amount': hideAmounts }"
+          data-test="phone-lot-total"
+          >{{ fmt.amount(lot.total, hideAmounts) }}</span
+        >
+        <span v-if="showChances" class="lot-card__chance">
+          <AIcon
+            v-if="lot.lockedBp !== undefined"
+            name="lock"
+            :size="14"
+            class="lot-card__locked"
+            :label="t('lock.locked')"
+          />
+          <span class="a-visually-hidden">{{ t('lots.colChance') }}</span>
+          <span data-test="phone-lot-chance">{{ chanceText }}</span>
+        </span>
+      </div>
+    </div>
+    <div v-else class="lot-card__main">
       <p class="lot-card__head">
         <AIcon
           v-if="leader"
@@ -311,5 +399,53 @@ const menu = computed<MenuItem[]>(() => {
   color: var(--color-on-accent);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
+}
+
+.lot-card--compact {
+  align-items: center;
+  gap: 0;
+  padding: var(--space-1) 0 var(--space-1) var(--space-3);
+}
+
+.lot-card__line {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.lot-card__about {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.lot-card--compact .lot-card__name {
+  display: inline;
+}
+
+.lot-card__sign {
+  margin-inline-start: var(--space-1-5);
+  vertical-align: -2px;
+}
+
+.lot-card__sum {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.lot-card--compact .lot-card__total {
+  font-size: var(--font-size-xl);
+  line-height: var(--line-height-heading);
+}
+
+.lot-card--compact .lot-card__chance {
+  font-size: var(--font-size-sm);
 }
 </style>

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
-import { ABadge, ABanner, AButton, AEmptyState, AIcon, ASkeleton, useToast } from '@/shared/ui'
+import { ABadge, ABanner, AButton, ABackLink, AEmptyState, ASkeleton, useToast } from '@/shared/ui'
 import { isApiError } from '@/shared/api/http'
 import { getRealtimeClient } from '@/shared/api/ws'
 import { CodeAuctionNotFound, type DisplayView } from '@/shared/api/contract'
@@ -185,11 +185,15 @@ onBeforeUnmount(() => {
 <template>
   <ModerationFrame :wide="wide">
     <div class="mod-view" :class="{ 'mod-view--wide': wide }">
-      <div class="mod-view__context">
-        <RouterLink to="/mod" class="mod-view__back" data-test="mod-back">
-          <AIcon name="chevron-left" :size="18" />
-          {{ t('moderating.back') }}
-        </RouterLink>
+      <!-- On a phone the board's own header has all of this (PhoneHeader). -->
+      <div v-if="wide || view !== 'board'" class="mod-view__context">
+        <ABackLink
+          :label="t('moderating.back')"
+          to="/mod"
+          :icon-only="!wide"
+          class="mod-view__back"
+          data-test="mod-back"
+        />
         <p class="mod-view__streamer" data-test="mod-streamer">
           {{ t('moderating.streamerBoard', { name: streamerName }) }}
           <ABadge v-if="presetLabel" tone="neutral" size="sm">{{ presetLabel }}</ABadge>
@@ -206,7 +210,12 @@ onBeforeUnmount(() => {
       </div>
 
       <ModTabs
-        v-if="canSeeDashboard && view !== 'leaving' && view !== 'accessEnded'"
+        v-if="
+          canSeeDashboard &&
+          view !== 'leaving' &&
+          view !== 'accessEnded' &&
+          (wide || !['board', 'loading'].includes(view))
+        "
         :handle="handleKey"
         current="board"
       />
@@ -219,7 +228,7 @@ onBeforeUnmount(() => {
 
       <!-- The tabs' place, until the list says whether there are any (most moderators see amounts). -->
       <ASkeleton
-        v-if="view === 'loading' && !item"
+        v-if="wide && view === 'loading' && !item"
         shape="block"
         height="52px"
         data-test="mod-tabs-loading"
@@ -229,6 +238,7 @@ onBeforeUnmount(() => {
         v-if="view === 'loading' || view === 'leaving'"
         :label="t('board.loading')"
         :compact="!wide"
+        headless
         data-test="mod-loading"
       />
 
@@ -283,6 +293,7 @@ onBeforeUnmount(() => {
         :hide-amounts="hideAmounts"
         :wide="wide"
         :leaving="leaving"
+        :dashboard="canSeeDashboard ? `/mod/${handleKey}/dashboard` : undefined"
         @leave="leaveOpen = true"
       />
 
@@ -312,7 +323,7 @@ onBeforeUnmount(() => {
 .mod-view {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -327,13 +338,8 @@ onBeforeUnmount(() => {
   gap: var(--space-1) var(--space-3);
 }
 
-.mod-view__back {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-height: var(--control-height-md);
-  color: var(--color-accent-fg);
-  font-weight: var(--font-weight-medium);
+.mod-view__back.a-back-link--icon {
+  margin-inline: calc(-1 * var(--space-3)) calc(-1 * var(--space-2));
 }
 
 .mod-view__streamer {

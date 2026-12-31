@@ -262,6 +262,7 @@ describe('ModeratorView on a phone', () => {
     const lot2 = cards[0]!
     expect(await menuItems(lot2, 'phone-lot-more')).toEqual([
       'phone-lot-bids',
+      'phone-lot-people',
       'phone-lot-rename',
       'phone-lot-pin',
       'phone-lot-merge',
@@ -300,18 +301,17 @@ describe('ModeratorView on a phone', () => {
     expect(wrapper.findAll('[data-test="phone-lot-total"]').map((d) => d.text())).toContain('7,000')
   })
 
-  it('offers the Dashboard tab only with View amounts (M5-05)', async () => {
-    const { wrapper } = await open()
-    expect(wrapper.get('[data-test="mod-tab-dashboard"]').attributes('href')).toBe(
-      '/mod/alice/dashboard',
-    )
-    expect(wrapper.get('[data-test="mod-tab-board"]').attributes('aria-current')).toBe('page')
+  it('offers the Dashboard only with View amounts (M5-05)', async () => {
+    const { wrapper, router } = await open()
+    await menuAction(wrapper, 'top-more', 'mod-tab-dashboard')
+    expect(router.currentRoute.value.path).toBe('/mod/alice/dashboard')
     wrapper.unmount()
     const without = presetPermissions.helper.filter((p) => p !== 'viewAmounts')
     const second = await open({
       permissions: without,
       state: stateFor(without, maskedState(sampleState())),
     })
+    expect(await menuItems(second.wrapper, 'top-more')).not.toContain('mod-tab-dashboard')
     expect(second.wrapper.find('[data-test="mod-tabs"]').exists()).toBe(false)
   })
 
@@ -331,6 +331,7 @@ describe('ModeratorView on a phone', () => {
     const panel = wrapper.get('[data-test="team-panel"]')
     expect(panel.text()).toContain('Alice')
     expect(panel.text()).toContain('Bob (you)')
+    expect(panel.findAll('.team__member')[1]!.text()).toContain('Helper')
     expect(panel.get('[data-test="team-preset"]').text()).toBe('Helper')
     expect(panel.get('[data-test="team-permissions"]').text()).toContain('Place bids')
     expect(panel.get('[data-test="team-permissions"]').text()).not.toContain('Delete lots')

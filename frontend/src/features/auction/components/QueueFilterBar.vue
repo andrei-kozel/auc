@@ -6,7 +6,11 @@ import { useFormat } from '@/shared/i18n/format'
 import type { QueueFilter } from '../check'
 
 /** All / Needs review / Rejected, each with its count, so a filter never hides bids silently. */
-const props = defineProps<{ counts: Record<QueueFilter, number> }>()
+const props = defineProps<{
+  counts: Record<QueueFilter, number>
+  /** In a line with other controls on a phone: 44 px high, frame included. */
+  slim?: boolean
+}>()
 const filter = defineModel<QueueFilter>({ required: true })
 
 const { t } = useI18n()
@@ -23,6 +27,7 @@ const options = computed(() =>
   <ASegmented
     v-model="filter"
     class="queue-filter"
+    :class="{ 'queue-filter--slim': slim }"
     :options="options"
     :label="t('aiCheck.filter.label')"
     size="sm"
@@ -36,5 +41,33 @@ const options = computed(() =>
 .queue-filter :deep(.a-segmented__item) {
   flex: 1 1 auto;
   padding: 0 var(--space-2);
+}
+
+.queue-filter--slim {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 0;
+  padding: 0;
+  background: var(--color-surface);
+}
+
+/* The frame around the chosen one is part of its target. */
+.queue-filter--slim :deep(.a-segmented__item) {
+  padding: 0 var(--space-1);
+  border: var(--space-1) solid transparent;
+  border-radius: var(--radius-md);
+  background-clip: padding-box;
+}
+
+.queue-filter--slim :deep(.a-segmented__item[aria-checked='true']) {
+  background-color: var(--color-surface-3);
+  box-shadow: none;
+}
+
+@media (max-width: 359px) {
+  .queue-filter--slim :deep(.a-segmented__item) {
+    padding: 0;
+    font-size: var(--font-size-sm);
+  }
 }
 </style>

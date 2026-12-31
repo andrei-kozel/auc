@@ -3,7 +3,7 @@ import SettingsFailedNotice from '@/features/settings/components/SettingsFailedN
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ABanner, AButton, AEmptyState, AInput, useToast } from '@/shared/ui'
+import { ABanner, AButton, AButtonRow, AEmptyState, AInput, useToast } from '@/shared/ui'
 import { getRealtimeClient } from '@/shared/api/ws'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { CodeAuctionNotFound } from '@/shared/api/contract'
@@ -22,10 +22,13 @@ import TimerPanel from '../components/TimerPanel.vue'
 import LotBidsDialog from '../components/LotBidsDialog.vue'
 import MergeLotsDialog from '../components/MergeLotsDialog.vue'
 import SplitBidDialog from '../components/SplitBidDialog.vue'
+import EndedHero from '../components/EndedHero.vue'
 import EndAuctionDialog from '../components/EndAuctionDialog.vue'
+import LastAuction from '../components/LastAuction.vue'
 import LotCards from '../components/LotCards.vue'
 import LotTools from '../components/LotTools.vue'
 import PhoneBoard from '../components/PhoneBoard.vue'
+import PhoneHeader from '../components/PhoneHeader.vue'
 import PaidBidsDialog from '../components/PaidBidsDialog.vue'
 import EventLogPanel from '../log/EventLogPanel.vue'
 import { useShownChecks } from '@/features/ai/useShownChecks'
@@ -33,10 +36,8 @@ import { useBoardColumns, useBoardTable } from '../useBoardLayout'
 import { useCommand } from '../useCommand'
 import { useCapabilities } from '../useCapabilities'
 import { useFormat } from '@/shared/i18n/format'
-import { pickedByWheel } from '@/shared/lib/winnerMethod'
 import { commandErrorMessage } from '../commandErrors'
 import { useHotkeys } from '@/features/settings/useHotkeys'
-import { winnerChances } from '@/features/history/winnerFacts'
 
 const { t } = useI18n()
 const store = useAuctionStore()
@@ -126,13 +127,8 @@ watch(
     if (!end) endOpen.value = false
   },
 )
-const winner = computed(() => store.live?.meta.winner)
-const winnerChance = computed(() => winnerChances(winner.value))
-/** "picked by the wheel", "won in Dropout"; empty for a top bid. */
-const winnerHow = computed(() => {
-  const method = winner.value?.method ?? ''
-  return pickedByWheel(method) ? t(`ended.how.${method}`) : ''
-})
+/** An ended auction has no timer to run and no bids to wait for: the lots take the width (PG-10). */
+const hasSide = computed(() => store.isLive || store.pending.length > 0)
 
 /** The timer of the layout in use. */
 const clock = () => phone.value ?? timerPanel.value
@@ -221,6 +217,12 @@ onBeforeUnmount(() => {
 // "Go to the queue" from the wheel (/?focus=queue): focus it once the board is live.
 const route = useRoute()
 const router = useRouter()
+/** A normal link for new tabs, routed in place. */
+function openHistory(event: MouseEvent) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+  event.preventDefault()
+  void router.push(`/history/${store.live?.meta.id}`)
+}
 watch(
   () => [store.phase, route.query.focus] as const,
   async ([phase, focus]) => {
@@ -258,6 +260,7 @@ watch(
         <AButton icon-start="plus" data-test="board-new-auction" @click="newAuctionOpen = true">
           {{ t('board.newAuction') }}
         </AButton>
+        <LastAuction />
         <RouterLink to="/history" class="board__link">{{ t('board.openHistory') }}</RouterLink>
       </AEmptyState>
 
@@ -283,43 +286,46 @@ watch(
 
       <template v-else-if="store.live">
         <BoardTopBar
-          :compact="!columns"
+          v-if="columns"
           :custom-types="settingsStore.settings.auctionTypes"
           @new-auction="newAuctionOpen = true"
           @end-auction="endOpen = true"
           @log="logOpen = true"
         />
+        <PhoneHeader
+          v-else
+          :custom-types="settingsStore.settings.auctionTypes"
+          @new-auction="newAuctionOpen = true"
+          @end-auction="endOpen = true"
+        />
 
-        <ABanner
+        <EndedHero
           v-if="store.phase === 'ended'"
-          :tone="winner?.lotName ? 'success' : 'info'"
-          :icon="winner?.lotName ? 'trophy' : 'flag'"
+          :winner="store.live.meta.winner"
+          :hide-amounts="hideAmounts"
+          show-chances
+          :note="t('ended.readonly')"
           data-test="board-ended"
         >
-          <strong>{{ t('ended.title') }}</strong>
-          {{
-            winner?.lotName
-              ? hideAmounts
-                ? winnerHow
-                  ? t('ended.winnerWheelHidden', { name: winner.lotName, how: winnerHow })
-                  : t('ended.winnerHidden', { name: winner.lotName })
-                : winnerHow && winnerChance
-                  ? t('ended.winnerWheel', {
-                      name: winner.lotName,
-                      amount: fmt.num(winner.total),
-                      chance: fmt.pct(winnerChance.chance),
-                      how: winnerHow,
-                    })
-                  : t('ended.winner', { name: winner.lotName, amount: fmt.num(winner.total) })
-              : t('ended.noWinner')
-          }}
-          {{ t('ended.readonly') }}
-          <template #actions>
-            <RouterLink :to="`/history/${store.live.meta.id}`" class="board__link">
+          <AButtonRow :stack="280" fill>
+            <AButton
+              v-if="caps.streamer()"
+              icon-start="plus"
+              data-test="ended-new-auction"
+              @click="newAuctionOpen = true"
+            >
+              {{ t('board.newAuction') }}
+            </AButton>
+            <AButton
+              variant="secondary"
+              :href="`/history/${store.live.meta.id}`"
+              data-test="ended-history"
+              @click="openHistory"
+            >
               {{ t('ended.history') }}
-            </RouterLink>
-          </template>
-        </ABanner>
+            </AButton>
+          </AButtonRow>
+        </EndedHero>
 
         <template v-if="store.isLive && store.live.limits">
           <ABanner
@@ -356,7 +362,7 @@ watch(
           @merge="openMerge"
         />
 
-        <div v-else class="board__grid">
+        <div v-else class="board__grid" :class="{ 'board__grid--one': !hasSide }">
           <section class="board__lots" aria-labelledby="lots-title">
             <div class="board__lots-head">
               <h2 id="lots-title" class="board__h2">{{ t('lots.title') }}</h2>
@@ -436,8 +442,8 @@ watch(
             </p>
           </section>
 
-          <aside class="board__side">
-            <TimerPanel ref="timerPanel" v-bind="timer" />
+          <aside v-if="hasSide" class="board__side">
+            <TimerPanel v-if="store.isLive" ref="timerPanel" v-bind="timer" />
             <BidQueue
               class="board__queue"
               ref="queue"
@@ -487,6 +493,11 @@ watch(
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
+}
+
+/* On a phone every line counts (PG-01). */
+.board:has(> .phone) {
+  gap: var(--space-2);
 }
 
 .board__error {
@@ -601,6 +612,10 @@ watch(
   .board__link {
     min-height: var(--touch-target-min);
   }
+}
+
+.board__grid.board__grid--one {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 /* On a large screen (1100 × 900 and up) the board is exactly one screen tall: the lot table

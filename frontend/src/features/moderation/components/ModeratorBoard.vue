@@ -23,9 +23,10 @@ import MergeLotsDialog from '@/features/auction/components/MergeLotsDialog.vue'
 import SplitBidDialog from '@/features/auction/components/SplitBidDialog.vue'
 import EndAuctionDialog from '@/features/auction/components/EndAuctionDialog.vue'
 import PaidBidsDialog from '@/features/auction/components/PaidBidsDialog.vue'
+import EndedHero from '@/features/auction/components/EndedHero.vue'
 import PhoneBoard from '@/features/auction/components/PhoneBoard.vue'
+import PhoneHeader from '@/features/auction/components/PhoneHeader.vue'
 import EventLogPanel from '@/features/auction/log/EventLogPanel.vue'
-import ModeratedEndedBanner from './ModeratedEndedBanner.vue'
 import TeamPanel from './TeamPanel.vue'
 
 /**
@@ -41,10 +42,12 @@ const props = defineProps<{
   hideAmounts: boolean
   wide: boolean
   leaving?: boolean
+  /** The streamer's dashboard, for a viewer who may see amounts. */
+  dashboard?: string
 }>()
 const emit = defineEmits<{ leave: [] }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
@@ -69,6 +72,12 @@ const queue = ref<InstanceType<typeof BidQueue>>()
 const phone = ref<InstanceType<typeof PhoneBoard>>()
 const table = useBoardTable()
 
+/** "you are Co-host": this user's role on the team, in the phone's header. */
+const role = computed(() => {
+  const key = `moderating.you.${props.moderating.preset}`
+  return te(key) ? t(key) : t('moderating.you.custom')
+})
+
 const readonly = computed(() => store.phase !== 'live')
 const timerReadonly = computed(() => readonly.value || !caps.canCommand('timer.start'))
 const timer = computed(() => ({
@@ -78,6 +87,8 @@ const timer = computed(() => ({
   showTotalTime: false,
   readonly: timerReadonly.value,
 }))
+/** An ended auction has no timer to run and no bids to wait for (PG-10). */
+const hasSide = computed(() => store.isLive || store.pending.length > 0)
 const editingIds = ref<ReadonlySet<string>>(new Set())
 function setEditing(lotId: string, on: boolean) {
   const next = new Set(editingIds.value)
@@ -148,14 +159,21 @@ async function dropBid(lotId: string, bidId: string) {
     class="mod-board"
     :data-test="wide ? 'moderator-desktop' : 'moderator-phone'"
   >
-    <BoardTopBar moderated :compact="!wide" @end-auction="endOpen = true" @log="logOpen = true" />
+    <BoardTopBar v-if="wide" moderated @end-auction="endOpen = true" @log="logOpen = true" />
+    <PhoneHeader
+      v-else
+      :moderated="{ streamer: moderating.streamerName, role, dashboard }"
+      :clock="store.isLive && timerReadonly ? timer : undefined"
+      @end-auction="endOpen = true"
+    />
 
-    <ModeratedEndedBanner
+    <EndedHero
       v-if="store.phase === 'ended'"
       :winner="store.live.meta.winner"
       :hide-amounts="hideAmounts"
       :show-chances="display.showChances"
-      :streamer="moderating.streamerName"
+      :note="t('moderating.endedReadonly', { name: moderating.streamerName })"
+      data-test="moderated-ended"
     />
 
     <PhoneBoard
@@ -188,7 +206,7 @@ async function dropBid(lotId: string, bidId: string) {
       </template>
     </PhoneBoard>
 
-    <div v-else class="mod-board__grid">
+    <div v-else class="mod-board__grid" :class="{ 'mod-board__grid--one': !hasSide }">
       <section class="mod-board__lots" aria-labelledby="mod-lots-title">
         <div class="mod-board__lots-head">
           <h2 id="mod-lots-title" class="mod-board__h2">{{ t('lots.title') }}</h2>
@@ -251,8 +269,8 @@ async function dropBid(lotId: string, bidId: string) {
         />
       </section>
 
-      <aside class="mod-board__side">
-        <TimerPanel v-bind="timer" />
+      <aside v-if="hasSide" class="mod-board__side">
+        <TimerPanel v-if="store.isLive" v-bind="timer" />
         <BidQueue
           ref="queue"
           class="mod-board__queue"
@@ -296,11 +314,19 @@ async function dropBid(lotId: string, bidId: string) {
   min-width: 0;
 }
 
+.mod-board:has(> .phone) {
+  gap: var(--space-2);
+}
+
 .mod-board__grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(320px, 28vw, 460px);
   gap: var(--space-4);
   min-height: 0;
+}
+
+.mod-board__grid--one {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .mod-board__lots {

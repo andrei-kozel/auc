@@ -9,6 +9,8 @@ defineProps<{
   label: string
   /** The phone layout: header, timer, tabs, cards. */
   compact?: boolean
+  /** The page has its own first line already (a moderator's way back). */
+  headless?: boolean
 }>()
 </script>
 
@@ -19,17 +21,19 @@ defineProps<{
     :aria-label="label"
     aria-busy="true"
   >
-    <div class="board-skeleton__head">
+    <template v-if="compact">
+      <ASkeleton v-if="!headless" shape="block" height="44px" />
+      <ASkeleton shape="block" height="64px" />
+      <ASkeleton shape="block" height="36px" />
+      <ASkeleton shape="block" height="44px" />
+      <ASkeleton v-for="n in 3" :key="n" shape="block" height="132px" />
+    </template>
+    <div v-else class="board-skeleton__head">
       <ASkeleton shape="text" width="60%" height="28px" />
       <ASkeleton shape="text" width="80%" height="22px" />
       <ASkeleton shape="block" height="44px" />
     </div>
-    <template v-if="compact">
-      <div class="board-skeleton__timer"><ASkeleton shape="block" height="44px" /></div>
-      <ASkeleton shape="block" height="44px" />
-      <ASkeleton v-for="n in 3" :key="n" shape="block" height="132px" />
-    </template>
-    <div v-else class="board-skeleton__columns">
+    <div v-if="!compact" class="board-skeleton__columns">
       <div class="board-skeleton__card">
         <ASkeleton v-for="n in 8" :key="n" shape="block" height="46px" />
       </div>
@@ -55,8 +59,11 @@ defineProps<{
   gap: var(--space-3);
 }
 
-.board-skeleton__card,
-.board-skeleton__timer {
+.board-skeleton--compact {
+  gap: var(--space-2);
+}
+
+.board-skeleton__card {
   padding: var(--space-3-5) var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--color-surface);

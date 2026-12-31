@@ -253,9 +253,8 @@ describe('auction board', () => {
       },
     }
     const { wrapper } = await mountBoard({ state: ended })
-    expect(wrapper.get('[data-test="board-ended"]').text()).toContain(
-      'Winner: Elden Ring with 7,000 pts.',
-    )
+    expect(wrapper.get('[data-test="ended-winner"]').text()).toBe('Elden Ring')
+    expect(wrapper.get('[data-test="ended-facts"]').text()).toContain('7,000 pts')
     expect(wrapper.find('[data-test="add-lot-form"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="lot-actions"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="bid-delete"]').exists()).toBe(false)

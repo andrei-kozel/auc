@@ -48,6 +48,8 @@ const props = defineProps<{
   hideAmounts: boolean
   /** The rules changed after this bid's AI check. */
   olderRules?: boolean
+  /** On a phone (PG-01): points, name and time share the first line. */
+  compact?: boolean
 }>()
 const emit = defineEmits<{ split: [bid: Bid] }>()
 
@@ -240,7 +242,7 @@ function onDragEnd() {
 <template>
   <article
     class="bid-card"
-    :class="{ 'bid-card--busy': busy }"
+    :class="{ 'bid-card--busy': busy, 'bid-card--compact': compact }"
     :aria-label="label"
     :aria-busy="busy || undefined"
     :draggable="canPlace && inline"
@@ -248,7 +250,26 @@ function onDragEnd() {
     @dragstart="onDragStart"
     @dragend="onDragEnd"
   >
-    <div class="bid-card__head">
+    <div v-if="compact" class="bid-card__head">
+      <!-- Text, so that a long name goes to the next line and nothing is cut. -->
+      <p class="bid-card__line">
+        <span
+          class="bid-card__amount a-num"
+          :class="{ 'a-hidden-amount': hidden }"
+          data-testid="truncation-check"
+          >{{ hidden ? maskedAmount : amount }}</span
+        >
+        <span class="bid-card__unit">{{ ` ${t('queue.pts')} ` }}</span>
+        <span class="bid-card__by">
+          <strong>{{ bid.nickname }}</strong>{{ ' '
+          }}<span class="bid-card__time a-num">{{ fmt.time(bid.createdAt) }}</span>
+        </span>
+      </p>
+      <!-- Who changed it takes the source's place for its few seconds: the card keeps its size. -->
+      <ActorBadge v-if="badge" :badge="badge" />
+      <ASourceBadge v-else :source="bid.source" :label="sourceText" class="bid-card__source" />
+    </div>
+    <div v-else class="bid-card__head">
       <span
         v-if="canPlace && inline"
         class="bid-card__grip"
@@ -268,7 +289,7 @@ function onDragEnd() {
       <ActorBadge v-if="badge" :badge="badge" />
       <ASourceBadge :source="bid.source" :label="sourceText" />
     </div>
-    <p class="bid-card__who">
+    <p v-if="!compact" class="bid-card__who">
       <strong>{{ bid.nickname }}</strong>
       <span class="bid-card__time a-num">{{ fmt.time(bid.createdAt) }}</span>
     </p>
@@ -278,6 +299,7 @@ function onDragEnd() {
       :readonly="readonly"
       :older-rules="olderRules"
       :busy="review.busy.value"
+      :compact="compact"
     />
     <AButtonRow v-if="actions.length" fill class="bid-card__actions">
       <template v-for="id in buttons" :key="id">
@@ -432,5 +454,33 @@ function onDragEnd() {
 
 .bid-card__time {
   color: var(--color-text-2);
+  white-space: nowrap;
+}
+
+.bid-card--compact {
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-2-5) var(--space-2-5);
+}
+
+.bid-card--compact .bid-card__head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.bid-card__line {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.bid-card__by {
+  display: inline-block;
+  max-width: 100%;
+  font-size: var(--font-size-md);
+  overflow-wrap: anywhere;
+}
+
+.bid-card__source {
+  padding-inline: 0;
+  background: none;
 }
 </style>

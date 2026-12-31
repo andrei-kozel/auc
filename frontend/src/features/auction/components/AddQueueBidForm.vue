@@ -10,7 +10,9 @@ import { checkAmount } from '../amountInput'
 /**
  * Manual queue entry (M1-02): nickname, message, amount → `queue.add`. `done` asks the queue to
  * close the form: on Cancel or Escape, and once every sent bid is in and nothing new was typed.
+ * In a `sheet` its buttons are the sheet's own, with `formId`.
  */
+defineProps<{ sheet?: boolean; formId?: string }>()
 const emit = defineEmits<{ done: [] }>()
 const { t } = useI18n()
 const fmt = useFormat()
@@ -59,7 +61,9 @@ defineExpose({ focus: () => first.value?.focus() })
 
 <template>
   <form
+    :id="formId"
     class="queue-add"
+    :class="{ 'queue-add--sheet': sheet }"
     :aria-label="t('queue.addForm')"
     novalidate
     data-test="queue-add-form"
@@ -97,7 +101,7 @@ defineExpose({ focus: () => first.value?.focus() })
       size="sm"
       data-test="queue-add-message"
     />
-    <div class="queue-add__submit">
+    <div v-if="!sheet" class="queue-add__submit">
       <!-- Never disabled while busy: Enter must keep working for quick successive bids. -->
       <AButton type="submit" size="sm" icon-start="plus" data-test="queue-add-submit">
         {{ t('queue.submit') }}
@@ -120,6 +124,12 @@ defineExpose({ focus: () => first.value?.focus() })
   border-radius: var(--radius-inner);
 }
 
+.queue-add--sheet {
+  gap: var(--space-3);
+  padding: 0;
+  border: 0;
+}
+
 .queue-add__submit {
   display: flex;
   align-items: center;
@@ -140,7 +150,9 @@ defineExpose({ focus: () => first.value?.focus() })
   min-width: 0;
 }
 
+/* Without the minimum Safari keeps a field at its own width, whatever the basis says. */
 .queue-add__amount {
   flex: 0 0 110px;
+  min-width: 0;
 }
 </style>

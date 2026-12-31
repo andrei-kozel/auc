@@ -75,6 +75,7 @@ withDefaults(
   flex-wrap: wrap;
   justify-content: center;
   gap: var(--space-2);
+  max-width: 100%;
   margin-top: var(--space-1);
 }
 </style>

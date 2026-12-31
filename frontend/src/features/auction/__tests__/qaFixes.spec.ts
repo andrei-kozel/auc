@@ -227,8 +227,8 @@ describe('hide amounts hides standings (BUG-12)', () => {
 describe('ended board (BUG-13)', () => {
   it('no live pill, no import or saves; export stays', async () => {
     const { wrapper } = await mountBoard({ state: ended() })
-    expect(wrapper.get('[data-test="board-ended"]').text()).toContain(
-      'This auction has ended. Winner: Elden Ring with 7,000 pts.',
+    expect(wrapper.get('[data-test="board-ended"]').text()).toMatch(
+      /Winner\s*Elden Ring\s*7,000 pts.*The auction has ended/,
     )
     expect(wrapper.find('[data-test="connection-pill"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="tools-import"]').exists()).toBe(false)
@@ -239,7 +239,7 @@ describe('ended board (BUG-13)', () => {
   it('“no winner” is not styled as a success', async () => {
     const { wrapper } = await mountBoard({ state: ended(false) })
     const banner = wrapper.get('[data-test="board-ended"]')
-    expect(banner.classes()).not.toContain('a-banner--success')
+    expect(banner.classes()).not.toContain('ended--won')
     expect(banner.text()).toContain('Ended without a winner.')
   })
 })

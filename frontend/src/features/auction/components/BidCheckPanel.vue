@@ -19,6 +19,8 @@ const props = defineProps<{
   olderRules?: boolean
   /** The card is setting a score or asking for a new check. */
   busy?: boolean
+  /** On a phone: part of the card, without a box of its own. */
+  compact?: boolean
 }>()
 
 const { t, te } = useI18n()
@@ -95,6 +97,7 @@ function choose(title: CheckItem) {
   <div
     v-if="check"
     class="bid-check"
+    :class="{ 'bid-check--compact': compact }"
     role="group"
     :aria-label="t('aiCheck.label')"
     :aria-busy="state === 'checking' || choosing || busy || undefined"
@@ -219,6 +222,13 @@ function choose(title: CheckItem) {
   border-radius: var(--radius-control);
   background: var(--color-surface);
   font-size: var(--font-size-md);
+}
+
+.bid-check--compact {
+  gap: var(--space-1-5);
+  padding: 0;
+  border-radius: 0;
+  background: none;
 }
 
 .bid-check__quiet {

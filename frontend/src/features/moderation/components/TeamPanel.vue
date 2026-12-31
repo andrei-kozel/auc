@@ -63,7 +63,7 @@ const presetLabel = computed(() =>
             {{
               member.role === RoleStreamer
                 ? t('moderating.team.streamer')
-                : t('moderating.team.moderator')
+                : (member.userId === userId && presetLabel) || t('moderating.team.moderator')
             }}
           </ABadge>
         </li>

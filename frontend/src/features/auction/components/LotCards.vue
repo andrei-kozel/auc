@@ -6,12 +6,15 @@ import { MaxLotNameLength, type Lot } from '@/shared/api/contract'
 import { CodeConflict } from '@/shared/api/generated/dto'
 import { useFormat } from '@/shared/i18n/format'
 import { checkAmount } from '../amountInput'
+import { contributorsOf } from '../derive'
 import { paidCountOf } from '../paidBids'
 import { useAuctionStore } from '../store'
+import { useCapabilities } from '../useCapabilities'
 import { useCommand } from '../useCommand'
 import { useFirstRows } from '../useFirstRows'
 import { useTypesDiffer } from '../useLotTypes'
 import { usePaidRemoval } from '../usePaidRemoval'
+import ContributorList from './ContributorList.vue'
 import LockForm from './LockForm.vue'
 import LotCard, { type LotAction } from './LotCard.vue'
 import PromptSheet from './PromptSheet.vue'
@@ -25,6 +28,8 @@ const props = defineProps<{
   showChances: boolean
   hideAmounts: boolean
   readonly: boolean
+  /** A phone's cards: as low as the name allows, two in a row where there is room. */
+  compact?: boolean
 }>()
 const emit = defineEmits<{
   dropBid: [lotId: string, bidId: string]
@@ -49,6 +54,8 @@ const rows = useFirstRows(() => props.lots.slice(0, limit.value))
 useFocusRecovery(list, 'article[data-lot-id]', () => props.lots)
 
 type Sheet = Exclude<LotAction, 'bids' | 'pin' | 'merge'>
+/** Kept open on an ended board: it only shows. */
+const reads: Sheet[] = ['people']
 const sheet = ref<{ kind: Sheet; lotId: string } | null>(null)
 const lot = computed(() => (sheet.value ? store.live?.lots[sheet.value.lotId] : undefined))
 /** The lot the closing sheet still names: its title must not change while it fades. */
@@ -61,7 +68,7 @@ watch(lot, (now) => {
 watch(
   () => props.readonly,
   (off) => {
-    if (off) sheet.value = null
+    if (off && sheet.value && !reads.includes(sheet.value.kind)) sheet.value = null
   },
 )
 function shown(kind: Sheet) {
@@ -77,6 +84,10 @@ const adding = shown('addCost')
 const setting = shown('setAmount')
 const locking = shown('lock')
 const deleting = shown('delete')
+const people = shown('people')
+
+const caps = useCapabilities()
+const contributors = computed(() => (named.value ? contributorsOf(named.value) : []))
 
 const typed = ref('')
 const addError = computed(() => checkAmount(typed.value, t, { min: 1, num: fmt.num }).error)
@@ -147,7 +158,12 @@ async function remove(target: Lot) {
 </script>
 
 <template>
-  <div ref="list" class="lot-cards" data-test="lot-cards">
+  <div
+    ref="list"
+    class="lot-cards"
+    :class="{ 'lot-cards--compact': compact }"
+    data-test="lot-cards"
+  >
     <LotCard
       v-for="item in rows"
       :key="item.id"
@@ -157,6 +173,7 @@ async function remove(target: Lot) {
       :show-chances="showChances"
       :show-type="showType"
       :leader="item.id === store.leaderId"
+      :compact="compact"
       @action="(id) => act(item, id)"
       @drop-bid="(bidId) => emit('dropBid', item.id, bidId)"
     />
@@ -206,6 +223,18 @@ async function remove(target: Lot) {
         @submit="setAmount"
       />
       <AModal
+        v-model:open="people"
+        :title="t('contributors.label', { name: named.name })"
+        :description="fmt.count('contributors', contributors.length)"
+        :close-label="t('tableTools.close')"
+        size="sm"
+      >
+        <ContributorList
+          :contributors="contributors"
+          :hide-amounts="caps.hideBidAmounts(hideAmounts)"
+        />
+      </AModal>
+      <AModal
         v-model:open="locking"
         :title="t('lock.open', { name: named.name })"
         :close-label="t('tableTools.close')"
@@ -251,5 +280,15 @@ async function remove(target: Lot) {
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+}
+
+/* A phone on its side, a small tablet: two cards side by side, read across. */
+.lot-cards--compact {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+}
+
+.lot-cards--compact > .a-button {
+  grid-column: 1 / -1;
 }
 </style>

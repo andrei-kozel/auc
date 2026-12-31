@@ -1,8 +1,16 @@
 <script setup lang="ts">
 import { useIntegrationsStore } from '@/features/integrations/store'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABadge, AButton, AEmptyState, AIconButton, AMenu, useFocusRecovery } from '@/shared/ui'
+import {
+  ABadge,
+  AButton,
+  AEmptyState,
+  AIconButton,
+  AMenu,
+  AModal,
+  useFocusRecovery,
+} from '@/shared/ui'
 import type { Bid } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import BidCard from './BidCard.vue'
@@ -12,7 +20,11 @@ import { useCapabilities } from '../useCapabilities'
 import { useQueueFilter } from '../useQueueFilter'
 import { useOlderRules } from '@/features/ai/useOlderRules'
 
-/** "Incoming bids" (design 1): the pending queue in the chosen order, plus manual entry. */
+/**
+ * "Incoming bids" (design 1): the pending queue in the chosen order, plus manual entry. On a phone
+ * (`flat`, PG-01, PG-08) its tab has the title and the count: one line holds the AI filter or the
+ * order, sort and "+", and a bid is typed in a sheet from the bottom.
+ */
 const props = defineProps<{
   bids: Bid[]
   sort: string
@@ -51,6 +63,7 @@ useFocusRecovery(
 )
 const hidden = computed(() => Math.max(0, filtered.value.length - shown.value))
 const form = ref<InstanceType<typeof AddQueueBidForm>>()
+const formId = useId()
 
 const sortNames = computed(() => ({
   oldest: t('queue.sortOldest'),
@@ -66,11 +79,8 @@ const sortItems = computed(() =>
     test: `queue-sort-${id}`,
   })),
 )
-const sortLabel = computed(() =>
-  t('queue.sortLabel', {
-    value: sortNames.value[props.sort as keyof typeof sortNames.value] ?? '',
-  }),
-)
+const sortName = computed(() => sortNames.value[props.sort as keyof typeof sortNames.value] ?? '')
+const sortLabel = computed(() => t('queue.sortLabel', { value: sortName.value }))
 
 async function focusAdd() {
   if (!canAdd.value) return
@@ -113,10 +123,21 @@ const twitchConnected = computed(() => integrations.connected)
     data-test="bid-queue"
   >
     <div class="queue__head">
-      <h2 id="queue-title" ref="heading" class="queue__title" tabindex="-1">
+      <h2
+        id="queue-title"
+        ref="heading"
+        class="queue__title"
+        :class="{ 'a-visually-hidden': flat }"
+        tabindex="-1"
+      >
         {{ t('queue.title') }}
       </h2>
+      <template v-if="flat">
+        <QueueFilterBar v-if="filterShown" v-model="filter" :counts="counts" slim />
+        <span v-else class="queue__order" aria-hidden="true">{{ sortName }}</span>
+      </template>
       <ABadge
+        v-else
         tone="accent"
         variant="solid"
         size="sm"
@@ -125,7 +146,7 @@ const twitchConnected = computed(() => integrations.connected)
       >
         {{ fmt.num(bids.length) }}
       </ABadge>
-      <span class="queue__spacer" />
+      <span v-if="!flat" class="queue__spacer" />
       <AMenu
         :items="sortItems"
         :label="sortLabel"
@@ -137,7 +158,7 @@ const twitchConnected = computed(() => integrations.connected)
         @select="(value) => emit('update:sort', value)"
       />
       <AIconButton
-        v-if="canAdd && !adding"
+        v-if="canAdd && (flat || !adding)"
         ref="addToggle"
         icon="plus"
         variant="ghost"
@@ -149,9 +170,25 @@ const twitchConnected = computed(() => integrations.connected)
       />
     </div>
 
-    <AddQueueBidForm v-if="canAdd && adding" ref="form" @done="closeAdd" />
+    <AModal
+      v-if="flat"
+      :open="canAdd && adding"
+      :title="t('queue.addToggle')"
+      :close-label="t('tableTools.close')"
+      size="sm"
+      initial-focus="input"
+      @update:open="(on) => (adding = on)"
+    >
+      <AddQueueBidForm sheet :form-id="formId" @done="adding = false" />
+      <template #footer>
+        <AButton type="submit" block :form="formId" icon-start="plus" data-test="queue-add-submit">
+          {{ t('queue.submit') }}
+        </AButton>
+      </template>
+    </AModal>
+    <AddQueueBidForm v-else-if="canAdd && adding" ref="form" @done="closeAdd" />
 
-    <QueueFilterBar v-if="filterShown" v-model="filter" :counts="counts" />
+    <QueueFilterBar v-if="filterShown && !flat" v-model="filter" :counts="counts" />
 
     <!-- Only this part scrolls: the header, sort and manual entry stay in view. -->
     <div class="queue__scroll" :class="{ 'a-scroll': !flat }" data-test="queue-scroll">
@@ -184,6 +221,7 @@ const twitchConnected = computed(() => integrations.connected)
             :readonly="readonly"
             :hide-amounts="hideAmounts"
             :older-rules="isOlder(bid)"
+            :compact="flat"
             @split="(b) => emit('split', b)"
           />
         </li>
@@ -259,8 +297,21 @@ const twitchConnected = computed(() => integrations.connected)
   box-shadow: none;
 }
 
+.queue--flat {
+  gap: var(--space-2);
+}
+
+/* Counts of three digits need a second line at 320 px. */
 .queue--flat .queue__head {
+  flex-wrap: wrap;
+  gap: 0;
   margin-inline-end: 0;
+}
+
+.queue__order {
+  flex: 1 1 auto;
+  color: var(--color-text-2);
+  font-size: var(--font-size-md);
 }
 
 .queue--flat .queue__scroll {
@@ -275,5 +326,13 @@ const twitchConnected = computed(() => integrations.connected)
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* Room for two cards side by side: a phone on its side, a small tablet. */
+.queue--flat .queue__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  align-items: start;
+  gap: var(--space-2);
 }
 </style>
