@@ -157,5 +157,33 @@ export function segmentDeg(segment: Pick<Segment, 'len'>, total: number): number
 
 /** Above this many segments no labels are drawn (§8.2). */
 export const MaxLabelledSegments = 300
-/** Segments smaller than this get no label (§8.2). */
-export const MinLabelDeg = 3
+
+/**
+ * Room for a name along the middle of a slice of `deg` degrees (px): from the rim to where the
+ * slice is no longer as wide as a line of text, or to the hub. 0 when only a stump of a name would
+ * fit, so names never run into each other (WH-08): from about 6° on a phone, 4° on a big wheel.
+ */
+export function labelRoom(deg: number, radius: number, hub: number, fontSize: number): number {
+  const narrow =
+    deg >= 180 ? 0 : (fontSize * 1.15) / (2 * Math.tan((Math.max(deg, 0.01) * Math.PI) / 360))
+  const room = radius - fontSize * 0.8 - Math.max(hub + fontSize * 0.7, narrow)
+  return room >= fontSize * 4 ? room : 0
+}
+
+/** The segment that is drawn under the pointer when the wheel is turned by `rotation` degrees. */
+export function segmentUnder(
+  segments: readonly Segment[],
+  total: number,
+  rotation: number,
+): Segment | undefined {
+  if (total <= 0) return undefined
+  const pos = (mod360(-rotation) / 360) * total
+  let low = 0
+  let high = segments.length - 1
+  while (low < high) {
+    const mid = (low + high + 1) >> 1
+    if ((segments[mid]?.from ?? 0) <= pos) low = mid
+    else high = mid - 1
+  }
+  return segments[low]
+}

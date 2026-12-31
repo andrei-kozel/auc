@@ -5,10 +5,12 @@ import type { Spin, WheelSegment } from '@/shared/api/contract'
 import {
   ease,
   endDegOf,
+  labelRoom,
   layoutSegments,
   piecesOf,
   progressAt,
   rotationAt,
+  segmentUnder,
   slotOfTicket,
   startDegOf,
   stopDeg,
@@ -253,5 +255,38 @@ describe('domain reference vectors', () => {
       expect(Math.abs(rotationAt(angles, sample.p) - sample.rotationDeg)).toBeLessThanOrEqual(
         SAMPLE_TOLERANCE_DEG,
       )
+  })
+})
+
+describe('the lot under the pointer (WH-01, WH-04)', () => {
+  it('is the winner when the wheel has stopped, for every reference spin', () => {
+    const list = vectors()
+    expect(list.length).toBeGreaterThan(0)
+    for (const v of list)
+      expect(segmentUnder(v.segments, v.spin.total, v.endDeg)?.slot, v.name).toBe(
+        v.spin.winnerIndex,
+      )
+  })
+
+  it('is the slice drawn at twelve o’clock while the wheel turns', () => {
+    const segments = layoutSegments([10, 20, 70], 1)
+    const slot = (deg: number) => segmentUnder(segments, 100, deg)?.slot
+    // Clockwise: the last slice passes the pointer first.
+    expect([0, 1, 251, 253, 323, 325, 359, 360, 361].map(slot)).toEqual([0, 2, 2, 1, 1, 0, 0, 0, 2])
+    expect(segmentUnder([], 0, 10)).toBeUndefined()
+  })
+})
+
+describe('room for a name in a slice (WH-08)', () => {
+  it('is none in a thin slice, more in a wide one, and never reaches the hub', () => {
+    // A phone: a wheel of 369 px.
+    const phone = (deg: number) => labelRoom(deg, 180, 43, 12)
+    expect(phone(5)).toBe(0)
+    expect(phone(7)).toBeGreaterThan(48)
+    expect(phone(12)).toBeGreaterThan(phone(7))
+    expect(phone(90)).toBeCloseTo(180 - 43 - 18)
+    expect(phone(360)).toBe(phone(90))
+    // A big wheel has room in thinner slices.
+    expect(labelRoom(5, 330, 79, 15)).toBeGreaterThan(60)
   })
 })

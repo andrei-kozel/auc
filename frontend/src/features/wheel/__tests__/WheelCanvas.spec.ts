@@ -90,4 +90,32 @@ describe('WheelCanvas', () => {
     expect(wrapper.emitted('shatter')).toHaveLength(1)
     wrapper.unmount()
   })
+
+  it('writes the names of several lots, and none for a single one (WH-04)', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('requestAnimationFrame', undefined)
+    const written: string[] = []
+    const ctx = fakeContext()
+    ctx.fillText = (text: string) => written.push(text)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(369)
+    const draw = (items: { name: string; amount: number }[], dividing = 1) => {
+      written.length = 0
+      const model = itemsModel(items, dividing)
+      const wrapper = mount(WheelCanvas, { props: { model, label: 'Wheel', missingName: '—' } })
+      vi.advanceTimersByTime(20)
+      wrapper.unmount()
+      return [...written]
+    }
+    expect(draw([{ name: 'A', amount: 1 }])).toEqual([])
+    expect(draw([{ name: 'A', amount: 4 }], 4)).toEqual([])
+    // C has 1 %: too thin for a name.
+    expect(
+      draw([
+        { name: 'A', amount: 50 },
+        { name: 'B', amount: 49 },
+        { name: 'C', amount: 1 },
+      ]),
+    ).toEqual(['A', 'B'])
+  })
 })

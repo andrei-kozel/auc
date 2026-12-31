@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { cssVar, useTheme } from '@/shared/ui'
-import { MaxLabelledSegments, MinLabelDeg } from '../geometry'
+import { labelRoom, MaxLabelledSegments } from '../geometry'
 import type { WheelModel } from '../model'
 import { cancelFrame, requestFrame } from '../frame'
 import type { ShardSource } from '../effects'
@@ -303,15 +303,18 @@ function draw(): boolean {
   }
   ctx.globalAlpha = 1
 
-  if (!many) {
-    const fontSize = Math.max(11, Math.min(15, cssSize / 40))
+  // One lot has the whole wheel: its name stands above it, not sideways at the bottom (WH-04).
+  if (!many && model.slots.length > 1) {
+    const fontSize = Math.max(12, Math.min(15, cssSize / 40))
     ctx.font = `600 ${fontSize}px ${font}`
     ctx.textAlign = 'right'
     ctx.textBaseline = 'middle'
-    const room = radius - hub - fontSize * 1.5
     for (const piece of pieces) {
-      if ((piece.a1 - piece.a0) * 360 < MinLabelDeg) continue
-      const text = fitText(ctx, piece.name, room)
+      const text = fitText(
+        ctx,
+        piece.name,
+        labelRoom((piece.a1 - piece.a0) * 360, radius, hub, fontSize),
+      )
       if (!text) continue
       const mid = top + ((piece.a0 + piece.a1) / 2) * turn
       ctx.save()
