@@ -37,6 +37,9 @@ const (
 	EventPaidBidsRemoved    EventType = "PaidBidsRemoved"
 	EventRolledBack         EventType = "RolledBack"       // M4 (m4-design §4.5)
 	EventRollbackReverted   EventType = "RollbackReverted" // undo of a RolledBack (m4-design §4.4)
+	EventCheckStarted       EventType = "CheckStarted"     // M6 (m6-design §7)
+	EventBidChecked         EventType = "BidChecked"
+	EventCheckChanged       EventType = "CheckChanged"
 )
 
 // IsFinal reports whether events of type t are final: they cannot be undone and block undo
@@ -53,6 +56,7 @@ const (
 	EntityTimer   EntityKind = "timer"
 	EntityAuction EntityKind = "auction"
 	EntityWheel   EntityKind = "wheel" // the auction wheel's latest spin (Auction.Spin)
+	EntityCheck   EntityKind = "check" // the AI check of a payment, by inbox id (M6)
 )
 
 // EntityRef identifies one touched entity. The timer and the auction itself have an empty
@@ -198,6 +202,8 @@ type BidRemoved struct {
 type BidQueued struct {
 	Bid   Bid `json:"bid"`
 	Index int `json:"index"`
+	// Checking: an AI check of the bid starts with this event (M6).
+	Checking bool `json:"checking,omitempty"`
 }
 
 // BidLocation is where a bid is: a lot, or the pending queue when LotID is "".
@@ -388,7 +394,12 @@ func (p BidRemoved) Touches() []EntityRef {
 	}
 	return []EntityRef{lotRef(p.LotID), bidRef(p.Bid.ID)}
 }
-func (p BidQueued) Touches() []EntityRef { return []EntityRef{bidRef(p.Bid.ID)} }
+func (p BidQueued) Touches() []EntityRef {
+	if p.Checking {
+		return []EntityRef{bidRef(p.Bid.ID), checkRef(p.Bid.InboxID)}
+	}
+	return []EntityRef{bidRef(p.Bid.ID)}
+}
 func (p BidMoved) Touches() []EntityRef {
 	refs := []EntityRef{bidRef(p.BidID)}
 	if p.From.LotID != "" {
@@ -508,6 +519,9 @@ var payloadCodecs = map[EventType]payloadCodec{
 	EventPaidBidsRemoved:    codec[PaidBidsRemoved](1),
 	EventRolledBack:         codec[RolledBack](1),
 	EventRollbackReverted:   codec[RollbackReverted](1),
+	EventCheckStarted:       codec[CheckStarted](1),
+	EventBidChecked:         codec[BidChecked](1),
+	EventCheckChanged:       codec[CheckChanged](1),
 }
 
 func payloadVersion(t EventType) int { return payloadCodecs[t].version }

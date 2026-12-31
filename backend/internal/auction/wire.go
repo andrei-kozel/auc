@@ -35,6 +35,9 @@ const (
 	CmdWheelSpin      = "wheel.spin"
 	CmdWheelConfirm   = "wheel.confirm"
 	CmdRollback       = "rollback"
+	CmdAIChoose       = "ai.choose"
+	CmdAIOverride     = "ai.override"
+	CmdAIRecheck      = "ai.recheck"
 )
 
 // PermissionName is the wire name of one moderator permission (m4-design §3.1). Grants store
@@ -211,10 +214,30 @@ type PlacePendingBid struct {
 	LotID string `json:"lotId"`
 }
 
-// CreateLotFromBid creates a lot and moves a pending bid into it.
+// CreateLotFromBid creates a lot and moves a pending bid into it. With ItemID, a title the
+// bid's AI check lists, the lot gets that title's type and links.
 type CreateLotFromBid struct {
+	BidID  string `json:"bidId"`
+	Name   string `json:"name"`
+	ItemID string `json:"itemId,omitempty"`
+}
+
+// ChooseCheckItem picks one of the titles a bid's AI check lists and judges it again. It
+// never moves the bid.
+type ChooseCheckItem struct {
+	BidID  string `json:"bidId"`
+	ItemID string `json:"itemId"`
+}
+
+// OverrideCheck puts a person's score (1..10) in place of the AI's. It never moves the bid.
+type OverrideCheck struct {
 	BidID string `json:"bidId"`
-	Name  string `json:"name"`
+	Score int    `json:"score"`
+}
+
+// RecheckBid checks a queued paid bid again, or for the first time. It never moves the bid.
+type RecheckBid struct {
+	BidID string `json:"bidId"`
 }
 
 // SplitBid splits a pending bid into parts placed in different lots.

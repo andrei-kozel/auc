@@ -211,27 +211,37 @@ Thresholds: *add from* 7 and *reject up to* 3 by default, with `1 ≤ reject < a
 
 ## 7. Domain, storage, API
 
-**Domain.** `applyAICheck` (internal) emits `BidChecked{bidId, check}` and, for `add`, the existing
-`LotAdded` and `BidMoved` with `PlacedBy: "auto"`. `Bid.Enrichment` becomes:
+**Domain.** Results live in `Auction.Checks`, a map from inbox id to `BidCheck`, not in `Bid`: moves,
+splits, undo and rollback copy bids, and none of them may bring an old result back.
 
 ```go
-type Enrichment struct {
+type BidCheck struct {
     State      string        // checking | done | unavailable
-    Reason     string        // for unavailable: timeout | provider | allowance | notFound | refused
+    Run        int64         // seq of the event that started it; a result for another run is dropped
+    Recheck    bool          // started by a person: never places or refunds
+    Reason     string        // for unavailable: timeout | provider | allowance | notFound | refused | off
     Route      string        // add | review | rejected | links
     Score      int           // 1–10, 0 = none
-    Item       *CatalogItem  // id, title, kind, year, links
-    Candidates []CatalogItem // at most 3
-    Verdicts   []Verdict     // rule id, rule text, verdict, basis, value
-    Override   *Override     // score or item changed by a person
+    Override   int           // a person's score, 0 = none
+    Item       *CheckItem    // id, title, type, year, links
+    Candidates []CheckItem   // at most 3
+    Verdicts   []CheckVerdict // rule id, text, hard, result, estimate, value
+    RulesHash  string        // the rules it was judged by
 }
 ```
 
+Events: `BidQueued.checking` starts the first check, `CheckStarted` a later one (recheck, choose),
+`BidChecked` records a result, `CheckChanged` a person's score or an undo. `applyCheck` (internal)
+emits `BidChecked` and, for `add`, the existing `LotAdded` and `BidMoved` with `PlacedBy: "auto"`. A
+lot keeps the title it was made from (`Lot.ItemID`): the same title joins it even after a rename, and a
+remake with the same name gets its own lot, "Title (year)".
+
 `value` is at most 40 characters and comes from the judge call, which never sees the message (A3).
-Lots created by AI get the catalogue title, type and links. 
+Lots created by AI get the catalogue title, type and links.
 
 **Undo and rollback.** Undoing an automatic placement returns the bid to the queue with its result, and
-AI does not place it again. `ai.choose` and `ai.override` can be undone and restore the earlier result.
+AI does not place it again. `ai.choose`, `ai.recheck` and `ai.override` can be undone and restore the
+earlier result.
 `BidChecked` itself cannot be undone. A rollback keeps each bid's newest result, so nothing is checked
 or paid for twice. A bid left in "checking" without a job becomes `unavailable` through the sweep.
 

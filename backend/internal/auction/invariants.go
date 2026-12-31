@@ -17,6 +17,7 @@ import "fmt"
 //   - the status is live or ended
 //   - the timer fields match its state; an ended auction has a winner, an end time and an
 //     empty pending queue
+//   - every AI check belongs to a payment in the auction
 //   - the latest spin, if any, is consistent (checkSpin) and was recorded by an earlier event
 func Check(s Auction) error {
 	lotIDs := map[string]bool{}
@@ -108,6 +109,9 @@ func Check(s Auction) error {
 	}
 	if s.Status == StatusLive && (s.Winner != nil || !s.EndedAt.IsZero()) {
 		return fmt.Errorf("live auction has a winner or end time")
+	}
+	if err := checkChecks(s); err != nil {
+		return err
 	}
 	if s.Spin != nil {
 		if err := checkSpin(*s.Spin); err != nil {

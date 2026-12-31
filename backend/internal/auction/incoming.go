@@ -49,6 +49,7 @@ const (
 type IntakeRules struct {
 	AutoAdd  AutoAdd
 	NameFrom NameFrom
+	AI       AIIntake
 }
 
 // RedemptionStatus is the provider status a removal asks for (I3: kept in the inbox row).

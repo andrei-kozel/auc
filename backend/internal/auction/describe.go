@@ -54,6 +54,8 @@ const (
 	ChangeFieldRolledBack  = "rolledBack"  // event: to the seq rolled back to; from it when that rollback is undone
 	ChangeFieldRequeued    = "requeued"    // bid (no id): to the number of paid redemptions a rollback sent to the queue
 	ChangeFieldKeptRemoved = "keptRemoved" // bid (no id): to the number of paid redemptions a rollback left removed
+	ChangeFieldCheck       = "check"       // bid (its inbox id): ChangeCheck or null → ChangeCheck or null
+	ChangeFieldAutoRefund  = "autoRefund"  // bid (no id): to true, refunded by the streamer's AI setting
 	ChangeFieldMore        = "more"        // event: to the number of changes left out
 )
 
@@ -71,6 +73,16 @@ type ChangeBid struct {
 	Lot         *string `json:"lot" tstype:"string | null,required"`
 	Participant string  `json:"participant"`
 	Source      Source  `json:"source" tstype:"string"` // manual | twitch | …
+}
+
+// ChangeCheck is the value of a bid's check change: an AI result, or a person's score (Person).
+type ChangeCheck struct {
+	State  CheckState  `json:"state" tstype:"'checking' | 'done' | 'unavailable'"`
+	Reason CheckReason `json:"reason,omitempty" tstype:"string"`
+	Route  CheckRoute  `json:"route,omitempty" tstype:"'add' | 'review' | 'rejected' | 'links'"`
+	Score  int         `json:"score,omitempty"`
+	Person bool        `json:"person,omitempty"`
+	Title  string      `json:"title,omitempty"`
 }
 
 // ChangeTimer is the value of the timer's state change. RemainingMs is what the timer showed
@@ -134,6 +146,9 @@ var categories = map[EventType]Category{
 	EventUndoApplied:        CategoryUndo,
 	EventRolledBack:         CategoryRollback,
 	EventRollbackReverted:   CategoryRollback,
+	EventCheckStarted:       CategoryQueue,
+	EventBidChecked:         CategoryQueue,
+	EventCheckChanged:       CategoryQueue,
 }
 
 // CategoryOf returns the log category of an event type, or "" for an unknown type.
@@ -354,6 +369,19 @@ func Describe(e Event) []Change {
 			d.add(ChangeEntityBid, "", ChangeFieldKeptRemoved, nil, n)
 		}
 		d.rollback(p)
+	case CheckStarted:
+		to := ChangeCheck{State: CheckRunning}
+		if p.Item != nil {
+			to.Title = p.Item.Title
+		}
+		d.add(ChangeEntityBid, p.InboxID, ChangeFieldCheck, describeCheck(p.From), to)
+	case BidChecked:
+		d.add(ChangeEntityBid, p.InboxID, ChangeFieldCheck, nil, describeCheck(&p.Check))
+		if p.RefundVersion > 0 {
+			d.add(ChangeEntityBid, "", ChangeFieldAutoRefund, nil, true)
+		}
+	case CheckChanged:
+		d.add(ChangeEntityBid, p.InboxID, ChangeFieldCheck, describeCheck(p.From), describeCheck(p.To))
 	case RollbackReverted:
 		d.add(ChangeEntityEvent, "", ChangeFieldRolledBack, p.ToSeq, nil)
 		d.rollback(RolledBack(p).reversed())

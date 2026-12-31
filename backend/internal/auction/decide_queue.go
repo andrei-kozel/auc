@@ -93,7 +93,15 @@ func decideCreateLotFromBid(s *Auction, c CreateLotFromBid, ctx DecideContext) (
 	if err := checkLotCap(s, ctx, 1); err != nil {
 		return nil, err
 	}
-	lot := Lot{ID: ctx.NewID(), Number: s.NextLotNumber, Name: name, Type: s.Type, Bids: []Bid{}}
+	lot := Lot{Number: s.NextLotNumber, Name: name, Type: s.Type, Bids: []Bid{}}
+	if c.ItemID != "" {
+		it, ok := s.Checks[s.Pending[j].InboxID].title(c.ItemID)
+		if !ok {
+			return nil, errorf(CodeNotFound, "title %s is not among the candidates", quote(c.ItemID))
+		}
+		lot.setItem(it)
+	}
+	lot.ID = ctx.NewID()
 	return []Payload{
 		LotAdded{Lot: lot, Index: len(s.Lots)},
 		placeFromPending(s, j, lot.ID, 0, ctx),

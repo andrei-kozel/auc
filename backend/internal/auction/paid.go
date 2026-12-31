@@ -202,7 +202,9 @@ func decideReceiveBid(s *Auction, c receiveBid, ctx DecideContext) ([]Payload, e
 		v := *in.OriginalAmount
 		bid.OriginalAmount = &v
 	}
-	out := []Payload{BidQueued{Bid: bid, Index: len(s.Pending)}}
+	// When AI checks the bid, it waits in the queue unless it names a lot exactly.
+	checking := ctx.Intake.checksBid(s.Type, in)
+	out := []Payload{BidQueued{Bid: bid, Index: len(s.Pending), Checking: checking}}
 	if ctx.Intake.AutoAdd != AutoAddAlways && ctx.Intake.AutoAdd != AutoAddWhenMatches {
 		return out, nil // never (or unset): the bid waits in the queue
 	}
@@ -219,11 +221,12 @@ func decideReceiveBid(s *Auction, c receiveBid, ctx DecideContext) ([]Payload, e
 		if _, ok := addAmount(l.Total, bid.Amount); !ok {
 			return out, nil // the lot is full: the bid waits in the queue
 		}
+		out[0] = BidQueued{Bid: bid, Index: len(s.Pending)}
 		return append(out, BidMoved{
 			BidID: bid.ID, From: from, To: BidLocation{LotID: l.ID, Index: len(l.Bids)}, PlacedByTo: "auto",
 		}), nil
 	}
-	if ctx.Intake.AutoAdd != AutoAddAlways || checkLotCap(s, ctx, 1) != nil {
+	if checking || ctx.Intake.AutoAdd != AutoAddAlways || checkLotCap(s, ctx, 1) != nil {
 		return out, nil
 	}
 	lot := Lot{ID: ctx.NewID(), Number: s.NextLotNumber, Name: name, Type: s.Type, Bids: []Bid{}}

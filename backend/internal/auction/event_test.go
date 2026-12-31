@@ -88,18 +88,17 @@ func TestEventJSONRejectsUnknownAndNewerVersions(t *testing.T) {
 }
 
 // TestEventJSONRoundTripPopulated covers the fields the harness-driven round trip leaves
-// empty: returned and discarded ids, Position 0, OriginalAmount and Enrichment.
+// empty: returned and discarded ids, Position 0, OriginalAmount, a lot's catalogue title and checks.
 func TestEventJSONRoundTripPopulated(t *testing.T) {
 	orig := int64(500)
 	locked := 2550
 	paid := Bid{
 		ID: "b-paid", ParticipantID: "v1", InboxID: "inbox-1", Amount: 700, OriginalAmount: &orig,
 		Currency: "RUB", Source: SourceDonationAlerts, ExternalID: "ext-1", CreatedAt: t0, PlacedBy: "auto",
-		SplitGroupID: "g1", Enrichment: &Enrichment{Title: "Hades", Type: "games",
-			Links: []Link{{Kind: "steam", URL: "https://store.steampowered.com/app/1145360"}}, Score: 9, Confidence: 0.85},
+		SplitGroupID: "g1",
 	}
 	manual := Bid{ID: "b-manual", ParticipantID: "p", Amount: 10, Source: SourceManual, CreatedAt: t0, PlacedBy: "streamer-1"}
-	lot := Lot{ID: "l1", Number: 3, Name: "Hades", Type: "games", Pinned: true, LockedBP: &locked,
+	lot := Lot{ID: "l1", Number: 3, Name: "Hades", Type: "games", ItemID: "Q1", Pinned: true, LockedBP: &locked,
 		Links: []Link{{Kind: "steam", URL: "u"}}, Bids: []Bid{manual, paid}, Total: 710}
 	zero := 0
 	actor := Actor{Kind: ActorStreamer, ID: "streamer-1"}
@@ -110,6 +109,14 @@ func TestEventJSONRoundTripPopulated(t *testing.T) {
 		{Seq: 6, Type: EventBidPlaced, V: 1, At: t0, Actor: actor, Causation: 3, Payload: BidPlaced{LotID: "l1", Bid: paid, Position: &zero}},
 		{Seq: 7, Type: EventBidRemoved, V: 1, At: t0, Actor: actor, Payload: BidRemoved{LotID: "l1", Bid: paid, Index: 1}},
 	}
+	check := BidCheck{State: CheckDone, Run: 3, Recheck: true, Route: RouteReview, Score: 6, Override: 8, Item: &hades,
+		Candidates: []CheckItem{hades, stray}, RulesHash: "h",
+		Verdicts: []CheckVerdict{{RuleID: "r", Text: "No horror", Hard: true, Result: "fail", Estimate: true, Value: "dark"}}}
+	events = append(events,
+		Event{Seq: 8, Type: EventCheckStarted, V: 1, At: t0, Actor: actor, Payload: CheckStarted{InboxID: "inbox-1", From: &check, Item: &stray}},
+		Event{Seq: 9, Type: EventBidChecked, V: 1, At: t0, Actor: actor, Payload: BidChecked{InboxID: "inbox-1", Check: check, RefundVersion: 2}},
+		Event{Seq: 10, Type: EventCheckChanged, V: 1, At: t0, Actor: actor, Payload: CheckChanged{InboxID: "inbox-1", From: &check}},
+	)
 	for _, e := range events {
 		data, err := json.Marshal(e)
 		if err != nil {

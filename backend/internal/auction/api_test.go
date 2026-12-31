@@ -16,7 +16,7 @@ func TestDecodeCommandKnowsEveryWireType(t *testing.T) {
 		CmdLotMerge, CmdLotsClear, CmdLotsReplace, CmdBidRemove, CmdQueueAdd, CmdQueuePlace,
 		CmdQueueCreateLot, CmdQueueSplit, CmdQueueDelete, CmdTimerStart, CmdTimerPause, CmdTimerReset,
 		CmdTimerAdd, CmdTimerSet, CmdAuctionRename, CmdAuctionSetType, CmdAuctionEnd, CmdUndo,
-		CmdWheelSpin, CmdWheelConfirm, CmdRollback,
+		CmdWheelSpin, CmdWheelConfirm, CmdRollback, CmdAIChoose, CmdAIOverride, CmdAIRecheck,
 	}
 	slices.Sort(want)
 	if !slices.Equal(ClientCommandTypes, want) {
@@ -55,6 +55,9 @@ func TestDecodeCommand(t *testing.T) {
 		{CmdAuctionEnd, ``, nil, CodeInvalid},
 		{CmdAuctionEnd, `{"winnerLotID":null}`, nil, CodeInvalid},
 		{CmdQueueSplit, `{"bidId":"b","parts":[{"lotId":"a","amount":1}]}`, SplitBid{BidID: "b", Parts: []SplitPart{{"a", 1}}}, ""},
+		{CmdAIChoose, `{"bidId":"b","itemId":"Q1"}`, ChooseCheckItem{BidID: "b", ItemID: "Q1"}, ""},
+		{CmdAIOverride, `{"bidId":"b","score":8}`, OverrideCheck{BidID: "b", Score: 8}, ""},
+		{CmdAIRecheck, `{"bidId":"b"}`, RecheckBid{BidID: "b"}, ""},
 		{CmdUndo, `{"seqs":[3,4]}`, Undo{Seqs: []int64{3, 4}}, ""},
 		{CmdLotsReplace, `{"mode":"append","reason":"import","lots":[{"name":"A","amount":5,"lockedBp":100}]}`,
 			ReplaceLots{Mode: ReplaceModeAppend, Reason: ReplaceReasonImport, Lots: []SavedLot{{Name: "A", Amount: 5, LockedBP: ptr(100)}}}, ""},

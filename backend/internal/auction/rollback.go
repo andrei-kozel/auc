@@ -252,7 +252,7 @@ func lotOrder(lots []Lot) []string {
 
 // lotEqual reports whether two lots hold the same values, bids included.
 func lotEqual(a, b Lot) bool {
-	return a.ID == b.ID && a.Number == b.Number && a.Name == b.Name && a.Type == b.Type &&
+	return a.ID == b.ID && a.Number == b.Number && a.Name == b.Name && a.Type == b.Type && a.ItemID == b.ItemID &&
 		slices.Equal(a.Links, b.Links) && a.Pinned == b.Pinned && intPtrEqual(a.LockedBP, b.LockedBP) &&
 		a.Total == b.Total && bidsEqual(a.Bids, b.Bids)
 }
@@ -265,16 +265,7 @@ func bidEqual(a, b Bid) bool {
 	return a.ID == b.ID && a.ParticipantID == b.ParticipantID && a.InboxID == b.InboxID &&
 		a.Amount == b.Amount && int64PtrEqual(a.OriginalAmount, b.OriginalAmount) && a.Currency == b.Currency &&
 		a.Source == b.Source && a.ExternalID == b.ExternalID && a.CreatedAt.Equal(b.CreatedAt) &&
-		a.PlacedBy == b.PlacedBy && a.SplitGroupID == b.SplitGroupID && a.FromQueue == b.FromQueue &&
-		enrichmentEqual(a.Enrichment, b.Enrichment)
-}
-
-func enrichmentEqual(a, b *Enrichment) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.Title == b.Title && a.Type == b.Type && slices.Equal(a.Links, b.Links) && a.Score == b.Score &&
-		a.Confidence == b.Confidence && a.Fallback == b.Fallback
+		a.PlacedBy == b.PlacedBy && a.SplitGroupID == b.SplitGroupID && a.FromQueue == b.FromQueue
 }
 
 func intPtrEqual(a, b *int) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }

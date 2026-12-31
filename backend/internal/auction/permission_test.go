@@ -62,6 +62,13 @@ func queued(h *harness) string {
 	return h.state.Pending[len(h.state.Pending)-1].ID
 }
 
+// checkedBid queues a paid bid whose AI check is done and for a person to review.
+func checkedBid(h *harness) string {
+	h.intake = IntakeRules{AI: AIIntake{On: true}}
+	h.finish("in-1", h.receiveChecked("in-1", "хадес"), result(RouteReview, 5, hades))
+	return "in-1"
+}
+
 // permissionTable is §3.1 per wire command. TestPermissionsTable fails when a wire command
 // has no row.
 func permissionTable() map[string][]permVariant {
@@ -143,6 +150,13 @@ func permissionTable() map[string][]permVariant {
 			ev := h.do(streamer, RenameLot{LotID: id(h, "A"), Name: "z"})
 			return Undo{Seqs: []int64{ev[0].Seq}}
 		}, need: PermEditLots | PermUndoOthers}},
+		CmdAIChoose: {{cmd: func(h *harness) Command {
+			return ChooseCheckItem{BidID: checkedBid(h), ItemID: hades.ID}
+		}, need: PermReviewAI}},
+		CmdAIOverride: {{cmd: func(h *harness) Command {
+			return OverrideCheck{BidID: checkedBid(h), Score: 8}
+		}, need: PermReviewAI}},
+		CmdAIRecheck: {{cmd: func(h *harness) Command { return RecheckBid{BidID: checkedBid(h)} }, need: PermReviewAI}},
 		// The harness binds the history like the engine (PrepareRollback).
 		CmdRollback: {{cmd: func(h *harness) Command {
 			return Rollback{ToSeq: 1, SeenSeq: h.state.Seq}

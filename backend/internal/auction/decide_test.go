@@ -271,14 +271,13 @@ func TestPlaceBidAtClonesTheBid(t *testing.T) {
 	h := newHarness(t)
 	h.do(streamer, AddLot{Name: "A"})
 	orig := int64(300)
-	bid := Bid{ID: "b", ParticipantID: "v", Amount: 3, OriginalAmount: &orig, Source: SourceTwitch,
-		Enrichment: &Enrichment{Title: "t", Links: []Link{{Kind: "steam", URL: "u"}}}}
+	bid := Bid{ID: "b", ParticipantID: "v", Amount: 3, OriginalAmount: &orig, Source: SourceTwitch}
 	events, err := decide(h.state, placeBidAt{LotID: h.state.Lots[0].ID, Bid: bid}, h.ctx(streamer), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := events[0].Payload.(BidPlaced).Bid
-	if got.OriginalAmount == bid.OriginalAmount || got.Enrichment == bid.Enrichment || &got.Enrichment.Links[0] == &bid.Enrichment.Links[0] {
+	if got.OriginalAmount == bid.OriginalAmount {
 		t.Fatal("placeBidAt shares pointers with the bid it was given")
 	}
 	if !reflect.DeepEqual(got, bid) {

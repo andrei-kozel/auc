@@ -54,6 +54,9 @@ type Decision struct {
 	// Redemptions are the inbox rows whose provider status the commit asks for (refund →
 	// canceled, remove without refund → fulfilled), written in the same tx (m3-design §4.3).
 	Redemptions []RedemptionRequest
+	// Checks are the AI checks these events start; their jobs are written in the same tx
+	// (m6-design §3).
+	Checks []CheckRequest
 }
 
 // DecideCommand validates cmd against s and returns what it produces, with events numbered
@@ -85,7 +88,7 @@ func DecideCommand(s Auction, cmd Command, ctx DecideContext) (Decision, error) 
 	}
 	d := Decision{
 		Events: events, Texts: textsOf(cmd, events, ctx), Autosave: autosaveOf(s, cmd),
-		Redemptions: redemptionsOf(events),
+		Redemptions: redemptionsOf(events), Checks: checkRequests(events),
 	}
 	if ext, ok := autoExtend(s, cmd, events, ctx); ok {
 		d.Events = append(d.Events, ext)
@@ -219,7 +222,19 @@ func decidePayloads(s *Auction, cmd Command, ctx DecideContext) ([]Payload, erro
 	case twitchCanceled:
 		return decideTwitchCanceled(s, c)
 
+	// AI checks (M6)
+	case applyCheck:
+		return decideApplyCheck(s, c, ctx)
+	case ChooseCheckItem:
+		return decideChooseItem(s, c, ctx)
+	case OverrideCheck:
+		return decideOverrideCheck(s, c)
+	case RecheckBid:
+		return decideRecheck(s, c, ctx)
+
 	// inverses (undo only)
+	case restoreCheck:
+		return decideRestoreCheck(s, c)
 	case restoreLot:
 		return decideRestoreLot(s, c, ctx)
 	case placeBidAt:

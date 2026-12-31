@@ -1,5 +1,23 @@
 [
   {
+    "type": "ai.choose",
+    "always": [
+      "reviewAI"
+    ]
+  },
+  {
+    "type": "ai.override",
+    "always": [
+      "reviewAI"
+    ]
+  },
+  {
+    "type": "ai.recheck",
+    "always": [
+      "reviewAI"
+    ]
+  },
+  {
     "type": "auction.end",
     "always": [
       "pickWinner"

@@ -113,6 +113,9 @@ func (a *Auction) apply(e Event) error {
 		}
 		a.Pending = slices.Insert(a.Pending, clamp(p.Index, len(a.Pending)), cloneBid(p.Bid))
 		a.BidCount++
+		if p.Checking {
+			return a.setCheck(p.Bid.InboxID, &BidCheck{State: CheckRunning, Run: e.Seq})
+		}
 	case BidMoved:
 		return a.moveBid(p)
 
@@ -188,6 +191,16 @@ func (a *Auction) apply(e Event) error {
 	case PaidBidsRemoved:
 		return a.removePaid(p)
 
+	case CheckStarted:
+		c := BidCheck{State: CheckRunning, Run: e.Seq, Recheck: true, Item: p.Item}
+		if p.From != nil {
+			c.Candidates = p.From.Candidates
+		}
+		return a.setCheck(p.InboxID, &c)
+	case BidChecked:
+		return a.setCheck(p.InboxID, &p.Check)
+	case CheckChanged:
+		return a.setCheck(p.InboxID, p.To)
 	case RolledBack:
 		return a.applyRollback(p)
 	case RollbackReverted:
@@ -484,6 +497,7 @@ func (a *Auction) removePaid(p PaidBidsRemoved) error {
 		}
 	}
 	a.BidCount -= n
+	a.dropChecks(p.Redemptions)
 	return nil
 }
 

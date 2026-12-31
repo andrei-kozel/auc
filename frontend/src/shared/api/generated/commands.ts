@@ -127,6 +127,14 @@ export const ChangeFieldKeptRemoved = "keptRemoved"; // bid (no id): to the numb
 /**
  * Change.Field values. The value shapes are listed per field.
  */
+export const ChangeFieldCheck = "check"; // bid (its inbox id): ChangeCheck or null → ChangeCheck or null
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
+export const ChangeFieldAutoRefund = "autoRefund"; // bid (no id): to true, refunded by the streamer's AI setting
+/**
+ * Change.Field values. The value shapes are listed per field.
+ */
 export const ChangeFieldMore = "more"; // event: to the number of changes left out
 /**
  * ChangeLot is the value of a lot's added and removed changes.
@@ -145,6 +153,17 @@ export interface ChangeBid {
   lot: string | null;
   participant: string;
   source: string; // manual | twitch | …
+}
+/**
+ * ChangeCheck is the value of a bid's check change: an AI result, or a person's score (Person).
+ */
+export interface ChangeCheck {
+  state: 'checking' | 'done' | 'unavailable';
+  reason?: string;
+  route?: 'add' | 'review' | 'rejected' | 'links';
+  score?: number /* int */;
+  person?: boolean;
+  title?: string;
 }
 /**
  * ChangeTimer is the value of the timer's state change. RemainingMs is what the timer showed
@@ -213,6 +232,9 @@ export const CmdUndo = "undo";
 export const CmdWheelSpin = "wheel.spin";
 export const CmdWheelConfirm = "wheel.confirm";
 export const CmdRollback = "rollback";
+export const CmdAIChoose = "ai.choose";
+export const CmdAIOverride = "ai.override";
+export const CmdAIRecheck = "ai.recheck";
 /**
  * PermissionName is the wire name of one moderator permission (m4-design §3.1). Grants store
  * and send permissions as lists of these; the order of the bits behind them never changes.
@@ -393,11 +415,34 @@ export interface PlacePendingBid {
   lotId: string;
 }
 /**
- * CreateLotFromBid creates a lot and moves a pending bid into it.
+ * CreateLotFromBid creates a lot and moves a pending bid into it. With ItemID, a title the
+ * bid's AI check lists, the lot gets that title's type and links.
  */
 export interface CreateLotFromBid {
   bidId: string;
   name: string;
+  itemId?: string;
+}
+/**
+ * ChooseCheckItem picks one of the titles a bid's AI check lists and judges it again. It
+ * never moves the bid.
+ */
+export interface ChooseCheckItem {
+  bidId: string;
+  itemId: string;
+}
+/**
+ * OverrideCheck puts a person's score (1..10) in place of the AI's. It never moves the bid.
+ */
+export interface OverrideCheck {
+  bidId: string;
+  score: number /* int */;
+}
+/**
+ * RecheckBid checks a queued paid bid again, or for the first time. It never moves the bid.
+ */
+export interface RecheckBid {
+  bidId: string;
 }
 /**
  * SplitBid splits a pending bid into parts placed in different lots.

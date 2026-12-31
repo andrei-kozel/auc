@@ -166,6 +166,8 @@ var eventPermission = map[EventType]Permission{
 	EventAuctionRenamed:     PermEditSettings,
 	EventAuctionTypeChanged: PermEditSettings,
 	EventRolledBack:         PermRollback, // m4-design §4.4, §4.6
+	EventCheckStarted:       PermReviewAI,
+	EventCheckChanged:       PermReviewAI,
 }
 
 // undoPermission is the permission of the action that produced e (ADR-0004). next is the
@@ -253,6 +255,9 @@ var decoders = map[string]wireCommand{
 	CmdWheelSpin:      wireOf[WheelSpin](),
 	CmdWheelConfirm:   wireOf[WheelConfirm](),
 	CmdRollback:       wireOf[Rollback](),
+	CmdAIChoose:       wireOf[ChooseCheckItem](),
+	CmdAIOverride:     wireOf[OverrideCheck](),
+	CmdAIRecheck:      wireOf[RecheckBid](),
 }
 
 // wireNames maps a wire command's Go type to its wire type.
@@ -277,6 +282,8 @@ func commandName(cmd Command) string {
 		return "refundBids"
 	case twitchCanceled:
 		return "twitchCanceled"
+	case applyCheck:
+		return "applyCheck"
 	}
 	return "undo"
 }

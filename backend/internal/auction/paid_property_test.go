@@ -24,7 +24,8 @@ func TestPropertyPaidBidsNeverLost(t *testing.T) {
 				h.intake = []IntakeRules{
 					{}, {AutoAdd: AutoAddWhenMatches}, {AutoAdd: AutoAddAlways},
 					{AutoAdd: AutoAddAlways, NameFrom: NameFromUsername},
-				}[seed%4]
+					{AutoAdd: AutoAddAlways, AI: AIIntake{On: true, AutoRefund: true}},
+				}[seed%5]
 				paid := map[string]int64{}
 				var ids []string
 				for step := range 150 {

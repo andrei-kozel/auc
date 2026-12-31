@@ -34,6 +34,13 @@ func checkTouches(before, after Auction, e Event) error {
 		return fmt.Errorf("%s changed the wheel spin without touching it", e.Type)
 	}
 
+	for id := range union(before.Checks, after.Checks) {
+		// A check that leaves with its last bid needs no touch of its own.
+		if !reflect.DeepEqual(before.Checks[id], after.Checks[id]) && !touched[checkRef(id)] && after.hasRedemption(id) {
+			return fmt.Errorf("%s changed the check of %s without touching it", e.Type, id)
+		}
+	}
+
 	lotsB, lotsA := lotMap(before), lotMap(after)
 	for id := range union(lotsB, lotsA) {
 		b, inB := lotsB[id]
@@ -210,9 +217,56 @@ func (g *generator) decided() PaidChoice {
 	return []PaidChoice{PaidRefund, PaidAccept}[g.rng.IntN(2)]
 }
 
+// checkCommand returns a command about the AI check of a queued paid bid: a result for a
+// running one, else a person's review.
+func (g *generator) checkCommand() (Actor, Command, bool) {
+	r := g.rng
+	var paid []Bid
+	for _, b := range g.h.state.Pending {
+		if b.InboxID != "" {
+			paid = append(paid, b)
+		}
+	}
+	if len(paid) == 0 {
+		return Actor{}, nil, false
+	}
+	b := paid[r.IntN(len(paid))]
+	if c := g.h.state.Checks[b.InboxID]; c.State == CheckRunning {
+		return integrationAI, ApplyCheckCommand(b.InboxID, c.Run, g.checkResult()), true
+	}
+	item := checkItems[r.IntN(len(checkItems))].ID
+	switch r.IntN(4) {
+	case 0:
+		return streamer, OverrideCheck{BidID: b.ID, Score: 1 + r.IntN(10)}, true
+	case 1:
+		return streamer, ChooseCheckItem{BidID: b.ID, ItemID: item}, true
+	case 2:
+		return streamer, CreateLotFromBid{BidID: b.ID, Name: fmt.Sprint("chosen ", r.IntN(9)), ItemID: item}, true
+	}
+	return streamer, RecheckBid{BidID: b.ID}, true
+}
+
+var checkItems = []CheckItem{hades, stray, {ID: "Q3", Title: "Hades", Type: "movies", Year: 1999}}
+
+func (g *generator) checkResult() BidCheck {
+	r := g.rng
+	if r.IntN(5) == 0 {
+		return BidCheck{State: CheckUnavailable, Reason: ReasonProvider}
+	}
+	res := result([]CheckRoute{RouteAdd, RouteReview, RouteRejected, RouteLinks}[r.IntN(4)], 1+r.IntN(10), checkItems[r.IntN(3)])
+	res.Candidates = checkItems[:r.IntN(4)]
+	res.Verdicts = []CheckVerdict{{RuleID: "a", Text: "x", Hard: true, Result: "fail", Estimate: r.IntN(2) == 0}}
+	return res
+}
+
 // command returns a random command; it is often invalid in the current state, which the
 // properties must survive as well.
 func (g *generator) command() (Actor, Command) {
+	if g.rng.IntN(10) == 0 {
+		if actor, cmd, ok := g.checkCommand(); ok {
+			return actor, cmd
+		}
+	}
 	if g.extra != nil {
 		if a, c, ok := g.extra(); ok {
 			return a, c
@@ -365,6 +419,7 @@ func newGenerator(t testing.TB, seed uint64) *generator {
 	h.ent = Entitlements{MaxBids: 60, MaxLots: 12}
 	h.wheel = WheelRules{MinMs: 1_000, MaxMs: 1_000 + int64(seed%7)*1_000, Dividing: 1 + int(seed%MaxDividing)}
 	h.random = seededRandom(seed)
+	h.intake.AI.On = true
 	return &generator{rng: rand.New(rand.NewPCG(seed, 0x5eed)), h: h}
 }
 

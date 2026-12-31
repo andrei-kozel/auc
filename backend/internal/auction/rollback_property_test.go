@@ -69,7 +69,7 @@ func (sc *rollbackScript) step() {
 		case 0, 1:
 			sc.arrivals++
 			id := fmt.Sprintf("inbox-%03d", sc.arrivals)
-			h.intake = IntakeRules{AutoAdd: []AutoAdd{AutoAddNever, AutoAddWhenMatches, AutoAddAlways}[r.IntN(3)]}
+			h.intake = IntakeRules{AutoAdd: []AutoAdd{AutoAddNever, AutoAddWhenMatches, AutoAddAlways}[r.IntN(3)], AI: AIIntake{On: r.IntN(2) == 0}}
 			msg := ""
 			if lot, ok := g.pickLot(); ok && r.IntN(2) == 0 {
 				msg = lot.Name

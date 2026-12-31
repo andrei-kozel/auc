@@ -67,6 +67,10 @@ func Invert(e Event) ([]Command, error) {
 		return []Command{replaceLots{RemoveIDs: ids, Add: p.Removed}}, nil
 	case TimerChanged:
 		return []Command{restoreTimer{To: p.From}}, nil
+	case CheckStarted:
+		return []Command{restoreCheck{InboxID: p.InboxID, To: p.From}}, nil
+	case CheckChanged:
+		return []Command{restoreCheck{InboxID: p.InboxID, To: p.From}}, nil
 	case RolledBack:
 		return []Command{unrollback{Rollback: p}}, nil
 	}
@@ -277,11 +281,11 @@ func canUndo(e Event, next *Event, actor Actor) error {
 }
 
 // isFact reports facts that cannot be undone but do not block undo of other events either
-// (ADR-0004, revised 2026-11-21 and for M2): they are never dependents. WheelSpun touches
+// (ADR-0004, revised 2026-11-21, for M2 and for M6): they are never dependents. WheelSpun touches
 // only the wheel, so it could not be one anyway; listing it keeps that true if it ever
 // touches more.
 func isFact(t EventType) bool {
-	return t == EventAuctionCreated || t == EventTimerEnded || t == EventWheelSpun
+	return t == EventAuctionCreated || t == EventTimerEnded || t == EventWheelSpun || t == EventBidChecked
 }
 
 // checkLog verifies that log is gap-free, in seq order and that every event has a payload.

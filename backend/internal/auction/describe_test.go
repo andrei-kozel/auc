@@ -45,6 +45,9 @@ func describeSamples() map[EventType]Event {
 		EventWheelSpun:          WheelSpun{Spin: Spin{Slots: []WheelSlot{{Key: "l1", Weight: 1}, {Key: "l2", Weight: 1}}, WinnerIndex: 1}},
 		EventPaidBidsRemoved: PaidBidsRemoved{Outcome: PaidOutcomeRefund, Redemptions: []RemovedRedemption{
 			{InboxID: "i1", Removed: []RemovedBid{{LotID: "l1", Bid: paid}}}}},
+		EventCheckStarted:     CheckStarted{InboxID: "i1", Item: &hades},
+		EventBidChecked:       BidChecked{InboxID: "i1", Check: BidCheck{State: CheckDone, Run: 4, Route: RouteAdd, Score: 9, Item: &hades}},
+		EventCheckChanged:     CheckChanged{InboxID: "i1", From: &BidCheck{State: CheckDone, Run: 4, Route: RouteReview, Score: 5}, To: &BidCheck{State: CheckDone, Run: 4, Route: RouteReview, Score: 5, Override: 8}},
 		EventRolledBack:       sampleRolledBack(lot, other, manual, paid),
 		EventRollbackReverted: RollbackReverted(sampleRolledBack(lot, other, manual, paid)),
 	}

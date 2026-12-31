@@ -190,14 +190,14 @@ func TestDTOFieldAllowlists(t *testing.T) {
 	}
 }
 
-// TestLiveDTOsCarryNoSourceSecrets: external ids and enrichment never reach a privileged lot
+// TestLiveDTOsCarryNoSourceSecrets: external ids and catalogue ids never reach a privileged lot
 // or bid, with or without View amounts. The inbox id is shown only as redemptionId (M3).
 func TestLiveDTOsCarryNoSourceSecrets(t *testing.T) {
 	lot := sampleLot()
-	lot.Bids[0].Enrichment = &auction.Enrichment{Title: "enrichment-secret"}
+	lot.ItemID = "item-secret"
 	for _, v := range []PrivilegedView{{Names: names}, {ViewAmounts: true, Names: names}} {
 		out := marshal(t, LiveEvent{Ops: []Op{{Op: OpLotAdd, Lot: ptr(NewLot(lot, 1500, v))}}})
-		for _, banned := range []string{"ext-secret", "redemption-secret", "enrichment-secret", "inboxId", "externalId"} {
+		for _, banned := range []string{"ext-secret", "redemption-secret", "item-secret", "itemId", "inboxId", "externalId"} {
 			if strings.Contains(out, banned) {
 				t.Errorf("live event (%+v) contains %q: %s", v.ViewAmounts, banned, out)
 			}

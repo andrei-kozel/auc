@@ -1,6 +1,7 @@
 package auction
 
 import (
+	"maps"
 	"slices"
 	"time"
 )
@@ -182,6 +183,10 @@ func autoExtend(before Auction, cmd Command, events []Event, ctx DecideContext) 
 		}
 	case AddPendingBid:
 		ext = max(ext, r.ExtendOnBidMs)
+	case applyCheck: // the bid itself counted when it arrived
+		if addsLot(events) {
+			ext = max(ext, r.ExtendOnNewLotMs)
+		}
 	case receiveBid:
 		ext = max(ext, r.ExtendOnBidMs)
 		if addsLot(events) {
@@ -219,7 +224,7 @@ func addsLot(events []Event) bool {
 func mayChangeLeader(cmd Command) bool {
 	switch cmd.(type) {
 	case AddLot, DeleteLot, AddCost, SetLotAmount, RemoveBid, PlacePendingBid, CreateLotFromBid,
-		SplitBid, MergeLots, LockLot, receiveBid:
+		SplitBid, MergeLots, LockLot, receiveBid, applyCheck:
 		return true
 	}
 	return false
@@ -239,8 +244,8 @@ func leaderChanged(before Auction, events []Event) bool {
 }
 
 // scratchFor returns a copy of s that events can be applied to without changing s, copying
-// only what they can change: the lot list, the lots they touch (deep) and the queue if one of
-// its bids is touched. Untouched lots share their bid slices; Apply never changes an untouched
+// only what they can change: the lot list, the lots they touch (deep), the queue if one of
+// its bids is touched, and the AI checks if there are any. Untouched lots share their bid slices; Apply never changes an untouched
 // lot, which the touches-completeness property guarantees. Shared slices are clipped, so an
 // append can never write into s's backing arrays.
 func scratchFor(s Auction, events []Event) Auction {
@@ -269,5 +274,6 @@ func scratchFor(s Auction, events []Event) Auction {
 	if slices.ContainsFunc(s.Pending, func(b Bid) bool { return bids[b.ID] }) {
 		out.Pending = cloneBids(s.Pending)
 	}
+	out.Checks = maps.Clone(s.Checks) // entries are replaced, never changed in place
 	return out
 }

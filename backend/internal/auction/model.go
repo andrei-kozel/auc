@@ -87,7 +87,10 @@ type Auction struct {
 	Lots          []Lot     `json:"lots"`
 	Pending       []Bid     `json:"pending"` // bids not placed in any lot yet, in arrival order
 	BidCount      int       `json:"bidCount"`
-	Spin          *Spin     `json:"spin,omitempty"` // latest auction-wheel spin; never cleared (m2-design §2.1)
+	// Checks are the AI results by inbox id (M6). Each belongs to a payment in the auction;
+	// nil when there are none.
+	Checks map[string]BidCheck `json:"checks,omitempty"`
+	Spin   *Spin               `json:"spin,omitempty"` // latest auction-wheel spin; never cleared (m2-design §2.1)
 }
 
 // New returns an empty live auction. Production state always starts from AuctionCreated
@@ -154,6 +157,7 @@ type Lot struct {
 	Number   int    `json:"number"`
 	Name     string `json:"name"`
 	Type     string `json:"type,omitempty"`
+	ItemID   string `json:"itemId,omitempty"` // the catalogue title it is, when AI or a person set it (M6)
 	Links    []Link `json:"links,omitempty"`
 	Pinned   bool   `json:"pinned,omitempty"`
 	LockedBP *int   `json:"lockedBp,omitempty"` // basis points 1..9999 (25.5 % = 2550); nil = unlocked
@@ -205,19 +209,18 @@ func subAmount(a, b int64) (int64, bool) {
 
 // Bid is one contribution by one viewer (SPEC "Bid data model").
 type Bid struct {
-	ID             string      `json:"id"`
-	ParticipantID  string      `json:"participantId"`
-	InboxID        string      `json:"inboxId,omitempty"` // integration inbox row, empty for manual bids
-	Amount         int64       `json:"amount"`            // points; negative only for a manual set-amount correction
-	OriginalAmount *int64      `json:"originalAmount,omitempty"`
-	Currency       string      `json:"currency,omitempty"`
-	Source         Source      `json:"source"`
-	ExternalID     string      `json:"externalId,omitempty"` // needed for Twitch refunds
-	CreatedAt      time.Time   `json:"createdAt"`
-	PlacedBy       string      `json:"placedBy"`               // "auto" or a user id; "" while pending
-	SplitGroupID   string      `json:"splitGroupId,omitempty"` // shared by the parts of a split bid
-	FromQueue      bool        `json:"fromQueue,omitempty"`    // entered through the pending queue
-	Enrichment     *Enrichment `json:"enrichment,omitempty"`
+	ID             string    `json:"id"`
+	ParticipantID  string    `json:"participantId"`
+	InboxID        string    `json:"inboxId,omitempty"` // integration inbox row, empty for manual bids
+	Amount         int64     `json:"amount"`            // points; negative only for a manual set-amount correction
+	OriginalAmount *int64    `json:"originalAmount,omitempty"`
+	Currency       string    `json:"currency,omitempty"`
+	Source         Source    `json:"source"`
+	ExternalID     string    `json:"externalId,omitempty"` // needed for Twitch refunds
+	CreatedAt      time.Time `json:"createdAt"`
+	PlacedBy       string    `json:"placedBy"`               // "auto" or a user id; "" while pending
+	SplitGroupID   string    `json:"splitGroupId,omitempty"` // shared by the parts of a split bid
+	FromQueue      bool      `json:"fromQueue,omitempty"`    // entered through the pending queue
 }
 
 // TextKey is the bid_texts key of the bid's message: parts of a split bid share the
@@ -233,16 +236,6 @@ func (b Bid) TextKey() string {
 // deleted, cleared or replaced: paid bids and queue entries do, other manual bids do not.
 func (b Bid) returnsToQueue() bool {
 	return b.FromQueue || b.Source != SourceManual
-}
-
-// Enrichment is the AI result attached to an incoming bid (ADR-0008, M6).
-type Enrichment struct {
-	Title      string  `json:"title,omitempty"`
-	Type       string  `json:"type,omitempty"`
-	Links      []Link  `json:"links,omitempty"`
-	Score      int     `json:"score,omitempty"` // 1-10
-	Confidence float64 `json:"confidence,omitempty"`
-	Fallback   bool    `json:"fallback,omitempty"` // AI unavailable; bid went to the manual queue
 }
 
 // LotIndex returns the position of the lot with the given id, or -1.
@@ -285,6 +278,12 @@ func (a Auction) Clone() Auction {
 		sp := a.Spin.clone()
 		out.Spin = &sp
 	}
+	if a.Checks != nil {
+		out.Checks = make(map[string]BidCheck, len(a.Checks))
+		for id, c := range a.Checks {
+			out.Checks[id] = c.clone()
+		}
+	}
 	return out
 }
 
@@ -320,11 +319,6 @@ func cloneBid(b Bid) Bid {
 	if b.OriginalAmount != nil {
 		v := *b.OriginalAmount
 		out.OriginalAmount = &v
-	}
-	if b.Enrichment != nil {
-		e := *b.Enrichment
-		e.Links = slices.Clone(b.Enrichment.Links)
-		out.Enrichment = &e
 	}
 	return out
 }
