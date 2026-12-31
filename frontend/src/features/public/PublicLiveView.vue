@@ -160,37 +160,17 @@ usePageMeta({
           <li v-for="(lot, index) in live.lots" :key="lot.number" class="lot" data-test="live-lot">
             <span class="lot__rank a-num">{{ index + 1 }}</span>
             <div class="lot__main">
-              <p class="lot__title">
+              <p class="lot__title" data-testid="truncation-check">
                 <span class="a-lot-number lot__number">#{{ lot.number }}</span>
-                <span
-                  class="lot__name"
-                  :class="{ 'lot__name--hidden': lot.nameHidden }"
-                  data-testid="truncation-check"
-                  >{{ lotName(lot) }}</span
-                >
+                <span class="lot__name" :class="{ 'lot__name--hidden': lot.nameHidden }">{{
+                  lotName(lot)
+                }}</span>
                 <AConsoleLogo
                   v-if="lot.exclusive"
                   :console="lot.exclusive"
                   :label="t(`lots.exclusive.${lot.exclusive}`)"
                 />
-                <LotLinks :links="lot.links" :name="lot.name" />
-                <AIconButton
-                  icon="flag"
-                  variant="ghost"
-                  size="sm"
-                  class="lot__report"
-                  :label="t('report.lot', { name: lotName(lot) })"
-                  data-test="live-lot-report"
-                  @click="
-                    openReport(handle, {
-                      kind: 'lot',
-                      auctionId: live.auction?.id,
-                      lotNumber: lot.number,
-                      text: lot.nameHidden ? undefined : lot.name,
-                      nicknames: lot.contributors ?? [],
-                    })
-                  "
-                />
+                <LotLinks class="lot__links" :links="lot.links" :name="lot.name" />
               </p>
               <AProgress
                 v-if="lot.chanceBp !== undefined"
@@ -214,6 +194,23 @@ usePageMeta({
                 `${fmt.pct(bpToPercent(lot.chanceBp))}%`
               }}</span>
             </div>
+            <AIconButton
+              icon="flag"
+              variant="ghost"
+              size="sm"
+              class="lot__report"
+              :label="t('report.lot', { name: lotName(lot) })"
+              data-test="live-lot-report"
+              @click="
+                openReport(handle, {
+                  kind: 'lot',
+                  auctionId: live.auction?.id,
+                  lotNumber: lot.number,
+                  text: lot.nameHidden ? undefined : lot.name,
+                  nicknames: lot.contributors ?? [],
+                })
+              "
+            />
           </li>
         </ol>
         <p v-if="live.moreLots > 0" class="board__more a-num" data-test="live-more">
@@ -253,8 +250,6 @@ usePageMeta({
   color: var(--color-danger);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .head__dot {
@@ -342,11 +337,13 @@ usePageMeta({
   min-width: 0;
 }
 
+/* Running text: the links follow the last word instead of taking a row of their own. */
 .lot__title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.lot__title > * {
+  margin-inline-end: var(--space-2);
 }
 
 .lot__number {
@@ -354,14 +351,17 @@ usePageMeta({
 }
 
 .lot__name {
-  min-width: 0;
   font-weight: var(--font-weight-semibold);
-  overflow-wrap: anywhere;
+}
+
+/* Full-size targets that do not push the lines of the name apart. */
+.lot__links {
+  margin-block: calc(var(--space-3) * -1);
+  vertical-align: middle;
 }
 
 .lot__name--hidden {
   color: var(--color-text-2);
-  font-style: italic;
   font-weight: var(--font-weight-regular);
 }
 
@@ -389,6 +389,28 @@ usePageMeta({
 }
 
 @media (max-width: 480px) {
+  /* The figures go under the name: beside it they leave the name too little room. */
+  .lot {
+    display: grid;
+    grid-template-columns: var(--space-5) minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-2);
+  }
+
+  .lot__rank,
+  .lot__report {
+    grid-row: 1 / span 2;
+  }
+
+  .lot__report {
+    grid-column: 3;
+    margin-inline-end: calc(var(--space-3) * -1);
+  }
+
+  .lot__figures {
+    flex-direction: row;
+    gap: var(--space-3);
+  }
+
   .head {
     padding: var(--space-4);
   }

@@ -171,7 +171,7 @@ usePageMeta({
   gap: var(--space-2);
   min-height: var(--control-height-md);
   padding: 0 var(--space-4);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--color-accent);
   color: var(--color-on-accent);
   font-weight: var(--font-weight-semibold);

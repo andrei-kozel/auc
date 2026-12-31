@@ -57,7 +57,7 @@ function reportPage() {
         }}</RouterLink>
       </template>
       <span class="public__spacer" />
-      <LocaleSwitch />
+      <LocaleSwitch compact />
     </header>
     <main class="public__main">
       <slot />
@@ -117,20 +117,20 @@ function reportPage() {
 }
 
 .public__sep {
-  color: var(--color-text-3);
+  color: var(--color-text-2);
 }
 
-/* A block, not a flex box: only a block shows the ellipsis of a handle that is too long. */
+/* A handle that is too long goes on in a second line: it is never cut. */
 .public__handle {
-  display: block;
+  display: flex;
+  align-items: center;
   min-width: 0;
-  line-height: var(--control-height-md);
-  overflow: hidden;
+  min-height: var(--control-height-md);
   color: var(--color-text);
   font-weight: var(--font-weight-semibold);
+  line-height: 1.2;
   text-decoration: none;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .public__spacer {
@@ -146,6 +146,12 @@ function reportPage() {
   max-width: var(--layout-max-width);
   margin: 0 auto;
   padding: 0 clamp(var(--space-3), 4vw, var(--space-12)) var(--space-10);
+}
+
+/* While something loads the page keeps a full screen, so the footer is not drawn first and then
+   pushed away. */
+.public__main:has([aria-busy='true']) {
+  min-height: 100dvh;
 }
 
 .public__footer {
@@ -185,5 +191,12 @@ function reportPage() {
 .public__footer :deep(a:hover),
 .public__footer :deep(button:hover) {
   color: var(--color-text);
+}
+
+@media (max-width: 480px) {
+  .public__footer,
+  .public__links {
+    flex-direction: column;
+  }
 }
 </style>

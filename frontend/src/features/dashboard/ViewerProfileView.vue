@@ -383,7 +383,6 @@ const failure = computed(() => {
 
 .bid__message--gone {
   color: var(--color-text-3);
-  font-style: italic;
 }
 
 .bid__meta {

@@ -423,7 +423,6 @@ function winnerName(item: PublicAuctionSummary): string {
 .card__hidden,
 .card__no-winner {
   color: var(--color-text-2);
-  font-style: italic;
 }
 
 .card__facts {

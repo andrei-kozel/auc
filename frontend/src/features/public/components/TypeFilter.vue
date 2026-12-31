@@ -30,9 +30,21 @@ const { t } = useI18n()
 </template>
 
 <style scoped>
+/* One row that slides sideways when it does not fit. The edge fades out over the padding, so the
+   last chip is clear of it once the row is at its end; the rest leaves room for focus rings. */
 .type-filter {
+  --edge: var(--space-6);
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-2);
+  margin: calc(var(--space-1) * -1);
+  padding: var(--space-1);
+  padding-inline-end: var(--edge);
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to left, transparent, #000 var(--edge));
+}
+
+.type-filter > * {
+  flex: none;
 }
 </style>
