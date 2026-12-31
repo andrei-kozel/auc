@@ -137,7 +137,7 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"Lot":          {Lot{}, "LotHeader bids"},
 		// viewer and team (M4): the receiving user's own role and permissions, and the names
 		// of the streamer and the active moderators; no viewer data.
-		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits spin viewer team hidden"},
+		"AuctionState": {AuctionState{}, "seq auction timer lots pending limits spin game seal wheelOut viewer team hidden"},
 		"Viewer":       {Viewer{}, "role permissions"},
 		"TeamMember":   {TeamMember{}, "userId name role"},
 		"AuctionMeta":  {AuctionMeta{}, "id name type typeLabel status createdAt endedAt winner"},
@@ -145,16 +145,26 @@ func TestDTOFieldAllowlists(t *testing.T) {
 		"Timer":        {Timer{}, "state endsAtMs remainingMs runMs runningSinceMs"},
 		"LiveEvent":    {LiveEvent{}, "seq type at actor causation ops"},
 		"EventActor":   {EventActor{}, "kind id"},
-		"Op":           {Op{}, "op auction timer lot header lotId lotIds where index bid bidId check names state spin current"},
+		"Op":           {Op{}, "op auction timer lot header lotId lotIds where index bid bidId check names state spin current game round seal"},
 		// Spins carry lot names and weights (auction wheel) or the streamer's own list
 		// (own wheel); never bids, participants or messages.
-		"Spin":           {Spin{}, "id seq slots segments total stopPos winnerIndex atOrBelow prevStopPos prevTotal startAtMs durationMs dividing current"},
+		"Spin": {Spin{}, "id seq slots segments total stopPos winnerIndex atOrBelow prevStopPos prevTotal startAtMs durationMs dividing current game round seal"},
+		// A game never says which lot a dropout drew first, and a seal has its seed only once
+		// the result is out (m7-wheels-design §3, §4). Tickets are public: lot numbers and
+		// weights, names only as on the public page.
+		"WheelGame":      {WheelGame{}, "id format group slots total left out opened round rounds current seal"},
+		"WheelRound":     {WheelRound{}, "left out round"},
+		"Seal":           {Seal{}, "id n hash seed"},
+		"WheelTicket":    {WheelTicket{}, "id n state hash seed createdAt draw tickets handle auction"},
+		"TicketDraw":     {TicketDraw{}, "format group show slots out winner"},
+		"TicketSlot":     {TicketSlot{}, "key number name weight"},
+		"TicketRef":      {TicketRef{}, "id n state"},
 		"WheelSlot":      {WheelSlot{}, "key name weight"},
 		"WheelSegment":   {WheelSegment{}, "slot piece from len"},
-		"OwnWheel":       {OwnWheel{}, "version items spin expiresAt"},
+		"OwnWheel":       {OwnWheel{}, "version items spin game expiresAt"},
 		"OwnWheelWrite":  {OwnWheelWrite{}, "version items"},
-		"OwnSpinRequest": {OwnSpinRequest{}, "version clientSpinId"},
-		"WheelSettings":  {WheelSettings{}, "duration dividing centerImage"},
+		"OwnSpinRequest": {OwnSpinRequest{}, "version clientSpinId start"},
+		"WheelSettings":  {WheelSettings{}, "duration dividing centerImage format group show roundMs autoNext hideOut verifiable"},
 		"CenterImage":    {CenterImage{}, "kind builtin url"},
 		"PublicLot":      {PublicLot{}, "number name nameHidden type links exclusive total contributors chanceBp"},
 		"SaveSummary":    {SaveSummary{}, "id kind name auctionType typeLabel lotCount total createdAt updatedAt"},
