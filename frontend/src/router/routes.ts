@@ -47,7 +47,8 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/mod/:handle',
     name: 'moderator',
-    component: () => import('@/features/moderation/ModeratorView.vue'),
+    // The tabs of a moderator's pages are among the dashboard's texts.
+    component: withMessages('dashboard', () => import('@/features/moderation/ModeratorView.vue')),
     props: true,
     meta: { requiresAuth: true },
   },
@@ -55,20 +56,23 @@ export const routes: RouteRecordRaw[] = [
     // M5-05: a moderator with View amounts sees the streamer's dashboard (`?streamer=`).
     path: '/mod/:handle/dashboard',
     name: 'moderator-dashboard',
-    component: () => import('@/features/dashboard/DashboardView.vue'),
+    component: withMessages('dashboard', () => import('@/features/dashboard/DashboardView.vue')),
     props: true,
     meta: { requiresAuth: true },
   },
   {
     path: '/dashboard',
     name: 'dashboard',
-    component: () => import('@/features/dashboard/DashboardView.vue'),
+    component: withMessages('dashboard', () => import('@/features/dashboard/DashboardView.vue')),
     meta: { requiresStreamer: true },
   },
   {
     path: '/dashboard/viewers/:participantId',
     name: 'dashboard-viewer',
-    component: () => import('@/features/dashboard/ViewerProfileView.vue'),
+    component: withMessages(
+      'dashboard',
+      () => import('@/features/dashboard/ViewerProfileView.vue'),
+    ),
     props: true,
     meta: { requiresStreamer: true },
   },

@@ -1,6 +1,7 @@
 import { computed } from 'vue'
 import { createI18n, useI18n, type Composer } from 'vue-i18n'
 import type { MessageSchema } from './messages/en'
+import type { DashboardMessages } from './messages/parts/dashboard.en'
 import type { TicketMessages } from './messages/parts/ticket.en'
 import type { WheelGameMessages } from './messages/parts/wheelGame.en'
 
@@ -69,6 +70,7 @@ const loaders: Record<Locale, () => Promise<{ default: MessageSchema }>> = {
  * and a language switch loads the parts in use along with the language.
  */
 export interface MessageParts {
+  dashboard: DashboardMessages
   wheelGame: WheelGameMessages
   ticket: TicketMessages
 }
@@ -78,6 +80,10 @@ export type AppMessages = MessageSchema & MessageParts
 const partLoaders: {
   [P in MessagePart]: Record<Locale, () => Promise<{ default: MessageParts[P] }>>
 } = {
+  dashboard: {
+    en: () => import('./messages/parts/dashboard.en'),
+    ru: () => import('./messages/parts/dashboard.ru'),
+  },
   wheelGame: {
     en: () => import('./messages/parts/wheelGame.en'),
     ru: () => import('./messages/parts/wheelGame.ru'),

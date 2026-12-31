@@ -4,6 +4,8 @@ import { createAppI18n, detectLocale, russianPlural, setLocale } from '..'
 import LocaleSwitch from '../LocaleSwitch.vue'
 import en from '../messages/en'
 import ru from '../messages/ru'
+import dashboardEn from '../messages/parts/dashboard.en'
+import dashboardRu from '../messages/parts/dashboard.ru'
 import ticketEn from '../messages/parts/ticket.en'
 import ticketRu from '../messages/parts/ticket.ru'
 import wheelGameEn from '../messages/parts/wheelGame.en'
@@ -32,6 +34,7 @@ afterEach(() => {
 describe('i18n', () => {
   it('has the same keys in English and Russian', () => {
     expect(keys(ru).sort()).toEqual(keys(en).sort())
+    expect(keys(dashboardRu).sort()).toEqual(keys(dashboardEn).sort())
     expect(keys(ticketRu).sort()).toEqual(keys(ticketEn).sort())
     expect(keys(wheelGameRu).sort()).toEqual(keys(wheelGameEn).sort())
   })
@@ -40,7 +43,12 @@ describe('i18n', () => {
     const i18n = createAppI18n('en')
     for (const locale of ['en', 'ru'] as const) {
       i18n.global.locale.value = locale
-      for (const key of keys({ ...en, ticket: ticketEn, wheelGame: wheelGameEn })) {
+      for (const key of keys({
+        ...en,
+        dashboard: dashboardEn,
+        ticket: ticketEn,
+        wheelGame: wheelGameEn,
+      })) {
         // Compiles every message; a stray @ or | would throw or render differently.
         expect(() => i18n.global.t(key, { app: 'auc', name: 'N', seconds: 3 })).not.toThrow()
       }
