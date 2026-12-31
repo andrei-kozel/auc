@@ -306,7 +306,19 @@ async function giveUp() {
   cancelling.value = true
   const done = await wheelGame.giveUp()
   cancelling.value = false
-  if (done) toast.show({ message: t('wheelGame.givenUp') })
+  if (!done) return
+  toast.show({ message: t('wheelGame.givenUp') })
+  focusSpin()
+}
+
+function showAll() {
+  dismissed.value = game.value?.id
+  focusSpin()
+}
+
+/** The button that was pressed goes away: the main one takes the focus. */
+function focusSpin() {
+  void nextTick(() => document.querySelector<HTMLElement>('[data-test="wheel-spin"]')?.focus())
 }
 
 // ── lots off the wheel (auction) ──
@@ -559,17 +571,17 @@ async function openSettings() {
 
 // ── verifiable random (auction wheel) ──
 /** The seal of what is on now, else of the next spin. */
-const seal = computed<{ seal: Seal | null; inUse: boolean } | undefined>(() => {
+const seal = computed<{ seal: Seal | null; of: 'spin' | 'game' | 'next' } | undefined>(() => {
   if (!isAuction.value) return undefined
   const used = gameRunning.value
     ? game.value?.seal
     : spinning.value
       ? activeSpin.value?.seal
       : undefined
-  if (used) return { seal: used, inUse: true }
+  if (used) return { seal: used, of: gameRunning.value ? 'game' : 'spin' }
   // This game or spin was drawn without one.
   if (gameRunning.value || spinning.value || !auctionLive.value) return undefined
-  return auction.seal || verifiable.value ? { seal: auction.seal, inUse: false } : undefined
+  return auction.seal || verifiable.value ? { seal: auction.seal, of: 'next' } : undefined
 })
 const checkedSeal = computed(() => (isAuction.value ? revealed.value?.seal : undefined))
 
@@ -876,7 +888,7 @@ onBeforeUnmount(() => {
             @change="wheelOptions.change"
             @toggle-auto="wheelGame.toggleAuto"
             @give-up="giveUp"
-            @show-all="dismissed = game?.id"
+            @show-all="showAll"
           />
           <div class="wheel__stage">
             <WheelCanvas
@@ -927,7 +939,7 @@ onBeforeUnmount(() => {
           <SealPanel
             v-if="seal || checkedSeal"
             :seal="seal?.seal"
-            :in-use="!!seal?.inUse"
+            :of="seal?.of ?? 'next'"
             :checked="checkedSeal"
           />
         </section>

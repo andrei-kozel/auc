@@ -72,7 +72,8 @@ const wheelGame = {
   offLocked: 'Lots can’t be taken off or put back during a game.',
   seal: {
     title: 'Verifiable random',
-    now: 'Fingerprint of this spin',
+    spin: 'Fingerprint of this spin',
+    game: 'Fingerprint of this game',
     next: 'Fingerprint of the next spin',
     preparing: 'Preparing the next number…',
     ticket: 'Ticket {n}',

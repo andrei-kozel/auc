@@ -12,8 +12,8 @@ import { useFormat } from '@/shared/i18n/format'
 const props = defineProps<{
   /** The seal of the spin or game that is on, else of the next one: null while it is made. */
   seal?: Seal | null
-  /** `seal` belongs to a spin or game that is on. */
-  inUse: boolean
+  /** What `seal` belongs to: the spin or the game that is on, or the next spin. */
+  of: 'spin' | 'game' | 'next'
   /** The seal of the result on show. */
   checked?: Seal
 }>()
@@ -40,9 +40,7 @@ async function copy() {
   <section class="seal" :aria-label="t('wheelGame.seal.title')" data-test="wheel-seal">
     <AIcon name="shield" :size="16" />
     <template v-if="seal">
-      <span class="seal__label">{{
-        inUse ? t('wheelGame.seal.now') : t('wheelGame.seal.next')
-      }}</span>
+      <span class="seal__label">{{ t(`wheelGame.seal.${of}`) }}</span>
       <span class="seal__value">
         <code class="seal__hash" :title="seal.hash" data-test="seal-hash">{{ short }}…</code>
         <AIconButton

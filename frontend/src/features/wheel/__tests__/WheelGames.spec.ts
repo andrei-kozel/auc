@@ -75,6 +75,7 @@ async function mountWheel(options: Options = {}) {
   fake.snapshot(state.auction.id, state)
   await flushPromises()
 
+  let gone = state.game?.out.length ?? 0
   return {
     wrapper,
     api,
@@ -87,9 +88,12 @@ async function mountWheel(options: Options = {}) {
     },
     /** What the server sends for a round. */
     async round(played: { game: WheelGame; spin: Spin }) {
-      const { left, out, round, seal } = played.game
+      const { left, round } = played.game
+      // The op names only those that left in this round.
+      const out = played.game.out.slice(gone)
+      gone = played.game.out.length
       await this.push(
-        { op: 'game.round', round: { left, out, round, ...(seal ? { seal } : {}) } } as Ops[number],
+        { op: 'game.round', round: { left, out, round } },
         { op: 'spin', spin: { ...played.spin, seq: live + 1 } },
       )
     },
@@ -275,7 +279,7 @@ describe('a Dropout on the auction wheel (M7-01)', () => {
     const w = await mountWheel({
       state: buildState({ seq: 10, lots, game: one.game, spin: one.spin }),
     })
-    await w.push({ op: 'game.current', current: false } as Ops[number])
+    await w.push({ op: 'game.current', current: false })
     expect(w.text('game-stale')).toContain('The lots changed')
     expect(w.text('wheel-spin')).toBe('Start again')
     await w.click('wheel-spin')
@@ -398,7 +402,7 @@ describe('lots off the wheel', () => {
     await page().get('[aria-label="Take Hades II off the wheel"]').trigger('click')
     await flushPromises()
     expect(w.sent()).toEqual([{ type: 'wheel.exclude', payload: { lotId: 'l2', out: true } }])
-    await w.push({ op: 'wheel.out', lotIds: ['l2'] } as unknown as Ops[number])
+    await w.push({ op: 'wheel.out', lotIds: ['l2'] })
     expect(w.rows()).toHaveLength(2)
     expect(w.text('off-wheel')).toContain('Hades II')
     expect((document.activeElement as HTMLElement).dataset['test']).toBe('wheel-put-back')

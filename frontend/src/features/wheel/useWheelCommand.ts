@@ -22,7 +22,6 @@ export function isRefused(outcome: unknown): outcome is Refused {
 export function useWheelCommand(verifiable: Readonly<Ref<boolean>>) {
   const auction = useAuctionStore()
   const command = useCommand()
-  const sealing = useCommand()
 
   const sealMissing = computed(() => auction.phase === 'live' && verifiable.value && !auction.seal)
   /** The auction this page has already asked for a seal: a failure is not repeated for ever. */
@@ -32,8 +31,8 @@ export function useWheelCommand(verifiable: Readonly<Ref<boolean>>) {
     ([missing, id]) => {
       if (!missing || !id || askedFor === id) return
       askedFor = id
-      // Quiet: a spin asks again and then says what is wrong.
-      void sealing.run('wheel.seal', {}, { errors: {}, quiet: [CodeSealRequired] })
+      // Nobody asked for this, so a failure says nothing: a spin asks again and then explains.
+      void auction.send('wheel.seal', {}).catch(() => {})
     },
     { immediate: true },
   )

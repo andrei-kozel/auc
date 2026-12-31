@@ -240,6 +240,7 @@ const totalLabel = computed(() =>
 }
 
 .slots__won {
+  display: block;
   color: var(--color-success);
 }
 
