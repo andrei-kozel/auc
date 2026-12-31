@@ -188,6 +188,8 @@ On a phone the first bid and the first lot start within 250 px (`e2e/boardPhone.
 - A viewer who cannot run the timer has the time in the header, which then stays in view.
 - A phone on its side (up to 500 px high) has the timer and the tabs in one line.
 - A bid or a lot is typed in a sheet from the bottom, with its button in the sheet's footer.
+- Every dialog stands above the on-screen keyboard (`useKeyboardInset`): an iPhone lays the keyboard
+  over the page without changing its height, so `dvh` and `position: fixed` do not see it.
 - An ended auction has `EndedHero` (the winner's lot, points, chance, what is next) in place of the
   timer and the empty queue, on a desktop too.
 

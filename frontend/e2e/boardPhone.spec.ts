@@ -113,6 +113,29 @@ for (const [name, steps, submit] of [
     expectGoodLayout(await measureLayout(page, 360), 360)
   })
 
+// An iPhone keeps the page's size and lays the keyboard over it: only visualViewport tells.
+test('a form stands above a keyboard that lies over the page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 659 })
+  await page.addInitScript(() => {
+    const view = Object.assign(new EventTarget(), { height: 659, offsetTop: 0, scale: 1 })
+    Object.defineProperty(window, 'visualViewport', { value: view })
+    addEventListener('test:keyboard', () => {
+      view.height = 340
+      view.dispatchEvent(new Event('resize'))
+    })
+  })
+  await open(page)
+  await page.locator(byData('queue-add-toggle')).click()
+  await settle(page)
+  await page.evaluate(() => dispatchEvent(new Event('test:keyboard')))
+  await settle(page)
+  for (const part of ['.a-modal__panel', '.a-modal input:focus', byData('queue-add-submit')]) {
+    const box = (await page.locator(part).boundingBox())!
+    expect.soft(box.y, part).toBeGreaterThanOrEqual(0)
+    expect.soft(box.y + box.height, part).toBeLessThanOrEqual(340)
+  }
+})
+
 test('an ended auction shows the winner first, then the lots', async ({ page }) => {
   const winner = boardState.lots[0]!
   const state: AuctionState = {

@@ -146,7 +146,22 @@ const show = computed({
   max-width: 100%;
 }
 
+/* Phones: one control per line, each as wide as the settings around it. */
 @media (max-width: 640px) {
+  .format__row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-3);
+  }
+
+  .format__field {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-1-5);
+    color: var(--color-text);
+    font-weight: var(--font-weight-medium);
+  }
+
   .format__families {
     width: 100%;
   }

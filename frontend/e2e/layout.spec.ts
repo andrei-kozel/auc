@@ -381,6 +381,8 @@ test('wheel: nothing moves when a result comes, opens or closes', async ({ page 
   await page.setViewportSize({ width: 1360, height: 900 })
   await mockRealtime(page, serverTime, auctionStates)
   const boxes = async () => {
+    // The texts are as wide as their font: it has to be there.
+    await settle(page)
     const list = []
     for (const name of ['wheel-source', 'wheel-settings-open', 'wheel-show-result', 'wheel-spin'])
       list.push(await page.locator(byData(name)).boundingBox())

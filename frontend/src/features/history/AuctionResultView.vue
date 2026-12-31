@@ -357,7 +357,7 @@ function chanceText(lot: Lot): string {
             <thead>
               <tr>
                 <ATh v-if="!hideAmounts" width="64px">{{ t('history.colRank') }}</ATh>
-                <ATh width="56px">{{ t('lots.colNumber') }}</ATh>
+                <ATh class="result__wide" width="56px">{{ t('lots.colNumber') }}</ATh>
                 <ATh>{{ t('lots.colLot') }}</ATh>
                 <ATh class="result__wide" width="110px">{{ t('lots.colType') }}</ATh>
                 <ATh class="result__wide" align="end" width="110px">{{ t('lots.colTotal') }}</ATh>
@@ -373,10 +373,13 @@ function chanceText(lot: Lot): string {
                 :highlighted="winner?.lotId === lot.id"
                 data-test="result-lot"
               >
-                <ATd v-if="!hideAmounts" muted numeric data-test="result-rank">{{ index + 1 }}</ATd>
-                <ATd muted numeric class="a-lot-number">#{{ lot.number }}</ATd>
-                <ATd>
+                <ATd v-if="!hideAmounts" muted numeric class="result__rank" data-test="result-rank"
+                  ><span class="result__place">{{ index + 1 }}</span></ATd
+                >
+                <ATd muted numeric class="a-lot-number result__wide">#{{ lot.number }}</ATd>
+                <ATd class="result__lot">
                   <span class="result__name">
+                    <span class="result__number a-lot-number">#{{ lot.number }}</span>
                     {{ lot.name }}
                     <AConsoleLogo
                       v-if="lot.exclusive"
@@ -384,6 +387,9 @@ function chanceText(lot: Lot): string {
                       :console="lot.exclusive"
                       :label="t(`lots.exclusive.${lot.exclusive}`)"
                     />
+                    <span v-if="winner?.lotId === lot.id" class="result__won">{{
+                      t('public.detail.won')
+                    }}</span>
                   </span>
                   <!-- Phones: these columns are gone, their values stand under the name. -->
                   <span class="result__under a-num" data-test="result-under">
@@ -429,7 +435,9 @@ function chanceText(lot: Lot): string {
   --result-table-min: 640px;
 }
 
-.result__under {
+.result__under,
+.result__number,
+.result__won {
   display: none;
 }
 
@@ -442,15 +450,74 @@ function chanceText(lot: Lot): string {
     display: none;
   }
 
+  /* A list like the one on the public page: place, name, points. No columns to name. */
+  .result__card thead {
+    display: none;
+  }
+
+  .result__card tr,
+  .result__card tr:hover {
+    background: none;
+  }
+
+  .result__card .result__rank {
+    width: calc(var(--space-8) + var(--space-3));
+    padding: var(--space-3) var(--space-3) var(--space-3) 0;
+    text-align: start;
+    vertical-align: top;
+  }
+
+  .result__card .result__lot {
+    padding: var(--space-3) 0;
+  }
+
+  .result__card tr:last-child > td {
+    border-bottom: 0;
+  }
+
+  .result__place {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--space-8);
+    height: var(--space-8);
+    border-radius: var(--radius-pill);
+    background: var(--color-surface-2);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .a-tr--highlighted .result__place {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+
   .result__name {
     display: block;
-    padding-top: var(--space-2);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .result__number {
+    display: inline;
+    margin-inline-end: var(--space-1);
+    color: var(--color-text-2);
+    font-weight: var(--font-weight-regular);
+  }
+
+  .result__won {
+    display: inline-block;
+    margin-inline-start: var(--space-1);
+    padding: var(--space-0-5) var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--color-accent-soft);
+    color: var(--color-accent-fg);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
   }
 
   .result__under {
     display: flex;
     gap: var(--space-3);
-    padding-bottom: var(--space-2);
+    margin-top: var(--space-1);
     color: var(--color-text-2);
     font-size: var(--font-size-md);
   }

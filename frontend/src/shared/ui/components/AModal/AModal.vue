@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import type { IconName } from '../../icons/icons'
 import { focusableIn, lockScroll, trapTab, unlockScroll } from '../../composables/focus'
 import { isTopModal, setModalOpen } from '../../composables/openModals'
+import { useKeyboardInset } from '../../composables/useKeyboardInset'
 import AIcon from '../AIcon/AIcon.vue'
 import AIconButton from '../AIconButton/AIconButton.vue'
 
@@ -43,7 +44,25 @@ const emit = defineEmits<{ close: [] }>()
 const uid = useId()
 const titleId = `a-modal-${uid}-title`
 const descId = `a-modal-${uid}-desc`
+const root = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
+/** The dialog stands in what the phone's keyboard leaves in view, its actions included. */
+const keyboard = useKeyboardInset(root)
+const keyboardStyle = computed(() =>
+  keyboard.value
+    ? { paddingTop: `${keyboard.value.top}px`, paddingBottom: `${keyboard.value.bottom}px` }
+    : undefined,
+)
+// Less room than before: the field being typed in stays in view.
+watch(
+  keyboard,
+  (inset) => {
+    const active = document.activeElement
+    if (inset && active && panel.value?.contains(active))
+      active.scrollIntoView({ block: 'nearest' })
+  },
+  { flush: 'post' },
+)
 const layer = Symbol('a-modal')
 let returnFocus: HTMLElement | null = null
 /**
@@ -128,19 +147,19 @@ watch(
       await nextTick()
       // Closed again before it rendered: the close branch already restored everything.
       if (!open.value) return
-      const root = panel.value
-      if (!root) return
+      const dialog = panel.value
+      if (!dialog) return
       // The content placed the focus itself (a field asked for it): it stays there.
-      if (root.contains(document.activeElement)) {
-        watchFocus(root)
+      if (dialog.contains(document.activeElement)) {
+        watchFocus(dialog)
         return
       }
       const target =
-        (props.initialFocus && root.querySelector<HTMLElement>(props.initialFocus)) ||
-        focusableIn(root)[0] ||
-        root
+        (props.initialFocus && dialog.querySelector<HTMLElement>(props.initialFocus)) ||
+        focusableIn(dialog)[0] ||
+        dialog
       target.focus()
-      watchFocus(root)
+      watchFocus(dialog)
     } else {
       unwatchFocus()
       if (locked) unlockScroll()
@@ -171,8 +190,10 @@ onBeforeUnmount(() => {
     <Transition name="a-modal">
       <div
         v-if="open"
+        ref="root"
         class="a-modal"
-        :class="`a-modal--${placement}`"
+        :class="[`a-modal--${placement}`, { 'a-modal--keyboard': keyboard }]"
+        :style="keyboardStyle"
         @keydown="onKeydown"
         @click.self="onScrim"
       >
@@ -376,8 +397,19 @@ onBeforeUnmount(() => {
   }
 
   .a-modal--center .a-modal__panel {
-    max-height: 92dvh;
+    /* 100%: what the keyboard leaves (the padding of the layer). */
+    max-height: min(92dvh, 100%);
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
+
+  /* While typing, the room goes to the fields and the actions. */
+  .a-modal--keyboard .a-modal__panel {
+    gap: var(--space-2-5);
+    padding-block: var(--space-4);
+  }
+
+  .a-modal--keyboard .a-modal__description {
+    display: none;
   }
 }
 </style>
