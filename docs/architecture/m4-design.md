@@ -1025,7 +1025,7 @@ As built (PR 13, 2026-12-09), where this section left the choice open:
   moderated streamer's `auction`/`settings` messages refetch (`features/moderation/store.ts`). The
   user's own `auction` announcements no longer reload a moderated board. After `forbidden`
   nothing is followed again on that visit.
-- **Log tab.** It shows the same `EventLogPanel` as the desktop's side sheet, in the page
+- **Log tab.** It shows the same `EventLogPanel` as the desktop's panel over the lots, in the page
   (`inline`), so undo (PR 9) and rollback (PR 11) are the same on both.
 - **Lots tab.** It also offers Add lot (`lot.add` without amount, Edit lots) and Delete
   (second tap confirms; paid bids → the paid dialog). Merge and Set total stay on the desktop.

@@ -1604,6 +1604,8 @@ const ru: MessageSchema = {
     deletedUser: 'Удалённый пользователь',
     someone: 'Кто-то',
     categoriesLabel: 'Категории',
+    allCategories: 'Все категории',
+    nCategories: 'Категорий: {n}',
     categories: {
       lots: 'Лоты',
       bids: 'Ставки',

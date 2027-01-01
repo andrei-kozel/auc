@@ -4,6 +4,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import { boardAuctionId, boardRoutes, boardState, serverTime } from './fixtures'
+import type { LogEntry } from '@/shared/api/generated/dto'
 import { settle } from './layoutChecks'
 import { mockApi, mockRealtime } from './mockApi'
 
@@ -102,4 +103,93 @@ test('Merge and Split: the focus is on the first field', async ({ page }) => {
   await page.locator(byData('bid-more')).first().click()
   await page.locator(byData('bid-split')).click()
   await expect(dialog(page).locator('.split__row select').first()).toBeFocused()
+})
+
+const events: LogEntry[] = Array.from({ length: 24 }, (_, i) => ({
+  seq: 40 - i,
+  cmdSeq: 40 - i,
+  type: 'LotUpdated',
+  category: 'lots',
+  at: new Date(serverTime).toISOString(),
+  actor: { kind: 'streamer', id: 'u-1' },
+  changes: [
+    { entity: 'lot', id: 'l-1', field: 'name', from: `Game ${39 - i}`, to: `Game ${40 - i}` },
+  ],
+  undoable: true,
+}))
+
+async function openLog(page: Page, width: number, height = 850) {
+  await open(page, width, height)
+  await page.route('**/api/v1/auctions/*/events*', (route) =>
+    route.fulfill({
+      json: { items: events, people: { 'u-1': 'Carlic' }, lots: {} },
+    }),
+  )
+  await page.locator(byData('top-log')).click()
+  await expect(page.locator(byData('log-list'))).toBeVisible()
+  await settle(page)
+}
+
+for (const [width, height] of [
+  [960, 1000],
+  [1360, 850],
+  [1366, 650],
+  [1920, 1000],
+] as const) {
+  test(`the log leaves the timer and the bids in use, ${width}x${height}`, async ({ page }) => {
+    await openLog(page, width, height)
+    const panel = await boxOf(page, '.a-modal__panel')
+    const bids = await boxOf(page, byData('bid-card'))
+    const timer = await boxOf(page, '.timer')
+    expect(panel.x + panel.width).toBeLessThanOrEqual(Math.min(bids.x, timer.x))
+    expect(panel.y + panel.height).toBeLessThanOrEqual(height)
+
+    // The filters are one line; at 1360x850 at least seven entries are whole (it was four).
+    const person = await boxOf(page, byData('log-person'))
+    const kinds = await boxOf(page, byData('log-categories'))
+    expect(Math.abs(person.y + person.height / 2 - kinds.y - kinds.height / 2)).toBeLessThan(2)
+    const whole = await page.locator('.a-modal__body').evaluate((body) => {
+      const area = body.getBoundingClientRect()
+      return [...body.querySelectorAll('.log__group')].filter((el) => {
+        const box = el.getBoundingClientRect()
+        return box.top >= area.top && box.bottom <= area.bottom
+      }).length
+    })
+    expect(whole).toBeGreaterThanOrEqual(height >= 850 ? 7 : 5)
+
+    // Nothing covers the bids: the button takes a click, and the log stays.
+    await page.locator(byData('bid-to-lot')).first().click()
+    await expect(page.locator(byData('log-list'))).toBeVisible()
+  })
+}
+
+test('the log: its two buttons come on hover and on keyboard focus', async ({ page }) => {
+  await openLog(page, 1360)
+  const entry = page.locator(byData('log-group-38'))
+  const actions = entry.locator('.log__actions')
+  await expect(actions).toHaveCSS('opacity', '0')
+  await entry.hover()
+  await expect(actions).toHaveCSS('opacity', '1')
+  await page.mouse.move(1200, 700)
+  await expect(actions).toHaveCSS('opacity', '0')
+  await page.locator(byData('log-undo-38')).focus()
+  await expect(actions).toHaveCSS('opacity', '1')
+  await page.keyboard.press('Escape')
+  await expect(page.locator(byData('log-list'))).toHaveCount(0)
+  await expect(page.locator(byData('top-log'))).toBeFocused()
+})
+
+test('the log: categories are a list where several can be chosen', async ({ page }) => {
+  await openLog(page, 1360)
+  const asked = page.waitForRequest(/categories=lots(%2C|,)bids/)
+  await page.locator(byData('log-categories')).click()
+  await page.locator(byData('log-category-lots')).click()
+  await page.locator(byData('log-category-bids')).click()
+  await asked
+  // Escape closes the list, then the log.
+  await page.keyboard.press('Escape')
+  await expect(page.locator(byData('log-category-lots'))).toHaveCount(0)
+  await expect(page.locator(byData('log-list'))).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator(byData('log-list'))).toHaveCount(0)
 })

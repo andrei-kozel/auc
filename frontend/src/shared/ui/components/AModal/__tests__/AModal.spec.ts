@@ -48,6 +48,50 @@ describe('AModal', () => {
     wrapper.unmount()
   })
 
+  it('beside the page: the page stays in use, Escape closes it only from inside', async () => {
+    const Beside = defineComponent({
+      components: { AModal },
+      setup: () => ({ open: ref(false) }),
+      template: `
+        <div>
+          <button id="opener" @click="open = true">Log</button>
+          <button id="timer">Pause</button>
+          <AModal v-model:open="open" title="Log" close-label="Close" placement="start">
+            <input id="first" />
+          </AModal>
+        </div>`,
+    })
+    const wrapper = mount(Beside, { attachTo: document.body })
+    const el = (id: string) => document.getElementById(id) as HTMLElement
+    const press = (key: string) =>
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+    el('opener').focus()
+    el('opener').click()
+    await flushPromises()
+    const dialog = document.querySelector('[role="dialog"]') as HTMLElement
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    expect(dialog.hasAttribute('aria-modal')).toBe(false)
+    expect(document.body.style.overflow).not.toBe('hidden')
+
+    el('timer').focus()
+    press('Escape')
+    await flushPromises()
+    expect(wrapper.vm.open).toBe(true)
+    // Closed while the focus is elsewhere: it stays there.
+    wrapper.vm.open = false
+    await flushPromises()
+    expect(document.activeElement).toBe(el('timer'))
+
+    el('opener').focus()
+    el('opener').click()
+    await flushPromises()
+    press('Escape')
+    await flushPromises()
+    expect(wrapper.vm.open).toBe(false)
+    expect(document.activeElement).toBe(el('opener'))
+    wrapper.unmount()
+  })
+
   it('leaves the focus in a dialog that opened before it closed', async () => {
     const { wrapper } = await openModal()
     const second = mount(AModal, {

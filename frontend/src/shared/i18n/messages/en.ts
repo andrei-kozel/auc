@@ -1573,6 +1573,8 @@ const en = {
     deletedUser: 'Deleted user',
     someone: 'Someone',
     categoriesLabel: 'Categories',
+    allCategories: 'All categories',
+    nCategories: 'Categories: {n}',
     categories: {
       lots: 'Lots',
       bids: 'Bids',

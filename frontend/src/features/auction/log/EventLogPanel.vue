@@ -10,7 +10,17 @@
  */
 import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ABadge, ABanner, AButton, AChip, AModal, ASelect, ASpinner } from '@/shared/ui'
+import {
+  ABadge,
+  ABanner,
+  AButton,
+  ACheckbox,
+  AChip,
+  AModal,
+  APopover,
+  ASelect,
+  ASpinner,
+} from '@/shared/ui'
 import { useFormat } from '@/shared/i18n/format'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { RoleStreamer } from '@/shared/api/contract'
@@ -30,7 +40,7 @@ import UndoDialog from './UndoDialog.vue'
 import RollbackDialog from './RollbackDialog.vue'
 
 const props = defineProps<{
-  /** In the page (a phone's Log tab) instead of a side sheet; `open` says whether it shows. */
+  /** In the page (a phone's Log tab) instead of a panel over the lots (DT-13); `open` says whether it shows. */
   inline?: boolean
 }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -51,8 +61,7 @@ const frameProps = computed(() =>
         open: open.value,
         title: t('log.title'),
         closeLabel: t('log.close'),
-        size: 'lg' as const,
-        placement: 'end' as const,
+        placement: 'start' as const,
         icon: 'clock' as const,
       },
 )
@@ -90,6 +99,13 @@ const personOptions = computed(() => [
   ...(ai.available || log.actor.value === 'ai' ? [{ value: 'ai', label: t('log.ai') }] : []),
   { value: 'system', label: t('log.system') },
 ])
+
+const categoriesText = computed(() => {
+  const chosen = log.categories.value
+  if (chosen.length === 0) return t('log.allCategories')
+  if (chosen.length > 2) return t('log.nCategories', { n: fmt.num(chosen.length) })
+  return chosen.map((c) => t(`log.categories.${c}`)).join(', ')
+})
 
 function toggleCategory(name: string, on: boolean) {
   const set = new Set(log.categories.value)
@@ -257,16 +273,45 @@ onBeforeUnmount(() => {
 
 <template>
   <component :is="frame" v-bind="frameProps" @update:open="(on: boolean) => (open = on)">
-    <div class="log" data-test="event-log">
+    <div class="log" :class="{ 'log--beside': !inline }" data-test="event-log">
       <div class="log__filters">
         <ASelect
           v-model="log.actor.value"
           :label="t('log.person')"
+          :hide-label="!inline"
           :options="personOptions"
           size="sm"
           data-test="log-person"
         />
-        <div class="log__chips" role="group" :aria-label="t('log.categoriesLabel')">
+        <!-- Beside the board: one line, two lists. -->
+        <APopover v-if="!inline" :label="t('log.categoriesLabel')" :width="220">
+          <template #trigger="{ toggle, triggerProps }">
+            <AButton
+              variant="secondary"
+              size="sm"
+              icon-end="chevron-down"
+              truncate
+              class="log__categories"
+              :aria-label="`${t('log.categoriesLabel')}: ${categoriesText}`"
+              v-bind="triggerProps"
+              data-test="log-categories"
+              @click="toggle"
+            >
+              {{ categoriesText }}
+            </AButton>
+          </template>
+          <div class="log__choices">
+            <ACheckbox
+              v-for="c in categoryNames"
+              :key="c"
+              :model-value="log.categories.value.includes(c)"
+              :label="t(`log.categories.${c}`)"
+              :data-test="`log-category-${c}`"
+              @update:model-value="(on: boolean) => toggleCategory(c, on)"
+            />
+          </div>
+        </APopover>
+        <div v-else class="log__chips" role="group" :aria-label="t('log.categoriesLabel')">
           <AChip
             v-for="c in categoryNames"
             :key="c"
@@ -395,6 +440,80 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+/*
+ * Over the lots (DT-13): short entries, and with a mouse their two buttons come over the upper right
+ * corner on hover and keyboard focus. Without hover they stay under the entry.
+ */
+.log--beside {
+  gap: var(--space-3);
+}
+
+.log--beside .log__filters {
+  position: sticky;
+  top: calc(-1 * var(--space-1));
+  z-index: var(--z-raised);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  padding-block: var(--space-1);
+  background: var(--color-surface);
+}
+
+.log--beside .log__filters :deep(.a-popover) {
+  display: flex;
+  min-width: 0;
+}
+
+.log .log__categories {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-2);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-regular);
+}
+
+.log__categories :deep(.a-button__content) {
+  flex: 1;
+  justify-content: space-between;
+}
+
+.log__choices {
+  display: flex;
+  flex-direction: column;
+}
+
+.log__choices > * {
+  align-items: center;
+  min-height: 32px;
+}
+
+.log--beside .log__list {
+  gap: var(--space-1);
+}
+
+.log--beside .log__group {
+  position: relative;
+  gap: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+@media (hover: hover) {
+  .log--beside .log__actions {
+    position: absolute;
+    top: var(--space-1);
+    right: var(--space-1);
+    margin: 0;
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-3);
+    opacity: 0;
+  }
+
+  .log--beside .log__group:is(:hover, :focus-within) .log__actions {
+    opacity: 1;
+  }
 }
 
 .log__chips {

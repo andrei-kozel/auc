@@ -15,8 +15,12 @@ const props = withDefaults(
     closeLabel?: string
     /** sm 440 · md 640 (split bid) · lg 800 */
     size?: 'sm' | 'md' | 'lg'
-    /** center: dialog · end: side sheet from the right (viewer profile) */
-    placement?: 'center' | 'end'
+    /**
+     * center: dialog · end: side sheet from the right · start: a panel over the left of a wide page
+     * that leaves the rest in use (the log beside the timer and the bids): no scrim, the page
+     * scrolls, Tab leaves it, and Escape closes it while the focus is inside.
+     */
+    placement?: 'center' | 'end' | 'start'
     icon?: IconName
     iconTone?: 'accent' | 'warning' | 'danger'
     /** Prevent closing on scrim click, Escape or the close button (e.g. while saving). */
@@ -80,10 +84,23 @@ function ownerOf(el: HTMLElement | null): string | undefined {
   return el.id
 }
 let locked = false
+const beside = computed(() => props.placement === 'start')
+/** The user was last busy in this dialog (it matters for one that is beside the page). */
+let busyInside = false
+function trackUse(event: Event) {
+  busyInside = event.target instanceof Node && !!panel.value?.contains(event.target)
+}
 
 function inOtherDialog(el: Element | null): boolean {
   const dialog = el?.closest('[aria-modal="true"]')
   return !!dialog && dialog !== panel.value && !dialog.contains(returnFocus)
+}
+
+/** Closing gives the focus back, unless it is in use elsewhere. */
+function mayReturnFocus(): boolean {
+  const active = document.activeElement
+  if (!beside.value) return !inOtherDialog(active)
+  return !active || active === document.body || !!panel.value?.contains(active)
 }
 
 function close() {
@@ -105,7 +122,7 @@ function onKeydown(event: KeyboardEvent) {
     }
     return
   }
-  if (panel.value) trapTab(event, panel.value)
+  if (panel.value && !beside.value) trapTab(event, panel.value)
 }
 
 function onScrim() {
@@ -122,6 +139,7 @@ let frame = 0
 
 function keepFocus() {
   if (!open.value || !panel.value || !isTopModal(layer)) return
+  if (beside.value && !busyInside) return
   const active = document.activeElement
   if (!active || active === document.body || active.matches(':disabled')) panel.value.focus()
 }
@@ -132,12 +150,18 @@ function watchFocus(root: HTMLElement) {
     frame = requestAnimationFrame(keepFocus)
   })
   observer.observe(root, { subtree: true, childList: true, attributeFilter: ['disabled'] })
+  if (!beside.value) return
+  busyInside = true
+  document.addEventListener('focusin', trackUse)
+  document.addEventListener('pointerdown', trackUse, true)
 }
 
 function unwatchFocus() {
   observer?.disconnect()
   observer = undefined
   cancelAnimationFrame(frame)
+  document.removeEventListener('focusin', trackUse)
+  document.removeEventListener('pointerdown', trackUse, true)
 }
 
 watch(
@@ -147,8 +171,8 @@ watch(
     if (isOpen) {
       returnFocus = document.activeElement as HTMLElement | null
       ownerId.value = ownerOf(returnFocus)
-      lockScroll()
-      locked = true
+      if (!beside.value) lockScroll()
+      locked = !beside.value
       await nextTick()
       // Closed again before it rendered: the close branch already restored everything.
       if (!open.value) return
@@ -170,7 +194,7 @@ watch(
       if (locked) unlockScroll()
       locked = false
       // Another dialog that opened meanwhile keeps the focus.
-      if (!inOtherDialog(document.activeElement)) returnFocus?.focus?.()
+      if (mayReturnFocus()) returnFocus?.focus?.()
       returnFocus = null
     }
   },
@@ -208,7 +232,7 @@ onBeforeUnmount(() => {
           class="a-modal__panel"
           :class="`a-modal__panel--${size}`"
           role="dialog"
-          aria-modal="true"
+          :aria-modal="beside ? undefined : 'true'"
           :data-owner="ownerId"
           :aria-labelledby="titleId"
           :aria-describedby="description ? descId : undefined"
@@ -260,6 +284,18 @@ onBeforeUnmount(() => {
   padding: 0;
 }
 
+/* Over the lots: the right column of the board (its own width is clamp(360px, 23vw, 460px)) and the
+   gap before it stay free. Under real dialogs, which may open from it. */
+.a-modal--start {
+  z-index: var(--z-overlay);
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: var(--space-5);
+  padding-left: var(--layout-left, var(--space-5));
+  background: none;
+  pointer-events: none;
+}
+
 .a-modal__panel {
   display: flex;
   flex-direction: column;
@@ -294,6 +330,15 @@ onBeforeUnmount(() => {
 .a-modal--end .a-modal__panel {
   max-width: 420px;
   border-radius: var(--radius-xl) 0 0 var(--radius-xl);
+}
+
+.a-modal--start .a-modal__panel {
+  max-width: min(
+    620px,
+    100vw - var(--layout-left, var(--space-5)) - max(360px, 23vw) - var(--space-5) - var(--space-4)
+  );
+  border: var(--border-width) solid var(--color-border-strong);
+  pointer-events: auto;
 }
 
 .a-modal__header {
@@ -394,6 +439,11 @@ onBeforeUnmount(() => {
 .a-modal--end.a-modal-enter-from .a-modal__panel,
 .a-modal--end.a-modal-leave-to .a-modal__panel {
   transform: translateX(24px);
+}
+
+.a-modal--start.a-modal-enter-from .a-modal__panel,
+.a-modal--start.a-modal-leave-to .a-modal__panel {
+  transform: translateX(-24px);
 }
 
 @media (max-width: 640px) {
