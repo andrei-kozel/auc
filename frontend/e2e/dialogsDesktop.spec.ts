@@ -125,6 +125,7 @@ async function openLog(page: Page, width: number, height = 850) {
       json: { items: events, people: { 'u-1': 'Carlic' }, lots: {} },
     }),
   )
+  await page.locator(byData('top-more')).click()
   await page.locator(byData('top-log')).click()
   await expect(page.locator(byData('log-list'))).toBeVisible()
   await settle(page)
@@ -176,7 +177,7 @@ test('the log: its two buttons come on hover and on keyboard focus', async ({ pa
   await expect(actions).toHaveCSS('opacity', '1')
   await page.keyboard.press('Escape')
   await expect(page.locator(byData('log-list'))).toHaveCount(0)
-  await expect(page.locator(byData('top-log'))).toBeFocused()
+  await expect(page.locator(byData('top-more'))).toBeFocused()
 })
 
 test('the log: categories are a list where several can be chosen', async ({ page }) => {
