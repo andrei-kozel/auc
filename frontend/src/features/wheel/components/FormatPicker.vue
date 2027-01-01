@@ -121,52 +121,27 @@ const show = computed({
   min-width: 0;
 }
 
-.format__row,
+/* One control per line, each as wide as the settings around it. */
+.format__row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
 .format__field {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-4);
+  flex-direction: column;
+  gap: var(--space-1-5);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
 }
 
-.format__field {
-  column-gap: var(--space-2);
-}
-
-.format__field,
 .format__hint {
   color: var(--color-text-2);
   font-size: var(--font-size-md);
 }
 
-.format__hint {
-  max-width: 75ch;
-}
-
-.format__families {
-  max-width: 100%;
-}
-
-/* Phones: one control per line, each as wide as the settings around it. */
 @media (max-width: 640px) {
-  .format__row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-3);
-  }
-
-  .format__field {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-1-5);
-    color: var(--color-text);
-    font-weight: var(--font-weight-medium);
-  }
-
-  .format__families {
-    width: 100%;
-  }
-
   /* Three names in one row: each takes the room it needs. */
   .format__families :deep(button) {
     flex: 1 1 auto;
