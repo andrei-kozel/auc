@@ -36,6 +36,15 @@ export function stateText(row: Redemption, t: Translate): string {
   return t('redemptions.stateReason', { state, reason: t(`redemptions.reason.${row.reason}`) })
 }
 
+/** Why the redemption is in no auction, for the table's Auction column. None for the usual case. */
+export function notReachedText(row: Redemption, t: Translate): string | undefined {
+  if (row.state === 'delivered') return undefined
+  if (row.state !== 'dropped') return t('redemptions.state.pending')
+  return row.reason && reasons.has(row.reason)
+    ? t(`redemptions.reason.${row.reason}`)
+    : t('redemptions.notReached')
+}
+
 /** Its status on Twitch (or the change in progress) and a problem, if any. */
 export function twitchText(row: Redemption, t: Translate): { status: string; error?: string } {
   const status =

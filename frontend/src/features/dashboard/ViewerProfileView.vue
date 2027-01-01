@@ -17,6 +17,7 @@ import { isApiError } from '@/shared/api/http'
 import { CodeNotFound, CodePlanRequired, type ViewerBid } from '@/shared/api/generated/dto'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { useFormat } from '@/shared/i18n/format'
+import { useMediaQuery } from '@/shared/lib/useMediaQuery'
 import AppShell from '@/features/shell/AppShell.vue'
 import { sourceLabel } from '@/features/auction/sources'
 import { dashboardApi } from './api'
@@ -25,11 +26,14 @@ import { useRequest } from './useRequest'
 /**
  * `/dashboard/viewers/:participantId` (M5-06): one viewer of the streamer over all time, ended
  * auctions only (m5-design §5.3). Bids newest first, 50 at a time; a message older than 12
- * months reads "Message deleted after 12 months".
+ * months reads "Message deleted after 12 months". From 900 px a bid is one line of columns, and
+ * says only what is not said already (DT-16): a message that is the lot's name again, and the
+ * source of a viewer whose bids all come from there, are left out.
  */
 const props = defineProps<{ participantId: string }>()
 const { t } = useI18n()
 const fmt = useFormat()
+const wide = useMediaQuery('(min-width: 900px)')
 
 const profile = useRequest(
   (signal) => dashboardApi.viewer(props.participantId, undefined, signal),
@@ -62,6 +66,13 @@ async function more() {
     moreLoading.value = false
   }
 }
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+/** What the viewer wrote, unless the lot's name in the same line says it. */
+const messageOf = (bid: ViewerBid) =>
+  wide.value && bid.message && same(bid.message, bid.lotName) ? undefined : bid.message
+/** The source stands beside the viewer's name; on a bid only when it is another one. */
+const showSource = (bid: ViewerBid) => !wide.value || bid.source !== profile.data.value?.source
 
 const failure = computed(() => {
   const error = profile.error.value
@@ -186,8 +197,8 @@ const failure = computed(() => {
                   t('dashboard.points', { n: fmt.num(bid.amount) })
                 }}</span>
               </div>
-              <p v-if="bid.message" class="bid__message" data-test="bid-message">
-                {{ bid.message }}
+              <p v-if="messageOf(bid)" class="bid__message" data-test="bid-message">
+                {{ messageOf(bid) }}
               </p>
               <p
                 v-else-if="bid.messageExpired"
@@ -197,16 +208,22 @@ const failure = computed(() => {
                 {{ t('dashboard.viewer.messageExpired') }}
               </p>
               <div class="bid__meta">
-                <RouterLink
-                  :to="{ name: 'history-result', params: { id: bid.auctionId } }"
-                  class="bid__auction"
-                  >{{ bid.auctionName }}</RouterLink
-                >
-                <ABadge v-if="bid.auctionHidden" tone="neutral" size="sm">{{
-                  t('dashboard.viewer.hidden')
-                }}</ABadge>
-                <ASourceBadge :source="bid.source" :label="sourceLabel(bid.source, t)" />
-                <span>{{ fmt.dateTime(bid.createdAt) }}</span>
+                <span class="bid__where">
+                  <RouterLink
+                    :to="{ name: 'history-result', params: { id: bid.auctionId } }"
+                    class="bid__auction"
+                    >{{ bid.auctionName }}</RouterLink
+                  >
+                  <ABadge v-if="bid.auctionHidden" tone="neutral" size="sm">{{
+                    t('dashboard.viewer.hidden')
+                  }}</ABadge>
+                  <ASourceBadge
+                    v-if="showSource(bid)"
+                    :source="bid.source"
+                    :label="sourceLabel(bid.source, t)"
+                  />
+                </span>
+                <span class="bid__date">{{ fmt.dateTime(bid.createdAt) }}</span>
               </div>
             </li>
           </ul>
@@ -384,5 +401,64 @@ const failure = computed(() => {
   min-height: 44px;
   color: var(--color-text);
   overflow-wrap: anywhere;
+}
+
+.bid__where {
+  display: contents;
+}
+
+/* One line in columns: lot, auction, date, points; what the viewer wrote is under it. */
+@media (min-width: 900px) {
+  .viewer__list {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) max-content max-content;
+  }
+
+  .bid {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: inherit;
+    grid-template-columns: subgrid;
+    gap: 0 var(--space-5);
+    align-items: center;
+    padding: var(--space-1-5) 0;
+  }
+
+  .bid__top {
+    display: contents;
+  }
+
+  .bid__amount {
+    grid-area: 1 / 4;
+    text-align: end;
+  }
+
+  .bid__meta {
+    display: grid;
+    grid-area: 1 / 2 / auto / span 2;
+    grid-template-columns: inherit;
+    grid-template-columns: subgrid;
+    font-size: var(--font-size-md);
+  }
+
+  .bid__where {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    min-width: 0;
+  }
+
+  .bid__message {
+    grid-column: 1 / -1;
+    color: var(--color-text-2);
+    font-size: var(--font-size-md);
+  }
+}
+
+@media (min-width: 900px) and (pointer: fine) {
+  .bid__auction {
+    min-height: var(--control-height-xs);
+  }
 }
 </style>

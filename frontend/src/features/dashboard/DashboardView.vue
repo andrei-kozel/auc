@@ -90,8 +90,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <component :is="moderator ? ModerationFrame : AppShell">
-    <div class="dash">
+  <component :is="moderator ? ModerationFrame : AppShell" :wide="moderator">
+    <div class="dash" :class="{ 'dash--moderator': moderator }">
       <ModTabs v-if="handleKey" :handle="handleKey" current="dashboard" />
       <header class="dash__head">
         <div class="dash__intro">
@@ -157,7 +157,7 @@ onMounted(() => {
             <template v-if="!wide">{{ lead }}{{ ' ' }}</template
             >{{ t('dashboard.help') }}
           </p>
-          <div class="dash__row">
+          <div class="dash__row dash__row--top">
             <AuctionsChart v-model:bucket="bucket" :series="summary.data.value.auctions.series" />
             <ActivityPanel :activity="summary.data.value.activity" :range="range" />
           </div>
@@ -171,8 +171,8 @@ onMounted(() => {
           </div>
           <div class="dash__column">
             <LotsWidget :filter="filter" />
-            <WinnersWidget :filter="filter" :link-results="!moderator" />
           </div>
+          <WinnersWidget class="dash__all" :filter="filter" :link-results="!moderator" />
         </div>
       </template>
     </div>
@@ -185,6 +185,18 @@ onMounted(() => {
   flex-direction: column;
   gap: var(--space-5);
   min-width: 0;
+}
+
+/* As wide as the streamer's own (DT-11), from the same edge. */
+.dash--moderator {
+  max-width: var(--layout-max-width);
+}
+
+@media (max-width: 899px) {
+  .dash--moderator {
+    max-width: 720px;
+    margin: 0 auto;
+  }
 }
 
 .dash__head {
@@ -219,6 +231,17 @@ onMounted(() => {
   flex: 0 1 320px;
 }
 
+/* The search stands beside the title: a long lead takes a second line instead. */
+@media (min-width: 900px) {
+  .dash__head {
+    flex-wrap: nowrap;
+  }
+
+  .dash__search {
+    flex-shrink: 0;
+  }
+}
+
 .dash__loading {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
@@ -238,10 +261,19 @@ onMounted(() => {
   min-width: 0;
 }
 
+.dash__all {
+  grid-column: 1 / -1;
+}
+
 @media (min-width: 1100px) {
   .dash__row {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     align-items: start;
+  }
+
+  /* The chart is as high as what stands beside it. */
+  .dash__row--top {
+    align-items: stretch;
   }
 }
 

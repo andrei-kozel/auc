@@ -80,3 +80,22 @@ describe('an ended auction on a phone (PG-11)', () => {
     expect(wrapper.emitted('hide')).toEqual([[false]])
   })
 })
+
+describe('an ended auction on a wide screen (DT-05)', () => {
+  it('has the counts in the row, and what the row cuts in its menu', async () => {
+    wrapper = await open({ hidden: true }, { wide: true })
+    expect(wrapper.get('h2').attributes('title')).toBe('Friday')
+    expect(wrapper.get('[data-test="history-winner"]').text()).toMatch(/^Winner: Catan\u00a0· 900/)
+    expect(wrapper.get('[data-test="history-counts"]').text()).toBe('3 lots · 12 bids · 1,500 pts')
+    expect(wrapper.get('[data-test="history-hidden"]').text()).toBe('Hidden')
+    await menu(wrapper)
+    const head = document.querySelector('.a-menu__head')?.textContent
+    for (const text of ['Friday', 'Games', 'Catan', 'Top bid']) expect(head).toContain(text)
+  })
+
+  it('keeps every amount to itself while amounts are hidden', async () => {
+    wrapper = await open({}, { wide: true, hideAmounts: true })
+    await menu(wrapper)
+    expect(document.body.textContent).not.toMatch(/900|1,500/)
+  })
+})

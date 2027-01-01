@@ -106,7 +106,14 @@ const { loggingOut, logout } = useLogout()
   width: 100%;
   max-width: 720px;
   min-width: 0;
-  margin: 0 auto;
+}
+
+/* Wide windows: from the same edge as every other page (DT-12). */
+@media (max-width: 899px) {
+  .mod-frame__content,
+  .mod-frame__main {
+    margin: 0 auto;
+  }
 }
 
 .mod-frame__content--wide,

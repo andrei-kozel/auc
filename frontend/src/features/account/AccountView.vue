@@ -102,7 +102,12 @@ async function logOut(scope: 'one' | 'all') {
   gap: var(--space-4);
   width: 100%;
   max-width: 720px;
-  margin: 0 auto;
+}
+
+@media (max-width: 899px) {
+  .home__main {
+    margin: 0 auto;
+  }
 }
 
 .home__header {

@@ -104,6 +104,9 @@ function reportPage() {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  width: 100%;
+  max-width: var(--layout-max-width);
+  margin: 0 auto;
   padding: var(--space-3) clamp(var(--space-3), 4vw, var(--space-12));
 }
 

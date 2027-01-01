@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { json, lastOf, mockApi, noContent, type Handler } from '@/__tests__/fetchMock'
 import { mountView } from '@/__tests__/mountView'
 import { defaultSettings } from '@/features/settings/store'
@@ -38,8 +39,25 @@ function api(routes: Record<string, Handler>) {
   return mockApi({ 'GET /api/v1/settings': () => json(200, defaultSettings()), ...routes })
 }
 
+const hidden = (wrapper: VueWrapper) =>
+  wrapper
+    .findAll('[data-test="history-item"]')
+    .map((row) => row.find('[data-test="history-hidden"]').exists())
+
+/** What a row's "⋯" offers; `pick` chooses one of it. */
+async function menu(wrapper: VueWrapper, row: number, pick?: string): Promise<string[]> {
+  const more = wrapper.findAll('[data-test="history-more-actions"]')[row]
+  await more?.trigger('click')
+  const items = [...document.querySelectorAll<HTMLElement>('[data-test^="history-menu-"]')]
+  if (pick) {
+    items.find((item) => item.dataset.test === pick)?.click()
+    await nextTick()
+  } else await more?.trigger('click')
+  return items.map((item) => item.dataset.test ?? '')
+}
+
 describe('/history: hide from the public page (M5-04)', () => {
-  it('shows the state, switches it with PUT …/visibility and links to the public page', async () => {
+  it('shows the state, changes it with PUT …/visibility and links to the public page', async () => {
     const { requests } = api({
       'GET /api/v1/auctions?status=ended&limit=20': () =>
         json(200, { items: [ended('a1'), ended('a2', true)] }),
@@ -47,38 +65,32 @@ describe('/history: hide from the public page (M5-04)', () => {
     })
     const { wrapper } = await mountView(HistoryListView, '/history', { me })
     await flushPromises()
-    const first = wrapper.get('[data-test="history-hidden-a1"] [role="switch"]')
-    const second = wrapper.get('[data-test="history-hidden-a2"] [role="switch"]')
-    expect(first.attributes('aria-checked')).toBe('false')
-    expect(second.attributes('aria-checked')).toBe('true')
-    const links = wrapper.findAll('[data-test="history-public-link"]')
-    expect(links.map((l) => l.attributes('href'))).toEqual(['/@carlic_live/auctions/a1'])
+    expect(hidden(wrapper)).toEqual([false, true])
+    // An auction that is on the public page can be opened there; a hidden one only shown again.
+    expect(await menu(wrapper, 0)).toEqual(['history-menu-public', 'history-menu-hide'])
+    expect(await menu(wrapper, 1)).toEqual(['history-menu-hide'])
 
-    await first.trigger('click')
+    await menu(wrapper, 0, 'history-menu-hide')
     await flushPromises()
     expect(lastOf(requests)).toMatchObject({
       method: 'PUT',
       url: '/api/v1/auctions/a1/visibility',
       body: { hidden: true },
     })
-    expect(
-      wrapper.get('[data-test="history-hidden-a1"] [role="switch"]').attributes('aria-checked'),
-    ).toBe('true')
-    expect(wrapper.findAll('[data-test="history-public-link"]')).toHaveLength(0)
+    expect(hidden(wrapper)).toEqual([true, true])
   })
 
-  it('puts the switch back when the change fails', async () => {
+  it('takes the badge back when the change fails', async () => {
     api({
       'GET /api/v1/auctions?status=ended&limit=20': () => json(200, { items: [ended('a1')] }),
       'PUT /api/v1/auctions/a1/visibility': () => json(503, { code: 'unavailable', message: 'x' }),
     })
     const { wrapper } = await mountView(HistoryListView, '/history', { me })
     await flushPromises()
-    await wrapper.get('[data-test="history-hidden-a1"] [role="switch"]').trigger('click')
+    await menu(wrapper, 0, 'history-menu-hide')
+    expect(hidden(wrapper)).toEqual([true])
     await flushPromises()
-    expect(
-      wrapper.get('[data-test="history-hidden-a1"] [role="switch"]').attributes('aria-checked'),
-    ).toBe('false')
+    expect(hidden(wrapper)).toEqual([false])
     expect(lastOf(useToast().toasts)?.tone).toBe('danger')
   })
 })

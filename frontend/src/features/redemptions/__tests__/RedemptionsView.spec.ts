@@ -89,7 +89,8 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
     expect(fake.holds).toBe(1)
     const rows = unsettledRows()
     expect(rows).toHaveLength(2)
-    expect(rows[0]?.get('[data-test="redemption-state"]').text()).toBe('Went to the auction')
+    // It went to the auction, like all of them: said only when it did not (DT-04).
+    expect(rows[0]?.find('[data-test="redemption-state"]').exists()).toBe(false)
     expect(rows[0]?.get('[data-test="redemption-twitch"]').text()).toBe('Open')
     expect(rows[1]?.get('[data-test="redemption-twitch"]').text()).toBe('Refunding…')
     expect(page().get('[role="tab"]').text()).toContain('2')
@@ -116,9 +117,9 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
     await showRecent()
     const recent = page().findAll('[role="tabpanel"]')[1]
     const rows = recent?.findAll('[data-test="redemption-row"]') ?? []
-    expect(rows[0]?.get('[data-test="redemption-state"]').text()).toBe(
-      'Refunded at once — no live auction',
-    )
+    const why = rows[0]?.get('[data-test="redemption-state"]')
+    expect(why?.text()).toBe('no live auction')
+    expect(why?.attributes('title')).toBe('Refunded at once — no live auction')
     expect(rows[0]?.get('[data-test="redemption-twitch"]').text()).toBe('Refunded')
     expect(rows[1]?.get('[data-test="redemption-error"]').text()).toBe('Already accepted on Twitch')
     expect(rows[2]?.get('[data-test="redemption-error"]').text()).toBe('Twitch reported a problem')
@@ -175,9 +176,8 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
     })
     await showRecent()
     const recent = page().findAll('[role="tabpanel"]')[1]
-    expect(recent?.get('[data-test="redemption-state"]').text()).toBe(
-      'Refunded at once — the auction refused it',
-    )
+    expect(recent?.get('[data-test="redemption-state"]').text()).toBe('the auction refused it')
+    expect(recent?.get('[data-test="redemption-twitch"]').text()).toBe('Refunded')
   })
 
   it('a refund that stopped part way shows what was done and why the rest failed', async () => {
@@ -351,7 +351,8 @@ describe('RedemptionsView (M3-05, M3-06)', () => {
       expect(result.text()).toContain('1 not refunded: the refund stopped part way.')
       expect(result.text()).toContain('Why it stopped: The service is briefly unavailable.')
       // Selection cleared and the list refetched (the 500 refunded rows are gone).
-      expect(page().text()).toContain('0 selected')
+      expect(page().text()).not.toContain('selected')
+      expect(page().find('[data-test="redemptions-refund"]').exists()).toBe(false)
       expect(unsettledRows()).toHaveLength(1)
     })
 

@@ -289,6 +289,9 @@ AChip, initials, useTheme, and a smoke test that the style guide renders without
     behind "⋯" keeps a clear name there, and what a row cuts is whole in the menu's `head`.
 16. A box that measures itself (`AButtonRow`, `container-type`) has no width of its own: a parent that
     fits its content must give it one.
+17. From 900 px every inner page starts beside the menu (`AppShell`), where the board and the wheel
+    start, and is at most `--layout-max-width` wide. A page of a few fields may be narrower, never
+    centred. A public page has its header in the same box as its content.
 
 ## Inconsistencies and gaps in the design
 

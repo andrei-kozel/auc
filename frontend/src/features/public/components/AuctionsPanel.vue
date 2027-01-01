@@ -14,9 +14,10 @@ import { MaxRangeDays, bpToPercent, daysBetween, durationText, methodText } from
 import TypeFilter from './TypeFilter.vue'
 
 /**
- * M5-01: the streamer's ended auctions, newest first, with type, date and nickname filters. Where
- * there is no room for all of them, dates and nickname open from "Search", and what is being
- * searched for stands above the list as labels that can be removed (PG-04).
+ * M5-01: the streamer's ended auctions, newest first, with type, date and nickname filters. On one
+ * line with the types are the nickname and a button for the dates (DT-19); where there is no room,
+ * both open from "Search" (PG-04). What is searched for in closed fields stands above the list as
+ * labels that can be removed.
  */
 const props = defineProps<{ handle: string; showNicknames: boolean }>()
 /** The first answer is on the screen. */
@@ -127,16 +128,17 @@ const searchId = useId()
 const searchOpen = ref(false)
 const searchButton = ref<InstanceType<typeof AButton>>()
 
-/** Closes the fields; the focus goes to the button they came from (none on wide screens). */
+/** Closes the fields; the focus goes to the button they came from. */
 function closeSearch() {
   searchOpen.value = false
   const button = searchButton.value?.$el as HTMLElement | undefined
-  if (button?.offsetParent) button.focus()
+  button?.focus()
 }
 
 function find() {
   nickname.value = nicknameText.value.trim().slice(0, MaxNicknameLength)
-  if (!rangeError.value) closeSearch()
+  // On a wide screen the nickname stays in view, and the focus in it.
+  if (!rangeError.value && !window.matchMedia?.('(min-width: 900px)').matches) closeSearch()
 }
 
 /** A `YYYY-MM-DD` as that day everywhere, not the day before west of Greenwich. */
@@ -204,7 +206,8 @@ function winnerName(item: PublicAuctionSummary): string {
           :aria-controls="searchId"
           data-test="filter-search"
           @click="searchOpen = !searchOpen"
-          >{{ t('public.filters.search') }}</AButton
+          ><span class="auctions__narrow">{{ t('public.filters.search') }}</span
+          ><span class="auctions__wide">{{ t('public.filters.dates') }}</span></AButton
         >
       </div>
       <div
@@ -265,7 +268,7 @@ function winnerName(item: PublicAuctionSummary): string {
         <AChip
           v-for="label in active"
           :key="label.id"
-          class="auctions__label"
+          :class="`auctions__label--${label.id}`"
           :remove-label="t('public.filters.remove', { name: label.text })"
           :data-test="`active-${label.id}`"
           @remove="removeFilter(label.id)"
@@ -349,7 +352,7 @@ function winnerName(item: PublicAuctionSummary): string {
                 t('public.chance', { chance: fmt.pct(bpToPercent(item.winner.chanceBp)) })
               }}</span
             >
-            <span class="a-num">{{
+            <span class="a-num" :class="{ card__nobody: !item.participantCount }">{{
               t('public.tookPart', { n: fmt.num(item.participantCount) }, item.participantCount)
             }}</span>
             <span class="a-num">{{ fmt.count('lots', item.lotCount) }}</span>
@@ -435,16 +438,89 @@ function winnerName(item: PublicAuctionSummary): string {
   gap: var(--space-2);
 }
 
-/* Wide: all the fields are in view, so they need no button and no labels. */
+/* One line: types, dates button, nickname. The dates open under it, and are named by a label
+   while they are closed; the nickname is always in its field. */
 @media (min-width: 900px) {
-  .auctions__toggle,
-  .auctions__label,
+  .auctions,
+  .auctions__filters {
+    row-gap: var(--space-5);
+  }
+
+  .auctions__filters {
+    flex-flow: row wrap;
+    align-items: center;
+  }
+
+  .auctions__top,
+  .auctions__fields {
+    display: contents;
+  }
+
+  .auctions__types {
+    flex: 0 1 auto;
+  }
+
+  .auctions__nick {
+    position: relative;
+    flex: 1 1 200px;
+    max-width: 280px;
+  }
+
+  /* The placeholder says it; the label is for screen readers. */
+  .auctions__nick :deep(.a-field__label) {
+    position: absolute;
+    opacity: 0;
+  }
+
+  /* In the gap under the field, so that nothing moves. */
+  .auctions__nick :deep(.a-field__hint) {
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    line-height: var(--space-4);
+    white-space: nowrap;
+  }
+
+  .auctions__find {
+    margin-top: 0;
+  }
+
+  .auctions__dates,
+  .auctions__active {
+    flex: 1 1 100%;
+    order: 1;
+  }
+
+  .auctions__narrow,
+  .auctions__toggle :deep(svg),
+  .card__nobody,
+  .card__trophy:has(+ .card__no-winner),
+  .auctions__fields:not(.auctions__fields--open) > .auctions__dates:not(:has([aria-invalid])),
+  .auctions__fields--open ~ .auctions__active > .auctions__label--dates,
+  .auctions__label--nickname,
   .auctions__find--dates {
     display: none;
   }
 }
 
+@media (min-width: 1100px) {
+  .auctions__nick {
+    margin-inline-start: auto;
+  }
+}
+
+@media (min-width: 900px) and (hover: hover) {
+  .auctions__toggle {
+    height: var(--control-height-sm);
+    font-size: var(--font-size-md);
+  }
+
+  .auctions__nick:not(:focus-within) :deep(.a-field__hint) {
+    visibility: hidden;
+  }
+}
+
 @media (max-width: 899px) {
+  .auctions__wide,
   .auctions__fields:not(.auctions__fields--open),
   .auctions__active--type {
     display: none;

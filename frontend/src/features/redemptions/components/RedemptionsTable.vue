@@ -24,13 +24,14 @@ import type {
 } from '@/shared/api/contract'
 import { onRealtimeOpen, onRedemptions } from '@/shared/api/ws'
 import { useFormat } from '@/shared/i18n/format'
+import { useShortDate } from '@/shared/i18n/shortDate'
 import { useSettingsStore } from '@/features/settings/store'
 import { commandErrorMessage } from '@/features/auction/commandErrors'
 import { createReloader } from '@/shared/lib/reloader'
 import { useMediaQuery } from '@/shared/lib/useMediaQuery'
 import { redemptionsApi } from '../api'
 import { isOpen, type RedemptionQuestion } from '../selection'
-import { stateText, twitchText } from '../wording'
+import { notReachedText, stateText, twitchText } from '../wording'
 import ConfirmRedemptions from './ConfirmRedemptions.vue'
 import RedemptionCard from './RedemptionCard.vue'
 import RedemptionsBar from './RedemptionsBar.vue'
@@ -53,10 +54,11 @@ const emit = defineEmits<{ unsettled: [count: number] }>()
 
 const { t } = useI18n()
 const fmt = useFormat()
+const shortDate = useShortDate()
 const toast = useToast()
 const settings = useSettingsStore()
 const hideAmounts = computed(() => settings.effectiveHideAmounts)
-/** The table's eight columns need 900 px; narrower they were off the screen (PG-03). */
+/** The table's seven columns fit from 900 px (DT-04); narrower they were off the screen (PG-03). */
 const wide = useMediaQuery('(min-width: 900px)')
 
 const items = shallowRef<Redemption[]>([])
@@ -202,6 +204,7 @@ const barHeight = ref(0)
 /** The table's own line: how many are ticked, and how many of them can still be changed. */
 const selectedText = computed(() => {
   const n = selectedRows.value.length
+  if (n === 0) return t('redemptions.tickHint')
   const text = t('redemptions.selected', { n: fmt.num(n) }, n)
   if (openSelected.value === n) return text
   const rest =
@@ -305,8 +308,16 @@ function notDone(action: RedemptionActionKind): string {
   return action === 'refund' ? 'failed' : 'not_sent'
 }
 
-/** The Twitch column of every row, worked out once per change (not three times a row). */
-const twitchTexts = computed(() => new Map(items.value.map((row) => [row.id, twitchText(row, t)])))
+/** The status of every row, worked out once per change (not three times a row). */
+const standings = computed(
+  () =>
+    new Map(
+      items.value.map((row) => [
+        row.id,
+        { ...twitchText(row, t), notReached: notReachedText(row, t), open: isOpen(row) },
+      ]),
+    ),
+)
 
 function amountText(row: Redemption): string {
   return fmt.amount(row.amount, hideAmounts.value)
@@ -357,9 +368,14 @@ function amountText(row: Redemption): string {
       data-test="redemptions-empty"
     />
     <template v-else-if="wide">
-      <div class="redemptions-table__bar" role="group" :aria-label="t('redemptions.title')">
+      <div
+        class="redemptions-table__bar"
+        :class="{ 'redemptions-table__bar--on': selectedRows.length > 0 }"
+        role="group"
+        :aria-label="t('redemptions.title')"
+      >
         <span class="redemptions-table__selected a-num" aria-live="polite">{{ selectedText }}</span>
-        <AButtonRow stack align="end" class="redemptions-table__do">
+        <AButtonRow v-if="selectedRows.length" stack align="end" class="redemptions-table__do">
           <AButton
             variant="secondary"
             size="sm"
@@ -383,7 +399,7 @@ function amountText(row: Redemption): string {
         </AButtonRow>
       </div>
 
-      <ATable :caption="t('redemptions.caption')" hide-caption density="compact" min-width="900px">
+      <ATable :caption="t('redemptions.caption')" hide-caption density="compact">
         <thead>
           <tr>
             <ATh width="40px">
@@ -396,13 +412,12 @@ function amountText(row: Redemption): string {
                 ><span class="a-visually-hidden">{{ t('redemptions.selectAll') }}</span></ACheckbox
               >
             </ATh>
-            <ATh width="140px">{{ t('redemptions.colTime') }}</ATh>
-            <ATh>{{ t('redemptions.colViewer') }}</ATh>
-            <ATh align="end" width="90px">{{ t('redemptions.colAmount') }}</ATh>
-            <ATh>{{ t('redemptions.colMessage') }}</ATh>
-            <ATh>{{ t('redemptions.colAuction') }}</ATh>
-            <ATh>{{ t('redemptions.colState') }}</ATh>
-            <ATh>{{ t('redemptions.colTwitch') }}</ATh>
+            <ATh width="1px">{{ t('redemptions.colTime') }}</ATh>
+            <ATh width="19%">{{ t('redemptions.colViewer') }}</ATh>
+            <ATh align="end" width="1px">{{ t('redemptions.colAmount') }}</ATh>
+            <ATh width="26%">{{ t('redemptions.colMessage') }}</ATh>
+            <ATh width="22%">{{ t('redemptions.colAuction') }}</ATh>
+            <ATh width="16%">{{ t('redemptions.colStatus') }}</ATh>
           </tr>
         </thead>
         <tbody>
@@ -423,36 +438,62 @@ function amountText(row: Redemption): string {
                 }}</span></ACheckbox
               >
             </ATd>
-            <ATd muted class="a-num">{{ fmt.dateTime(row.receivedAt) }}</ATd>
             <ATd
-              ><strong class="redemptions-table__wrap">{{ row.nickname }}</strong></ATd
+              muted
+              class="a-num redemptions-table__time"
+              :title="fmt.dateTime(row.receivedAt)"
+              >{{ shortDate(row.receivedAt) }}</ATd
             >
-            <ATd numeric>
+            <ATd class="redemptions-table__cell"
+              ><strong class="redemptions-table__cut" :title="row.nickname">{{
+                row.nickname
+              }}</strong></ATd
+            >
+            <ATd numeric class="redemptions-table__amount">
               <span :class="{ 'a-hidden-amount': hideAmounts }" data-test="redemption-amount">{{
                 amountText(row)
               }}</span>
             </ATd>
-            <ATd class="redemptions-table__message">
-              <span v-if="row.message" class="redemptions-table__wrap">{{ row.message }}</span>
-              <span v-else class="redemptions-table__muted">{{ t('redemptions.noMessage') }}</span>
+            <ATd class="redemptions-table__cell">
+              <span v-if="row.message" class="redemptions-table__cut" :title="row.message">{{
+                row.message
+              }}</span>
+              <span v-else class="redemptions-table__cut redemptions-table__muted">{{
+                t('redemptions.noMessage')
+              }}</span>
             </ATd>
-            <ATd>
+            <ATd class="redemptions-table__cell">
               <RouterLink
                 v-if="row.auctionId"
                 :to="`/history/${row.auctionId}`"
-                class="redemptions-table__link redemptions-table__wrap"
+                class="redemptions-table__link redemptions-table__cut"
+                :title="row.auctionName"
                 >{{ row.auctionName || '—' }}</RouterLink
               >
-              <span v-else class="redemptions-table__muted">—</span>
-            </ATd>
-            <ATd data-test="redemption-state">{{ stateText(row, t) }}</ATd>
-            <ATd data-test="redemption-twitch">
-              <span>{{ twitchTexts.get(row.id)?.status }}</span>
+              <!-- Why it is in no auction: the usual case needs no word. -->
               <span
-                v-if="twitchTexts.get(row.id)?.error"
+                v-if="standings.get(row.id)?.notReached"
+                class="redemptions-table__muted"
+                :title="stateText(row, t)"
+                data-test="redemption-state"
+                >{{ standings.get(row.id)?.notReached }}</span
+              >
+            </ATd>
+            <ATd>
+              <span
+                :class="
+                  standings.get(row.id)?.open
+                    ? 'redemptions-table__open'
+                    : 'redemptions-table__muted'
+                "
+                data-test="redemption-twitch"
+                >{{ standings.get(row.id)?.status }}</span
+              >
+              <span
+                v-if="standings.get(row.id)?.error"
                 class="redemptions-table__error"
                 data-test="redemption-error"
-                >{{ twitchTexts.get(row.id)?.error }}</span
+                >{{ standings.get(row.id)?.error }}</span
               >
             </ATd>
           </ATr>
@@ -522,10 +563,27 @@ function amountText(row: Redemption): string {
   gap: var(--space-3);
 }
 
+/* One height with and without the buttons, so that ticking a row moves nothing. */
 .redemptions-table__bar {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-height: var(--control-height-sm);
+}
+
+/* Rows far down can be ticked as well: what to do with them comes along. */
+.redemptions-table__bar--on {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  margin: calc(-1 * var(--space-2)) 0;
+  padding: var(--space-2) 0;
+  background: var(--color-surface);
+}
+
+.redemptions-table__check {
+  vertical-align: middle;
+  scroll-margin-top: calc(var(--control-height-md) + var(--space-3));
 }
 
 .redemptions-table__do {
@@ -546,12 +604,39 @@ function amountText(row: Redemption): string {
   font-size: var(--font-size-md);
 }
 
-.redemptions-table__message {
-  max-width: 240px;
+.redemptions-table__time,
+.redemptions-table__amount {
+  white-space: nowrap;
 }
 
-.redemptions-table__wrap {
+/* The column's share of the table, whatever is in it. */
+.redemptions-table__cell {
+  max-width: 0;
+}
+
+/* One line; the title has the rest. Where nothing hovers, and in the row the keyboard is on, the
+   text is whole. */
+.redemptions-table__cut {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+tr:has(:focus-visible) .redemptions-table__cut {
   overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+@media (hover: none) {
+  .redemptions-table__cut {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+.redemptions-table__open {
+  font-weight: var(--font-weight-medium);
 }
 
 .redemptions-table__muted {
@@ -559,6 +644,7 @@ function amountText(row: Redemption): string {
 }
 
 .redemptions-table__link {
+  line-height: var(--control-height-xs);
   color: var(--color-accent-fg);
   font-weight: var(--font-weight-medium);
 }

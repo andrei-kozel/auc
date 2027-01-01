@@ -36,6 +36,28 @@ describe('ViewerProfileView (/dashboard/viewers/:id, M5-06)', () => {
     expect(wrapper.find('[data-test="viewer-erased"]').exists()).toBe(false)
   })
 
+  it('says on a bid only what is not said already (DT-16)', async () => {
+    const items = [
+      viewerBid({ message: ' disco elysium', source: 'twitch' }),
+      viewerBid({ message: 'Disco please!', source: 'manual' }),
+    ]
+    const { wrapper } = await open(() => json(200, viewerProfile({ items })))
+    const bids = wrapper.findAll('[data-test="viewer-bid"]')
+    expect(bids[0]?.find('[data-test="bid-message"]').exists()).toBe(false)
+    expect(bids[0]?.text()).not.toContain('Twitch')
+    expect(bids[1]?.get('[data-test="bid-message"]').text()).toBe('Disco please!')
+    expect(bids[1]?.text()).toContain('Manual')
+  })
+
+  it('says all of it on a phone', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    const items = [viewerBid({ message: 'Disco Elysium' })]
+    const { wrapper } = await open(() => json(200, viewerProfile({ items })))
+    const bid = wrapper.get('[data-test="viewer-bid"]')
+    expect(bid.get('[data-test="bid-message"]').text()).toBe('Disco Elysium')
+    expect(bid.text()).toContain('Twitch')
+  })
+
   it('loads older bids with the cursor', async () => {
     const { wrapper, requests } = await open((url) =>
       split(url).query.cursor === 'c2'
