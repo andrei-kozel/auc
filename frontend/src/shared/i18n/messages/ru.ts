@@ -284,7 +284,6 @@ const ru: MessageSchema = {
     description: '{records}; сумма лота — их сумма.',
     close: 'Закрыть',
     remove: 'Удалить ставку {nickname}',
-    noMessage: 'Без сообщения',
     empty: 'В этом лоте нет ставок.',
     colNickname: 'От кого',
     colMessage: 'Сообщение',
@@ -367,6 +366,7 @@ const ru: MessageSchema = {
     byPerson: 'Поставил человек',
     olderRules: 'Старые правила',
     olderRulesHint: 'После этой проверки правила изменились. Проверьте ещё раз по новым.',
+    details: 'Подробнее',
     reasons: 'Причины',
     result: {
       pass: 'Выполнено',
@@ -408,7 +408,6 @@ const ru: MessageSchema = {
   },
   contributors: {
     menu: 'Участники: {name}',
-    by: 'от {name}',
     more: '+{count}',
     none: 'Ставок пока нет',
     label: 'Участники лота «{name}»',
@@ -816,7 +815,7 @@ const ru: MessageSchema = {
       timerDouble: 'Добавить два шага',
       focusAddLot: 'К полю «Добавить лот»',
       focusSearch: 'К поиску лотов',
-      focusQueue: 'Добавить ставку в очередь вручную',
+      focusQueue: 'К первой ставке, а если их нет, добавить ставку',
     },
     change: 'Изменить',
     changeLabel: 'Изменить клавиши для «{action}»',

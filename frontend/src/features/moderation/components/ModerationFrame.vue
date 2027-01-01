@@ -10,10 +10,14 @@ import { useLogout } from '../useLogout'
  * Page frame of the moderator pages (M4-08): streamers (users with a handle) keep the main
  * navigation rail (`AppShell`) so `/mod` and `/mod/:handle` stay part of the app's navigation;
  * moderators without a handle get a slim header with no streamer-only links. `wide` lets the
- * desktop board use the full width. `bare` leaves the slim header out: the board on a phone has its
- * own (PhoneHeader), with the way back and Log out in it.
+ * desktop board use the full width. `bare` leaves the slim header out: the board has its own
+ * (BoardTopBar, PhoneHeader), with the way back and Log out in it. `screen`: see AppShell.
  */
-withDefaults(defineProps<{ wide?: boolean; bare?: boolean }>(), { wide: false, bare: false })
+withDefaults(defineProps<{ wide?: boolean; bare?: boolean; screen?: boolean }>(), {
+  wide: false,
+  bare: false,
+  screen: false,
+})
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -21,8 +25,11 @@ const { loggingOut, logout } = useLogout()
 </script>
 
 <template>
-  <AppShell v-if="auth.hasHandle" :wide="wide">
-    <div class="mod-frame__content" :class="{ 'mod-frame__content--wide': wide }">
+  <AppShell v-if="auth.hasHandle" :wide="wide" :screen="screen">
+    <div
+      class="mod-frame__content"
+      :class="{ 'mod-frame__content--wide': wide, 'mod-frame__content--screen': screen }"
+    >
       <slot />
     </div>
   </AppShell>
@@ -44,7 +51,10 @@ const { loggingOut, logout } = useLogout()
         </AButton>
       </nav>
     </header>
-    <main class="mod-frame__main" :class="{ 'mod-frame__main--wide': wide }">
+    <main
+      class="mod-frame__main"
+      :class="{ 'mod-frame__main--wide': wide, 'mod-frame__main--screen': screen }"
+    >
       <slot />
     </main>
   </div>
@@ -102,6 +112,21 @@ const { loggingOut, logout } = useLogout()
 .mod-frame__content--wide,
 .mod-frame__main--wide {
   max-width: none;
+}
+
+/* One window high, as AppShell's main area. */
+@media (min-width: 900px) and (min-height: 600px) {
+  .mod-frame__content--screen,
+  .mod-frame__main--screen {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .mod-frame:has(> .mod-frame__main--screen) {
+    height: 100dvh;
+  }
 }
 
 @media (min-width: 768px) {

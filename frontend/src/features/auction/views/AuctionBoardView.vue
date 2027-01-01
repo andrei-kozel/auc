@@ -3,7 +3,7 @@ import SettingsFailedNotice from '@/features/settings/components/SettingsFailedN
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ABanner, AButton, AButtonRow, AEmptyState, AInput, useToast } from '@/shared/ui'
+import { ABanner, AButton, AButtonRow, AEmptyState, useToast } from '@/shared/ui'
 import { getRealtimeClient } from '@/shared/api/ws'
 import { apiErrorMessage } from '@/shared/i18n/apiErrorMessage'
 import { CodeAuctionNotFound } from '@/shared/api/contract'
@@ -15,29 +15,24 @@ import ConnectionBanner from '../components/ConnectionBanner.vue'
 import NewAuctionDialog from '../components/NewAuctionDialog.vue'
 import BoardSkeleton from '../components/BoardSkeleton.vue'
 import BoardTopBar from '../components/BoardTopBar.vue'
-import AddLotForm from '../components/AddLotForm.vue'
-import LotTable from '../components/LotTable.vue'
-import BidQueue from '../components/BidQueue.vue'
-import TimerPanel from '../components/TimerPanel.vue'
 import LotBidsDialog from '../components/LotBidsDialog.vue'
 import MergeLotsDialog from '../components/MergeLotsDialog.vue'
 import SplitBidDialog from '../components/SplitBidDialog.vue'
 import EndedHero from '../components/EndedHero.vue'
 import EndAuctionDialog from '../components/EndAuctionDialog.vue'
 import LastAuction from '../components/LastAuction.vue'
-import LotCards from '../components/LotCards.vue'
-import LotTools from '../components/LotTools.vue'
 import PhoneBoard from '../components/PhoneBoard.vue'
 import PhoneHeader from '../components/PhoneHeader.vue'
 import PaidBidsDialog from '../components/PaidBidsDialog.vue'
+import WideBoard from '../components/WideBoard.vue'
 import EventLogPanel from '../log/EventLogPanel.vue'
 import { useShownChecks } from '@/features/ai/useShownChecks'
-import { useBoardColumns, useBoardTable } from '../useBoardLayout'
-import { useCommand } from '../useCommand'
+import { useBoardColumns } from '../useBoardLayout'
 import { useCapabilities } from '../useCapabilities'
 import { useFormat } from '@/shared/i18n/format'
 import { commandErrorMessage } from '../commandErrors'
 import { useHotkeys } from '@/features/settings/useHotkeys'
+import { provideShortcuts } from '../shortcuts'
 
 const { t } = useI18n()
 const store = useAuctionStore()
@@ -45,7 +40,6 @@ const settingsStore = useSettingsStore()
 
 const toast = useToast()
 const fmt = useFormat()
-const place = useCommand()
 const caps = useCapabilities()
 
 const newAuctionOpen = ref(false)
@@ -58,13 +52,11 @@ const mergeLotId = ref<string | null>(null)
 const mergeOpen = ref(false)
 const splitBidId = ref<string | null>(null)
 const splitOpen = ref(false)
-const addLotForm = ref<InstanceType<typeof AddLotForm>>()
-const searchInput = ref<InstanceType<typeof AInput>>()
-const queue = ref<InstanceType<typeof BidQueue>>()
-const timerPanel = ref<InstanceType<typeof TimerPanel>>()
 const phone = ref<InstanceType<typeof PhoneBoard>>()
+const desk = ref<InstanceType<typeof WideBoard>>()
+/** The layout in use. */
+const board = () => phone.value ?? desk.value
 const columns = useBoardColumns()
-const table = useBoardTable()
 
 const display = computed(() => settingsStore.settings.display)
 /** Amounts and chances hidden (also while the settings are unknown). */
@@ -127,20 +119,18 @@ watch(
     if (!end) endOpen.value = false
   },
 )
-/** An ended auction has no timer to run and no bids to wait for: the lots take the width (PG-10). */
-const hasSide = computed(() => store.isLive || store.pending.length > 0)
-
-/** The timer of the layout in use. */
-const clock = () => phone.value ?? timerPanel.value
+provideShortcuts()
 useHotkeys({
-  timerToggle: () => clock()?.toggle(),
-  timerReset: () => clock()?.reset(),
-  timerPlus: () => clock()?.add(1),
-  timerMinus: () => clock()?.add(-1),
-  timerDouble: () => clock()?.add(2),
-  focusAddLot: () => void (phone.value ? phone.value.focusAddLot() : addLotForm.value?.focus()),
-  focusSearch: () => void (phone.value ? phone.value.focusSearch() : searchInput.value?.focus()),
-  focusQueue: () => void (phone.value ?? queue.value)?.focusAdd(),
+  timerToggle: () => board()?.toggle(),
+  timerReset: () => board()?.reset(),
+  timerPlus: () => board()?.add(1),
+  timerMinus: () => board()?.add(-1),
+  timerDouble: () => board()?.add(2),
+  focusAddLot: () => void board()?.focusAddLot(),
+  focusSearch: () => void board()?.focusSearch(),
+  // To the bids that wait; without any, and on a phone, to the form for one.
+  focusQueue: () =>
+    void (columns.value && store.pending.length ? board()?.focusQueue() : board()?.focusAdd()),
 })
 
 function openBids(lotId: string) {
@@ -156,21 +146,6 @@ function openSplit(bidId: string) {
 function openMerge(lotId: string) {
   mergeLotId.value = lotId
   mergeOpen.value = true
-}
-
-async function dropBid(lotId: string, bidId: string) {
-  if (!caps.canCommand('queue.place')) return
-  const lot = store.live?.lots[lotId]
-  const bid = store.pending.find((b) => b.id === bidId)
-  const result = await place.run('queue.place', { bidId, lotId })
-  if (result && lot && bid)
-    toast.show({
-      message:
-        caps.hideBidAmounts(hideAmounts.value) || bid.amount === undefined
-          ? t('queue.placedToastHidden', { name: lot.name })
-          : t('queue.placedToast', { amount: fmt.num(bid.amount), name: lot.name }),
-      tone: 'success',
-    })
 }
 
 async function setQueueSort(value: string) {
@@ -228,7 +203,7 @@ watch(
   async ([phase, focus]) => {
     if (phase !== 'live' || focus !== 'queue') return
     await nextTick()
-    void (phone.value ?? queue.value)?.focusQueue()
+    void board()?.focusQueue()
     void router.replace({ query: { ...route.query, focus: undefined } })
   },
   { immediate: true },
@@ -236,7 +211,7 @@ watch(
 </script>
 
 <template>
-  <AppShell wide>
+  <AppShell wide :screen="columns && !!store.live">
     <div class="board" :class="{ 'board--live': store.live }">
       <ConnectionBanner :status="store.connection" @retry="retryConnection" />
       <SettingsFailedNotice />
@@ -362,100 +337,25 @@ watch(
           @merge="openMerge"
         />
 
-        <div v-else class="board__grid" :class="{ 'board__grid--one': !hasSide }">
-          <section class="board__lots" aria-labelledby="lots-title">
-            <div class="board__lots-head">
-              <h2 id="lots-title" class="board__h2">{{ t('lots.title') }}</h2>
-              <span v-if="table" class="board__muted">
-                {{
-                  display.lotSort === 'number'
-                    ? t('lotsPanel.sortedByNumber')
-                    : t('lotsPanel.sortedByAmount')
-                }}
-              </span>
-              <span class="board__spacer" />
-              <div class="board__search">
-                <AInput
-                  ref="searchInput"
-                  v-model="search"
-                  type="search"
-                  variant="search"
-                  icon-start="search"
-                  size="sm"
-                  :label="t('lotsPanel.search')"
-                  hide-label
-                  :placeholder="t('lotsPanel.searchPlaceholder')"
-                  data-test="lot-search"
-                />
-              </div>
-              <LotTools v-if="!table" compact />
-            </div>
-
-            <LotTools v-if="table" />
-
-            <AddLotForm v-if="!readonly && caps.canCommand('lot.add')" ref="addLotForm" />
-
-            <LotCards
-              v-if="visible.length && !table"
-              :lots="visible"
-              :show-chances="display.showChances"
-              :hide-amounts="hideAmounts"
-              :readonly="readonly"
-              @drop-bid="dropBid"
-              @bids="openBids"
-              @merge="openMerge"
-            />
-            <LotTable
-              v-else-if="visible.length"
-              :lots="visible"
-              :show-chances="display.showChances"
-              :hide-amounts="hideAmounts"
-              :readonly="readonly"
-              :static="store.lotCount > 100"
-              @drop-bid="dropBid"
-              @bids="openBids"
-              @merge="openMerge"
-              @editing="setEditing"
-            />
-            <AEmptyState
-              v-else-if="search.trim()"
-              :title="t('lots.noMatchesTitle', { query: search.trim() })"
-              :description="t('lots.noMatchesDescription')"
-              icon="search"
-              :heading-level="3"
-            />
-            <AEmptyState
-              v-else
-              :title="t('lots.emptyTitle')"
-              :description="t('lots.emptyDescription')"
-              icon="gavel"
-              tone="accent"
-              :heading-level="3"
-            />
-            <p v-if="search.trim() && visible.length" class="board__muted board__shown a-num">
-              {{
-                t('lotsPanel.shown', {
-                  shown: fmt.num(visible.length),
-                  total: fmt.num(store.lotCount),
-                })
-              }}
-            </p>
-          </section>
-
-          <aside v-if="hasSide" class="board__side">
-            <TimerPanel v-if="store.isLive" ref="timerPanel" v-bind="timer" />
-            <BidQueue
-              class="board__queue"
-              ref="queue"
-              :bids="sortedQueue"
-              :sort="display.queueSort"
-              :readonly="readonly"
-              :hide-amounts="hideAmounts"
-              @update:sort="setQueueSort"
-              @split="(bid) => openSplit(bid.id)"
-            />
-          </aside>
-        </div>
+        <WideBoard
+          v-else
+          ref="desk"
+          v-model:search="search"
+          :timer="timer"
+          :bids="sortedQueue"
+          :queue-sort="display.queueSort"
+          :lots="visible"
+          :lot-sort="display.lotSort"
+          :show-chances="display.showChances"
+          :hide-amounts="hideAmounts"
+          :readonly="readonly"
+          :lots-empty="t('lots.emptyDescription')"
+          @update:queue-sort="setQueueSort"
+          @split="(bid) => openSplit(bid.id)"
+          @bids="openBids"
+          @merge="openMerge"
+          @editing="setEditing"
+        />
 
         <LotBidsDialog
           v-model:open="bidsOpen"
@@ -463,7 +363,7 @@ watch(
           :hide-amounts="hideAmounts"
           :readonly="readonly"
         />
-        <EndAuctionDialog v-model:open="endOpen" @go-to-queue="(phone ?? queue)?.focusQueue()" />
+        <EndAuctionDialog v-model:open="endOpen" @go-to-queue="board()?.focusQueue()" />
         <SplitBidDialog
           v-model:open="splitOpen"
           :bid="store.pending.find((b) => b.id === splitBidId)"
@@ -491,8 +391,16 @@ watch(
 .board {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-width: 0;
+}
+
+/* The rest of the screen, for the board to scroll inside (AppShell's `screen`). */
+@media (min-width: 900px) and (min-height: 600px) {
+  .board--live {
+    flex: 1 1 0;
+    min-height: 0;
+  }
 }
 
 /* On a phone every line counts (PG-01). */
@@ -507,98 +415,6 @@ watch(
   max-width: 720px;
 }
 
-.board__grid {
-  display: grid;
-  flex: 1 1 auto;
-  grid-template-columns: minmax(0, 1fr) clamp(360px, 23vw, 460px);
-  gap: var(--space-4);
-  min-height: 0;
-}
-
-.board__lots {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-4) var(--space-4) var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-1);
-}
-
-.board__lots-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2-5);
-}
-
-.board__h2 {
-  font-family: var(--font-display);
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-medium);
-}
-
-.board__muted {
-  color: var(--color-text-2);
-  font-size: var(--font-size-sm);
-}
-
-.board__spacer {
-  flex: 1 1 auto;
-}
-
-.board__search {
-  flex: 0 1 280px;
-  min-width: 220px;
-}
-
-@media (max-width: 1099px) {
-  .board__search {
-    flex: 1 1 200px;
-    min-width: 0;
-  }
-}
-
-.board__shown {
-  padding: 0 var(--space-2);
-}
-
-.board__side {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-width: 0;
-  min-height: 0;
-}
-
-/* The queue scrolls inside its panel (QA round 2); on a large screen it takes the rest of the
-   column (below). The child selector outranks the panel's own `flex`. */
-.board__side > .board__queue {
-  flex: none;
-  max-height: 80dvh;
-}
-
-/* Two columns with cards for lots: the page scrolls with them, the timer and the bids stay. */
-@media (max-width: 1099px) {
-  .board__grid {
-    grid-template-columns: minmax(0, 1fr) minmax(320px, 360px);
-  }
-
-  .board__side {
-    position: sticky;
-    top: var(--space-3);
-    align-self: start;
-    max-height: calc(100dvh - 2 * var(--space-3));
-  }
-
-  .board__side > .board__queue {
-    flex: 0 1 auto;
-    min-height: 240px;
-  }
-}
-
 .board__link {
   display: inline-flex;
   align-items: center;
@@ -611,26 +427,6 @@ watch(
 @media (pointer: coarse) {
   .board__link {
     min-height: var(--touch-target-min);
-  }
-}
-
-.board__grid.board__grid--one {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-/* On a large screen (1100 × 900 and up) the board is exactly one screen tall: the lot table
-   and the queue scroll inside their cards, so the extra space goes to rows, not empty gaps.
-   Below that height timer, summary and a usable queue do not fit, so the page scrolls and the
-   queue keeps its cap (above). */
-@media (min-width: 1100px) and (min-height: 900px) {
-  .board--live {
-    height: calc(100dvh - 2 * var(--space-5));
-  }
-
-  .board__side > .board__queue {
-    flex: 1 1 0;
-    min-height: 240px;
-    max-height: none;
   }
 }
 </style>

@@ -7,7 +7,10 @@ import { useAuctionStore } from '../store'
 import { useFormat } from '@/shared/i18n/format'
 import { matchesSearch } from '../derive'
 
-/** Keyboard alternative to dragging a queued bid onto a lot (M1-05 accessibility). */
+/**
+ * Keyboard alternative to dragging a queued bid onto a lot (M1-05 accessibility). Stands over the
+ * lots, so the bid and the timer stay in view (DT-14).
+ */
 const props = defineProps<{
   bid: Bid
   busy?: boolean
@@ -48,7 +51,7 @@ function place(lotId: string, close: () => void) {
 </script>
 
 <template>
-  <APopover v-model:open="open" :label="label" :width="280">
+  <APopover v-model:open="open" :label="label" :width="280" beside=".bid-card">
     <template #trigger="{ toggle, triggerProps }">
       <AButton
         :variant="primary ? 'primary' : 'secondary'"

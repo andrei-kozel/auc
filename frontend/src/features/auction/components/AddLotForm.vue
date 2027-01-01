@@ -6,6 +6,7 @@ import { MaxLotNameLength } from '@/shared/api/contract'
 import { useCommand } from '../useCommand'
 import { useFormat } from '@/shared/i18n/format'
 import { checkAmount } from '../amountInput'
+import { useShortcuts } from '../shortcuts'
 import { useCapabilities } from '../useCapabilities'
 
 /**
@@ -16,6 +17,7 @@ import { useCapabilities } from '../useCapabilities'
 defineProps<{ sheet?: boolean; formId?: string }>()
 const emit = defineEmits<{ done: [] }>()
 const { t } = useI18n()
+const { shortcutTitle } = useShortcuts()
 const fmt = useFormat()
 const { run, busy } = useCommand()
 const caps = useCapabilities()
@@ -67,7 +69,7 @@ defineExpose({ focus: () => nameInput.value?.focus() })
       data-test="add-lot-form"
       @submit.prevent="submit"
     >
-      <div class="add-lot__name">
+      <div class="add-lot__name" :title="shortcutTitle(t('lots.nameLabel'), 'focusAddLot')">
         <AInput
           ref="nameInput"
           v-model="name"
@@ -97,6 +99,7 @@ defineExpose({ focus: () => nameInput.value?.focus() })
       <AButton
         v-if="!sheet"
         type="submit"
+        variant="secondary"
         size="sm"
         icon-start="plus"
         class="add-lot__submit"
@@ -143,16 +146,20 @@ defineExpose({ focus: () => nameInput.value?.focus() })
   min-width: 0;
 }
 
-/* Narrow: the name on its own row, amount and Add share the next (UX-18). */
+/* Half a window: still one line, the amount with less room (DT-06). */
 @container (max-width: 559px) {
   .add-lot__name {
-    flex-basis: 100%;
+    flex-basis: 140px;
   }
 
-  .add-lot__amount,
-  .add-lot__submit {
-    flex: 1 1 0;
-    min-width: 0;
+  .add-lot__amount {
+    flex-basis: 92px;
+  }
+
+  /* In a phone's sheet each field has its label and the whole line (UX-18). */
+  .add-lot--sheet > .add-lot__name,
+  .add-lot--sheet > .add-lot__amount {
+    flex: 1 1 100%;
   }
 }
 </style>

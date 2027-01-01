@@ -5,9 +5,11 @@ import { AIcon } from '@/shared/ui'
 
 /**
  * Board · Dashboard links of a moderator's pages for one streamer (M5-05). Shown only to a
- * moderator with View amounts: the dashboard is all amounts.
+ * moderator with View amounts: the dashboard is all amounts. `slim` is for the board's header, which
+ * is one line high. On a desktop both are as wide as their words, and the current one is quiet:
+ * where you are is no action (DT-03, DT-22).
  */
-const props = defineProps<{ handle: string; current: 'board' | 'dashboard' }>()
+const props = defineProps<{ handle: string; current: 'board' | 'dashboard'; slim?: boolean }>()
 const { t } = useI18n()
 
 const tabs = [
@@ -17,7 +19,12 @@ const tabs = [
 </script>
 
 <template>
-  <nav class="mod-tabs" :aria-label="t('dashboard.tabs.label')" data-test="mod-tabs">
+  <nav
+    class="mod-tabs"
+    :class="{ 'mod-tabs--slim': slim }"
+    :aria-label="t('dashboard.tabs.label')"
+    data-test="mod-tabs"
+  >
     <RouterLink
       v-for="tab in tabs"
       :key="tab.id"
@@ -68,6 +75,26 @@ const tabs = [
 .mod-tabs__link--active:hover {
   background: var(--color-accent);
   color: var(--color-on-accent);
+}
+
+@media (min-width: 900px) {
+  .mod-tabs {
+    align-self: flex-start;
+  }
+
+  .mod-tabs__link {
+    min-height: 36px;
+  }
+
+  .mod-tabs__link--active,
+  .mod-tabs__link--active:hover {
+    background: var(--color-surface-3);
+    color: var(--color-text);
+  }
+
+  .mod-tabs--slim .mod-tabs__link {
+    padding: 0 var(--space-3);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

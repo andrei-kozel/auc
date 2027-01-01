@@ -40,7 +40,7 @@ const throttle = reloadThrottle.ms
 const mounted: VueWrapper[] = []
 let fake: FakeRealtimeClient
 
-/** The phone layout (< 1024 px) when `wide` is false; jsdom has no matchMedia otherwise. */
+/** The phone layout (< 900 px) when `wide` is false; jsdom has no matchMedia otherwise. */
 function screen(wide: boolean) {
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query.includes('min-width') ? wide : false,
@@ -395,7 +395,10 @@ describe('ModeratorView on a phone', () => {
 
 describe('ModeratorView on a desktop', () => {
   it('reuses the board components without the streamer-only parts', async () => {
-    const { wrapper } = await open({ permissions: presetPermissions.cohost })
+    const { wrapper } = await open({
+      permissions: presetPermissions.cohost,
+      item: { preset: 'cohost' },
+    })
     expect(has(wrapper, 'moderator-desktop')).toBe(true)
     expect(has(wrapper, 'phone-board')).toBe(false)
     expect(has(wrapper, 'auction-name')).toBe(true)
@@ -403,14 +406,20 @@ describe('ModeratorView on a desktop', () => {
     // A Co-host may end the auction, but the wheel page and a new auction are the streamer's.
     expect(has(wrapper, 'top-end-auction')).toBe(true)
     expect(has(wrapper, 'top-spin-wheel')).toBe(false)
-    expect(has(wrapper, 'top-new-auction')).toBe(false)
     expect(has(wrapper, 'twitch-pill')).toBe(false)
-    expect(has(wrapper, 'mod-leave')).toBe(true)
+    // One header line (DT-03): whose auction, the way back, the dashboard; the rest behind "⋯".
+    expect(wrapper.get('[data-test="mod-streamer"]').text()).toBe('Alice · you are Co-host')
+    expect(has(wrapper, 'mod-back')).toBe(true)
+    expect(has(wrapper, 'mod-tab-dashboard')).toBe(true)
+    // Without a channel of their own there is no menu to log out from.
+    expect(await menuItems(wrapper, 'top-more')).toEqual(['top-log', 'mod-leave', 'mod-logout'])
+    await menuAction(wrapper, 'top-more', 'mod-leave')
+    expect(page().text()).toContain('Stop moderating Alice?')
   })
 
   it('drops the Log button when the auction ends (PD-16: the log is the live auction’s)', async () => {
     const { wrapper, state } = await open()
-    expect(has(wrapper, 'top-log')).toBe(true)
+    expect(await menuItems(wrapper, 'top-more')).toContain('top-log')
     fake.events('auc-1', [
       {
         seq: state.seq + 1,
@@ -427,7 +436,7 @@ describe('ModeratorView on a desktop', () => {
     ])
     await flushPromises()
     expect(has(wrapper, 'moderated-ended')).toBe(true)
-    expect(has(wrapper, 'top-log')).toBe(false)
+    expect(await menuItems(wrapper, 'top-more')).not.toContain('top-log')
   })
 
   it('the board follows the viewer’s permissions', async () => {

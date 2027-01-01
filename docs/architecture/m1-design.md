@@ -912,7 +912,8 @@ until every row has a lot, there are ≥ 2 rows and Σ = bid amount.
 
 Default hotkeys (local, rebindable, ignored while typing in an input): `Alt+S` start/pause,
 `Alt+R` reset, `Alt+=` +step, `Alt+-` −step, `Alt+D` +2×step, `Alt+N` focus add lot, `Alt+F`
-focus search, `Alt+Q` focus manual queue entry.
+focus search, `Alt+Q` to the first bid's button, or manual queue entry when none waits. The board's
+hover titles name them (`shortcuts.ts`).
 
 ---
 

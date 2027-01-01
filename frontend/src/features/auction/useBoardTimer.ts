@@ -20,6 +20,10 @@ export interface BoardTimerProps {
   readonly: boolean
 }
 
+/** Stopped at 0 after having run; a reset restores the initial time. */
+export const ranOut = (timer: Timer) =>
+  timer.state === 'stopped' && timer.remainingMs <= 0 && timer.runMs > 0
+
 export function useBoardTimer(props: Readonly<BoardTimerProps>) {
   const { t } = useI18n()
   const now = useServerClock(250)
@@ -33,11 +37,7 @@ export function useBoardTimer(props: Readonly<BoardTimerProps>) {
    * milliseconds, so the stopped state must show it too (QA BUG-05). A reset restores the
    * initial time, so it is never taken for expiry.
    */
-  const timesUp = computed(
-    () =>
-      (running.value && remaining.value <= 0) ||
-      (props.timer.state === 'stopped' && props.timer.remainingMs <= 0 && props.timer.runMs > 0),
-  )
+  const timesUp = computed(() => (running.value && remaining.value <= 0) || ranOut(props.timer))
   const shown = computed(() => formatDuration(seconds.value))
   const total = computed(() =>
     formatDuration(Math.floor(totalRunMs(props.timer, now.value) / 1000)),

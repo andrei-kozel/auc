@@ -1,14 +1,7 @@
-import type { Ref } from 'vue'
-import { breakpoints } from '@/shared/ui'
-import { useMediaQuery } from '@/shared/lib/useMediaQuery'
+import { useBoardColumns } from '@/features/auction/useBoardLayout'
 
 /**
- * The width from which the moderator view shows the desktop board (m4-design §8: ≥ 1024 px
- * reuses the board components). Below it the one-column phone layout is used.
+ * Whether the moderator view has two columns: from the same width as the streamer's board (DT-18).
+ * A moderator often has the stream in the other half of the screen.
  */
-export const wideQuery = `(min-width: ${breakpoints.lg}px)`
-
-/** Whether the window is wide enough for the desktop board; assumed without `matchMedia`. */
-export function useWideLayout(): Readonly<Ref<boolean>> {
-  return useMediaQuery(wideQuery)
-}
+export const useWideLayout = useBoardColumns

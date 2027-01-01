@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ATable, ATh, useFocusRecovery } from '@/shared/ui'
+import { AIcon, ATable, ATh, useFocusRecovery } from '@/shared/ui'
 import type { Lot } from '@/shared/api/contract'
 import { useAuctionStore } from '../store'
 import { useFirstRows } from '../useFirstRows'
@@ -11,6 +11,8 @@ import LotRow from './LotRow.vue'
 /** The lot table (design 1). Rows come sorted and filtered by the board. */
 const props = defineProps<{
   lots: Lot[]
+  /** "number", else by amount: its column has the arrow. */
+  lotSort?: string
   showChances: boolean
   hideAmounts: boolean
   readonly: boolean
@@ -27,6 +29,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const store = useAuctionStore()
 
+const byNumber = computed(() => props.lotSort === 'number')
 /** The Type column shows only while it tells the lots apart (UX-04). */
 const showType = useTypesDiffer()
 const maxChance = computed(() =>
@@ -167,11 +170,31 @@ watch(
   >
     <thead>
       <tr>
-        <ATh width="var(--lot-col-number)">{{ t('lots.colNumber') }}</ATh>
+        <ATh width="var(--lot-col-number)" :aria-sort="byNumber ? 'ascending' : undefined">
+          <span
+            class="lot-table__sorted"
+            :title="byNumber ? t('lotsPanel.sortedByNumber') : undefined"
+          >
+            {{ t('lots.colNumber') }}
+            <AIcon v-if="byNumber" name="chevron-down" :size="12" class="lot-table__up" />
+          </span>
+        </ATh>
         <!-- The name column takes what the others leave; their widths are in the styles below. -->
         <ATh>{{ t('lots.colLot') }}</ATh>
         <ATh v-if="showType" width="116px">{{ t('lots.colType') }}</ATh>
-        <ATh align="end" width="var(--lot-col-total)">{{ t('lots.colTotal') }}</ATh>
+        <ATh
+          align="end"
+          width="var(--lot-col-total)"
+          :aria-sort="byNumber ? undefined : 'descending'"
+        >
+          <span
+            class="lot-table__sorted"
+            :title="byNumber ? undefined : t('lotsPanel.sortedByAmount')"
+          >
+            <AIcon v-if="!byNumber" name="chevron-down" :size="12" />
+            {{ t('lots.colTotal') }}
+          </span>
+        </ATh>
         <ATh v-if="showChances" width="var(--lot-col-chance)">{{ t('lots.colChance') }}</ATh>
         <ATh width="var(--lot-col-contributors)">{{ t('lots.colContributors') }}</ATh>
         <ATh align="end" width="112px" class="lot-table__actions"
@@ -208,10 +231,10 @@ watch(
 
 <style scoped>
 /*
- * Column widths follow the panel, not the window: from 880 px (a 1440 px window) name, chance and
- * contributors share the extra width about 2 : 1 : 1.2. Below that (740 px of table in a 1280 px
- * window, 820 px at 1360) the chance is a number without its bar and the contributors get a fixed
- * share, so everything fits beside the sticky actions without scrolling sideways.
+ * Column widths follow the panel, not the window: from 880 px (a 1440 px window) name,
+ * chance and contributors share the extra width about 3 : 1 : 1. Below that (820 px of table in a
+ * 1360 px window) the name takes what fixed columns leave, and below 800 px (740 at 1280) the
+ * chance has no bar, so everything fits beside the sticky actions without scrolling sideways.
  */
 .lot-table {
   container: lot-table / inline-size;
@@ -221,21 +244,40 @@ watch(
   --lot-col-number: 52px;
   --lot-col-total: 104px;
   --lot-col-chance: 16%;
-  --lot-col-contributors: 19%;
+  --lot-col-contributors: 16%;
 }
 
 @container lot-table (max-width: 879px) {
   .lot-table :deep(table) {
     --lot-col-number: 48px;
     --lot-col-total: 96px;
-    --lot-col-chance: 80px;
-    --lot-col-contributors: clamp(120px, calc(120px + (100cqw - 740px) * 0.4), 176px);
+    --lot-col-chance: 128px;
+    --lot-col-contributors: 124px;
   }
 }
 
-/* Keep keyboard-focused cells clear of the sticky 112 px actions column when scrolling sideways. */
+@container lot-table (max-width: 799px) {
+  .lot-table :deep(table) {
+    --lot-col-chance: 80px;
+    --lot-col-contributors: 120px;
+  }
+}
+
+/* Keep keyboard-focused cells clear of what sticks: the 112 px actions column and the names of the
+   columns. The scrollbar sits in the card's padding. */
 .lot-table {
-  scroll-padding-right: 112px;
+  scroll-padding: 34px 112px 0 0;
+}
+
+.lot-table__sorted {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  vertical-align: middle;
+}
+
+.lot-table__up {
+  transform: rotate(180deg);
 }
 
 /* Sticks to the right edge like the rows' action cells (LotRow), above them while scrolling. */

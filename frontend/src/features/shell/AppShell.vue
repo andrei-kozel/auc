@@ -10,9 +10,10 @@ import ProfileMenu from './ProfileMenu.vue'
 
 /**
  * Page frame for signed-in pages: the navigation rail from the board design and a main area.
- * `wide` lets the board use the full desktop width.
+ * `wide` lets the board use the full desktop width. `screen` makes the main area one window high
+ * where there is room for it: what is in it scrolls inside, the page does not (DT-01).
  */
-withDefaults(defineProps<{ wide?: boolean }>(), { wide: false })
+withDefaults(defineProps<{ wide?: boolean; screen?: boolean }>(), { wide: false, screen: false })
 
 const { t } = useI18n()
 
@@ -94,7 +95,7 @@ function isItemActive(
       <div class="shell__spacer" />
       <div class="shell__profile"><ProfileMenu /></div>
     </nav>
-    <main class="shell__main" :class="{ 'shell__main--wide': wide }">
+    <main class="shell__main" :class="{ 'shell__main--wide': wide, 'shell__main--screen': screen }">
       <div class="shell__notices">
         <ReauthBanner />
       </div>
@@ -186,6 +187,14 @@ function isItemActive(
 
 .shell__main--wide {
   max-width: none;
+}
+
+@media (min-width: 900px) and (min-height: 600px) {
+  .shell__main--screen {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - 2 * var(--space-5));
+  }
 }
 
 /* A phone on its side: the rail is as high as the window, so every page keeps its height for its

@@ -5,12 +5,16 @@ import APopover from '../APopover.vue'
 
 const Host = defineComponent({
   components: { APopover },
-  props: { placement: { type: String, default: 'bottom-start' }, cover: Boolean },
+  props: {
+    placement: { type: String, default: 'bottom-start' },
+    cover: Boolean,
+    beside: { type: String, default: undefined },
+  },
   setup: () => ({ open: ref(false) }),
   template: `
     <div>
       <div id="scroller" style="overflow: auto; max-height: 40px">
-        <APopover v-model:open="open" label="Contributors" :placement="placement" :width="200" :cover="cover">
+        <APopover v-model:open="open" label="Contributors" :placement="placement" :width="200" :cover="cover" :beside="beside">
           <template #trigger="{ toggle, triggerProps }">
             <button id="trigger" v-bind="triggerProps" @click="toggle">by kira +4</button>
           </template>
@@ -40,8 +44,8 @@ function layout(trigger: DOMRect, panelHeight = 120) {
   })
 }
 
-async function openPopover(placement = 'bottom-start', cover = false) {
-  const wrapper = mount(Host, { attachTo: document.body, props: { placement, cover } })
+async function openPopover(placement = 'bottom-start', cover = false, beside?: string) {
+  const wrapper = mount(Host, { attachTo: document.body, props: { placement, cover, beside } })
   await wrapper.get('#trigger').trigger('click')
   await flushPromises()
   return wrapper
@@ -74,6 +78,34 @@ describe('APopover', () => {
     expect(document.body.contains(panel())).toBe(true)
     expect(getComputedStyle(panel()!).position).toBe('fixed')
     wrapper.unmount()
+  })
+
+  it('stands to the left of the element named by `beside`, else where it would anyway', async () => {
+    const card = (left: number, top: number) =>
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        if (this.id === 'scroller') return new DOMRect(left, top, 300, 200)
+        if (this.classList.contains('a-popover')) return new DOMRect(left + 20, 400, 80, 30)
+        return new DOMRect(0, 0, 0, 0)
+      })
+    layout(new DOMRect(0, 0, 0, 0))
+    card(600, 300)
+    const wrapper = await openPopover('bottom-start', false, '#scroller')
+    expect(panel()?.style.left).toBe('392px')
+    expect(panel()?.style.top).toBe('300px')
+    wrapper.unmount()
+    // Too low to stand level with it: up to the window's edge.
+    card(600, window.innerHeight - 50)
+    const low = await openPopover('bottom-start', false, '#scroller')
+    expect(panel()?.style.top).toBe(`${window.innerHeight - 8 - 120}px`)
+    low.unmount()
+    // No room to the left of it.
+    card(150, 300)
+    const narrow = await openPopover('bottom-start', false, '#scroller')
+    expect(panel()?.style.left).toBe('170px')
+    expect(panel()?.style.top).toBe('438px')
+    narrow.unmount()
   })
 
   it('opens below the trigger, aligned to its start edge', async () => {

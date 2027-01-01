@@ -295,7 +295,7 @@ describe('the board on a phone', () => {
 })
 
 describe('the board between the phone and the table', () => {
-  it('has two columns with cards for lots', async () => {
+  it('has two columns with one line per lot, and End behind the header’s "⋯"', async () => {
     screen(1000)
     const s = sampleState()
     const { wrapper } = await mountBoard({ state: s })
@@ -303,7 +303,16 @@ describe('the board between the phone and the table', () => {
     expect(has(wrapper, 'phone-board')).toBe(false)
     expect(has(wrapper, 'lot-row')).toBe(false)
     expect(wrapper.findAll('article[data-lot-id]')).toHaveLength(4)
-    expect(has(wrapper, 'top-end-auction')).toBe(true)
+    expect(await menuItems(wrapper, 'top-more')).toEqual([
+      'top-log',
+      'top-new-auction',
+      'auction-type',
+      'top-end-auction',
+    ])
+    // Who added to a lot is behind the lot's own "⋯".
+    expect(await menuItems(wrapper.get('[data-test="phone-lot-1"]'), 'phone-lot-more')).toContain(
+      'phone-lot-people',
+    )
   })
 
   it('takes a dragged bid on a card', async () => {

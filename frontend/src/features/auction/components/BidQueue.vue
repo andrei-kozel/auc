@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useIntegrationsStore } from '@/features/integrations/store'
-import { computed, nextTick, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ABadge,
@@ -16,6 +16,8 @@ import { useFormat } from '@/shared/i18n/format'
 import BidCard from './BidCard.vue'
 import AddQueueBidForm from './AddQueueBidForm.vue'
 import QueueFilterBar from './QueueFilterBar.vue'
+import { useShortcuts } from '../shortcuts'
+import { closeAllChecks } from '../openChecks'
 import { useCapabilities } from '../useCapabilities'
 import { useQueueFilter } from '../useQueueFilter'
 import { useOlderRules } from '@/features/ai/useOlderRules'
@@ -36,6 +38,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:sort': [value: string]; split: [bid: Bid] }>()
 
 const { t } = useI18n()
+const { shortcutTitle, iconTitle } = useShortcuts()
 const fmt = useFormat()
 const caps = useCapabilities()
 const adding = ref(false)
@@ -102,11 +105,17 @@ function focusQueue() {
   filter.value = 'all'
   // After a dialog closes it returns focus to its opener first; move on after that.
   setTimeout(() => {
-    const first = list.value?.querySelector<HTMLElement>('li button:not([disabled])')
+    const button = 'button:not([disabled])'
+    // On a desktop the bid's own button, not the title AI found above it.
+    const first =
+      (!props.flat && list.value?.querySelector<HTMLElement>(`.bid-card__actions ${button}`)) ||
+      list.value?.querySelector<HTMLElement>(`li ${button}`)
     ;(first ?? heading.value)?.focus()
     heading.value?.scrollIntoView?.({ block: 'nearest' })
   })
 }
+
+onBeforeUnmount(closeAllChecks)
 
 defineExpose({ focusAdd, focusQueue })
 
@@ -128,6 +137,11 @@ const twitchConnected = computed(() => integrations.connected)
         ref="heading"
         class="queue__title"
         :class="{ 'a-visually-hidden': flat }"
+        :title="
+          flat || !bids.length
+            ? undefined
+            : shortcutTitle(t('hotkeys.actions.focusQueue'), 'focusQueue')
+        "
         tabindex="-1"
       >
         {{ t('queue.title') }}
@@ -136,14 +150,7 @@ const twitchConnected = computed(() => integrations.connected)
         <QueueFilterBar v-if="filterShown" v-model="filter" :counts="counts" slim />
         <span v-else class="queue__order" aria-hidden="true">{{ sortName }}</span>
       </template>
-      <ABadge
-        v-else
-        tone="accent"
-        variant="solid"
-        size="sm"
-        numeric
-        :aria-label="t('queue.count', { count: bids.length })"
-      >
+      <ABadge v-else size="sm" numeric :aria-label="t('queue.count', { count: bids.length })">
         {{ fmt.num(bids.length) }}
       </ABadge>
       <span v-if="!flat" class="queue__spacer" />
@@ -164,7 +171,7 @@ const twitchConnected = computed(() => integrations.connected)
         variant="ghost"
         size="md"
         :label="t('queue.addToggle')"
-        :title="t('queue.addToggle')"
+        :title="bids.length ? t('queue.addToggle') : iconTitle(t('queue.addToggle'), 'focusQueue')"
         data-test="queue-add-toggle"
         @click="focusAdd"
       />
@@ -215,13 +222,14 @@ const twitchConnected = computed(() => integrations.connected)
         }}</AButton>
       </AEmptyState>
       <ol v-else ref="list" class="queue__list" :aria-label="t('queue.listLabel')">
-        <li v-for="bid in visibleBids" :key="bid.id">
+        <li v-for="(bid, at) in visibleBids" :key="bid.id">
           <BidCard
             :bid="bid"
             :readonly="readonly"
             :hide-amounts="hideAmounts"
             :older-rules="isOlder(bid)"
             :compact="flat"
+            :quiet="!flat && at > 0"
             @split="(b) => emit('split', b)"
           />
         </li>
@@ -244,9 +252,9 @@ const twitchConnected = computed(() => integrations.connected)
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
-  gap: var(--space-2-5);
+  gap: var(--space-1-5);
   min-height: 0;
-  padding: var(--space-4);
+  padding: var(--space-1-5) var(--space-4) var(--space-3);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-1);

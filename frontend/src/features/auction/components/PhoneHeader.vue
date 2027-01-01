@@ -2,26 +2,19 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter, type RouteLocationRaw } from 'vue-router'
-import {
-  ABackLink,
-  AButton,
-  AChip,
-  AMenu,
-  AModal,
-  ASelect,
-  type MenuItem,
-  type StatusTone,
-} from '@/shared/ui'
+import { ABackLink, AButton, AMenu, AModal, type MenuItem, type StatusTone } from '@/shared/ui'
 import { MaxAuctionNameLength, type CustomAuctionType } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { useIntegrationsStore } from '@/features/integrations/store'
 import { pillOf, statusOf, statusText } from '@/features/integrations/status'
-import { chipType } from '../auctionTypes'
+import type { ModeratedBoard } from '../moderated'
 import { useAuctionStore } from '../store'
 import { useAuctionHeader } from '../useAuctionHeader'
 import type { BoardTimerProps } from '../useBoardTimer'
 import { useCutText } from '../useCutText'
 import { useTeamMembers } from '../useTeamMembers'
+import AuctionFacts from './AuctionFacts.vue'
+import AuctionTypeDialog from './AuctionTypeDialog.vue'
 import PhoneClock from './PhoneClock.vue'
 import PromptSheet from './PromptSheet.vue'
 import TeamChangeAnnouncer from './TeamChangeAnnouncer.vue'
@@ -32,16 +25,6 @@ import TeamList from './TeamList.vue'
  * name with its state under it, the wheel, and "⋯" with everything else. What needs the owner
  * (offline, Twitch, redemptions to settle) takes the state's place in words, and a tap opens it.
  */
-export interface ModeratedBoard {
-  streamer: string
-  /** "you are Co-host" */
-  role: string
-  /** The streamer's dashboard; left out without the right to see amounts. */
-  dashboard?: RouteLocationRaw
-  /** This viewer has no other place to log out: a moderator without a channel of their own. */
-  logout?: boolean
-}
-
 const props = defineProps<{
   customTypes?: CustomAuctionType[]
   /** Another streamer's auction, opened from the moderator view (M4-08). */
@@ -207,9 +190,6 @@ function act(id: string) {
 async function saveName(name: string) {
   if (await header.rename(name)) renameOpen.value = false
 }
-async function saveType() {
-  if (await header.applyType()) typeOpen.value = false
-}
 
 /** The wheel is a normal link for new tabs, routed in place. */
 function openWheel(event: MouseEvent) {
@@ -301,17 +281,7 @@ function openWheel(event: MouseEvent) {
     </AButton>
     <AMenu :items="menu" :label="t('topBar.more')" data-test="top-more" @select="act">
       <template #head>
-        <p class="phone-header__whole">{{ meta.name }}</p>
-        <p v-if="moderated" class="phone-header__muted">
-          {{ t('moderating.streamerBoard', { name: moderated.streamer }) }} · {{ moderated.role }}
-        </p>
-        <p class="phone-header__muted a-num">{{ stateText }} · {{ header.metaText.value }}</p>
-        <p v-if="store.isLive" class="phone-header__muted" data-test="connection-pill">
-          {{ t('topBar.connectionLabel', { status: connection.text }) }}
-        </p>
-        <AChip v-if="!header.canRetype.value" :type="chipType(meta.type)">{{
-          header.typeText.value
-        }}</AChip>
+        <AuctionFacts :header="header" :moderated="moderated" />
       </template>
     </AMenu>
 
@@ -326,24 +296,7 @@ function openWheel(event: MouseEvent) {
       :busy="header.renameBusy.value"
       @submit="saveName"
     />
-    <AModal
-      v-model:open="typeOpen"
-      :title="t('topBar.changeType')"
-      :close-label="t('tableTools.close')"
-      size="sm"
-      initial-focus="select"
-    >
-      <form class="phone-header__form" data-test="auction-type-form" @submit.prevent="saveType">
-        <ASelect
-          v-model="header.draftType.value"
-          :label="t('topBar.typeLabel')"
-          :options="header.typeOptions.value"
-        />
-        <AButton type="submit" block :loading="header.typeBusy.value">
-          {{ t('topBar.applyType') }}
-        </AButton>
-      </form>
-    </AModal>
+    <AuctionTypeDialog v-model:open="typeOpen" :header="header" />
     <AModal
       v-if="!moderated"
       v-model:open="teamOpen"
@@ -464,23 +417,6 @@ function openWheel(event: MouseEvent) {
 
 .phone-header__wheel {
   padding-inline: var(--space-3);
-}
-
-.phone-header__whole {
-  font-weight: var(--font-weight-medium);
-  overflow-wrap: anywhere;
-}
-
-.phone-header__muted {
-  color: var(--color-text-2);
-  font-size: var(--font-size-sm);
-  overflow-wrap: anywhere;
-}
-
-.phone-header__form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
 }
 
 /* 320 px: the tabs count the lots and the bids that wait; all bids are behind "⋯". */

@@ -107,8 +107,7 @@ async function removeBid(bid: Bid) {
                 <p v-if="!wide && bid.message" class="lot-bids__under">{{ bid.message }}</p>
               </td>
               <td v-if="wide" class="lot-bids__message">
-                <span v-if="bid.message">{{ bid.message }}</span>
-                <em v-else class="lot-bids__muted">{{ t('lotBids.noMessage') }}</em>
+                {{ bid.message }}
               </td>
               <td
                 class="lot-bids__num a-num"

@@ -161,6 +161,8 @@ export function measureLayout(page: Page, width: number): Promise<LayoutReport> 
         const parent = node.parentElement
         if (!parent || !(node.textContent ?? '').trim() || !shown(parent)) continue
         if (parent.closest('.a-visually-hidden, option, script, style')) continue
+        // Said elsewhere too, and wraps out of sight as a whole when there is no room for it.
+        if (parent.closest('[data-wraps-away]')) continue
         const range = document.createRange()
         range.selectNodeContents(node)
         const text = range.getBoundingClientRect()

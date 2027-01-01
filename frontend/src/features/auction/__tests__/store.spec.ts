@@ -176,8 +176,8 @@ describe('auction store', () => {
     expect(store.leaderId).toBe('l1')
     expect(store.chance('l1')).toBeCloseTo(66.666, 2)
     expect(store.contributors('l1')).toEqual([
-      { participantId: 'p1', nickname: 'one', amount: 150, bids: 2 },
-      { participantId: 'p2', nickname: 'two', amount: 50, bids: 1 },
+      { participantId: 'p1', nickname: 'one', amount: 150, bids: 2, staff: false },
+      { participantId: 'p2', nickname: 'two', amount: 50, bids: 1, staff: false },
     ])
     expect(store.bidCount).toBe(5)
   })

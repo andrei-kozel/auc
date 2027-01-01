@@ -969,7 +969,7 @@ apply out of order.
 | M4-05 | "Undo" on an entry → `undo{seqs: CommandTargets}`; `dependents` → dialog listing them (via the log entries) → confirm sends the union; `too_many_dependents` → offer rollback; `rolled_back` → offer "undo the rollback" |
 | M4-06 | "Roll back to here" on an entry → preview dialog (counts, people affected, paid notes "N Twitch bids go back to the queue", "M refunded bids stay removed", "Timer and wheel are not changed") → `rollback{toSeq, seenSeq}`; `conflict` → re-preview; the `RolledBack` entry offers Undo |
 | M4-07 | `features/auction/useActorBadges.ts`: for each `LiveEvent` whose actor is not the viewing user, collect lot ids and bid ids from its ops (`lot.add/update/remove`, `bid.add.where`/`bid.id`) → badge `{name, kind}` on that row/card for 5 s (latest wins); integration → "Twitch", system → none (PD-18) |
-| M4-08 | route `/mod/:handle` (`requiresAuth`, no handle needed) → `features/moderation/ModeratorView.vue`; `/mod` lists `GET /moderating`. Layout ≥ 1024 px reuses the board components with capabilities; < 768 px the phone layout below. `/` for a user without a handle who moderates someone → `/mod` instead of the handle picker |
+| M4-08 | route `/mod/:handle` (`requiresAuth`, no handle needed) → `features/moderation/ModeratorView.vue`; `/mod` lists `GET /moderating`. Layout ≥ 900 px reuses the board components with capabilities; below it the phone layout. `/` for a user without a handle who moderates someone → `/mod` instead of the handle picker |
 | all | `useAuctionStore.loadFor(auctionId)` next to `load()`; `ws.ts`: `onAccess`, `onTeam`, per-subscription `forbidden` → leave; `commandErrors.ts`: new codes; i18n `moderators.*`, `invite.*`, `log.*`, `rollback.*`, `badges.*` (en + ru) |
 
 As built (PR 12, M4-07): `useActorBadges()` is one small Pinia store per app, so every board
@@ -1007,8 +1007,8 @@ streamer's Hide amounts (PD-15). Touch targets ≥ 44 px; works with the on-scre
 
 As built (PR 13, 2026-12-09), where this section left the choice open:
 
-- **Breakpoint.** `ModeratorBoard.vue` has two columns from 1024 px; everything below it, 768–1023
-  included, gets the phone layout. Since the UX review of 2026-12-31 that layout is the streamer's
+- **Breakpoint.** `ModeratorBoard.vue` has two columns from 900 px, like the streamer's board (1024 px until
+  2027-01-01); everything below it gets the phone layout. Since the UX review of 2026-12-31 that layout is the streamer's
   too (`features/auction/components/PhoneBoard.vue`); Team is the moderator's own tab.
 - **Frame.** `/mod` and `/mod/:handle` use a slim header (`ModerationFrame.vue`: home, own board
   for streamers, log out) instead of `AppShell`. The rail links to streamer-only pages and does

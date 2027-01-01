@@ -38,7 +38,7 @@ import ActorBadge from './ActorBadge.vue'
 
 /**
  * A queued bid, the same for the streamer and a moderator, on a desktop and a phone (UX-01, UX-17):
- * at most two named buttons, the likely next step first and the only green one, and the rest
+ * at most two named buttons, the likely next step first and the only solid one, and the rest
  * behind "⋯". What cannot work now (placing without lots) or is not permitted is not offered. With
  * a mouse the card can also be dragged onto a lot.
  */
@@ -48,8 +48,10 @@ const props = defineProps<{
   hideAmounts: boolean
   /** The rules changed after this bid's AI check. */
   olderRules?: boolean
-  /** On a phone (PG-01): points, name and time share the first line. */
+  /** On a phone (PG-01): lower, and nothing to drag. */
   compact?: boolean
+  /** Not the first in the queue: its main button is not solid (DT-22). */
+  quiet?: boolean
 }>()
 const emit = defineEmits<{ split: [bid: Bid] }>()
 
@@ -250,7 +252,15 @@ function onDragEnd() {
     @dragstart="onDragStart"
     @dragend="onDragEnd"
   >
-    <div v-if="compact" class="bid-card__head">
+    <div class="bid-card__head">
+      <span
+        v-if="canPlace && inline && !compact"
+        class="bid-card__grip"
+        :title="t('queue.dragHandle')"
+        aria-hidden="true"
+      >
+        <AIcon name="grip" :size="16" />
+      </span>
       <!-- Text, so that a long name goes to the next line and nothing is cut. -->
       <p class="bid-card__line" data-testid="truncation-check">
         <span class="bid-card__amount a-num" :class="{ 'a-hidden-amount': hidden }">{{
@@ -266,30 +276,6 @@ function onDragEnd() {
       <ActorBadge v-if="badge" :badge="badge" />
       <ASourceBadge v-else :source="bid.source" :label="sourceText" class="bid-card__source" />
     </div>
-    <div v-else class="bid-card__head">
-      <span
-        v-if="canPlace && inline"
-        class="bid-card__grip"
-        :title="t('queue.dragHandle')"
-        aria-hidden="true"
-      >
-        <AIcon name="grip" :size="16" />
-      </span>
-      <span
-        class="bid-card__amount a-num"
-        :class="{ 'a-hidden-amount': hidden }"
-        data-testid="truncation-check"
-        >{{ hidden ? maskedAmount : amount }}</span
-      >
-      <span class="bid-card__unit">{{ t('queue.pts') }}</span>
-      <span class="bid-card__spacer" />
-      <ActorBadge v-if="badge" :badge="badge" />
-      <ASourceBadge :source="bid.source" :label="sourceText" />
-    </div>
-    <p v-if="!compact" class="bid-card__who">
-      <strong>{{ bid.nickname }}</strong>
-      <span class="bid-card__time a-num">{{ fmt.time(bid.createdAt) }}</span>
-    </p>
     <BidRequest :bid="bid" :lot="match" />
     <BidCheckPanel
       :bid="bid"
@@ -313,6 +299,7 @@ function onDragEnd() {
         </AButton>
         <AButton
           v-else-if="id === 'toLot' && match"
+          :variant="quiet ? 'secondary' : 'primary'"
           size="sm"
           icon-start="arrow-right"
           truncate
@@ -327,6 +314,7 @@ function onDragEnd() {
           v-else-if="id === 'newLot' && inline"
           :bid="bid"
           :busy="busy"
+          :quiet="quiet"
           @create="createLot"
         />
         <PlaceInLotPopover
@@ -334,14 +322,14 @@ function onDragEnd() {
           :bid="bid"
           :busy="busy"
           :hide-amounts="hidden"
-          :primary="buttons[0] === 'place'"
+          :primary="buttons[0] === 'place' && !quiet"
           @place="place"
         />
         <!-- No icon: at 320 px both names and the "⋯" just fit. -->
         <AButton
           v-else
           size="sm"
-          :variant="id === buttons[0] ? 'primary' : 'secondary'"
+          :variant="id === buttons[0] && !quiet ? 'primary' : 'secondary'"
           :soft-disabled="busy"
           :data-test="items[id].test"
           @click="act(id)"
@@ -414,14 +402,14 @@ function onDragEnd() {
 
 .bid-card__head {
   display: flex;
-  /* A million points and a long source on the smallest phone: the source goes under them. */
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-1) var(--space-2);
 }
 
 .bid-card__grip {
   display: flex;
+  align-items: center;
+  height: calc(var(--font-size-base) * var(--line-height-body));
   color: var(--color-text-3);
 }
 
@@ -441,14 +429,6 @@ function onDragEnd() {
   flex: 1 1 auto;
 }
 
-.bid-card__who {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  font-size: var(--font-size-md);
-  overflow-wrap: anywhere;
-}
-
 .bid-card__time {
   color: var(--color-text-2);
   white-space: nowrap;
@@ -457,11 +437,6 @@ function onDragEnd() {
 .bid-card--compact {
   gap: var(--space-1-5);
   padding: var(--space-2) var(--space-2-5) var(--space-2-5);
-}
-
-.bid-card--compact .bid-card__head {
-  flex-wrap: nowrap;
-  align-items: flex-start;
 }
 
 .bid-card__line {
