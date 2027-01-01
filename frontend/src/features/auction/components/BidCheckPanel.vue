@@ -332,7 +332,7 @@ function choose(title: CheckItem) {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: var(--control-height-sm);
+  min-height: var(--control-height-xs);
   margin-inline-start: auto;
   padding: 0 var(--space-1);
   border: 0;

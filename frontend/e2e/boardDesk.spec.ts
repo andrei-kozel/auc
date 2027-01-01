@@ -163,8 +163,10 @@ test('with AI checks the first bid is in view with its buttons', async ({ page }
     paid('c-2', rejectedCheck()),
     paid('c-3', reviewCheck()),
   ]
-  await open(page, 'streamer', [1360, 850], { pending })
+  await open(page, 'streamer', [1366, 650], { pending })
   const cards = page.locator(byData('bid-card'))
+  await expect.soft(cards.first().locator(byData('bid-more'))).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize({ width: 1360, height: 850 })
   for (const card of await cards.all())
     expect.soft((await card.boundingBox())!.height).toBeLessThanOrEqual(245)
   const first = cards.first()

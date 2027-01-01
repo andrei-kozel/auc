@@ -314,6 +314,13 @@ function togglePin() {
   opacity: 1;
 }
 
+/* A large touch screen has no hover to bring it out. */
+@media (hover: none) {
+  .lot-row__edit {
+    opacity: 1;
+  }
+}
+
 .lot-row__drop-hint {
   flex: 0 0 auto;
   padding: 0 var(--space-2);

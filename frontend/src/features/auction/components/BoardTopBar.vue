@@ -299,7 +299,9 @@ async function applyType(close: () => void) {
               </form>
             </template>
           </APopover>
-          <AChip v-else :type="chipType(meta.type)" class="top-bar__chip">{{ typeText }}</AChip>
+          <AChip v-else :type="chipType(meta.type)" :title="typeText" class="top-bar__chip">{{
+            typeText
+          }}</AChip>
         </template>
 
         <ABadge
@@ -314,7 +316,12 @@ async function applyType(close: () => void) {
           t('topBar.ended')
         }}</ABadge>
       </div>
-      <p v-if="moderated" class="top-bar__meta top-bar__meta--whose" data-test="mod-streamer">
+      <p
+        v-if="moderated"
+        class="top-bar__meta top-bar__meta--whose"
+        :title="`${moderated.streamer} · ${moderated.role}`"
+        data-test="mod-streamer"
+      >
         {{ moderated.streamer }} · {{ moderated.role }}
       </p>
       <p v-else class="top-bar__meta a-num" data-wraps-away data-test="top-bar-counts">
@@ -474,7 +481,7 @@ async function applyType(close: () => void) {
 /* A custom type of up to 40 characters ends in an ellipsis before the name does. */
 .top-bar__chip {
   flex: 0 8 auto;
-  min-width: 64px;
+  min-width: 84px;
   max-width: 180px;
 }
 

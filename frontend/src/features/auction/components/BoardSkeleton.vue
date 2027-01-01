@@ -72,7 +72,7 @@ defineProps<{
   gap: var(--space-3);
 }
 
-@media (max-width: 1099px) {
+@media (max-width: 1159px) {
   .board-skeleton__columns {
     grid-template-columns: minmax(0, 1fr) 320px;
   }

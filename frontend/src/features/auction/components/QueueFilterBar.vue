@@ -64,6 +64,13 @@ const options = computed(() =>
   box-shadow: none;
 }
 
+/* A mouse needs less height than a finger, and the first bid needs every line (DT-08). */
+@media (min-width: 900px) and (pointer: fine) {
+  .queue-filter :deep(.a-segmented__item) {
+    height: 28px;
+  }
+}
+
 @media (max-width: 359px) {
   .queue-filter--slim :deep(.a-segmented__item) {
     padding: 0;

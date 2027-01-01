@@ -245,12 +245,15 @@ defineExpose({
   min-height: 0;
 }
 
-/* Half a window: the lots need the width more than the bids do. */
-@media (max-width: 1099px) {
+/* The lots need the width more than the bids do: at 1100 px the table just fits. */
+@media (max-width: 1159px) {
   .desk {
     grid-template-columns: minmax(0, 1fr) 320px;
   }
+}
 
+/* Half a window. */
+@media (max-width: 1099px) {
   .desk__search {
     max-width: none;
   }
