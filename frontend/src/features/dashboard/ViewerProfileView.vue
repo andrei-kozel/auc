@@ -458,7 +458,7 @@ const failure = computed(() => {
 
 @media (min-width: 900px) and (pointer: fine) {
   .bid__auction {
-    min-height: 24px;
+    min-height: var(--control-height-xs);
   }
 }
 </style>

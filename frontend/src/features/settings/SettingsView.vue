@@ -176,8 +176,35 @@ const drafting = computed(() => !section.value || draftSections.includes(section
 watch(settled, async () => {
   if (phone.value || !linked.value) return
   await nextTick()
-  document.getElementById(linked.value)?.scrollIntoView?.()
+  const target = document.getElementById(linked.value)
+  target?.scrollIntoView?.()
+  if (target) holdInView(target)
 })
+
+const content = ref<HTMLElement>()
+const userActs = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const
+let held: ResizeObserver | undefined
+let heldFor: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * The sections above the linked one (rewards, moderators) still load, and push it down as they
+ * grow: it is brought back until the user does something, for 5 seconds at most.
+ */
+function holdInView(target: HTMLElement) {
+  if (typeof ResizeObserver === 'undefined' || !content.value) return
+  held = new ResizeObserver(() => target.scrollIntoView())
+  held.observe(content.value)
+  for (const act of userActs) window.addEventListener(act, letGo, { passive: true })
+  heldFor = setTimeout(letGo, 5000)
+}
+
+function letGo() {
+  held?.disconnect()
+  held = undefined
+  clearTimeout(heldFor)
+  for (const act of userActs) window.removeEventListener(act, letGo)
+}
+onBeforeUnmount(letGo)
 
 /** Unsaved edits of the sections that save on their own. */
 const ownEdits = reactive(new Set<string>())
@@ -303,7 +330,7 @@ onBeforeUnmount(() => {
       <div class="settings__layout">
         <SettingsSections v-if="!phone" :items="toc" />
 
-        <div class="settings__content">
+        <div ref="content" class="settings__content">
           <ABanner v-if="store.status === 'error' && drafting" tone="danger">
             {{ t('settings.loadFailed') }}
             <template #actions>

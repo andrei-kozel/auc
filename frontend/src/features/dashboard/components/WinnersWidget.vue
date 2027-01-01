@@ -197,7 +197,7 @@ a.winner__auction {
 
 @media (min-width: 900px) and (pointer: fine) {
   a.winner__auction {
-    min-height: 24px;
+    min-height: var(--control-height-xs);
   }
 }
 

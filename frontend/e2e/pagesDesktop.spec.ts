@@ -488,6 +488,21 @@ test.describe('settings: a switch stands near its words (DT-20)', () => {
     }
   })
 
+  test('a linked section stays in place while the ones above it load', async ({ page }) => {
+    const ready = byData('settings-initial')
+    await open(page, { ...settings, path: '/settings#moderators', ready })
+    await expect
+      .poll(async () => Math.round((await box(page, '#moderators')).y))
+      .toBeLessThanOrEqual(40)
+    // The user's own scrolling is not undone when something grows.
+    await page.mouse.move(700, 400)
+    await page.mouse.wheel(0, -600)
+    await expect.poll(async () => (await box(page, '#moderators')).y).toBeGreaterThan(300)
+    await page.locator('#twitch').evaluate((el) => (el.style.paddingBottom = '50px'))
+    await settle(page)
+    expect((await box(page, '#moderators')).y).toBeGreaterThan(300)
+  })
+
   test('what holds for the three rules is said once above them', async ({ page }) => {
     await open(page, settings)
     const hint = page.locator(byData('settings-extend-hint'))
