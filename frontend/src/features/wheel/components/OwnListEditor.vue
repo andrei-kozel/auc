@@ -753,6 +753,11 @@ const status = computed(() => {
   font-size: var(--font-size-md);
 }
 
+/* Its own height, also in a column with a fixed one (the wide page). */
+.own > * {
+  flex: none;
+}
+
 .own__more {
   width: 100%;
 }

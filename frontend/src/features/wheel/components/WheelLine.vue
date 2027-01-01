@@ -19,6 +19,8 @@ const props = defineProps<{
   tail?: string
   /** `data-test` of the text. */
   test?: string
+  /** Running text beside the wheel (wide page), not one line over it. */
+  flow?: boolean
 }>()
 
 const el = ref<HTMLElement>()
@@ -48,7 +50,7 @@ defineExpose({ follow })
 </script>
 
 <template>
-  <p class="line" :class="{ 'line--under': under }" data-test="wheel-line">
+  <p class="line" :class="{ 'line--under': under, 'line--flow': flow }" data-test="wheel-line">
     <span v-if="under" ref="el" class="line__text" data-test="wheel-under" />
     <span v-if="!under || test" class="line__text a-num" :data-test="test">{{ text }}</span>
     <span v-if="!under && tail" class="line__tail a-num">{{ tail }}</span>
@@ -83,5 +85,19 @@ defineExpose({ follow })
   font-family: var(--font-display);
   font-size: var(--font-size-3xl);
   font-weight: var(--font-weight-medium);
+}
+
+/* A block, so that its lines follow the round wheel beside it (a float in WheelView). */
+.line--flow {
+  display: block;
+  height: auto;
+  color: var(--color-text);
+  font-size: var(--font-size-lg);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.line--flow.line--under {
+  font-size: var(--font-size-3xl);
 }
 </style>

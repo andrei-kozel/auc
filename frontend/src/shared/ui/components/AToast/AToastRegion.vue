@@ -130,6 +130,17 @@ function onFocusOut(id: number, event: FocusEvent) {
   }
 }
 
+/*
+ * Wide pages: at the lower left, over the lots. On the right they lay over the next bid's buttons
+ * (DT-09), and over a dialog's actions.
+ */
+@media (min-width: 900px) {
+  .a-toast-region {
+    right: auto;
+    left: calc(var(--layout-left, var(--layout-gutter)) + var(--space-4));
+  }
+}
+
 .a-toast-region__list {
   display: flex;
   flex-direction: column;

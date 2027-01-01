@@ -27,6 +27,7 @@ import { useFormat } from '@/shared/i18n/format'
 import { useSettingsStore } from '@/features/settings/store'
 import { useAuctionStore } from '../store'
 import { useCommand } from '../useCommand'
+import { useInlineForms } from '../useBoardLayout'
 import { usePaidRemoval } from '../usePaidRemoval'
 import { saveErrorMessage } from '../commandErrors'
 import { savesApi } from '../saves'
@@ -40,6 +41,8 @@ import { downloadText, lotsFileName, toLotsFile } from '../lotsFile'
 const open = defineModel<boolean>('open', { default: false })
 
 const { t } = useI18n()
+/** With a mouse the first field has the focus; on a phone it would bring up the keyboard. */
+const inlineForms = useInlineForms()
 const fmt = useFormat()
 const toast = useToast()
 const store = useAuctionStore()
@@ -270,6 +273,7 @@ async function exportSave(save: SaveSummary) {
     :title="t('saves.title')"
     :description="t('saves.description')"
     :close-label="t('saves.close')"
+    :initial-focus="inlineForms ? `input:enabled` : undefined"
     size="lg"
     icon="book"
     :persistent="busy !== null || load.busy.value"
@@ -392,6 +396,7 @@ async function exportSave(save: SaveSummary) {
             <AButtonRow v-else fill>
               <AButton
                 size="sm"
+                :variant="inlineForms ? 'secondary' : 'primary'"
                 :disabled="!canLoad"
                 :soft-disabled="busy !== null"
                 data-test="save-load"
@@ -483,6 +488,18 @@ async function exportSave(save: SaveSummary) {
 .saves__actions {
   flex: 0 1 320px;
   min-width: 0;
+}
+
+/* "Load" is as wide as its word; on a phone (below) it has the rest of the line. */
+@media (min-width: 641px) {
+  .saves__actions :deep(.a-button-row--fill > .a-button-row__items) {
+    justify-content: flex-end;
+  }
+
+  .saves__actions :deep(.a-button-row--fill > .a-button-row__items > .a-button) {
+    flex: none;
+    min-width: 112px;
+  }
 }
 
 /* A phone: the save's words, then its buttons over the whole width; one scroll area, the sheet. */

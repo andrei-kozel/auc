@@ -6,6 +6,7 @@ import { MaxMergeSources, type Lot } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
 import { matchesSearch } from '../derive'
 import { useCommand } from '../useCommand'
+import { useInlineForms } from '../useBoardLayout'
 import { useSettingsStore } from '@/features/settings/store'
 
 /**
@@ -16,6 +17,8 @@ const props = defineProps<{ target: Lot | undefined; lots: Lot[] }>()
 const open = defineModel<boolean>('open', { default: false })
 
 const { t } = useI18n()
+/** With a mouse the first field has the focus; on a phone it would bring up the keyboard. */
+const inlineForms = useInlineForms()
 const fmt = useFormat()
 const { run, busy } = useCommand()
 const hideAmounts = computed(() => useSettingsStore().effectiveHideAmounts)
@@ -59,6 +62,7 @@ async function apply() {
     :title="t('merge.title', { name: target?.name ?? '' })"
     :description="t('merge.description', { name: target?.name ?? '' })"
     :close-label="t('merge.close')"
+    :initial-focus="inlineForms ? `input` : undefined"
     size="md"
     icon="split"
     :persistent="busy"

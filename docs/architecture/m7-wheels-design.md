@@ -126,8 +126,9 @@ normally. `DELETE /api/v1/wheel/game` gives the game up; saving the list ends it
 
 ## 7. Screens
 
-The wheel page gets a format choice above the wheel, a line "Round 3 of 9 · 7 left" while a game runs,
-the button text "Start", "Next round", and "Give up". The list strikes out dropped lots, or shows
+The format is chosen in the spin settings, in every size of the page, and in Settings → Wheel; their
+button says "Dropout · 3 s". While a spin or a game is on, the choice is locked. A running game shows
+"Round 3 of 9 · 7 left", the button text "Start", "Next round", and "Give up". The list strikes out dropped lots, or shows
 points won in a battle. After a round a short line says who dropped out or who took whose points; the
 winner dialog opens only at the end. Each lot has "Take off the wheel". With verifiable random on, the
 line "Fair spin · Ticket 12" is under the wheel. Phones: moderators do not see the wheel (as today).
@@ -136,6 +137,14 @@ line "Fair spin · Ticket 12" is under the wheel. Phones: moderators do not see 
 turns. It is read from the angle that is drawn, never from the result, and written only when the lot
 changes. When the wheel cannot spin, the main button does what helps ("Go to the queue", "Pause the
 timer") and the reason stands beside it.
+
+**From 900 px** the page is one screen: the lists scroll inside, as high as the wheel's card, and the
+wheel takes all of its card. What belongs to it stands in the free corners beside it, so it never
+moves: upper left the format, the round and what the last round changed (or the lot under the
+pointer); upper right Play by itself, Give up, Show all lots, Result; lower left the lots that left at
+the start and the bids that wait; lower right the ticket. Where the card is about as wide as high,
+the corners are rows over and under the wheel. A reason or a stopped game is said under the title,
+where two lines are kept free. In a very low window the page scrolls.
 
 **Below 900 px** (`useWheelLayout`: `stack`, or `side` for a phone on its side) nothing above the
 wheel, and nothing in the resting height of the bar, depends on the state, so the wheel never moves:

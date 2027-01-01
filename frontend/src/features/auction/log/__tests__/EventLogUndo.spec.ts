@@ -221,7 +221,9 @@ describe('undo from the event log (M4-05)', () => {
       [`GET ${base}?before=36&limit=50`]: () => json(200, logPage(fullGroup)),
       [commandsUrl]: answering(),
     })
-    await page().get('[data-test="log-category-bids"]').trigger('click')
+    await page().get('[data-test="log-categories"]').trigger('click')
+    await flushPromises()
+    await page().get('[data-test="log-category-bids"] input').setValue(true)
     await flushPromises()
 
     await page().get('[data-test="log-undo-10"]').trigger('click')

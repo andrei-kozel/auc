@@ -4,11 +4,12 @@ import { useI18n } from 'vue-i18n'
 import { ASegmented, AStepper } from '@/shared/ui'
 import { MaxGameGroup, MaxGameShow, MinGameGroup, MinGameShow } from '@/shared/api/contract'
 import { useFormat } from '@/shared/i18n/format'
-import type { WheelOptions } from '../useWheelOptions'
+import type { WheelOptions } from '../wheelOptions'
 
 /**
  * How the wheel is played (M7-01, M7-02): normal, Dropout (new or classic) or Battle Royale, with
- * the lots per duel and how many lots to spin for. On the wheel page and in Settings → Wheel.
+ * the lots per duel and how many lots to spin for. In the spin settings, from the wheel page and in
+ * Settings → Wheel.
  */
 const props = defineProps<{ options: WheelOptions; locked?: boolean }>()
 const emit = defineEmits<{ change: [patch: Partial<WheelOptions>] }>()

@@ -1,6 +1,6 @@
 import { computed, reactive } from 'vue'
 
-export type ModalPlacement = 'center' | 'end'
+export type ModalPlacement = 'center' | 'end' | 'start'
 
 /** Open AModal instances by id: what other layers (the toasts) need to stay clear of. */
 const open = reactive(new Map<symbol, ModalPlacement>())

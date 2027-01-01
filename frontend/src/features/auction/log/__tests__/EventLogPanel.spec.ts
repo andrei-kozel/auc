@@ -94,7 +94,9 @@ describe('EventLogPanel (M4-04)', () => {
     expect(page().findAll('.log__group')).toHaveLength(3)
     expect(page().find('[data-test="log-more"]').exists()).toBe(false)
 
-    await page().get('[data-test="log-category-queue"] button').trigger('click')
+    await page().get('[data-test="log-categories"]').trigger('click')
+    await flushPromises()
+    await page().get('[data-test="log-category-queue"] input').setValue(true)
     await flushPromises()
     expect(page().get('[data-test="log-empty"]').text()).toBe('Nothing matches these filters.')
 

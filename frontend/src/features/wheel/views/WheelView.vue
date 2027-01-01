@@ -11,6 +11,7 @@ import {
   ASkeleton,
   useReducedMotion,
   useToast,
+  type IconName,
   type MenuItem,
 } from '@/shared/ui'
 import { getRealtimeClient } from '@/shared/api/ws'
@@ -42,7 +43,7 @@ import { useWheelCommand, type Refused } from '../useWheelCommand'
 import { useWheelGame } from '../useWheelGame'
 import { useStageTop } from '../useStageTop'
 import { useWheelLayout } from '../useWheelLayout'
-import { useWheelOptions } from '../useWheelOptions'
+import { wheelOptionsOf } from '../wheelOptions'
 import { useSpinPlayback, type PlaybackFrame } from '../useSpinPlayback'
 import WheelCanvas from '../components/WheelCanvas.vue'
 import WheelPointer from '../components/WheelPointer.vue'
@@ -58,7 +59,6 @@ import ConfirmWinnerDialog from '../components/ConfirmWinnerDialog.vue'
 import SpinSettingsDialog from '../components/SpinSettingsDialog.vue'
 import CenterImage from '../components/CenterImage.vue'
 import OwnListEditor from '../components/OwnListEditor.vue'
-import FormatPicker from '../components/FormatPicker.vue'
 import GamePanel from '../components/GamePanel.vue'
 import GameNotes from '../components/GameNotes.vue'
 import GiveUpDialog from '../components/GiveUpDialog.vue'
@@ -71,16 +71,18 @@ import SealPanel from '../components/SealPanel.vue'
  * list (spins never touch an auction). The server draws every spin; this page only plays it on
  * the server clock. Spin settings open as a dialog.
  *
- * Two arrangements of the same wheel (`useWheelLayout`). Wide: a header with a toolbar, the lists
- * beside the wheel, and the result opens as a dialog over it. On phones and narrow windows
+ * Two arrangements of the same wheel (`useWheelLayout`), and in both the format is chosen in the
+ * spin settings only. Wide (DT-02): one screen, with a header and its toolbar, the lists beside the
+ * wheel and as high as it, and in the free corners beside the wheel what belongs to a game, the
+ * last result and the fairness line; the result opens as a dialog. On phones and narrow windows
  * (`compact`, WH-01): one row on top, one line above the wheel, the whole wheel, and a bar at the
  * bottom in which the result comes up; the lists are under the wheel. Nothing above the wheel and
  * nothing in the resting height of the bar depends on the state, so the wheel never moves.
  *
  * Wheel games (M7-01, M7-02) are played on either wheel, one spin per round: while a round turns
  * everything here shows the game as it was before it (`useWheelGame`), and the result dialog
- * opens after the last round only. Verifiable random (M7-03) adds the fingerprint under the
- * auction wheel.
+ * opens after the last round only. Verifiable random (M7-03) adds the ticket and its fingerprint
+ * to the auction wheel.
  */
 type Source = 'auction' | 'own'
 
@@ -302,10 +304,7 @@ const wheelGame = useWheelGame({
     }
   },
 })
-const wheelOptions = useWheelOptions(() =>
-  toast.show({ message: t('wheelGame.saveFailed'), tone: 'danger' }),
-)
-const options = wheelOptions.options
+const options = computed(() => wheelOptionsOf(wheelSettings.value))
 
 /** A finished game whose lots the user asked to see again. */
 const dismissed = ref<string>()
@@ -584,10 +583,8 @@ const blockedReason = computed(() => block.value?.reason)
 /** The next press starts a game (or starts a stopped one again). */
 const needsTwo = computed(() => gameStale.value || options.value.format !== 'normal')
 const sending = wheelGame.busy
-/** The format of the next spin cannot be changed now. */
-const choiceLocked = computed(
-  () => spinning.value || sending.value || (isAuction.value && !auctionLive.value),
-)
+/** What is on keeps its format until it is over (or given up). */
+const formatLocked = computed(() => gameRunning.value || spinning.value || sending.value)
 
 /** The one main action: the next round, a new game, or a normal spin. */
 async function spin() {
@@ -695,7 +692,7 @@ function showSection(headingId: string) {
   heading?.scrollIntoView({ block: 'start', behavior: reduced.value ? 'auto' : 'smooth' })
 }
 
-/** Toolbar chip: "12 s" or "8–16 s", plus "×2" when dividing. */
+/** "12 s" or "8–16 s", plus "×2" when dividing. */
 const durationChip = computed(() => {
   if (gameRunning.value || options.value.format !== 'normal')
     return t('wheel.durationShort', { seconds: fmt.num(wheelSettings.value.roundMs / 1000) })
@@ -710,13 +707,12 @@ const durationChip = computed(() => {
   const dividing = wheelSettings.value.dividing
   return dividing > 1 ? `${text} · ×${fmt.num(dividing)}` : text
 })
+/** Toolbar chip: "Normal · 3 s". A game that is on keeps its format, whatever is set for the next. */
+const settingsChip = computed(
+  () =>
+    `${formatName(gameRunning.value ? game.value!.format : options.value.format)} · ${durationChip.value}`,
+)
 const settingsOpen = ref(false)
-
-async function openSettings() {
-  // The dialog edits all wheel settings: a format picked a moment ago belongs to them.
-  await wheelOptions.save()
-  settingsOpen.value = true
-}
 
 // ── verifiable random (auction wheel) ──
 /** The seal of what is on now, else of the next spin; null while it is made. */
@@ -770,6 +766,25 @@ const hubReady = computed(() => canSpin.value && !(compact.value && resultOpen.v
 const shownReason = computed(() =>
   spinning.value || settling.value ? undefined : blockedReason.value,
 )
+
+/** Under the title of the wide page: why the wheel cannot spin, else what is on it. */
+const headLine = computed<{ text: string; test: string; icon?: IconName }>(() => {
+  if (shownReason.value && auction.phase === 'ended' && isAuction.value)
+    return {
+      text: `${shownReason.value} ${subtitle.value}`,
+      test: 'wheel-spin-reason',
+      icon: 'flag',
+    }
+  if (shownReason.value)
+    return { text: shownReason.value, test: 'wheel-spin-reason', icon: 'alert-triangle' }
+  if (gameStale.value)
+    return {
+      text: t(isAuction.value ? 'wheelGame.stale' : 'wheelGame.staleOwn'),
+      test: 'game-stale',
+      icon: 'alert-triangle',
+    }
+  return { text: subtitle.value, test: 'wheel-subtitle' }
+})
 
 // ── the line above the wheel ──
 interface Line {
@@ -915,7 +930,7 @@ const menu = computed<MenuItem[]>(() => {
 })
 
 async function act(id: string) {
-  if (id === 'settings') void openSettings()
+  if (id === 'settings') settingsOpen.value = true
   else if (id === 'lots') showSection('wheel-slots-title')
   else if (id === 'copy') void copySeal()
   else if (id === 'giveUp') givingUp.value = true
@@ -955,6 +970,15 @@ watch([detailsOpen, confirmOpen], async ([details, confirming]) => {
   const active = document.activeElement
   // Nowhere, or still in the dialog that fades out.
   if (!active || active === document.body || active.closest('[role="dialog"]')) bar.value?.focus()
+})
+
+// The button that opened the result dialog may be gone (it was reopened by the confirmation).
+watch(dialogOpen, async (open) => {
+  if (open || compact.value || confirmOpen.value) return
+  await nextTick()
+  const active = document.activeElement
+  // Nowhere, or still in the dialog that fades out.
+  if (!active || active === document.body || active.closest('[role="dialog"]')) focusSpin()
 })
 
 // A newer spin replaces the one being confirmed: close the dialog for good (it must never
@@ -1075,31 +1099,21 @@ onBeforeUnmount(() => {
         </RouterLink>
         <div class="wheel__title">
           <h1 class="a-text-h1" data-testid="truncation-check">{{ t('wheel.title') }}</h1>
-          <template v-if="!deciding">
-            <!-- In the subtitle's place, next to the button that helps: the wheel does not move. -->
-            <p
-              v-if="shownReason && auction.phase !== 'ended'"
-              :id="reasonId"
-              class="wheel__reason"
-              data-test="wheel-spin-reason"
+          <!-- Two lines have their room: the wheel does not move when a reason comes. -->
+          <p
+            v-if="!deciding"
+            class="wheel__subtitle a-num"
+            :class="{ 'wheel__subtitle--note': headLine.icon }"
+            :title="headLine.text"
+          >
+            <AIcon v-if="headLine.icon" :name="headLine.icon" :size="16" />
+            <span
+              :id="shownReason ? reasonId : undefined"
+              class="wheel__subtitle-text"
+              :data-test="headLine.test"
+              >{{ headLine.text }}</span
             >
-              <AIcon name="alert-triangle" :size="16" />
-              {{ shownReason }}
-            </p>
-            <template v-else>
-              <p class="wheel__subtitle a-num" :title="subtitle" data-test="wheel-subtitle">
-                {{ subtitle }}
-              </p>
-              <!-- The ended banner says why. -->
-              <span
-                v-if="shownReason"
-                :id="reasonId"
-                class="a-visually-hidden"
-                data-test="wheel-spin-reason"
-                >{{ shownReason }}</span
-              >
-            </template>
-          </template>
+          </p>
         </div>
         <ASegmented
           v-model="sourceModel"
@@ -1107,19 +1121,6 @@ onBeforeUnmount(() => {
           :label="t('wheel.sourceLabel')"
           data-test="wheel-source"
         />
-        <!-- Its place stays free while there is no result: nothing beside it moves. -->
-        <AButton
-          v-if="!deciding"
-          variant="secondary"
-          icon-start="trophy"
-          class="wheel__result"
-          :class="{ 'wheel__result--none': !revealed || settling }"
-          :disabled="!revealed || settling"
-          data-test="wheel-show-result"
-          @click="resultOpen = true"
-        >
-          {{ t('wheel.showResult') }}
-        </AButton>
         <div
           v-if="!deciding"
           class="wheel__toolbar"
@@ -1129,12 +1130,13 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="wheel__chip a-num"
-            :aria-label="t('wheel.settingsOpen', { value: durationChip })"
+            :title="t('wheel.settingsTitle')"
+            :aria-label="t('wheel.settingsOpen', { value: settingsChip })"
             data-test="wheel-settings-open"
-            @click="openSettings"
+            @click="settingsOpen = true"
           >
             <AIcon name="sliders" :size="16" />
-            {{ durationChip }}
+            {{ settingsChip }}
           </button>
           <SpinButton
             :label="spinLabel"
@@ -1157,14 +1159,6 @@ onBeforeUnmount(() => {
           data-test="wheel-no-auction"
         >
           {{ t('wheel.noLive') }}
-        </ABanner>
-        <ABanner
-          v-if="!compact && isAuction && auction.phase === 'ended'"
-          tone="info"
-          icon="flag"
-          data-test="wheel-ended"
-        >
-          {{ t('wheel.ended') }}
         </ABanner>
         <ABanner v-if="!compact && !isAuction && own.phase === 'error'" tone="danger">
           {{ t('wheel.loadFailed') }}
@@ -1220,30 +1214,46 @@ onBeforeUnmount(() => {
         </aside>
 
         <section v-if="!editorFirst" class="wheel__stage-card" :aria-label="t('wheel.title')">
-          <GamePanel
-            v-if="!compact && (game || (isAuction ? auctionLive : own.phase === 'ready'))"
-            :options="options"
-            :game="game"
-            :over="!!game && !gameRunning"
-            :stale="gameStale"
-            :round="roundLabel"
-            :waiting="isAuction ? waiting : 0"
-            :auto="wheelGame.auto.value"
-            :own="!isAuction"
-            :locked="choiceLocked"
-            :giving-up="cancelling"
-            @change="wheelOptions.change"
-            @toggle-auto="wheelGame.toggleAuto"
-            @give-up="givingUp = true"
-            @show-all="showAll"
-          />
-          <WheelLine
-            ref="line"
-            class="wheel__line"
-            :model="model"
-            missing-name="—"
-            v-bind="topLine"
-          />
+          <!-- What was said about the last round, or the lot under the pointer: over the wheel on a
+               phone, in the corner beside it on a wide page. Neither moves it. -->
+          <div class="wheel__about">
+            <template v-if="!compact && game">
+              <p class="wheel__format">{{ t(`wheelGame.format.${game.format}`) }}</p>
+              <p class="wheel__round a-num" data-test="game-round">{{ roundLabel }}</p>
+            </template>
+            <WheelLine
+              ref="line"
+              class="wheel__line"
+              :model="model"
+              :flow="!compact"
+              missing-name="—"
+              v-bind="topLine"
+            />
+          </div>
+          <div v-if="!compact" class="wheel__actions" data-test="wheel-game">
+            <GamePanel
+              v-if="game"
+              :running="gameRunning"
+              :stale="gameStale"
+              :auto="wheelGame.auto.value"
+              :giving-up="cancelling"
+              @toggle-auto="wheelGame.toggleAuto"
+              @give-up="givingUp = true"
+              @show-all="showAll"
+            />
+            <AButton
+              v-if="!gameRunning"
+              size="sm"
+              variant="secondary"
+              icon-start="trophy"
+              :class="{ 'wheel__result--none': !revealed || settling }"
+              :disabled="!revealed || settling"
+              data-test="wheel-show-result"
+              @click="resultOpen = true"
+            >
+              {{ t('wheel.showResult') }}
+            </AButton>
+          </div>
           <div
             ref="stage"
             class="wheel__stage"
@@ -1288,15 +1298,12 @@ onBeforeUnmount(() => {
             />
           </div>
           <template v-if="!compact">
-            <!-- Under the wheel: above it, the last round's stop would push the wheel down. -->
-            <FormatPicker
-              v-if="game && !gameRunning"
-              :options="options"
-              :locked="choiceLocked"
-              @change="wheelOptions.change"
-            />
+            <div v-if="game" class="wheel__notes">
+              <GameNotes :game="game" :waiting="isAuction && gameRunning ? waiting : 0" />
+            </div>
             <SealPanel
               v-if="seal !== undefined || checkedSeal"
+              class="wheel__seal"
               :seal="seal"
               :checked="checkedSeal"
               @copy="copySeal"
@@ -1364,7 +1371,7 @@ onBeforeUnmount(() => {
         @go-to-queue="goToQueue"
       />
       <GiveUpDialog v-model:open="givingUp" @confirm="giveUp" />
-      <SpinSettingsDialog v-model:open="settingsOpen" />
+      <SpinSettingsDialog v-model:open="settingsOpen" :format-locked="formatLocked" />
     </div>
   </AppShell>
 </template>
@@ -1401,13 +1408,39 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-/* One line: a long winner name would push the wheel down (the result shows it in full). The lots
-   and the winner come first, the auction's name may be cut (WH-12). */
+.wheel__title h1 {
+  line-height: 1;
+}
+
+/* The lots and the winner come first, the auction's name may be cut (WH-12): the result shows a
+   long winner in full. */
 .wheel__subtitle {
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  margin-top: var(--space-0-5);
   color: var(--color-text-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 16px;
+}
+
+.wheel__subtitle--note {
+  color: var(--color-text);
+}
+
+.wheel__subtitle--note :deep(svg) {
+  flex: none;
+  color: var(--color-warning);
+}
+
+.wheel__subtitle-text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .wheel__toolbar {
@@ -1440,18 +1473,6 @@ onBeforeUnmount(() => {
   background: var(--color-surface-3);
 }
 
-.wheel__reason {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--color-text);
-}
-
-.wheel__reason :deep(svg) {
-  flex: none;
-  color: var(--color-warning);
-}
-
 .wheel__result--none {
   visibility: hidden;
 }
@@ -1460,41 +1481,19 @@ onBeforeUnmount(() => {
   display: contents;
 }
 
-/* Closer to the wheel than to what is above it, clear of the pointer. */
-.wheel__line {
-  margin-block: calc(-1 * var(--space-3)) calc(-1 * var(--space-1));
-}
-
-.wheel__layout {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: var(--space-4);
-}
-
 .wheel__side {
   display: flex;
-  flex: 1 1 300px;
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
-  max-width: 360px;
-}
-
-.wheel__side--own {
-  max-width: 440px;
 }
 
 .wheel__stage-card {
   display: flex;
-  /* Beside the list from 900 px on. */
-  flex: 999 1 440px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-5);
   min-width: 0;
-  padding: var(--space-6);
   /*
    * The canvas turns with a CSS transform; a turned square's box is up to √2 larger and would
    * add page scrollbars that come and go during a spin. Clip it here (not on the stage, which
@@ -1508,10 +1507,6 @@ onBeforeUnmount(() => {
 
 .wheel__stage {
   position: relative;
-  /* All of it in the window, whatever stands above it (useStageTop), down to a size that still
-     shows the names. */
-  width: min(100%, 860px, max(420px, calc(100dvh - var(--wheel-top, 236px) - var(--space-6))));
-  min-width: min(100%, 280px);
 }
 
 .wheel__hub {
@@ -1573,8 +1568,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-5);
-  padding: var(--space-6);
+  justify-content: center;
   border-radius: var(--radius-xl);
   background: var(--color-surface);
 }
@@ -1590,6 +1584,226 @@ onBeforeUnmount(() => {
   padding: var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
+}
+
+/*
+ * A wide window (DT-02, DT-17): the page is one screen. The lists and the wheel's card share what
+ * the header and any notices leave, and the wheel takes all of its card. In a very low window the
+ * page scrolls instead.
+ */
+:global(.shell__main:has(> .wheel--wide)) {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 2 * var(--space-5));
+}
+
+.wheel--wide {
+  flex: 1 1 auto;
+}
+
+.wheel--wide .wheel__header {
+  flex: none;
+}
+
+.wheel--wide .wheel__layout,
+.wheel--wide .wheel__deciding {
+  flex: 1 1 0;
+  min-height: 420px;
+}
+
+/* Rows over and under the wheel (below) take their part. */
+@media (max-width: 1199px) {
+  .wheel--wide .wheel__layout,
+  .wheel--wide .wheel__deciding {
+    min-height: 540px;
+  }
+}
+
+.wheel--wide .wheel__layout {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: clamp(300px, 24%, 360px) minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.wheel--wide .wheel__layout:has(> .wheel__side--own) {
+  grid-template-columns: clamp(300px, 26%, 440px) minmax(0, 1fr);
+}
+
+/* As high as the wheel's card: the list of lots scrolls inside, an own list and its form together. */
+.wheel--wide .wheel__side {
+  --wheel-list-height: none;
+  position: relative;
+  contain: size;
+}
+
+.wheel--wide .wheel__side:not(.wheel__side--own) > :deep(.slots) {
+  flex: 1 1 auto;
+}
+
+.wheel--wide .wheel__side > :deep(.off) {
+  flex: none;
+  max-height: 45%;
+}
+
+.wheel--wide .wheel__side--own {
+  overflow-y: auto;
+  border-radius: var(--radius-lg);
+}
+
+.wheel--wide .wheel__side--own > :deep(*) {
+  flex: none;
+}
+
+.wheel--wide .wheel__stage-card,
+.wheel--wide .wheel__deciding {
+  --wheel-pad: 22px;
+  /* Room above and under the wheel where the corners beside it are too small. */
+  --wheel-over: 0px;
+  --wheel-under: 0px;
+  position: relative;
+  container: wheel-card / size;
+  padding: var(--wheel-pad);
+}
+
+.wheel--wide .wheel__stage,
+.wheel--wide .wheel__skeleton {
+  flex: none;
+  width: min(100cqw, 100cqh - var(--wheel-over) - var(--wheel-under), 1000px) !important;
+}
+
+/*
+ * The corners of the card. The first one's text runs along the wheel: the float is the square
+ * around its upper left quarter (100cqh is the wheel's height).
+ */
+.wheel__about,
+.wheel__line {
+  min-width: 0;
+}
+
+.wheel--wide .wheel__about,
+.wheel--wide .wheel__actions,
+.wheel--wide .wheel__notes,
+.wheel--wide .wheel__seal {
+  position: absolute;
+  z-index: var(--z-raised);
+}
+
+.wheel--wide .wheel__about {
+  top: var(--space-4);
+  left: var(--space-5);
+  width: calc(50cqw + var(--wheel-pad) - var(--space-5));
+  height: 45%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wheel--wide .wheel__about::before {
+  float: right;
+  width: min(50cqh, 500px);
+  height: 100%;
+  content: '';
+  shape-outside: circle(min(50cqh, 500px) at 100% calc(50cqh + var(--wheel-pad) - var(--space-4)));
+  shape-margin: var(--space-4);
+}
+
+.wheel__format {
+  font-family: var(--font-display);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-medium);
+}
+
+.wheel__round {
+  color: var(--color-text-2);
+}
+
+.wheel--wide .wheel__format + .wheel__round + .wheel__line {
+  margin-top: var(--space-2);
+}
+
+.wheel--wide .wheel__actions {
+  top: var(--space-4);
+  right: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.wheel--wide .wheel__notes {
+  bottom: var(--space-4);
+  left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: calc(50cqw - 24cqh - 90px);
+}
+
+/* "Check this spin" comes over the ticket: beside it, both would reach the wheel. */
+.wheel--wide .wheel__seal {
+  right: var(--space-5);
+  bottom: var(--space-2);
+  flex-wrap: wrap-reverse;
+  justify-content: flex-end;
+  max-width: 280px;
+}
+
+.wheel--wide .wheel__seal :deep([data-test='seal-check']) {
+  flex: 0 0 100%;
+  justify-content: flex-end;
+}
+
+/* No room beside the wheel: the corners are rows over and under it. */
+@container wheel-card ((aspect-ratio <= 1.12) or (width < 700px)) {
+  .wheel--wide .wheel__stage {
+    --wheel-over: 56px;
+    --wheel-under: 44px;
+    margin-block: var(--wheel-over) var(--wheel-under);
+  }
+
+  .wheel--wide .wheel__about {
+    right: var(--space-5);
+    width: auto;
+    height: 60px;
+  }
+
+  .wheel--wide .wheel__about::before {
+    content: none;
+  }
+
+  /* The chip and the subtitle say it too. */
+  .wheel--wide .wheel__format {
+    display: none;
+  }
+
+  .wheel--wide .wheel__round {
+    line-height: var(--control-height-sm);
+    white-space: nowrap;
+  }
+
+  .wheel--wide .wheel__format + .wheel__round + .wheel__line {
+    margin-top: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wheel--wide .wheel__actions {
+    flex-direction: row-reverse;
+  }
+
+  .wheel--wide .wheel__actions :deep(svg) {
+    display: none;
+  }
+
+  .wheel--wide .wheel__notes {
+    gap: 0;
+    max-width: 45%;
+  }
+
+  .wheel--wide .wheel__notes :deep(p) {
+    font-size: var(--font-size-sm);
+  }
 }
 
 /*
@@ -1636,8 +1850,9 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.wheel--compact .wheel__side {
-  max-width: none;
+/* The line stands over the wheel by itself. */
+.wheel--compact .wheel__about {
+  display: contents;
 }
 
 .wheel--compact .wheel__bar {
@@ -1677,8 +1892,8 @@ onBeforeUnmount(() => {
 }
 
 .wheel--stack .wheel__layout {
+  display: flex;
   flex-direction: column;
-  flex-wrap: nowrap;
   align-items: stretch;
   gap: var(--space-5);
   margin-bottom: var(--space-4);

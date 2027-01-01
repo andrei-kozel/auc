@@ -197,6 +197,11 @@ function isItemActive(
   }
 }
 
+/* Where the page begins beside the rail: messages (AToastRegion) and the log stand there. */
+:global(html:has(.shell)) {
+  --layout-left: calc(72px + 2 * var(--space-5));
+}
+
 /* A phone on its side: the rail is as high as the window, so every page keeps its height for its
    content. The logo leads to the board, like the first link. */
 @media (max-height: 500px) and (min-width: 641px) {

@@ -17,18 +17,19 @@ import { useFormat } from '@/shared/i18n/format'
 import CenterImage from '@/features/wheel/components/CenterImage.vue'
 import { validCentreUrl } from '@/features/wheel/centreUrl'
 import FormatPicker from '@/features/wheel/components/FormatPicker.vue'
-import type { WheelOptions } from '@/features/wheel/useWheelOptions'
+import { wheelOptionsOf, type WheelOptions } from '@/features/wheel/wheelOptions'
 import SettingRow from './SettingRow.vue'
 
 /**
- * Settings → Wheel (M2-03): the format first, as a phone's wheel page chooses it here (M7-01,
- * M7-02); spin duration (fixed or random range), dividing 1–8 and the centre image (built-in or an
+ * Settings → Wheel (M2-03): the format first, as the wheel page chooses it here (M7-01, M7-02); spin duration (fixed or random range), dividing 1–8 and the centre image (built-in or an
  * https address with a live preview); rounds of wheel games and verifiable random (M7-03). Edits
  * the settings draft; emits `valid` like the other sections.
  */
 const props = defineProps<{
   /** Changes when the draft is replaced wholesale (discard, use the other tab's settings). */
   resetKey?: number
+  /** A spin or a game is on (from the wheel page): the format cannot change now. */
+  formatLocked?: boolean
 }>()
 const model = defineModel<WheelSettings>({ required: true })
 const emit = defineEmits<{ valid: [ok: boolean] }>()
@@ -82,10 +83,7 @@ const dividingText = (n: number) =>
   n <= 1 ? t('wheelSettings.dividingOff') : t('wheelSettings.dividingValue', { n })
 
 // ── wheel games and verifiable random ──
-const options = computed<WheelOptions>(() => {
-  const { format, group, show } = model.value
-  return { format: format || 'normal', group, show }
-})
+const options = computed<WheelOptions>(() => wheelOptionsOf(model.value))
 const roundSeconds = computed({
   get: () => Math.round(model.value.roundMs / 1000),
   set: (value: number) => patch((d) => (d.roundMs = value * 1000)),
@@ -189,7 +187,19 @@ watch(previewUrl, () => (previewState.value = 'loading'))
       :title="t('wheelGame.settings.formatTitle')"
       :description="t('wheelGame.settings.formatHint')"
     >
-      <FormatPicker :options="options" @change="patch((d) => Object.assign(d, $event))" />
+      <p
+        v-if="formatLocked"
+        class="wheel-settings__ok"
+        role="status"
+        data-test="wheel-format-locked"
+      >
+        {{ t('wheelGame.settings.formatLocked') }}
+      </p>
+      <FormatPicker
+        :options="options"
+        :locked="formatLocked"
+        @change="patch((d) => Object.assign(d, $event))"
+      />
     </SettingRow>
 
     <SettingRow

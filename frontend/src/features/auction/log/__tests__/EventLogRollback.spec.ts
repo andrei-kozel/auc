@@ -225,25 +225,22 @@ describe('rollback from the event log (M4-06)', () => {
   })
 
   it('resolves an incomplete filtered command group before previewing rollback', async () => {
+    const whole = [
+      entry(20),
+      entry(15, { cmdSeq: 14, category: 'bids', type: 'BidPlaced' }),
+      entry(14, { cmdSeq: 14 }),
+    ]
     await openLog({
-      [`GET ${base}`]: (req) => {
-        const url = new URL(req.url, 'http://localhost')
-        if (url.searchParams.get('categories') === 'lots') {
-          return json(200, logPage([entry(20), entry(14, { cmdSeq: 14 })]))
-        }
-        // Unfiltered lookup for fetchCommandGroup finds both #14 (LotAdded) and #15 (BidPlaced).
-        return json(
-          200,
-          logPage([
-            entry(20),
-            entry(15, { cmdSeq: 14, category: 'bids', type: 'BidPlaced' }),
-            entry(14, { cmdSeq: 14 }),
-          ]),
-        )
-      },
+      [`GET ${base}`]: () => json(200, logPage(whole)),
+      [`GET ${base}?categories=lots`]: () =>
+        json(200, logPage([entry(20), entry(14, { cmdSeq: 14 })])),
+      // The unfiltered look-up finds both #14 (LotAdded) and #15 (BidPlaced).
+      [`GET ${base}?before=39&limit=50`]: () => json(200, logPage(whole)),
       [previewUrl(15)]: () => json(200, preview({ toSeq: 15 })),
     })
-    await page().get('[data-test="log-category-lots"]').trigger('click')
+    await page().get('[data-test="log-categories"]').trigger('click')
+    await flushPromises()
+    await page().get('[data-test="log-category-lots"] input').setValue(true)
     await flushPromises()
     await page().get('[data-test="log-rollback-14"]').trigger('click')
     await flushPromises()

@@ -26,7 +26,6 @@ const wheelGame: WheelGameMessages = {
   showHint: 'Если лотов больше, первые раунды пройдут сразу.',
   fewer: 'Меньше',
   more: 'Больше',
-  saveFailed: 'Не удалось сохранить формат. Он действует только на этой странице.',
   start: 'Начать',
   startAgain: 'Начать заново',
   nextRound: 'Дальше',
@@ -104,6 +103,7 @@ const wheelGame: WheelGameMessages = {
   settings: {
     formatTitle: 'Формат',
     formatHint: 'Как играет колесо, начиная со следующего вращения.',
+    formatLocked: 'Идёт вращение или игра. Формат можно сменить, когда всё закончится.',
     roundTitle: 'Раунд игры',
     roundHint: 'Сколько длится одно вращение в «Выбывании» и «Королевской битве».',
     roundLabel: 'Секунд на раунд',

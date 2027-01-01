@@ -14,6 +14,10 @@ import WheelSection from '@/features/settings/components/WheelSection.vue'
  * settings it was drawn with.
  */
 const open = defineModel<boolean>('open', { default: false })
+defineProps<{
+  /** The wheel turns or a game is on: its format stays. */
+  formatLocked?: boolean
+}>()
 
 const { t } = useI18n()
 const fmt = useFormat()
@@ -65,7 +69,7 @@ async function save() {
     :persistent="store.saving"
   >
     <form id="wheel-settings-form" data-test="wheel-settings-form" @submit.prevent="save">
-      <WheelSection v-model="draft" @valid="(ok) => (valid = ok)" />
+      <WheelSection v-model="draft" :format-locked="formatLocked" @valid="(ok) => (valid = ok)" />
     </form>
     <template #footer="{ close }">
       <AButton variant="secondary" :disabled="store.saving" @click="close">
