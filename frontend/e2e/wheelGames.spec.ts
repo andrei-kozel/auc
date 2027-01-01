@@ -198,11 +198,12 @@ for (const width of [360, 1280]) {
     const before = await top()
     await page.screenshot({ path: testInfo.outputPath('turning.png') })
     await expect(out(page)).toHaveCount(3)
-    await page.screenshot({ path: testInfo.outputPath('stopped.png') })
-    expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1)
-    // One more press in the moment before the result changes nothing.
+    // One more press in the moment before the result changes nothing. First of all: a picture can
+    // take longer than that moment, and the press would land on the dialog.
     // (A phone has no button then, the hub is there in both.)
     await page.locator(byData('wheel-hub')).click({ force: true })
+    expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1)
+    await page.screenshot({ path: testInfo.outputPath('stopped.png') })
     await expect(winner(page)).toHaveText('Hades II')
     await expect(winner(page)).toBeFocused()
     expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1)
